@@ -1,0 +1,100 @@
+# core.ari: what every sublevels client view and adapter shares (spec/client/STATE.md).
+#
+# Import it for its functions:
+#   (sl-key ADDRESS)          a hub or user key: every character other than a letter or digit as _
+#   (sl-text V)               a value as state text: "" for nil, a string as it is, else JSON
+#   (sl-iso T)                Unix seconds as UTC ISO 8601 ("2026-11-29T12:00:00Z"), "" for none
+#   (sl-rows PATH LIST)       LIST (of dicts) as rows at PATH: the count at PATH, row i's fields at
+#                             PATH.i.*, `current` kept where it still names a row (else -1), and
+#                             `rev` one higher (STATE.md "Rows")
+#   (sl-num KEY [DEFAULT])    the number at KEY, or DEFAULT (0) when it is unset or empty
+#   (sl-event LEVEL TEXT [VIEW])  appends to `events`, a ring of the last 64 (time, level, text, view;
+#                             `events_max` sets another size)
+#
+# sublevels-act, which routes an action to the adapter that owns a hub, is in act.ari, which
+# imports the adapters.
+#
+# State paths are relative to the document's prefix, `sublevels.client` (the launcher's --prefix).
+
+meta: { name: sublevels client core, min_libcvc: 4.0.11 }
+
+functions: |
+  (defun sl-key (s)
+    (set ok "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+    (set out "")
+    (for i (range 0 (string.length s))
+      (set c (string.char-at s i))
+      (set out (str-concat out (if (string.contains ok c) c "_"))))
+    out)
+  (defun sl-text (v)
+    (if (is-null v) "" (if (is-string v) v (json-encode v))))
+  ; A &rest parameter takes every argument, so optional ones are read from the list.
+  (defun sl-num (&rest a)
+    (set v (state-get (nth a 0)))
+    (if (or (is-null v) (= v "")) (if (> (length a) 1) (nth a 1) 0) (float v)))
+  ; (str N) of a number is its digits ((str S) of a string would quote it). These run in actions,
+  ; whose budget is 5000 steps, so they call builtins only.
+  (defun sl-pad2 (n) (if (< n 10) (str-concat "0" (str n)) (str n)))
+  (defun sl-pad4 (n) (if (< n 1000) (str-concat (if (< n 10) "000" (if (< n 100) "00" "0")) (str n))
+                       (str n)))
+  ; Howard Hinnant's civil_from_days, for day DAYS since 1970-01-01: "YYYY-MM-DD".
+  (defun sl-date (days)
+    (set z (+ days 719468))
+    (set era (math.floor (/ z 146097)))
+    (set doe (- z (* era 146097)))
+    (set yoe (math.floor (/ (- (+ (- doe (math.floor (/ doe 1460))) (math.floor (/ doe 36524)))
+                               (math.floor (/ doe 146096))) 365)))
+    (set doy (- doe (- (+ (* 365 yoe) (math.floor (/ yoe 4))) (math.floor (/ yoe 100)))))
+    (set mp (math.floor (/ (+ (* 5 doy) 2) 153)))
+    (set d (+ (- doy (math.floor (/ (+ (* 153 mp) 2) 5))) 1))
+    (set m (if (< mp 10) (+ mp 3) (- mp 9)))
+    (set y (+ (+ yoe (* era 400)) (if (<= m 2) 1 0)))
+    (str-concat (sl-pad4 y) "-" (sl-pad2 m) "-" (sl-pad2 d)))
+  ; The date is worked out once a day (sl_iso_day), so a time costs a few steps (an action has a
+  ; budget of 5000).
+  (defun sl-iso (ts)
+    (if (or (is-null ts) (= ts "") (= ts 0))
+      ""
+      (begin
+        (set secs (math.floor (float ts)))
+        (set days (math.floor (/ secs 86400)))
+        (if (= (str days) (state-get "sl_iso_day")) #f
+          (begin (state-set "sl_iso_day" (str days))
+                 (state-set "sl_iso_date" (sl-date days))))
+        (set sod (- secs (* days 86400)))
+        (str-concat (state-get "sl_iso_date") "T" (sl-pad2 (math.floor (/ sod 3600))) ":"
+                    (sl-pad2 (math.floor (/ (% sod 3600) 60))) ":" (sl-pad2 (% sod 60)) "Z"))))
+  (defun sl-rows (path rows)
+    (set cur (sl-num (str-concat path ".current") -1))
+    (set rev (sl-num (str-concat path ".rev") 0))
+    (state-set-tree path rows)
+    (state-set (str-concat path ".current") (str-concat "" (sl-text (if (< cur (length rows)) (int cur) -1))))
+    (state-set (str-concat path ".rev") (sl-text (int (+ rev 1))))
+    (length rows))
+  ; The rows at PATH back as a list of dicts with FIELDS.
+  (defun sl-rows-get (path fields)
+    (set out (list))
+    (for i (range 0 (int (sl-num path 0)))
+      (set row (dict))
+      (for f fields
+        (set-attr row f (sl-text (state-get (str-concat path "." (sl-text i) "." f)))))
+      (append out row))
+    out)
+  ; The ring is kept whole as JSON beside its rows (events_ring), so an event costs a parse, an
+  ; encode and one tree write, not a read of every row.
+  (defun sl-event (&rest a)
+    (set raw (state-get "events_ring"))
+    (set rows (if (or (is-null raw) (= raw "")) (list) (json-parse raw)))
+    (append rows (dict "time" (sl-iso (time-now)) "level" (nth a 0) "text" (nth a 1)
+                       "view" (if (> (length a) 2) (nth a 2) "")))
+    (set cap (state-get "events_max"))
+    (set cap (if (or (is-null cap) (= cap "")) 64 (int cap)))
+    (if (> (length rows) cap) (set rows (slice rows (- (length rows) cap) (length rows))))
+    (state-set "events_ring" (json-encode rows))
+    (set rev (state-get "events.rev"))
+    (state-set-tree "events" rows)
+    (state-set "events.current" "-1")
+    (state-set "events.rev" (str (+ 1 (if (or (is-null rev) (= rev "")) 0 (int rev)))))
+    (state-set "events_last" (nth a 1))
+    (state-set "events_last_level" (nth a 0))
+    (nth a 1))

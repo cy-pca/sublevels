@@ -1,0 +1,16 @@
+# act.ari: (sublevels-act VERB H ARG...), an action on hub H, routed to the adapter that owns it
+# (STATE.md "Actions"): adapters.<H> is "native" or "fake". A document that acts on hubs imports
+# this, which brings the core and both adapters.
+
+meta: { name: sublevels client actions, min_libcvc: 4.0.11 }
+
+import: [core.ari, admin_native.ari, admin_fake.ari]
+
+functions: |
+  (defun sublevels-act (&rest a)
+    (set verb (nth a 0))
+    (set h (nth a 1))
+    (set kind (state-get (str-concat "adapters." h)))
+    (if (= kind "fake") (sl-fake-act verb h (slice a 2 (length a)))
+      (if (= kind "native") (sl-native-act verb h (slice a 2 (length a)))
+        (sl-event "error" (str-concat "no adapter for hub " h) ""))))

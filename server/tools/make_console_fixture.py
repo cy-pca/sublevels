@@ -1,0 +1,115 @@
+"""Write client/tests/fixtures/admin_main.json: the admin console's subtree (GET /admin/console)
+for a hub with a few users, bans, operator actions and hub-list targets, made with the hub's own
+code. The client's fake adapter loads it; server/tests/test_console.py checks it still has the
+endpoint's shape.
+
+    python tools/make_console_fixture.py [OUT]
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "src"))
+sys.path.insert(0, os.path.join(HERE, "..", "tests"))
+
+from nmdc_fakes import World  # noqa: E402
+from sublevels.nmdc import HubConfig  # noqa: E402
+from sublevels.nmdc.geo import Location  # noqa: E402
+from sublevels.nmdc.hublists import Publisher  # noqa: E402
+from sublevels.service import Service  # noqa: E402
+
+FIXED = 1_800_000_000.0  # 2027-01-15T08:00:00Z: the fixture's clock
+
+
+class Accounts:
+    def is_registered(self, nick):
+        return nick in ("joe", "mod")
+
+    def check(self, nick, password):
+        return True
+
+    def role(self, nick):
+        return {"joe": "admin", "mod": "op"}.get(nick, "user")
+
+    def is_operator(self, nick):
+        return nick in ("joe", "mod")
+
+
+class Geo:
+    enabled = True
+    table = {"81.2.69.1": Location("GB", "England", "London"), "2.16.0.1": Location("DE")}
+
+    def lookup(self, ip):
+        from sublevels.nmdc.geo import UNKNOWN
+        return self.table.get(ip, UNKNOWN)
+
+    def status(self):
+        return {"enabled": True, "path": "GeoLite2-City.mmdb", "loaded": True, "error": None,
+                "attribution": "This hub includes GeoLite2 data created by MaxMind, available "
+                               "from https://www.maxmind.com."}
+
+
+def build() -> dict:
+    import time as _time
+    real = _time.time
+    _time.time = lambda: FIXED
+    try:
+        w = World(HubConfig(name="Example Hub", topic="the example topic",
+                            description="a hub for the console's fixture",
+                            public_address="hub.example.org", password_requires_tls=False,
+                            hublists=("hublist.example.org", "pinger.example.org;method=pinger"),
+                            motd=("Welcome to the example hub.", "Be kind."),
+                            rules=("1. No spam.", "2. Share something.")),
+                  accounts=Accounts())
+        w.hub.geo = Geo()
+        w.hub.bans.wall = lambda: FIXED
+        import tempfile
+        from sublevels.nmdc.connlog import ConnLog
+        db = os.path.join(tempfile.mkdtemp(), "c.sqlite3")
+        w.hub.connlog = ConnLog(f"sqlite:///{db}")
+        clock = [FIXED - 600]
+        w.hub.analytics.clock = lambda: clock[0]
+        w.hub.analytics.tick()
+        for nick, ip in (("dave", "81.2.69.1"), ("erin", "10.0.0.5")):  # came and went
+            s, _ = w.login(nick, ip=ip, client="ncdc")
+            w.hub.disconnect(s, "closed by the client")
+        for nick, ip, share in (("alice", "81.2.69.1", 5 << 30), ("bob", "2.16.0.1", 0),
+                                ("carol", "10.0.0.3", 1 << 30)):
+            w.login(nick, ip=ip, share=share, client="EiskaltDC++")
+            clock[0] += 10
+            w.hub.analytics.tick()
+        s, conn = w.connect("10.0.0.9")
+        w.send(s, "$Supports NoHello|", f"$Key {w.key_for(conn)}|", "$ValidateNick joe|",
+               "$MyPass pw|")
+        from nmdc_fakes import myinfo
+        w.send(s, myinfo("joe", share=1 << 20))
+        w.send(s, "<joe> !ban ip:203.0.113.7 1d spamming|", "<joe> !ban net:198.51.100.0/24 perm abuse|",
+               "<joe> !topic the example topic|")
+        clock[0] += 10
+        w.hub.analytics.tick()
+        w.hub.connlog.flush()
+        w.hub.connlog = ConnLog(f"sqlite:///{db}")
+        service = Service()
+        service.hub = w.hub
+        service.hublists = Publisher(w.hub)
+        service.hublists.targets[0].attempts.append(
+            {"target": "hublist.example.org:2501", "at": FIXED - 60, "outcome": "sent"})
+        tree = service.admin_console()
+        tree["updated"] = "2027-01-15T08:00:00Z"
+        w.hub.connlog.flush()
+        return tree
+    finally:
+        _time.time = real
+
+
+if __name__ == "__main__":
+    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
+        HERE, "..", "..", "client", "tests", "fixtures", "admin_main.json")
+    with open(out, "w") as f:
+        json.dump(build(), f, indent=1, sort_keys=True)
+        f.write("\n")
+    print(out)

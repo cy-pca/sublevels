@@ -1,0 +1,229 @@
+# admin.ari: the admin console (docs/CLIENT_UI.md §4.9, spec/client/LAYOUT.md §12), a view of
+# sections over admin.<h> (spec/client/STATE.md "Admin"), for operators and admins of a sublevels
+# hub. Whatever fills admin.<h> (the native adapter, or the fake one in tests), the view is the same.
+#
+# Import it, with act.ari for the actions:
+#     import: [cvc://components/sublevels/act.ari, cvc://components/sublevels/admin.ari]
+#     windows:
+#       - include: sl_admin
+#         args: { h: <hub key>, title: Admin }
+#
+# Units:
+#   sl_admin          a window: the sections as tabs (args h, id, title)
+#   sl_admin_view     the same as a group, for a window of the shell's own (args h, id)
+#
+# The sections: Hub, Documents, Hub lists, Location policy, Bans, Logs, Analytics, Users online.
+# Settings the server owns are read-only to an op; admin.<h>.role "admin" makes them editable.
+# Actions (sublevels-act ...): kick, redirect, ban, unban, set, save_doc, register_lists, page,
+# refresh.
+
+meta: { name: sublevels admin console, min_libcvc: 4.0.11 }
+
+import: [tables.ari]
+
+units:
+  sl_admin:
+    args: { h: hub, id: admin, title: Admin }
+    window: "{title}"
+    id: "{id}"
+    closable: true
+    children:
+      - include: sl_admin_view
+        args: { h: "{h}", id: "{id}" }
+
+  sl_admin_view:
+    args: { h: hub, id: admin }
+    type: group
+    id: "{id}_view"
+    children:
+      - { text: "Hub", bind: "admin.{h}.settings.name" }
+      - { text: "You are", bind: "admin.{h}.role" }
+      - { text: "Updated", bind: "admin.{h}.updated" }
+      - type: group
+        layout: { kind: horizontal }
+        children:
+          - button: Refresh
+            on: (sublevels-act "refresh" "{h}")
+          - { text: "Last", bind: "events_last" }
+      - type: tabs
+        id: "{id}_tabs"
+        bind: "view.{h}.admin_tab"
+        children:
+          # -- the hub ------------------------------------------------------------------------
+          - type: group
+            tab: Hub
+            children:
+              - { text: "Name", bind: "admin.{h}.settings.name" }
+              - { text: "Topic", bind: "admin.{h}.settings.topic" }
+              - { text: "Description", bind: "admin.{h}.settings.description" }
+              - type: group
+                visible_when: (= (state-get "admin.{h}.role") "admin")
+                children:
+                  - separator
+                  - { input_text: "New name", bind: "edit.{h}.name" }
+                  - button: Save name
+                    on: (sublevels-act "set" "{h}" "name" (state-get "edit.{h}.name"))
+                  - { input_text: "New topic", bind: "edit.{h}.topic" }
+                  - button: Save topic
+                    on: (sublevels-act "set" "{h}" "topic" (state-get "edit.{h}.topic"))
+                  - { input_text: "New description", bind: "edit.{h}.description" }
+                  - button: Save description
+                    on: (sublevels-act "set" "{h}" "description" (state-get "edit.{h}.description"))
+              - separator
+              - { text: "Transport", bind: "admin.{h}.settings.transport" }
+              - { text: "Max users", bind: "admin.{h}.settings.max_users" }
+              - { text: "Guests", bind: "admin.{h}.settings.allow_guests" }
+              - { text: "Public address", bind: "admin.{h}.settings.public_address" }
+              - { text: "NMDCS address", bind: "admin.{h}.settings.tls.nmdcs_address" }
+              - { text: "Keyprint", bind: "admin.{h}.settings.tls.keyprint" }
+              - { text: "TLS only", bind: "admin.{h}.settings.tls.tls_required" }
+              - { text: "Passwords need TLS", bind: "admin.{h}.settings.tls.password_requires_tls" }
+              - { text: "Login timeout (s)", bind: "admin.{h}.settings.limits.login_timeout" }
+              - { text: "Chat lines a window", bind: "admin.{h}.settings.limits.chat_lines" }
+              - { text: "Searches a window", bind: "admin.{h}.settings.limits.search_count" }
+          # -- the documents (D9) -------------------------------------------------------------
+          - type: group
+            tab: Documents
+            children:
+              - text: "Message of the day"
+              - text_view: "##motd"
+                bind: "admin.{h}.docs.motd"
+                height: 96
+              - message_input: "##motd_edit"
+                visible_when: (= (state-get "admin.{h}.role") "admin")
+                bind: "edit.{h}.motd"
+                hint: "Enter saves; Shift+Enter (Alt+Enter in a terminal) adds a line"
+                max_lines: 8
+                on: (sublevels-act "save_doc" "{h}" "motd" (get-attr event "text"))
+              - separator
+              - text: "Rules"
+              - text_view: "##rules"
+                bind: "admin.{h}.docs.rules"
+                height: 96
+              - message_input: "##rules_edit"
+                visible_when: (= (state-get "admin.{h}.role") "admin")
+                bind: "edit.{h}.rules"
+                hint: "Enter saves; Shift+Enter (Alt+Enter in a terminal) adds a line"
+                max_lines: 8
+                on: (sublevels-act "save_doc" "{h}" "rules" (get-attr event "text"))
+          # -- hub lists (P9) -----------------------------------------------------------------
+          - type: group
+            tab: Hub lists
+            children:
+              - { text: "Registering", bind: "admin.{h}.hublists_state.enabled" }
+              - { text: "Address listed", bind: "admin.{h}.hublists_state.address" }
+              - { text: "Why not", bind: "admin.{h}.hublists_state.off" }
+              - include: sl_table_hublists
+                args: { rows: "admin.{h}.hublists", id: "{id}_hublists" }
+              - button: Register now
+                visible_when: (= (state-get "admin.{h}.role") "admin")
+                on: (sublevels-act "register_lists" "{h}")
+          # -- the location policy (D12) ------------------------------------------------------
+          - type: group
+            tab: Location policy
+            children:
+              - { text: "Policy", bind: "admin.{h}.policy.mode" }
+              - { text: "Countries", bind: "admin.{h}.policy.countries" }
+              - { text: "Unplaced addresses", bind: "admin.{h}.policy.unknown" }
+              - { text: "Exempt networks", bind: "admin.{h}.policy.exempt" }
+              - { text: "Exempt roles", bind: "admin.{h}.policy.exempt_roles" }
+              - { text: "Exempt accounts", bind: "admin.{h}.policy.exempt_accounts" }
+              - { text: "GeoLite2 loaded", bind: "admin.{h}.policy.geo_loaded" }
+              - type: group
+                visible_when: (= (state-get "admin.{h}.role") "admin")
+                children:
+                  - separator
+                  - combo: "Set the policy"
+                    bind: "edit.{h}.policy_mode"
+                    options: [off, deny, allow]
+                    on: (sublevels-act "set" "{h}" "location_policy" (state-get "edit.{h}.policy_mode"))
+                  - { input_text: "Set the countries", bind: "edit.{h}.policy_countries" }
+                  - button: Save countries
+                    on: (sublevels-act "set" "{h}" "location_countries" (state-get "edit.{h}.policy_countries"))
+                  - combo: "Set unplaced addresses"
+                    bind: "edit.{h}.policy_unknown"
+                    options: [admit, refuse]
+                    on: (sublevels-act "set" "{h}" "location_unknown" (state-get "edit.{h}.policy_unknown"))
+                  - { input_text: "Set exempt networks", bind: "edit.{h}.policy_exempt" }
+                  - button: Save exempt networks
+                    on: (sublevels-act "set" "{h}" "location_exempt" (state-get "edit.{h}.policy_exempt"))
+                  - { input_text: "Set exempt accounts", bind: "edit.{h}.policy_exempt_accounts" }
+                  - button: Save exempt accounts
+                    on: (sublevels-act "set" "{h}" "location_exempt_accounts" (state-get "edit.{h}.policy_exempt_accounts"))
+              - text: ""
+                bind: "admin.{h}.policy.attribution"
+          # -- bans (P6 §4) -------------------------------------------------------------------
+          - type: group
+            tab: Bans
+            children:
+              - include: sl_table_bans
+                args: { rows: "admin.{h}.bans", id: "{id}_bans" }
+              - { input_text: "Target (nick, or nick/id/ip/net/account and a colon)", bind: "edit.{h}.ban_target" }
+              - { input_text: "Duration (10m, 1h, 1d or perm)", bind: "edit.{h}.ban_duration" }
+              - { input_text: "Reason", bind: "edit.{h}.reason" }
+              - type: group
+                layout: { kind: horizontal }
+                children:
+                  - button: Ban
+                    on: (sublevels-act "ban" "{h}" (state-get "edit.{h}.ban_target") (state-get "edit.{h}.ban_duration") (state-get "edit.{h}.reason"))
+                  - button: Edit selected
+                    on: (begin (state-set "edit.{h}.ban_target" (sl-admin-selected "{h}" "bans" "target")) (state-set "edit.{h}.reason" (sl-admin-selected "{h}" "bans" "reason")))
+                  - button: Replace selected
+                    on: (begin (sublevels-act "unban" "{h}" (sl-admin-selected "{h}" "bans" "target")) (sublevels-act "ban" "{h}" (state-get "edit.{h}.ban_target") (state-get "edit.{h}.ban_duration") (state-get "edit.{h}.reason")))
+                  - button: Unban selected
+                    on: (sublevels-act "unban" "{h}" (sl-admin-selected "{h}" "bans" "target"))
+          # -- the logs (P6 §7, D13) ----------------------------------------------------------
+          - type: group
+            tab: Logs
+            children:
+              - text: "Operator log"
+              - include: sl_table_oplog
+                args: { rows: "admin.{h}.oplog", id: "{id}_oplog" }
+              - separator
+              - text: ""
+                bind: (str-concat "Connection log, from row " (state-get "admin.{h}.connections_page.offset"))
+              - include: sl_table_connections
+                args: { rows: "admin.{h}.connections", id: "{id}_connections" }
+              - type: group
+                layout: { kind: horizontal }
+                children:
+                  - button: Newer
+                    on: (sublevels-act "page" "{h}" "-50")
+                  - button: Older
+                    on: (sublevels-act "page" "{h}" "50")
+          # -- analytics (D14) ----------------------------------------------------------------
+          - type: group
+            tab: Analytics
+            children:
+              - chart: Users, the last hour
+                id: "{id}_users"
+                series: [{bind: "admin.{h}.stats.users", label: users}]
+                height: 120
+              - chart: Chat and searches, every 10 s
+                id: "{id}_traffic"
+                series: [{bind: "admin.{h}.stats.chat", label: chat}, {bind: "admin.{h}.stats.search", label: searches}]
+                height: 120
+              - chart: Bytes out, every 10 s
+                id: "{id}_bytes"
+                series: [{bind: "admin.{h}.stats.bytes_out", label: bytes out}]
+                height: 120
+          # -- the users online ---------------------------------------------------------------
+          - type: group
+            tab: Users online
+            children:
+              - include: sl_table_online
+                args: { rows: "admin.{h}.online", id: "{id}_online" }
+              - text: "Selected"
+                bind: '(if (or (is-null (state-get "admin.{h}.online.current")) (= (state-get "admin.{h}.online.current") "-1")) "nobody" (state-get (str-concat "admin.{h}.online." (state-get "admin.{h}.online.current") ".nick")))'
+              - { input_text: "Reason", bind: "edit.{h}.reason" }
+              - { input_text: "Redirect to (host:port or nmdcs://host:port)", bind: "edit.{h}.redirect_to" }
+              - { input_text: "Ban for (10m, 1h, 1d or perm)", bind: "edit.{h}.ban_duration" }
+              - type: group
+                layout: { kind: horizontal }
+                children:
+                  - button: Kick
+                    on: (sublevels-act "kick" "{h}" (sl-admin-selected "{h}" "online" "nick") (state-get "edit.{h}.reason"))
+                  - button: Redirect
+                    on: (sublevels-act "redirect" "{h}" (sl-admin-selected "{h}" "online" "nick") (state-get "edit.{h}.redirect_to") (state-get "edit.{h}.reason"))
+                  - button: Ban
+                    on: (sublevels-act "ban" "{h}" (str-concat "nick:" (sl-admin-selected "{h}" "online" "nick")) (state-get "edit.{h}.ban_duration") (state-get "edit.{h}.reason"))

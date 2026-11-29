@@ -9,7 +9,14 @@
 - ``GET /admin/connections/related?client_id=``: the addresses an id was seen at, and the other
   ids seen at them (IDENTITY.md 3.8).
 - ``GET /admin/connections``: the connection log (D13), live and stored, filtered by ``nick``,
-  ``address``, ``client_id`` or ``country``, newest first (``limit``, default 100).
+  ``address``, ``client_id`` or ``country``, newest first (``limit``, default 100; ``offset``
+  for the next page).
+- ``GET /admin/console``: everything the admin console shows, as its state subtree
+  (spec/client/STATE.md "Admin"), with ``connections_offset`` and ``connections_limit`` for the
+  connection log's page.
+- ``GET /admin/settings`` and ``PUT /admin/settings`` (``{"key", "value", "by"}``): the hub's
+  settings for the admin console, and an admin's change to one of those it may change while the
+  hub runs (``settable``); ``POST /admin/redirect`` (``{"nick", "address", "reason", "by"}``).
 - ``GET /admin/bans``, ``POST /admin/bans`` (``{"target", "duration", "reason", "by"}``),
   ``DELETE /admin/bans/<id>``; ``POST /admin/kick`` (``{"nick", "reason", "by"}``); and
   ``GET /admin/oplog``, the operator log (P6 §4, §7). The admin API acts as an admin.
@@ -84,11 +91,11 @@ def create_app(service: Service) -> FastAPI:
 
     @app.get("/admin/connections", dependencies=[Depends(operator)])
     def admin_connections(nick: str = "", address: str = "", client_id: str = "",
-                          country: str = "", limit: int = 100) -> dict:
+                          country: str = "", limit: int = 100, offset: int = 0) -> dict:
         if service.hub is None:
             raise HTTPException(404, "no hub")
         return service.hub.connections(nick=nick, address=address, client_id=client_id,
-                                       country=country, limit=limit)
+                                       country=country, limit=limit, offset=offset)
 
     from .nmdc.operators import OpError
 
@@ -115,6 +122,33 @@ def create_app(service: Service) -> FastAPI:
             return _ops().unban(by, "admin", f"#{ban_id}")
         except OpError as e:
             raise HTTPException(404, str(e))
+
+    @app.get("/admin/console", dependencies=[Depends(operator)])
+    def admin_console(connections_offset: int = 0, connections_limit: int = 50) -> dict:
+        if service.hub is None:
+            raise HTTPException(404, "no hub")
+        return service.admin_console(connections_offset=max(0, connections_offset),
+                                     connections_limit=max(1, min(connections_limit, 500)))
+
+    @app.get("/admin/settings", dependencies=[Depends(operator)])
+    def admin_settings() -> dict:
+        # The admin API's token is an admin's (P6 §1); the console shows its edits to that role.
+        return {"role": "admin", **_ops().hub.settings()}
+
+    @app.put("/admin/settings", dependencies=[Depends(operator)])
+    def admin_set(key: str = Body(...), value=Body(...), by: str = Body("admin API")) -> dict:
+        try:
+            return {"role": "admin", **_ops().hub.set_setting(key, value, by)}
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+
+    @app.post("/admin/redirect", dependencies=[Depends(operator)])
+    def admin_redirect(nick: str = Body(...), address: str = Body(...), reason: str = Body(""),
+                       by: str = Body("admin API")) -> dict:
+        try:
+            return _ops().redirect(by, "admin", nick, address, reason)
+        except OpError as e:
+            raise HTTPException(422, str(e))
 
     @app.post("/admin/kick", dependencies=[Depends(operator)])
     def admin_kick(nick: str = Body(...), reason: str = Body(""),

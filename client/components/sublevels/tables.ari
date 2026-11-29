@@ -1,0 +1,88 @@
+# tables.ari: the admin console's tables, one unit each, over libcvc's `type: table` (a header of
+# sortable columns over rows of cells). The planned data table (U1, docs/CLIENT_UI.md §5) will
+# replace this file's units, and no view changes when it does: every view includes these.
+#
+# Each table binds rows as spec/client/STATE.md has them: the count at {rows}, row i's fields at
+# {rows}.i.*, the selected row at {rows}.current. A table has no selection of its own until U1,
+# so each row's first cell is a button that selects it (drawn selected while it is).
+#
+# Args: rows (the rows' path), id.
+
+meta: { name: sublevels tables, min_libcvc: 4.0.11 }
+
+units:
+  sl_table_online:
+    args: { rows: admin.hub.online, id: online }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: [{label: "pick"}, nick, role, address, country, client, protocol, share, client id]
+    cells:
+      - button: ">"
+        on: (state-set "{rows}.current" "{i}")
+        selected: (= (state-get "{rows}.current") "{i}")
+      - { text: "", bind: "{rows}.{i}.nick" }
+      - { text: "", bind: "{rows}.{i}.role" }
+      - { text: "", bind: "{rows}.{i}.address" }
+      - { text: "", bind: "{rows}.{i}.country" }
+      - { text: "", bind: "{rows}.{i}.client" }
+      - { text: "", bind: "{rows}.{i}.protocol" }
+      - { text: "", bind: "{rows}.{i}.share" }
+      - { text: "", bind: "{rows}.{i}.client_id" }
+  sl_table_bans:
+    args: { rows: admin.hub.bans, id: bans }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: [{label: "pick"}, target, start, end, reason, by]
+    cells:
+      - button: ">"
+        on: (state-set "{rows}.current" "{i}")
+        selected: (= (state-get "{rows}.current") "{i}")
+      - { text: "", bind: "{rows}.{i}.target" }
+      - { text: "", bind: "{rows}.{i}.start" }
+      - { text: "", bind: "{rows}.{i}.end" }
+      - { text: "", bind: "{rows}.{i}.reason" }
+      - { text: "", bind: "{rows}.{i}.by" }
+  sl_table_hublists:
+    args: { rows: admin.hub.hublists, id: hublists }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: [target, method, key, outcome, at, failures, next]
+    cells:
+      - { text: "", bind: "{rows}.{i}.target" }
+      - { text: "", bind: "{rows}.{i}.method" }
+      - { text: "", bind: "{rows}.{i}.key" }
+      - { text: "", bind: "{rows}.{i}.outcome" }
+      - { text: "", bind: "{rows}.{i}.at" }
+      - { text: "", bind: "{rows}.{i}.failures" }
+      - { text: "", bind: "{rows}.{i}.next" }
+  sl_table_oplog:
+    args: { rows: admin.hub.oplog, id: oplog }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: [time, actor, action, target, reason]
+    cells:
+      - { text: "", bind: "{rows}.{i}.time" }
+      - { text: "", bind: "{rows}.{i}.actor" }
+      - { text: "", bind: "{rows}.{i}.action" }
+      - { text: "", bind: "{rows}.{i}.target" }
+      - { text: "", bind: "{rows}.{i}.reason" }
+  sl_table_connections:
+    args: { rows: admin.hub.connections, id: connections }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: [opened, closed, nick, account, address, country, client, protocol, why it closed]
+    cells:
+      - { text: "", bind: "{rows}.{i}.opened" }
+      - { text: "", bind: "{rows}.{i}.closed" }
+      - { text: "", bind: "{rows}.{i}.nick" }
+      - { text: "", bind: "{rows}.{i}.account" }
+      - { text: "", bind: "{rows}.{i}.address" }
+      - { text: "", bind: "{rows}.{i}.country" }
+      - { text: "", bind: "{rows}.{i}.client" }
+      - { text: "", bind: "{rows}.{i}.protocol" }
+      - { text: "", bind: "{rows}.{i}.close_reason" }

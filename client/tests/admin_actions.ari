@@ -1,0 +1,71 @@
+# The admin adapters' logic, with the fake adapter over client/tests/fixtures/admin_main.json:
+#   ari test --net --component-path client client/tests/admin_actions.ari
+# --net gives the host its network verbs (the native adapter calls them) with no origin allowed,
+# so nothing is ever sent.
+meta: { name: sublevels admin actions test, min_libcvc: 4.0.11 }
+import: [cvc://components/sublevels/act.ari]
+data:
+  fixture: { uri: fixtures/admin_main.json, as: text }
+functions: |
+  (defun ready ()
+    (for n (range 0 200)
+      (if (sl-admin-fake-load "hub" "fixture") (break) (sleep 0.02)))
+    (assert (= (state-get "adapters.hub") "fake") "the fixture loaded"))
+  (defun count (tbl) (int (sl-num (str-concat "admin.hub." tbl) 0)))
+root:
+  - text: admin actions
+tests:
+  loads: |
+    (ready)
+    (assert (= (state-get "admin.hub.settings.name") "Example Hub"))
+    (assert (= (count "online") 4) (sl-text (count "online")))
+    (assert (= (state-get "admin.hub.online.0.nick") "alice"))
+    (assert (= (state-get "admin.hub.online.current") "-1"))
+    (assert (= (state-get "edit.hub.topic") "the example topic") "the editors are filled")
+    (assert (= (state-get "admin.hub.stats.users") "0,1,2,3,4"))
+  kick_keeps_the_selection_sane: |
+    (ready)
+    (state-set "admin.hub.online.current" "3")
+    (sublevels-act "kick" "hub" "carol" "testing")
+    (assert (= (count "online") 3))
+    (assert (= (state-get "admin.hub.online.current") "-1") "row 3 is gone")
+    (assert (= (state-get "admin.hub.oplog.0.action") "kick"))
+    (assert (= (state-get "admin.hub.oplog.0.target") "carol"))
+    (assert (= (state-get "events_last") "kicked carol"))
+    (assert (= (state-get "fake.actions.0.verb") "kick"))
+  ban_and_unban: |
+    (ready)
+    (set n (count "bans"))
+    (sublevels-act "ban" "hub" "nick:bob" "1h" "flooding")
+    (assert (= (count "bans") (+ n 1)))
+    (assert (= (state-get (str-concat "admin.hub.bans." (sl-text n) ".target")) "nick:bob"))
+    (sublevels-act "unban" "hub" "nick:bob")
+    (assert (= (count "bans") n))
+  settings_and_policy: |
+    (ready)
+    (sublevels-act "set" "hub" "topic" "a new topic")
+    (assert (= (state-get "admin.hub.settings.topic") "a new topic"))
+    (assert (= (state-get "edit.hub.topic") "a new topic") "the editor shows what was saved")
+    (state-set "edit.hub.name" "typing...")
+    (sublevels-act "set" "hub" "location_policy" "deny")
+    (assert (= (state-get "admin.hub.policy.mode") "deny"))
+    (assert (= (state-get "edit.hub.name") "Example Hub") "a save refills the editors from the hub")
+  documents: |
+    (ready)
+    (sublevels-act "save_doc" "hub" "motd" "line one\nline two")
+    (assert (= (state-get "admin.hub.docs.motd") "line one\nline two"))
+    (assert (= (state-get "admin.hub.oplog.0.action") "edit_motd"))
+  lists_and_pages: |
+    (ready)
+    (sublevels-act "register_lists" "hub")
+    (assert (= (state-get "admin.hub.hublists.0.outcome") "sent"))
+    (sublevels-act "page" "hub" "50")
+    (assert (= (state-get "admin.hub.connections_page.offset") "50"))
+    (sublevels-act "page" "hub" "-100")
+    (assert (= (state-get "admin.hub.connections_page.offset") "0") "never below the first page")
+  unknown_hub_and_verb: |
+    (ready)
+    (sublevels-act "kick" "nohub" "x" "y")
+    (assert (= (state-get "events_last_level") "error"))
+    (sublevels-act "frobnicate" "hub")
+    (assert (string.contains (state-get "events_last") "no action frobnicate"))

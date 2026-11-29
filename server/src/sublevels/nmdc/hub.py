@@ -87,6 +87,11 @@ class NoAccounts:
         return False
 
 
+def json_text(v) -> str:
+    import json
+    return json.dumps(list(v) if isinstance(v, tuple) else v)
+
+
 def nick_key(nick: str) -> str:
     """Nicks are unique case-insensitively, as decoded text (P1 §2, P2 §3)."""
     return nick.casefold()
@@ -863,11 +868,73 @@ class Hub:
         rows (newest first)."""
         live = [self.log_row(s) for s in self.sessions.values() if s.state != CLOSED]
         for k, v in filters.items():
-            if v and k != "limit":
+            if v and k not in ("limit", "offset"):
                 live = [r for r in live if (str(r.get(k, "")).lower() == str(v).lower())]
         stored = self.connlog.query(**filters) if self.connlog is not None else []
         return {"live": live, "stored": stored, "kept": self.connlog is not None,
                 "attribution": self.geo.status()["attribution"]}
+
+    # -- settings, for the admin console (C1, CLIENT_UI.md §4.9) ----------------------------------
+
+    # What an admin may change while the hub runs, and how each value is read.
+    SETTABLE = {
+        "name": str, "topic": str, "description": str,
+        "allow_guests": "bool", "kick_notice_all": "bool",
+        "location_policy": str, "location_countries": "list", "location_unknown": str,
+        "location_exempt": "list", "location_exempt_accounts": "list",
+    }
+
+    def settings(self) -> dict:
+        """The hub's settings as the admin console shows them (STATE.md "Admin")."""
+        c, lim = self.config, self.limits
+        p = self.policy
+        return {
+            "name": c.name, "topic": self.topic, "description": self.listed_description(),
+            "hub_id": c.hub_id, "transport": c.transport, "max_users": c.max_users,
+            "min_share": c.min_share, "min_slots": c.min_slots, "max_hubs": c.max_hubs,
+            "allow_guests": c.allow_guests, "kick_notice_all": c.kick_notice_all,
+            "zpipe": c.zpipe, "public_address": c.public_address,
+            "limits": {k: getattr(lim, k) for k in ("login_timeout", "online_message_max",
+                                                     "chat_lines", "chat_window", "search_count",
+                                                     "search_window", "output_queue_max")},
+            "tls": {"nmdcs_address": self.nmdcs_url(), "keyprint": self.keyprint,
+                    "tls_required": c.tls_required,
+                    "password_requires_tls": c.password_requires_tls},
+            "policy": {"mode": p.mode, "countries": sorted(p.countries),
+                       "exempt": [str(n) for n in p.exempt], "unknown": p.unknown,
+                       "exempt_roles": sorted(p.exempt_roles),
+                       "exempt_accounts": sorted(c.location_exempt_accounts),
+                       "geo": self.geo.status()},
+            "settable": sorted(self.SETTABLE),
+        }
+
+    def set_setting(self, key: str, value, by: str = "") -> dict:
+        """An admin's change to one setting (SETTABLE), checked as at start: a location policy
+        that could not work is refused, as LocationPolicy.from_config and check_ready refuse it."""
+        kind = self.SETTABLE.get(key)
+        if kind is None:
+            raise ValueError(f"{key!r} cannot be changed while the hub runs")
+        if kind == "bool":
+            v = value if isinstance(value, bool) else str(value).strip().lower() in (
+                "1", "true", "yes", "on")
+        elif kind == "list":
+            items = value if isinstance(value, list) else str(value).split(",")
+            v = tuple(str(x).strip() for x in items if str(x).strip())
+        else:
+            v = str(value)
+        if key == "topic":
+            self.set_topic(v)
+        else:
+            cfg = self.config.with_(**{key: v})
+            if key.startswith("location_"):
+                policy = LocationPolicy.from_config(cfg)  # ValueError: refused, nothing changed
+                if policy.on and not self.geo.status()["loaded"]:
+                    raise ValueError("the location policy needs the GeoLite2 database loaded")
+                self.policy = policy
+            self.config = cfg
+            self._dirty()
+        self.oplog("set", by or "admin", key, json_text(v))
+        return self.settings()
 
     def set_document(self, name: str, text: str, by: str = "") -> dict:
         """An operator's edit of the message of the day or the rules: stored, and published."""

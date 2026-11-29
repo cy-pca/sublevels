@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# sublevels-client: the sublevels client's apps, run in a terminal (ari) or a window (arigl).
+#
+#   sublevels-client admin --hub URL [--token-file FILE | --token-env VAR] [--window]
+#                          [--backend ftxui|tvision] [-- host flags...]
+#
+# admin   the admin console (docs/CLIENT_UI.md §4.9) for the sublevels hub whose HTTP API is at
+#         URL (http://host:port; the hub's `--http`). The admin token (the hub's
+#         --admin-token-file) is handed to the host as credential `sublevels-admin`, bound to that
+#         origin only: the document never holds it, and no other origin can be sent it.
+#
+# The components (cvc://components/sublevels/*) are found beside this script: under
+# ../share/sublevels-client when installed, or .. in a checkout (client/). ari and arigl come from
+# cvcpkg (cvcpkg install ari arigl).
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/.." && pwd)
+# The component path is the directory that holds components/.
+if [[ -d "$root/share/sublevels-client/components" ]]; then
+  components=$root/share/sublevels-client   # installed
+else
+  components=$root                          # a checkout: client/
+fi
+docs=$root/share/sublevels-client
+
+usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+
+app=${1:-}
+[[ -n "$app" ]] || { usage; exit 2; }
+shift
+case "$app" in
+  admin) ;;
+  help|-h|--help) usage; exit 0 ;;
+  *) echo "sublevels-client: no app '$app' (see sublevels-client help)" >&2; exit 2 ;;
+esac
+
+hub="" token_file="" token_env="" window="" backend="" extra=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --hub) hub=${2:?--hub needs a URL}; shift 2 ;;
+    --token-file) token_file=${2:?}; shift 2 ;;
+    --token-env) token_env=${2:?}; shift 2 ;;
+    --window) window=1; shift ;;
+    --backend) backend=${2:?}; shift 2 ;;
+    --) shift; extra+=("$@"); break ;;
+    *) echo "sublevels-client: unknown option $1" >&2; exit 2 ;;
+  esac
+done
+[[ -n "$hub" ]] || { echo "sublevels-client: --hub URL is required" >&2; exit 2; }
+[[ "$hub" =~ ^https?://[^/]+$ ]] || { echo "sublevels-client: --hub must be http(s)://host[:port]" >&2; exit 2; }
+
+# The token goes to the host through the environment, never on a command line.
+policy=$(mktemp)  # the origin, no secret; removed when the host exits
+printf 'allow %s\ncredential sublevels-admin %s\n' "$hub" "$hub" >"$policy"
+if [[ -n "$token_file" ]]; then
+  SUBLEVELS_ADMIN_TOKEN=$(head -n1 "$token_file")
+  export SUBLEVELS_ADMIN_TOKEN
+  token_env=SUBLEVELS_ADMIN_TOKEN
+fi
+[[ -n "$token_env" ]] || { echo "sublevels-client: give --token-file or --token-env" >&2; exit 2; }
+
+host=(ari run)
+[[ -n "$window" ]] && host=(arigl run)
+[[ -n "$backend" && -z "$window" ]] && host+=(--backend "$backend")
+rc=0
+"${host[@]}" --net-policy "$policy" --credential-env "sublevels-admin=$token_env" \
+  --component-path "$components" --prefix sublevels.client "${extra[@]}" \
+  "$docs/admin.ari" --hub "$hub" || rc=$?
+rm -f "$policy"
+exit $rc

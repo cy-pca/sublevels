@@ -1,0 +1,35 @@
+# The native adapter against a real sublevels hub. client/tests/run.sh starts one under arisrvx and
+# runs a copy of this file with @HUB@ replaced by its URL (ari test passes a document no
+# arguments), with the host given the hub's origin and the admin token as `sublevels-admin`.
+meta: { name: sublevels admin native test, min_libcvc: 4.0.11 }
+requires: [http-get, http-request]
+import: [cvc://components/sublevels/act.ari]
+state: { hub_url: "@HUB@" }
+root:
+  - text: native admin
+tests:
+  connects: |
+    (assert (sl-admin-native-connect "hub" (state-get "hub_url")) (state-get "events_last"))
+    (assert (= (state-get "admin.hub.role") "admin"))
+    (assert (= (state-get "adapters.hub.state") "online"))
+  sets_the_topic: |
+    (sl-admin-native-connect "hub" (state-get "hub_url"))
+    (sublevels-act "set" "hub" "topic" "set by the console")
+    (assert (= (state-get "admin.hub.settings.topic") "set by the console") (state-get "events_last"))
+    (assert (= (state-get "edit.hub.topic") "set by the console"))
+    (assert (= (state-get "admin.hub.oplog.0.action") "set"))
+  saves_a_document: |
+    (sl-admin-native-connect "hub" (state-get "hub_url"))
+    (sublevels-act "save_doc" "hub" "rules" "1. Be kind.\n2. Share.")
+    (assert (= (state-get "admin.hub.docs.rules") "1. Be kind.\n2. Share."))
+  bans_and_unbans: |
+    (sl-admin-native-connect "hub" (state-get "hub_url"))
+    (sublevels-act "ban" "hub" "ip:192.0.2.55" "1h" "console test")
+    (assert (= (state-get "admin.hub.bans.0.target") "ip:192.0.2.55") (state-get "events_last"))
+    (sublevels-act "unban" "hub" "ip:192.0.2.55")
+    (assert (= (int (state-get "admin.hub.bans")) 0) (state-get "events_last"))
+  refuses_an_unsound_policy: |
+    (sl-admin-native-connect "hub" (state-get "hub_url"))
+    (sublevels-act "set" "hub" "location_policy" "deny")
+    (assert (= (state-get "events_last_level") "error") "the hub refused it")
+    (assert (= (state-get "admin.hub.policy.mode") "off"))

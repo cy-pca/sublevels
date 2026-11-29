@@ -16,6 +16,7 @@ ARIADNE_SCRIPTING_HOSTS.md §6.5) on the host's one asyncio loop. It is an NMDC 
 | `share/sublevels/server.ari` | The server document: publishes the `sublevels` namespace |
 | `tests/` | pytest: the hub per spec item, the service, the API, the Host and the S7 `ServerHarness` |
 | `tools/nmdc_client.py` | A small NMDC client for the tests, the smoke run and the soak |
+| `tools/make_console_fixture.py` | The admin console's fixture (client/tests/fixtures/admin_main.json), made with the hub's own code; `tests/test_console.py` keeps it in `GET /admin/console`'s shape |
 | `tools/run_hub.py` | The hub alone on plain asyncio, stdlib only, for interop runs and the soak |
 | `interop/ncdc_interop.py` | ncdc as a black box against the hub, with the hub's captures and findings |
 | `interop/airdcpp_interop.py` | The AirDC++ web client as a black box, through its documented HTTP API |

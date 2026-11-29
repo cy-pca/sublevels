@@ -1,0 +1,96 @@
+# admin_native.ari: the native adapter's admin part, over a sublevels hub's HTTP admin API
+# (server/src/sublevels/api.py). The host holds the admin token as credential `sublevels-admin`,
+# bound to the hub's origin by the launcher (bin/sublevels-client); the document never sees it.
+#
+#   (sl-admin-native-connect H URL)   hub H's admin API is at URL (http://host:port); loads it
+#   (sl-admin-native-refresh H)       one GET /admin/console, written as admin.<H>
+#   (sl-admin-native-load H)          the same, and the editors refilled
+#   (sl-native-act VERB H ARGS)       an action (STATE.md "Admin"), then a refresh
+
+meta: { name: sublevels admin native adapter, min_libcvc: 4.0.11 }
+
+import: [core.ari, admin_common.ari]
+
+functions: |
+  (defun sl-native-url (h path)
+    (str-concat (state-get (str-concat "adapters." h ".url")) path))
+  (defun sl-native-ok (r what)
+    (if (and (get-attr r "ok") (>= (get-attr r "status") 200) (< (get-attr r "status") 300))
+      #t
+      (begin
+        (set detail (if (get-attr r "ok") (str-concat "HTTP " (sl-text (get-attr r "status")))
+                      (get-attr r "error")))
+        (sl-event "error" (str-concat what ": " detail) "admin")
+        #f)))
+  (defun sl-admin-native-refresh (h) (sl-admin-native-get h #f))
+  (defun sl-admin-native-load (h) (sl-admin-native-get h #t))
+  (defun sl-admin-native-get (h fill)
+    (set page (str-concat "?connections_offset=" (sl-text (int (sl-num (str-concat "adapters." h ".offset") 0)))
+                          "&connections_limit=50"))
+    (set r (http-get (sl-native-url h (str-concat "/admin/console" page))
+                     (dict "auth" "sublevels-admin")))
+    (if (sl-native-ok r "refresh")
+      (begin
+        (set tree (json-parse (get-attr r "body")))
+        (if fill (sl-admin-write-filled h tree) (sl-admin-write h tree))
+        (state-set (str-concat "adapters." h ".state") "online")
+        #t)
+      (begin (state-set (str-concat "adapters." h ".state") "error") #f)))
+  (defun sl-admin-native-connect (h url)
+    (state-set (str-concat "adapters." h) "native")
+    (state-set (str-concat "adapters." h ".url") url)
+    (state-set (str-concat "adapters." h ".offset") "0")
+    (sl-admin-native-load h))
+  (defun sl-native-send (h method path body what)
+    (set r (http-request method (sl-native-url h path)
+                         (dict "auth" "sublevels-admin"
+                               "headers" (dict "Content-Type" "application/json")
+                               "body" (json-encode body))))
+    (if (sl-native-ok r what) (begin (sl-event "info" what "admin") #t) #f))
+  (defun sl-native-act (verb h a)
+    (set me (sl-text (state-get "me.nick")))
+    (set by (if (= me "") "admin console" me))
+    (sl-native-do verb h a by)
+    (if (or (= verb "set") (= verb "save_doc")) (sl-admin-native-load h) (sl-admin-native-refresh h)))
+  (defun sl-native-do (verb h a by)
+    (if (= verb "kick")
+      (return (sl-native-send h "POST" "/admin/kick" (dict "nick" (nth a 0) "reason" (nth a 1) "by" by)
+                              (str-concat "kicked " (nth a 0)))))
+    (if (= verb "redirect")
+      (return (sl-native-send h "POST" "/admin/redirect"
+                              (dict "nick" (nth a 0) "address" (nth a 1) "reason" (nth a 2) "by" by)
+                              (str-concat "redirected " (nth a 0) " to " (nth a 1)))))
+    (if (= verb "ban")
+      (return (sl-native-send h "POST" "/admin/bans"
+                              (dict "target" (nth a 0) "duration" (nth a 1) "reason" (nth a 2) "by" by)
+                              (str-concat "banned " (nth a 0) " (" (nth a 1) ")"))))
+    (if (= verb "unban")
+      (begin
+        (set id (sl-admin-ban-id h (nth a 0)))
+        (if (= id "") (return (sl-event "error" (str-concat "no ban on " (nth a 0)) "admin")))
+        (return (sl-native-send h "DELETE" (str-concat "/admin/bans/" id "?by=" (url-encode by)) (dict)
+                                (str-concat "removed the ban on " (nth a 0))))))
+    (if (= verb "set")
+      (return (sl-native-send h "PUT" "/admin/settings" (dict "key" (nth a 0) "value" (nth a 1) "by" by)
+                              (str-concat "set " (nth a 0)))))
+    (if (= verb "save_doc")
+      (return (sl-native-send h "PUT" (str-concat "/admin/documents/" (nth a 0))
+                              (dict "text" (nth a 1) "by" by)
+                              (str-concat "saved the " (if (= (nth a 0) "motd") "message of the day" "rules")))))
+    (if (= verb "register_lists")
+      (return (sl-native-send h "POST" "/admin/hublists/register" (dict) "registered with the hub lists")))
+    (if (= verb "page")
+      (begin
+        (set o (+ (sl-num (str-concat "adapters." h ".offset") 0) (float (nth a 0))))
+        (state-set (str-concat "adapters." h ".offset") (sl-text (int (if (< o 0) 0 o))))
+        (return #t)))
+    (if (= verb "refresh") (return #t))
+    (sl-event "error" (str-concat "no action " verb) "admin"))
+  ; The id of the ban on TARGET in admin.<h>.bans ("" for none).
+  (defun sl-admin-ban-id (h target)
+    (set id "")
+    (for i (range 0 (int (sl-num (str-concat "admin." h ".bans") 0)))
+      (if (= (state-get (str-concat "admin." h ".bans." (sl-text i) ".target")) target)
+        (set id (sl-text (state-get (str-concat "admin." h ".bans." (sl-text i) ".id"))))
+        #f))
+    id)

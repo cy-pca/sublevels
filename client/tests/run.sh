@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# client/tests/run.sh PREFIX: the sublevels client's tests (docs/CLIENT_UI.md: every view is done
+# only when an `ari snapshot` test covers it, in FTXUI and tvision, plus arigl).
+#
+#   1. ari test: core.ari, and the admin adapters' logic over the fake adapter (admin_actions.ari);
+#   2. ari snapshot of the admin console over the fixture, every tab, in FTXUI and in tvision,
+#      each checked for what that tab must show;
+#   3. arigl snapshot of the same in a window (needs DISPLAY, e.g. cvcpkg's Xvfb with Mesa);
+#   4. with ARISRVX set (an arisrvx binary): a real hub, and the native adapter against it
+#      (admin_native.ari), with the admin token handed to the host as a credential.
+#
+# PREFIX holds ari (and arigl for step 3). Every step prints PASS or FAIL; the exit status is the
+# number of failures.
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+client=$(cd "$here/.." && pwd)
+prefix=${1:?usage: run.sh PREFIX}
+ari=$prefix/bin/ari
+arigl=$prefix/bin/arigl
+work=$(mktemp -d)
+fails=0
+pass() { echo "client: PASS $*"; }
+fail() { echo "client: FAIL $*"; fails=$((fails + 1)); }
+
+# 1. the logic
+if "$ari" test --net --component-path "$client" "$here/core.ari" "$here/admin_actions.ari" \
+     >"$work/test.log" 2>&1; then
+  pass "ari test (core, admin actions)"
+else
+  fail "ari test"; cat "$work/test.log"
+fi
+
+# 2. every tab, in both terminal backends: TAB|what it must show|...
+checks=(
+  "Hub|Name: Example Hub|Transport: auto|New topic: [the example topic]"
+  "Documents|Welcome to the example hub.|1. No spam."
+  "Hub lists|hublist.example.org:2501|push|sent|pinger.example.org:2501"
+  "Location policy|Policy: off|Set the policy|GeoLite2 loaded: true"
+  "Bans|ip:203.0.113.7|net:198.51.100.0/24|permanent|spamming"
+  "Logs|Operator log|topic|dave|erin|closed by the client"
+  "Analytics|Users, the last hour|Bytes out"
+  "Users online|alice|81.2.69.1|GB|joe|admin|Selected: nobody"
+)
+for backend in ftxui tvision; do
+  for c in "${checks[@]}"; do
+    IFS='|' read -r tab want <<<"${c%%|*}|${c#*|}"
+    out=$work/$backend-${tab// /_}.txt
+    "$ari" snapshot --net --backend "$backend" --component-path "$client" --frames 8 \
+      --width 140 --height 44 "$here/admin_view.ari" --tab "$tab" >"$out" 2>&1
+    missing=()
+    IFS='|' read -ra wants <<<"$want"
+    for w in "${wants[@]}"; do grep -qF -- "$w" "$out" || missing+=("$w"); done
+    if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
+    if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: $tab"
+    else fail "$backend: $tab: missing ${missing[*]}"; cat "$out"; fi
+  done
+done
+# The op's view: the same console, read-only where the server owns the setting.
+"$ari" snapshot --net --component-path "$client" --frames 8 --width 140 --height 44 \
+  "$here/admin_view.ari" --tab Hub --role op >"$work/op.txt" 2>&1
+if grep -qF "Name: Example Hub" "$work/op.txt" && ! grep -qF "Save topic" "$work/op.txt"; then
+  pass "an op sees the settings read-only"
+else
+  fail "an op sees the settings read-only"; cat "$work/op.txt"
+fi
+
+# 3. arigl, in a window
+if [[ -x "$arigl" && -n "${DISPLAY:-}" ]]; then
+  if "$arigl" snapshot --net --component-path "$client" --frames 12 --png "$work/admin.png" \
+       "$here/admin_view.ari" --tab "Users online" >"$work/arigl.log" 2>&1 && [[ -s "$work/admin.png" ]] \
+       && ! grep -q "warning" "$work/arigl.log"; then
+    pass "arigl snapshot (Users online)"
+    [[ -n "${CLIENT_OUT:-}" ]] && cp "$work/admin.png" "$CLIENT_OUT/admin-arigl.png"
+  else
+    fail "arigl snapshot"; cat "$work/arigl.log"
+  fi
+else
+  echo "client: SKIP arigl snapshot (no arigl or no DISPLAY)"
+fi
+
+# 4. the native adapter against a real hub
+if [[ -n "${ARISRVX:-}" ]]; then
+  read -r st me ws ht nm < <(python3 -c "
+import socket
+ss=[socket.socket() for _ in range(5)]
+[s.bind(('127.0.0.1', 0)) for s in ss]
+print(*[s.getsockname()[1] for s in ss])")
+  token=$(head -c 24 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 32)  # this run's only
+  server=$(cd "$client/../server" && pwd)
+  (cd "$server" && env SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
+     SUBLEVELS_NMDCS_LISTEN=off SUBLEVELS_ADMIN_TOKEN="$token" SUBLEVELS_DATA_DIR="$work/data" \
+     SUBLEVELS_TXWTF=off SUBLEVELS_HUBLISTS=off "$ARISRVX" --python main.py \
+     --doc share/sublevels/server.ari --state-listen 127.0.0.1:$st --media-listen 127.0.0.1:$me \
+     --ws-listen 127.0.0.1:$ws --shutdown-timeout 5 >"$work/hub.log" 2>&1) &
+  hub=$!
+  for _ in $(seq 120); do curl -fsS -o /dev/null "http://127.0.0.1:$ht/healthz" 2>/dev/null && break; sleep 0.5; done
+  printf 'allow http://127.0.0.1:%s\ncredential sublevels-admin http://127.0.0.1:%s\n' "$ht" "$ht" >"$work/policy"
+  sed "s#@HUB@#http://127.0.0.1:$ht#" "$here/admin_native.ari" >"$work/admin_native.ari"
+  if SUBLEVELS_CLIENT_TOKEN=$token "$ari" test --net-policy "$work/policy" \
+       --credential-env sublevels-admin=SUBLEVELS_CLIENT_TOKEN --component-path "$client" \
+       "$work/admin_native.ari" >"$work/native.log" 2>&1; then
+    pass "the native adapter against a real hub"
+  else
+    fail "the native adapter against a real hub"; cat "$work/native.log"; tail -20 "$work/hub.log"
+  fi
+  if SUBLEVELS_CLIENT_TOKEN=$token "$ari" snapshot --net-policy "$work/policy" \
+       --credential-env sublevels-admin=SUBLEVELS_CLIENT_TOKEN --component-path "$client" \
+       --prefix sublevels.client --frames 10 --width 140 --height 30 \
+       "$client/share/sublevels-client/admin.ari" --hub "http://127.0.0.1:$ht" >"$work/app.txt" 2>&1 \
+     && grep -qF "You are: admin" "$work/app.txt" && grep -qF "Transport: engine" "$work/app.txt"; then
+    pass "the admin app against a real hub"
+  else
+    fail "the admin app against a real hub"; cat "$work/app.txt"
+  fi
+  kill -TERM "$hub" 2>/dev/null; wait "$hub" 2>/dev/null
+else
+  echo "client: SKIP the native adapter (no ARISRVX)"
+fi
+
+# The launcher refuses what it cannot use, before it starts anything.
+if ! "$client/bin/sublevels-client" admin --hub ftp://x >/dev/null 2>&1 \
+   && ! "$client/bin/sublevels-client" admin --hub http://127.0.0.1:1 >/dev/null 2>&1 \
+   && "$client/bin/sublevels-client" help >/dev/null 2>&1; then
+  pass "the launcher checks its arguments"
+else
+  fail "the launcher checks its arguments"
+fi
+
+[[ -n "${CLIENT_OUT:-}" ]] && cp -r "$work"/*.txt "$work"/*.log "$CLIENT_OUT"/ 2>/dev/null
+rm -rf "$work"
+echo "client: $fails failure(s)"
+exit $fails

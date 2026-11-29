@@ -173,12 +173,12 @@ class ConnLog:
             return [dict(r._mapping) for r in conn.execute(q)]
 
     def query(self, *, nick: str = "", address: str = "", client_id: str = "",
-              country: str = "", limit: int = 100) -> list[dict[str, Any]]:
+              country: str = "", limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
         """The newest rows first, filtered by any of nick (ignoring case), address, client id and
-        country."""
+        country; ``offset`` skips that many (a page)."""
         sa, t = self.sa, self.table
-        q = sa.select(t).order_by(t.c.opened_at.desc(), t.c.id.desc()).limit(max(1, min(limit,
-                                                                                         1000)))
+        q = (sa.select(t).order_by(t.c.opened_at.desc(), t.c.id.desc())
+             .limit(max(1, min(limit, 1000))).offset(max(0, offset)))
         if nick:
             q = q.where(sa.func.lower(t.c.nick) == nick.lower())
         if address:

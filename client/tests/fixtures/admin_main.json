@@ -1,0 +1,224 @@
+{
+ "bans": [
+  {
+   "by": "joe",
+   "end": "2027-01-16T08:00:00Z",
+   "id": "1",
+   "reason": "spamming",
+   "start": "2027-01-15T08:00:00Z",
+   "target": "ip:203.0.113.7"
+  },
+  {
+   "by": "joe",
+   "end": "permanent",
+   "id": "2",
+   "reason": "abuse",
+   "start": "2027-01-15T08:00:00Z",
+   "target": "net:198.51.100.0/24"
+  }
+ ],
+ "connections": [
+  {
+   "account": "",
+   "address": "10.0.0.5",
+   "city": "",
+   "client": "ncdc",
+   "client_id": "8a3231c61b3b79a5",
+   "close_reason": "closed by the client",
+   "closed": "2027-01-15T08:00:00Z",
+   "country": "",
+   "nick": "erin",
+   "opened": "2027-01-15T08:00:00Z",
+   "protocol": "nmdc",
+   "tls": "false",
+   "version": "1.0"
+  },
+  {
+   "account": "",
+   "address": "81.2.69.1",
+   "city": "London",
+   "client": "ncdc",
+   "client_id": "ec08ea218f42daa6",
+   "close_reason": "closed by the client",
+   "closed": "2027-01-15T08:00:00Z",
+   "country": "GB",
+   "nick": "dave",
+   "opened": "2027-01-15T08:00:00Z",
+   "protocol": "nmdc",
+   "tls": "false",
+   "version": "1.0"
+  }
+ ],
+ "connections_page": {
+  "kept": "true",
+  "limit": "50",
+  "offset": "0"
+ },
+ "docs": {
+  "motd": "Welcome to the example hub.\nBe kind.",
+  "rules": "1. No spam.\n2. Share something."
+ },
+ "hublists": [
+  {
+   "at": "2027-01-15T07:59:00Z",
+   "failures": "0",
+   "key": "standard",
+   "method": "push",
+   "next": "",
+   "outcome": "sent",
+   "target": "hublist.example.org:2501"
+  },
+  {
+   "at": "",
+   "failures": "",
+   "key": "",
+   "method": "pinger",
+   "next": "",
+   "outcome": "",
+   "target": "pinger.example.org:2501"
+  }
+ ],
+ "hublists_state": {
+  "address": "hub.example.org",
+  "enabled": "true",
+  "off": ""
+ },
+ "online": [
+  {
+   "account": "",
+   "address": "81.2.69.1",
+   "client": "EiskaltDC++",
+   "client_id": "ec08ea218f42daa6",
+   "country": "GB",
+   "description": "",
+   "mode": "A",
+   "nick": "alice",
+   "op": "false",
+   "protocol": "nmdc",
+   "role": "user",
+   "share": "5368709120",
+   "tls": "false",
+   "version": "1.0"
+  },
+  {
+   "account": "",
+   "address": "2.16.0.1",
+   "client": "EiskaltDC++",
+   "client_id": "92567125ae64bd13",
+   "country": "DE",
+   "description": "",
+   "mode": "A",
+   "nick": "bob",
+   "op": "false",
+   "protocol": "nmdc",
+   "role": "user",
+   "share": "0",
+   "tls": "false",
+   "version": "1.0"
+  },
+  {
+   "account": "",
+   "address": "10.0.0.3",
+   "client": "EiskaltDC++",
+   "client_id": "d5f7fd4b0e0d2119",
+   "country": "",
+   "description": "",
+   "mode": "A",
+   "nick": "carol",
+   "op": "false",
+   "protocol": "nmdc",
+   "role": "user",
+   "share": "1073741824",
+   "tls": "false",
+   "version": "1.0"
+  },
+  {
+   "account": "joe",
+   "address": "10.0.0.9",
+   "client": "test",
+   "client_id": "cc6474ce70da4238",
+   "country": "",
+   "description": "",
+   "mode": "A",
+   "nick": "joe",
+   "op": "true",
+   "protocol": "nmdc",
+   "role": "admin",
+   "share": "1048576",
+   "tls": "false",
+   "version": "1.0"
+  }
+ ],
+ "oplog": [
+  {
+   "action": "topic",
+   "actor": "joe",
+   "reason": "the example topic",
+   "target": "",
+   "time": "2027-01-15T08:00:00Z"
+  },
+  {
+   "action": "ban",
+   "actor": "joe",
+   "reason": "abuse",
+   "target": "net:198.51.100.0/24",
+   "time": "2027-01-15T08:00:00Z"
+  },
+  {
+   "action": "ban",
+   "actor": "joe",
+   "reason": "spamming",
+   "target": "ip:203.0.113.7",
+   "time": "2027-01-15T08:00:00Z"
+  }
+ ],
+ "policy": {
+  "attribution": "This hub includes GeoLite2 data created by MaxMind, available from https://www.maxmind.com.",
+  "countries": "",
+  "exempt": "",
+  "exempt_accounts": "",
+  "exempt_roles": "admin, op",
+  "geo_loaded": "true",
+  "mode": "off",
+  "unknown": "admit"
+ },
+ "role": "admin",
+ "settings": {
+  "allow_guests": "true",
+  "description": "a hub for the console's fixture",
+  "hub_id": "main",
+  "kick_notice_all": "false",
+  "limits": {
+   "chat_lines": "5",
+   "chat_window": "10.0",
+   "login_timeout": "30.0",
+   "online_message_max": "65536",
+   "output_queue_max": "4194304",
+   "search_count": "1",
+   "search_window": "10.0"
+  },
+  "max_hubs": "0",
+  "max_users": "10000",
+  "min_share": "0",
+  "min_slots": "0",
+  "name": "Example Hub",
+  "public_address": "hub.example.org",
+  "settable": "allow_guests, description, kick_notice_all, location_countries, location_exempt, location_exempt_accounts, location_policy, location_unknown, name, topic",
+  "tls": {
+   "keyprint": "",
+   "nmdcs_address": "",
+   "password_requires_tls": "false",
+   "tls_required": "false"
+  },
+  "topic": "the example topic",
+  "transport": "auto",
+  "zpipe": "off"
+ },
+ "stats": {
+  "bytes_out": "0,1560,662,835,1287",
+  "chat": "0,0,0,0,0",
+  "search": "0,0,0,0,0",
+  "users": "0,1,2,3,4"
+ },
+ "updated": "2027-01-15T08:00:00Z"
+}

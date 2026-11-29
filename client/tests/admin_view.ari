@@ -1,0 +1,20 @@
+# The admin console over the fake adapter and client/tests/fixtures/admin_main.json, for
+# `ari snapshot` (FTXUI and tvision) and `arigl snapshot`, one tab at a time:
+#   ari snapshot --net --component-path client --frames 6 client/tests/admin_view.ari --tab Bans
+# (client/tests/run.sh runs every tab in each backend and checks what each shows.)
+meta: { name: sublevels admin view test, min_libcvc: 4.0.11 }
+import: [cvc://components/sublevels/act.ari, cvc://components/sublevels/admin.ari]
+args:
+  tab: { type: string, default: Hub, help: "the tab to show" }
+  role: { type: string, default: admin, help: "admin or op" }
+data:
+  fixture: { uri: fixtures/admin_main.json, as: text }
+on_tick: |
+  (if (is-null (state-get "adapters.hub"))
+    (if (sl-admin-fake-load "hub" "fixture")
+      (begin
+        (state-set "view.hub.admin_tab" (state-get "args.tab"))
+        (state-set "admin.hub.role" (state-get "args.role")))))
+windows:
+  - include: sl_admin
+    args: { h: hub, title: "Admin" }

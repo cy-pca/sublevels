@@ -34,7 +34,7 @@ in one arisrvx process. See [server/README.md](server/README.md).
 |---|---|
 | [`spec/`](spec/README.md) | The protocol spec that implementers work from, with sources |
 | [`server/`](server/README.md) | The `sublevels` Python package, its arisrvx launcher and server document, and their tests |
-| `client/` | The client component set (planned) |
+| `client/` | The client, as Ariadne documents: C1, the admin console (client/README.md) |
 | `recipes/` | cvcpkg recipes, published under the cy-pca organisation |
 | `docs/` | [Roadmap](docs/ROADMAP.md) and design notes |
 
