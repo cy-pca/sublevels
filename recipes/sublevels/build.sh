@@ -19,6 +19,8 @@ rm -rf "${SITE}/sublevels"
     done )
 install -m 0644 "${SRC}/main.py" "${SHARE}/main.py"
 install -m 0644 "${SRC}/share/sublevels/server.ari" "${SHARE}/server.ari"
+install -D -m 0644 "${SRC}/share/sublevels/systemd/sublevels@.service.in" \
+  "${SHARE}/systemd/sublevels@.service.in"
 install -m 0755 "${SRC}/bin/sublevels" "${CVC_INSTALL_DIR}/bin/sublevels"
 install -m 0644 "${CVC_SOURCE_DIR}/LICENSE" "${CVC_SOURCE_DIR}/README.md" "${DOC}/"
 install -m 0644 "${SRC}/README.md" "${DOC}/server-README.md"

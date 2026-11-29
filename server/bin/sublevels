@@ -31,6 +31,7 @@ usage() {
   cat <<'EOF'
 usage: sublevels [serve|check] [options] [-- arisrvx flags...]
        sublevels version | help
+       sublevels unit           the systemd unit for this install (docs/DEPLOY.md)
 
 The conference relay (cyprty's settings unless given):
   --room NAME              the conference room (default standup)
@@ -96,6 +97,10 @@ case "${1:-}" in
 import sublevels; print('sublevels', sublevels.__version__)"
     ;;
   help|--help|-h) usage; exit 0 ;;
+  unit)
+    # The systemd unit for this install (docs/DEPLOY.md):
+    #   sublevels unit | sudo tee /etc/systemd/system/sublevels@.service
+    exec sed "s#@PREFIX@#$prefix#g" "$prefix/share/sublevels/systemd/sublevels@.service.in" ;;
 esac
 
 room=standup state=0.0.0.0:7700 media=0.0.0.0:7701 ws=0.0.0.0:7702

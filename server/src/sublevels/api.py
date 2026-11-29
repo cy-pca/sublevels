@@ -109,10 +109,14 @@ def create_app(service: Service) -> FastAPI:
         return {"bans": _ops().bans(filter)}
 
     @app.post("/admin/bans", dependencies=[Depends(operator)])
-    def admin_ban(target: str = Body(...), duration: str = Body(...), reason: str = Body(""),
-                  by: str = Body("admin API")) -> dict:
+    def admin_ban(target: str = Body(...), duration: str = Body(""), reason: str = Body(""),
+                  by: str = Body("admin API"), until: float | None = Body(None),
+                  start: float | None = Body(None)) -> dict:
+        # ``until``/``start`` (Unix seconds) take the place of ``duration`` for an imported ban.
+        if until is None and not duration:
+            raise HTTPException(422, "a duration, or until")
         try:
-            return _ops().ban(by, "admin", target, duration, reason)
+            return _ops().ban(by, "admin", target, duration, reason, until=until, start=start)
         except OpError as e:
             raise HTTPException(422, str(e))
 

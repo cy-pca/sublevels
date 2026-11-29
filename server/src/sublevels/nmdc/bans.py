@@ -121,11 +121,13 @@ class Bans:
         os.replace(tmp, self.path)
 
     def add(self, kind: str, value: str, seconds: float | None, reason: str, by: str,
-            client_id: str = "", addresses: list[str] | None = None) -> Ban:
+            client_id: str = "", addresses: list[str] | None = None,
+            start: float | None = None) -> Ban:
         """``addresses``: for an ``id:`` or ``nick:`` ban, where the id was last seen; the ban
-        covers them too (IDENTITY.md 3.8, D9: an NMDC id is only a hash of its addresses)."""
+        covers them too (IDENTITY.md 3.8, D9: an NMDC id is only a hash of its addresses).
+        ``start``: when it began, for an imported ban (now by default); ``seconds`` runs from now."""
         now = self.wall()
-        ban = Ban(self.next_id, kind, value, round(now, 3),
+        ban = Ban(self.next_id, kind, value, round(start if start is not None else now, 3),
                   None if seconds is None else round(now + seconds, 3), reason, by, client_id,
                   {"addresses": list(addresses)} if addresses else {})
         self.next_id += 1
