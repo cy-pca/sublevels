@@ -283,8 +283,14 @@ async def run(args, out: str) -> int:
             from ncdc_interop import Ncdc
             n = Ncdc("ncProbe", args.ncdc, root)
             cleanups.append(lambda n=n: n.stop(out))
+            n.cmd("/set nick ncProbe")
+            n.cmd("/set active false")
             n0 = len(probe.seen)
-            n.cmd(f"/open p {probe_url}", 3.0)
+            n.cmd(f"/open p {probe_url}", 1.0)
+            for _ in range(20):
+                if len(probe.seen) > n0:
+                    break
+                await asyncio.sleep(0.5)
             hellos["ncdc"] = probe.first(n0)
             got = {}
             for nick, u in (("ncPlain", url), ("ncTls", tls_url), ("ncBad", bad_url)):
