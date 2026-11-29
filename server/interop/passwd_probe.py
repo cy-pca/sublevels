@@ -68,7 +68,7 @@ class Hub:
         self.log.close()
 
 
-def airdcpp(binary, root, url, nick, one_time, new, findings) -> None:
+def airdcpp(binary, root, url, nick, one_time, new, findings, hub) -> None:
     from airdcpp_interop import Airdcpp
 
     tcp, udp, tls, http = free_ports(4)
@@ -117,8 +117,15 @@ def airdcpp(binary, root, url, nick, one_time, new, findings) -> None:
         check("AirDC++: logs in again with the new password", st == "connected", str(st))
         dc.api("DELETE", f"/hubs/{sid}")
         time.sleep(1.5)
+        before = hub.stats().get("refusals", {}).get("bad_password", 0)
         sid, st = session(one_time)
-        check("AirDC++: the one-time password is refused now", st != "connected", str(st))
+        after = before
+        for _ in range(10):  # the hub's own count: $BadPass sent for this login
+            after = hub.stats().get("refusals", {}).get("bad_password", 0)
+            if after > before:
+                break
+        check("AirDC++: the one-time password is refused now", st != "connected"
+              and after == before + 1, f"state {st}, the hub's bad_password {before} -> {after}")
         findings.append(f"- AirDC++: the new password logs in; the old one leaves it {st!r}")
         dc.api("DELETE", f"/hubs/{sid}")
     finally:
@@ -184,7 +191,7 @@ def main(args) -> int:
         url = f"nmdcs://127.0.0.1:{hub.port}/?kp={kp}"
         if args.airdcppd:
             airdcpp(args.airdcppd, root, url, "dcdora", one_time["dcdora"], new["dcdora"],
-                    findings)
+                    findings, hub)
         if args.ncdc:
             ncdc(args.ncdc, root, url, "ncnick", one_time["ncnick"], new["ncnick"], out,
                  findings, hub)
