@@ -98,6 +98,11 @@ The HTTP API and TX.WTF:
   --txwtf-listen ADDR:PORT where an embedded TX.WTF listens (default 127.0.0.1:8086)
   --no-txwtf               the same as --txwtf off
 
+Who connects (docs/IDENTITY.md §3): with a TX.WTF, the relay's connections are judged by the hub.
+A TX.WTF session token is checked with that TX.WTF (GET /user/) and gets its roles (a site admin
+is admin; SUBLEVELS_TXWTF_ROLES=group=op,group=admin maps groups); no token is a guest, or, with
+--room-token-file, the room token is. SUBLEVELS_AUTH=off keeps the relay's own room-token check.
+
 Every other SUBLEVELS_* setting (src/sublevels/nmdc/config.py) is read from the environment.
 Flags after -- go to arisrvx unchanged (arisrvx ignores flags it does not know).
 EOF
@@ -174,7 +179,8 @@ done
 
 [[ -n "$arisrvx" ]] || { echo "sublevels: no arisrvx (cvcpkg install arisrvx)" >&2; exit 1; }
 relay=(--room "$room" --state-listen "$state" --media-listen "$media" --ws-listen "$ws")
-[[ -n "$token_file" ]] && relay+=(--room-token-file "$token_file")
+[[ -n "$token_file" ]] && relay+=(--room-token-file "$token_file") \
+  && envs+=("SUBLEVELS_ROOM_TOKEN_FILE=$token_file")  # a TX.WTF hook checks it (identity.py)
 if [[ -n "$relay_tls" ]]; then
   [[ -n "$cert" && -n "$key" ]] || { echo "sublevels: --relay-tls needs --tls-cert and --tls-key" >&2; exit 2; }
   relay+=(--tls-cert "$cert" --tls-key "$key")

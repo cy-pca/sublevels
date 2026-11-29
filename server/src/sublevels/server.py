@@ -111,6 +111,27 @@ def build(host: Any = None, config: HubConfig | None = None) -> Server:
     return Server(host, service, api.create_app(service), hub, rpc.register(service), db)
 
 
+def authenticate(server: Server, plan) -> None:
+    """Judge the relay's connections (docs/IDENTITY.md §3, I2): TX.WTF sessions get their
+    principals and roles, so the room-call admin functions work for TX.WTF admins with no shared
+    token. On when the hub has a TX.WTF (``SUBLEVELS_AUTH=off`` keeps the relay's own check)."""
+    from .identity import Authenticator, local_url
+
+    mode = (os.environ.get("SUBLEVELS_AUTH") or "auto").strip().lower()
+    if mode not in ("auto", "off"):
+        raise ValueError(f"SUBLEVELS_AUTH {mode!r}: auto or off")
+    host = server.host
+    if mode == "off" or plan.mode == "off" or not plan.url or not hasattr(host, "authenticate"):
+        log.info("identity: the relay's own check (no TX.WTF to verify sessions against%s)",
+                 ", SUBLEVELS_AUTH=off" if mode == "off" else "")
+        return
+    auth = Authenticator.from_env(local_url(plan.url))
+    host.authenticate(auth)
+    server.service.identity = auth
+    log.info("identity: TX.WTF sessions at %s become principals; %s", auth.txwtf_url,
+             "the room token admits guests" if auth.room_token else "guests are admitted")
+
+
 def split_address(address: str) -> tuple[str, int]:
     """``ADDR:PORT`` (``[v6]:PORT`` too) as (addr, port); port 0 is any free one."""
     addr, sep, port = address.rpartition(":")
@@ -172,8 +193,10 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
     if http_listen != "off":
         h, p = split_address(http_listen)
         serve_asgi(server.app, host=h, port=p)
-    server.service.txwtf = txwtf.start(txwtf_mode, txwtf_listen, serve_asgi,
-                                       db_url=server.db.url if server.db else "").as_tree()
+    plan = txwtf.start(txwtf_mode, txwtf_listen, serve_asgi,
+                       db_url=server.db.url if server.db else "")
+    server.service.txwtf = plan.as_tree()
+    authenticate(server, plan)
     host = server.host
     listeners = None
     if not getattr(host, "checking", False):  # arisrvx check binds nothing
