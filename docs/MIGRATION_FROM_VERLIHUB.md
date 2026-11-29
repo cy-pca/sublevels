@@ -123,7 +123,8 @@ admins edit them in the hub (#31). The text is Windows-1252-safe (D8). The links
 updated at the cutover:
 
 - the te-home entries stay;
-- the "Network" list gains `hub.sublevels.net` once that exists.
+- the "Network" list gains `thistledown.sublevels.net` (S1), and its hub list
+  (`https://thistledown.sublevels.net/hublist.xml.bz2`) goes under "Hublist info".
 
 Verlihub's per-class help and FAQ files are its stock text and aren't carried. sublevels' own help
 replaces them.
@@ -134,8 +135,10 @@ Both hubs keep their te-home entries if they keep their addresses: te-home track
 address, and the entries are five and seven years old. At the cutover:
 
 - `--public-address <host>:411` and `--nmdcs-address nmdcs://<host>:411`;
-- `--hublists` with te-home and pwiam (the defaults, D15), plus dchublist.org for paladin if it
-  turns out to be a pinger-only list;
+- `--hublists` with two push targets (Joe, 2026-11-29): `hublist.te-home.net` and
+  `thistledown.sublevels.net`, the network's own list (S1 runs it in hublist mode, D16). pwiam is
+  left out unless Joe adds it, and dchublist.org lists paladin by pinging it, so nothing is pushed
+  there;
 - `--hub-name` with the current names, and the description "hub with experimental services" (or a
   new one).
 
@@ -219,9 +222,9 @@ Run side by side first, on the same VM:
 
 Without G1, step 4 has to pick plain or NMDCS for 411. That's not recommended (MD3).
 
-`hub.sublevels.net` is a new name for the test hub (section 5) and, later, the roadmap's hub on
-the arisrvx host with TX.WTF and the rooms. Whether wintermute and paladin later fold into it is a
-separate decision, after M3.
+`thistledown.sublevels.net` is a new name for the first sublevels hub (S1, section 5).
+`hub.sublevels.net` stays the roadmap's later hub on the arisrvx host with TX.WTF and the rooms.
+Whether wintermute and paladin later fold into it is a separate decision, after M3.
 
 ## 5. Stages
 
@@ -236,16 +239,19 @@ Each stage starts only when everything listed before it is true.
 - G2, a systemd unit and an install note in `server/README.md`.
 - Decisions MD2-MD6 are made.
 
-### S1. A test hub
+### S1. The first sublevels hub: thistledown
 
-`hub.sublevels.net`, as a third address. It needs an A record (Joe, ns11/ns12) and a place to run
-(MD2; recommended: a new small VM in the catx cluster, so neither legacy hub nor cyprty is
-touched). It runs:
+`thistledown.sublevels.net` (38.57.161.74), a third address, on the catx VM thistledown (Joe,
+2026-11-29, in place of a new `hub.sublevels.net` VM; MD2). It shares the host with nothing
+else, so neither legacy hub nor cyprty is touched. It runs:
 
-- the `sublevels` command with its own relay and room, NMDC on 411 and NMDCS on 4111 with a
-  current Let's Encrypt certificate;
-- a copy of wintermute's message of the day and rules, and a copy of its bans imported with G3;
-- hub lists off, so it isn't listed while it's a test.
+- the `sublevels` command under systemd as an unprivileged user, with its own relay and room;
+- NMDC on 411, and NMDCS on 4111 with a current Let's Encrypt certificate until G1 lets 411 take
+  both; the keyprint is published;
+- the legacy hubs' message of the day, with a new era line, and their rules;
+- a push registration with te-home's list (`hublist.te-home.net:2501`, P9), so it is listed;
+- **hublist mode** (D16, P10): registrations on 2501 and `/hublist.xml.bz2` behind the host's web
+  server on 443. It lists itself, and wintermute and paladin push to it after their cutovers.
 
 The team tries it with their usual clients. Exit criteria, over two weeks:
 
@@ -335,7 +341,7 @@ The roadmap's question about archiving transfix/verlihub stays where it is (M4).
 | # | Question | Recommendation |
 |---|---|---|
 | MD1 | Read each hub's database (counts only, plus settings), with the hub's own database account or the maintenance account, by you or with your OK | Yes. The feature map has unknowns until then |
-| MD2 | Where the test hub runs | A new small VM, `hub.sublevels.net` |
+| MD2 | Where the test hub runs | Decided (Joe, 2026-11-29): thistledown, `thistledown.sublevels.net` |
 | MD3 | Same address in place, or a new port or host | In place, after G1 |
 | MD4 | On paladin: sublevels' relay becomes cyprty's, or stays separate | Ask paws. Separate (G9) is the lower-risk default |
 | MD5 | Keyprints in hub-list entries | Not until renewals keep the keyprint stable |
