@@ -30,6 +30,7 @@ Every file lists the sources it was written from, by these tags.
 | [CAP-airdcpp-2.14.0] | Black-box captures of the AirDC++ web client 2.14.0 (portable build, driven through its documented HTTP API), from the same runs and from #38 and #42 |
 | [CAP-eiskaltdcpp-2.6.2] | Black-box runs of EiskaltDC++ 2.6.2 through its JSON-lines interop driver (`eiskaltdcpp-interop`, transfix/eiskaltdcpp-py#17), against the hub: cy-pca/sublevels#33, #38 |
 | [CAP-…] | Further captures, named by client and version |
+| [OBS-EI-QT] | The spec writer's reading of EiskaltDC++'s Qt 6 client (transfix/eiskaltdcpp master: its forms and view models, 2026-11-28), stated in `client/` as layout and behaviour only |
 | [OBS-GODCPP] | go-dcpp v0.26.0 (BSD-3-Clause): `hublist/autoreg` (the port-2501 registration client and server) and `hublist` (the XML list types), read by the spec writer for behaviour only |
 | [DCNF] | DCNF/Hublist's list generator (`hublist.py`), read 2026-11-26: the XML layout it writes, its column order, and how it normalises addresses |
 | [PWIAM] | hublist.pwiam.com's pages, read 2026-11-26: list URLs, the RegServer on port 2501, the web form and the pinger |
@@ -51,3 +52,10 @@ errors; where this spec departs from it, the item says why.
 | P8 | The client-to-client protocol | M4 |
 | P9 | [nmdc/P9-hublists-hub.md](nmdc/P9-hublists-hub.md): hub lists, the hub's side: push registration and pingers | Draft (M2) |
 | P10 | [nmdc/P10-hublist-server.md](nmdc/P10-hublist-server.md): the hub list's side: registrations, the pinger, the XML list | Draft (M2b) |
+
+## Client items
+
+| # | File | Status |
+|---|------|--------|
+| C-L | [client/LAYOUT.md](client/LAYOUT.md): the client's layout, after EiskaltDC++'s Qt 6 client, with sublevels' additions | Draft (C0) |
+| C-S | [client/STATE.md](client/STATE.md): the state tree every view binds to, and the actions | Draft (C0) |
