@@ -90,7 +90,7 @@ again:
   someone else needs an operator to decide. This waits for I3.
 - **B (interim, before I3): one-time passwords.** For each registered nick, the hub's accounts
   file gets a random password. An operator delivers it by private message on the old hub during
-  the side-by-side week. The user changes it on first login with `+passwd` (a gap, G4). Their
+  the side-by-side week. The user changes it on first login with `+passwd` (G4). Their
   later move to TX.WTF follows A.
 
 Ops and admins (two per hub at the check) are set up by Joe by hand under either option, before
