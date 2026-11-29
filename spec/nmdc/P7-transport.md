@@ -1,7 +1,7 @@
 # P7. Transport: TLS, and compression
 
 Sources: [NMDC] §4.4.38, §4.5.16, §4.5.17, §4.6.19; [ADC-EXT] §3.16 (KEYP); [OBS-VH]; [OBS-EI];
-the D-items in docs/ROADMAP.md (D1, M2's deployment); [CAP-ncdc-1.23.1], [CAP-airdcpp-2.14.0].
+the D-items in docs/ROADMAP.md (D1, M2's deployment); [CAP-ncdc-1.23.1], [CAP-airdcpp-2.14.0], [CAP-eiskaltdcpp-2.6.2].
 
 ## 1. Hub TLS (`nmdcs://`)
 
@@ -39,15 +39,19 @@ the D-items in docs/ROADMAP.md (D1, M2's deployment); [CAP-ncdc-1.23.1], [CAP-ai
 - The hub's own `$Supports` lists `TLS` once it has checked that clients do not need the hub to do
   anything else for client TLS.
 
-## 3. Compression (M2)
+## 3. Compression: `ZPipe0`
 
-- **`ZPipe0`.** A client that listed `ZPipe0` accepts `$ZOn|` followed by a zlib stream holding
-  ordinary NMDC messages; the stream's end returns the connection to plain messages [NMDC]
-  §4.5.17. [NMDC] writes it as `$ZOn blob|`, which leaves open whether the `|` comes before or after
-  the compressed data (To capture). The hub uses it for large outputs to one client: the user list
-  at login (P2 §6) and bursts of searches.
-- **`$Z` (`ZLine`).** An older form with its own escaping [NMDC] §4.5.16. The hub does not support it.
-- Compression is specified fully, and advertised, in M2.
+- **The form.** To a client that listed `ZPipe0`, the hub may send `$ZOn|` and then, at once, one
+  complete zlib stream whose content is ordinary NMDC messages. When the stream ends, the connection
+  is back to plain messages, with no further marker. [NMDC] §4.5.17 writes this as `$ZOn blob|`,
+  which leaves the `|`'s place open. The captures settle it: both clients tested take `$ZOn|`
+  followed by the stream, and neither takes `$ZOn <stream>|` (AirDC++ never completes its login,
+  and EiskaltDC++ logs in but sees no users) [CAP-airdcpp-2.14.0] [CAP-eiskaltdcpp-2.6.2].
+- **Where the hub uses it.** For the login user list (P2 §6) when it is at least a configured size
+  (4 KiB by default). The hub then lists `ZPipe0` in its own `$Supports` (P2 §2). It never sends
+  `$ZOn` to a client that did not list `ZPipe0`.
+- **`$Z` (`ZLine`).** An older form with its own escaping [NMDC] §4.5.16. The hub does not support
+  it.
 
 ## 4. TLS hints in the lock
 
@@ -82,4 +86,4 @@ and the AirDC++ web client 2.14.0 (portable build), against the sublevels hub.
 - How DC++ and EiskaltDC++ treat `nmdcs://`: TLS versions, SNI, certificate checking, and `kp`.
 - Whether ncdc, DC++ and EiskaltDC++ follow a `$ForceMove` to an `nmdcs://` address.
 - Whether any target client uses a TLS hint in the lock.
-- The exact bytes of `$ZOn`, from a client that receives it (AirDC++ lists `ZPipe0`).
+- Whether ncdc and DC++ list `ZPipe0`, and if so, that they take the same form.
