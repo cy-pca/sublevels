@@ -11,7 +11,9 @@ Off by default. ``SUBLEVELS_HUBLIST=on`` turns it on; it keeps its entries in th
 - ``SUBLEVELS_HUBLIST_MIRRORS``: other lists' XML URLs to merge, comma-separated (none by default)
 
 The instance's own hub, when it has a public address, is an entry without a push (P10 §3: the
-cluster's own hubs; until hubs are linked, D10, the cluster is this one). The listed hubs are also
+cluster's own hubs; until hubs are linked, D10, the cluster is this one): its plain ``dchub://``
+address, and its ``nmdcs://`` one when it takes TLS, with the hub's own keyprint as ``KP``. Where
+the pinger's geolocation has no country for them, they get ``SUBLEVELS_HUB_COUNTRY``. The listed hubs are also
 published under ``sublevels.hublist`` for native clients, and the hub's ``+hublist`` reads them.
 """
 
@@ -74,7 +76,8 @@ class HublistConfig:
 
 class Hublist:
     def __init__(self, cfg: HublistConfig, *, db=None, geo=None, clock=time.time,
-                 rand=random.random, pinger_fn=None, tree=None, own: str = "", fetch_fn=None):
+                 rand=random.random, pinger_fn=None, tree=None, own: str | list[str] = "",
+                 fetch_fn=None, own_kp=None, own_country: str = ""):
         """``db``: the hub's database (``sublevels.db.Database``); without one, the entries last
         for the run."""
         self.cfg, self.geo, self.clock, self.rand = cfg, geo, clock, rand
@@ -87,7 +90,11 @@ class Hublist:
         self.pinger_fn = pinger_fn or pinger.ping
         self.fetch_fn = fetch_fn or mirror.fetch
         self.tree = tree  # where the listed hubs are published (a Host), or None
-        self.own = own  # this instance's hub's public address, "" for none
+        # This instance's hub's public addresses (dchub:// and nmdcs://), its keyprint (a callable:
+        # it is known once the listener has the certificate, and changes at renewal) and country.
+        self.own = [own] if isinstance(own, str) and own else list(own or [])
+        self.own_kp = own_kp or (lambda: "")
+        self.own_country = own_country
         self.mirror_results: dict[str, dict] = {}
         self.inflight: set[str] = set()
         self.sem = asyncio.Semaphore(CONCURRENCY)
@@ -159,16 +166,41 @@ class Hublist:
             await asyncio.sleep(MIRROR_EVERY)
 
     def include_own(self) -> None:
-        if not self.own:
-            return
-        try:
-            address = normalise(self.own)
-        except ValueError:
-            log.warning("hublist: the hub's own address %r is not a hub address", self.own)
-            return
-        if self.store.get(address) is None:
-            self.store.register(address, "self", {"name": "", "users": 0, "share": 0})
-            log.info("hublist: listing this instance's own hub, %s", address)
+        for own in self.own:
+            try:
+                address = normalise(own)
+            except ValueError:
+                log.warning("hublist: the hub's own address %r is not a hub address", own)
+                continue
+            if self.store.get(address) is None:
+                self.store.register(address, "self", {"name": "", "users": 0, "share": 0})
+                log.info("hublist: listing this instance's own hub, %s", address)
+        self.refresh_own()
+
+    def refresh_own(self) -> bool:
+        """The own entries' ``KP`` (their ``nmdcs://`` one: the hub's keyprint now) and country
+        (``SUBLEVELS_HUB_COUNTRY`` where geolocation gave none). True when one changed."""
+        changed = False
+        kp = self.own_kp() or ""
+        for own in self.own:
+            try:
+                address = normalise(own)
+            except ValueError:
+                continue
+            e = self.store.get(address)
+            if e is None:
+                continue
+            fields = {}
+            if address.startswith("nmdcs://") and kp and e.get("kp") != kp:
+                fields["kp"] = kp
+            if self.own_country and not e.get("country"):
+                fields["country"] = self.own_country
+            if fields:
+                self.store.register(address, e.get("source") or "self", fields)
+                changed = True
+        if changed:
+            self.lists.built_at = -1e18  # the next request rebuilds
+        return changed
 
     # -- for native clients and the hub's +hublist ------------------------------------------------
 
@@ -201,6 +233,7 @@ class Hublist:
     async def run_publish(self) -> None:
         while True:
             try:
+                self.refresh_own()
                 self.publish()
             except Exception:
                 log.exception("hublist: publishing the list failed")

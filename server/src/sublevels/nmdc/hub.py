@@ -409,6 +409,19 @@ class Hub:
                 return ""
         return f"[{host}]:{port}" if _is_ipv6(host) else f"{host}:{port}"
 
+    def listed_tls_address(self) -> str:
+        """The ``nmdcs://host:port`` the lists show for TLS (P10 §3, the cluster's own hubs):
+        ``nmdcs_address`` without its ``?kp=`` (the keyprint is the entry's ``KP``), else, with
+        TLS on the plain port (P7 §1), the public address under ``nmdcs://``; "" for none, or
+        when the hub has no public address."""
+        if not self.listed_address():
+            return ""
+        if self.config.nmdcs_address:
+            return self.config.nmdcs_address.split("?", 1)[0].rstrip("/")
+        if self.config.detect_tls:
+            return "nmdcs://" + self.listed_address()
+        return ""
+
     def listed_description(self) -> str:
         return self.config.description or self.topic
 

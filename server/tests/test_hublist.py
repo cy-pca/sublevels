@@ -297,3 +297,46 @@ def test_end_to_end_and_the_http_api(tmp_path):
     no = TestClient(create_app(Service()))
     assert no.get("/hublist.xml").status_code == 404
     h.store.close()
+
+
+def test_the_hubs_own_entries_have_its_keyprint_and_country():
+    """P10 §3: the instance's own hub, by its dchub:// and nmdcs:// addresses. The nmdcs:// one
+    carries the hub's keyprint as KP (once the listener has it, and again after a renewal); both
+    get SUBLEVELS_HUB_COUNTRY where geolocation gave no country."""
+    kp = ["SHA256/AAAA"]
+    clock = Clock()
+    h = Hublist(HublistConfig(enabled=True), clock=clock,
+                own=["dchub://hub.example.org:411", "nmdcs://hub.example.org:411"],
+                own_kp=lambda: kp[0], own_country="US")
+    h.include_own()
+    plain = h.store.get("dchub://hub.example.org:411")
+    tls = h.store.get("nmdcs://hub.example.org:411")
+    assert plain["kp"] is None and tls["kp"] == "SHA256/AAAA"
+    assert plain["country"] == tls["country"] == "US"
+    for a in (plain["address"], tls["address"]):  # listed once a ping has seen them
+        h.store.record_ping(a, True, {"name": "Example", "users": 3}, clock.now + 1800)
+    xml = bz2.decompress(h.lists.get("hublist.xml.bz2")[0]).decode()
+    assert 'Address="nmdcs://hub.example.org:411"' in xml and 'KP="SHA256/AAAA"' in xml
+    assert xml.count('Country="US"') == 2
+    kp[0] = "SHA256/BBBB"  # the certificate was renewed
+    assert h.refresh_own() and h.store.get(tls["address"])["kp"] == "SHA256/BBBB"
+    assert 'KP="SHA256/BBBB"' in bz2.decompress(h.lists.get("hublist.xml.bz2")[0]).decode()
+    assert not h.refresh_own()  # nothing new
+    # A country the pinger's geolocation found is kept.
+    h.store.record_ping(plain["address"], True, {"country": "DE"}, clock.now + 1800)
+    h.refresh_own()
+    assert h.store.get(plain["address"])["country"] == "DE"
+
+
+def test_the_hubs_listed_tls_address():
+    def hub(**kw):
+        return Hub(HubConfig(public_address="hub.example.org", **kw))
+
+    assert hub().listed_tls_address() == ""
+    assert hub(detect_tls=True).listed_tls_address() == "nmdcs://hub.example.org:411"
+    assert hub(nmdcs_address="nmdcs://hub.example.org:4111/?kp=SHA256/X").listed_tls_address() \
+        == "nmdcs://hub.example.org:4111"
+    assert Hub(HubConfig(detect_tls=True)).listed_tls_address() == ""  # no public address
+    assert HubConfig.from_env({"SUBLEVELS_HUB_COUNTRY": "us"}).country == "US"
+    with pytest.raises(ValueError, match="SUBLEVELS_HUB_COUNTRY"):
+        HubConfig.from_env({"SUBLEVELS_HUB_COUNTRY": "USA"})

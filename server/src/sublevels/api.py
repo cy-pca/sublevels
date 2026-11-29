@@ -251,7 +251,9 @@ def create_app(service: Service) -> FastAPI:
             raise HTTPException(422, str(err))
         if e is None:
             raise HTTPException(404, f"no entry {address!r}")
-        return await h.ping_one(e) or {"busy": True}
+        got = await h.ping_one(e)
+        h.lists.built_at = -1e18  # an operator's ping shows in the next list, not in 5 minutes
+        return got or {"busy": True}
 
     @app.get("/admin/connections/related", dependencies=[Depends(operator)])
     async def admin_related(client_id: str) -> dict:

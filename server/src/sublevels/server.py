@@ -101,9 +101,11 @@ def build(host: Any = None, config: HubConfig | None = None) -> Server:
         if db is None:
             raise ValueError("SUBLEVELS_HUBLIST=on needs the hub's database for its entries: "
                              "SUBLEVELS_DB_URL, or a data directory")
-        own = (hub.config.nmdcs_address if hub.config.tls_required and hub.listed_address()
-               else hub.listed_address())  # a TLS-only hub is listed by its nmdcs:// address
-        service.hublist = Hublist(hcfg, db=db, geo=hub.geo.lookup, tree=host, own=own)
+        # The hub's own entries: its plain address (not for a TLS-only hub) and its nmdcs:// one.
+        plain, tls = hub.listed_address(), hub.listed_tls_address()
+        own = [a for a in ([] if hub.config.tls_required else [plain]) + [tls] if a]
+        service.hublist = Hublist(hcfg, db=db, geo=hub.geo.lookup, tree=host, own=own,
+                                  own_kp=lambda: hub.keyprint, own_country=hub.config.country)
         hub.hublist = service.hublist  # its +hublist
     service.admin_token = admin_token()
     return Server(host, service, api.create_app(service), hub, rpc.register(service), db)
