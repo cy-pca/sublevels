@@ -1,0 +1,147 @@
+# C-S. The client's state model
+
+Sources: docs/CLIENT_UI.md §3 (the decision: one state model, two adapters); spec/client/LAYOUT.md
+(what each view shows); spec/nmdc/ P1-P10; [D-6], [D-9], [D-13], [D-14].
+
+Every client view binds to a local state tree rooted at `sublevels.client`. Adapters write it, and
+the views read it and send actions:
+- the **native** adapter, for sublevels hubs over arisrvx;
+- the **vanilla** adapter, for NMDC hubs over libcvc's client net engine;
+- the **fake** adapter, from fixtures, for tests.
+
+No view reads an adapter directly, so a view behaves the same whatever the hub.
+
+## Conventions
+
+- **Rows** are state arrays as libcvc's `list:` and the planned `table:` (U1) bind them: the count
+  at the path, and row `i`'s fields at `<path>.<i>.<field>`, with `current` (the selected index, or
+  `-1`) and `rev` (bumped on every change, the one leaf a view watches).
+- **Sizes** are bytes, as decimal text. **Speeds** are bytes a second. **Times** are UTC ISO 8601.
+  **Progress** is 0 to 1.
+- **Ids.** `<h>` is a hub key, a state name made from the hub's address (as nicotina makes site keys:
+  every character other than a letter or digit becomes `_`). `<u>` is a user key within a hub (the
+  nick, made into a state name the same way, with the exact nick in the row).
+- **Actions** are calls: `(sublevels-act "<verb>" args…)`, routed to the adapter that owns the hub.
+  They are listed per section. An action's result, or its error, comes back as a write under
+  `sublevels.client.events` (a ring of the last 64), which the status bar and notifications read.
+
+## The tree
+
+### Session and status
+
+| Path | Holds |
+|---|---|
+| `me.{nick, description, email, mode, away, away_message}` | the user's own settings (mode: `active`, `passive` or `relay`, D6) |
+| `status.{hubs_normal, hubs_registered, hubs_op, up_speed, down_speed, up_total, down_total, free_space, hashing}` | the status bar (LAYOUT §1) |
+| `views` (rows: `kind, key, title, unread`) | the open views (LAYOUT §1's views panel), with `current` |
+| `events` (rows: `time, level, text, view`) | results, errors and notices |
+
+### Hubs (LAYOUT §2)
+
+| Path | Holds |
+|---|---|
+| `hubs` (rows: `key, address, name, state`) | connected and connecting hubs |
+| `hubs.<h>.{address, name, topic, users_count, share_total, tls, keyprint, state, last_status, my_state}` | one hub. `state`: `connecting`, `login`, `online`, `redirect`, `disconnected` |
+| `hubs.<h>.{motd, rules}` | the hub's documents (D9) |
+| `hubs.<h>.users` (rows) | `nick, description, tag, client, version, connection, email, share, ip, country, mode, tls, op, bot, account, away` |
+| `hubs.<h>.chat` | the main chat, paged as libcvc's ARIADNE_CHAT pages a room's: `head`, `first`, and `m.<seq>` = `{seq, time, nick, text, kind}`, with kind `chat`, `me`, `status` or `bot` |
+| `hubs.<h>.menus` (rows: `context, title, command`) | the hub's `$UserCommand` items (P6 §5) |
+| `hubs.<h>.bridge.{room, people}` | the conference room a bridged hub joins (#17), for "join the room" |
+
+Actions:
+- `connect address [kp]`, `disconnect h`, `reconnect h`, `follow_redirect h`;
+- `say h text`, `me h text`;
+- `user_menu h u command`.
+
+### Conversations (LAYOUT §3)
+
+| Path | Holds |
+|---|---|
+| `conversations` (rows: `key, source, peer, title, unread, last_time`) | every conversation. `source`: `nmdc`, `txwtf` or `conference` |
+| `conversations.<c>` | the messages, paged as chat is, plus `{peer, hub, e2ee}` (`e2ee` only for `txwtf`) |
+
+Actions: `pm h u text` (NMDC), and `dm c text`, which routes by the conversation's source. TX.WTF
+DMs are written by nicotina's DM component, which the sublevels app mounts. This tree only indexes
+them.
+
+### Search (LAYOUT §4)
+
+| Path | Holds |
+|---|---|
+| `searches` (rows: `key, terms, type, state, results_count`) | open searches |
+| `searches.<s>.query.{terms, type, size, size_unit, size_mode, free_slots_only, hubs}` | the query |
+| `searches.<s>.results` (rows) | `tth, count, file, ext, size, path, nick, hub, free_slots, total_slots, ip, host`. Rows of one TTH are consecutive, and `count` is set on the first row of a group |
+
+Actions: `search s`, `stop s`, `clear s`, `download s i [to]`, `download_folder s i`, `get_list s i`,
+`alternates s i`.
+
+### File lists (LAYOUT §5)
+
+| Path | Holds |
+|---|---|
+| `filelists` (rows: `key, nick, hub, state, size`) | browsed lists. `state`: `queued`, `downloading`, `loaded`, `error` |
+| `filelists.<f>.tree` | the folders, nested: `name`, `size`, `files_count`, and `children` (rows), loaded as a node opens (U2) |
+| `filelists.<f>.files` (rows) | the selected folder's files: `name, size, tth, bitrate, resolution, video, audio, downloaded, shared` |
+| `filelists.<f>.{path, history}` | navigation |
+
+Actions: `open_folder f path`, `download_file f i [to]`, `download_dir f path [to]`, `match f`.
+
+### Transfers, queue and finished (LAYOUT §6-§8)
+
+| Path | Holds |
+|---|---|
+| `transfers` (rows) | `id, direction, user, hub, file, size, progress, speed, time_left, status, flags, host, ip, encryption, mode` |
+| `queue` (rows, nested by target folder) | `target, name, status, size, downloaded, priority, sources, errors, added` |
+| `queue_users` (rows) | `nick, hub, files, waiting_since` |
+| `finished.{downloads, uploads}` (rows) | `file, path, size, user, time, speed, checksum` |
+
+Actions: `force t`, `close t`, `priority q p`, `move q to`, `remove q`, `add_source q h u`,
+`remove_source q u`, `open_finished x`, `clear_finished kind`.
+
+### Share (CLIENT_UI §4.7)
+
+| Path | Holds |
+|---|---|
+| `share.roots` (rows: `name, folder, size, files`) | the share folders, as host-held folder handles (U6, X5) |
+| `share.{size, files, hashing.{file, done, total, speed}}` | totals and hashing progress (X6) |
+
+Actions: `add_root`, `remove_root r`, `rename_root r name`, `refresh`.
+
+### Hub lists and favorites (LAYOUT §9)
+
+| Path | Holds |
+|---|---|
+| `hublists.sources` (rows: `url, name, state, fetched, count`) | the configured lists (P10 §4's XML) |
+| `hublists.hubs` (rows) | `name, description, users, address, country, shared, minshare, minslots, maxhubs, maxusers, reliability, rating, tls, kp, source` |
+| `favorites.hubs` (rows) | `autoconnect, name, description, address, nick, password_set, my_description, encoding` (the password lives with the host, as nicotina keeps tokens, never in state) |
+| `favorites.users` (rows) | `nick, hub, last_seen, description` |
+
+Actions: `fetch_lists`, `connect_listed i`, `favorite_listed i`, `favorite_save i`,
+`favorite_remove i`.
+
+### Admin (CLIENT_UI §4.9, sublevels hubs only)
+
+`admin.<h>`, written only for a user with the `op` or `admin` role on hub `<h>`, from the hub's
+admin API and room-call functions (P6 §6):
+
+| Path | Holds |
+|---|---|
+| `admin.<h>.settings.*` | name, topic, description, limits, TLS and keyprint, transport; editable by `admin` only |
+| `admin.<h>.docs.{motd, rules}` | the documents' text, for the editors |
+| `admin.<h>.hublists` (rows) | P9's targets and their last results |
+| `admin.<h>.policy.*` | the location policy (D12) |
+| `admin.<h>.bans` (rows) | `target, start, end, reason, by` (P6 §4) |
+| `admin.<h>.oplog` (rows) | P6 §7's log |
+| `admin.<h>.connections` (rows) | D13's connection log, paged |
+| `admin.<h>.stats` | D14's series, as `chart:` binds them |
+| `admin.<h>.online` (rows) | the users online, with the `users` columns and `client_id` |
+
+Actions (role-gated, as P6 §6): `kick h u reason`, `redirect h u address reason`,
+`ban h target duration reason`, `unban h target`, `set h key value`, `save_doc h which text`,
+`register_lists h`.
+
+## The fake adapter
+
+`client/tests/fixtures/*.json` hold trees in this shape, and the fake adapter writes them, then
+answers actions from a script. Each view's `ari snapshot` test loads a fixture, so views are tested
+in the terminal and in `arigl` with no hub, network or host features.
