@@ -12,7 +12,7 @@ Connect implementation, and a change here names the spec sections it implements.
 | `myinfo.py` | P2 §5 | Reading `$MyINFO`'s fields; the bytes are kept verbatim |
 | `hub.py` | P2, P3, P4, P5, P9 §2, D12, D13 | The login state machine, the location policy before `$Lock`, the `[CC]` prefix, the user list, chat, private messages, the bot and its `+help`/`+motd`/`+rules`, search and `$SR` routing, `$ConnectToMe`/`$RevConnectToMe`, hub-list pingers and `$HubINFO` |
 | `listener.py` | P1 §1, P7 §1 | The asyncio listeners: NMDC (411) and NMDCS (4111, TLS 1.2+, certificate reloaded on change) |
-| `engine.py` | P1 §1 | Plain NMDC on libcvc's native connection engine (ARIADNE_NET_ENGINE N2), the default where pycvc has it |
+| `engine.py` | P1 §1, P7 §1 | NMDC and NMDCS on libcvc's native connection engine (N2, N3), the default where pycvc has it; TLS and plain on one port by the first byte (`SUBLEVELS_DETECT_TLS`) |
 | `hublists.py` | P9 §1, D15 | Registration with hub lists: push targets on a timer, with jitter, back-off and every result kept for `/admin/hublists` |
 | `documents.py` | P2 §7, D9 | The message of the day and the rules: configured text until an operator edits it, kept in the data directory, published for native clients |
 | `geo.py` | D11, D12 | GeoLite2 lookups (a plain function, for `@host.geolocate` later), reloaded on change; the location policy, with operators and exempt accounts let in by password |

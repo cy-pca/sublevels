@@ -280,10 +280,20 @@ async def start_listeners(hub: Hub, *, cert_check_every: float = 30.0, net=None)
         own = ours = net is None
         if own:
             net = make_engine(cfg.net_threads)
+    if cfg.detect_tls and cfg.nmdc_listen != "off":
+        from .engine import tls_available
+
+        if not on_engine or not tls_available(net):
+            raise RuntimeError("SUBLEVELS_DETECT_TLS needs the native engine with TLS (libcvc "
+                               "4.0.10+): set SUBLEVELS_NMDC_TRANSPORT=engine")
+        if not (cfg.tls_cert and cfg.tls_key):
+            raise RuntimeError("SUBLEVELS_DETECT_TLS needs SUBLEVELS_TLS_CERT and SUBLEVELS_TLS_KEY")
     if cfg.nmdc_listen != "off" and on_engine:
         from .engine import start_engine_listener
 
-        out.engines.append(start_engine_listener(hub, net, own=own, ours=ours))
+        detect = dict(tls=(cfg.tls_cert, cfg.tls_key), detect_tls_ms=cfg.detect_tls_ms,
+                      watch_ms=int(cert_check_every * 1000)) if cfg.detect_tls else {}
+        out.engines.append(start_engine_listener(hub, net, own=own, ours=ours, **detect))
         own = False
     elif cfg.nmdc_listen != "off":
         h, p = split_listen(cfg.nmdc_listen)

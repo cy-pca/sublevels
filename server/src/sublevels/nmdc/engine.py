@@ -128,12 +128,15 @@ def tls_available(net) -> bool:
 
 def start_engine_listener(hub: Hub, net, *, own: bool = False, protocol: str = "nmdc",
                           listen: str | None = None, tls: tuple[str, str] | None = None,
-                          watch_ms: int = 30000, ours: bool | None = None) -> EngineListener:
+                          watch_ms: int = 30000, ours: bool | None = None,
+                          detect_tls_ms: int = 0) -> EngineListener:
     """Listen for NMDC (``protocol`` "nmdc", on ``hub.config.nmdc_listen``) or NMDCS ("nmdcs",
     with ``tls``, a certificate and a key file) on the engine ``net``. ``own``: this listener stops
     the engine when it closes. An NMDCS listener publishes its certificate's keyprint, and the
     engine reloads the files when they change (every ``watch_ms``). ``ours``: the hub made the
-    engine (plain python), as against the host's (arisrvx's ``host.net``); ``own`` by default."""
+    engine (plain python), as against the host's (arisrvx's ``host.net``); ``own`` by default.
+    ``detect_tls_ms`` (with ``tls``): one port for both (P7 §1), each connection NMDCS when its
+    first byte, within that wait, starts a TLS handshake, else plain NMDC."""
     from pycvc.ariadne import net as pnet
 
     lim = hub.limits
@@ -144,6 +147,8 @@ def start_engine_listener(hub: Hub, net, *, own: bool = False, protocol: str = "
     if tls is not None:
         # TLS 1.2 and up (P7 §1), the engine's default minimum.
         kw["tls"] = pnet.tls_options(certificate_file=tls[0], key_file=tls[1], watch=watch_ms)
+        if detect_tls_ms > 0:
+            kw["detect_tls"] = detect_tls_ms
     listener = net.listen(**kw)
     out = EngineListener(net, listener, own, protocol, address)
     fanout = next((f for f in hub.engines if f.net is net), None)
@@ -151,6 +156,7 @@ def start_engine_listener(hub: Hub, net, *, own: bool = False, protocol: str = "
         fanout = EngineFanout(net)
         hub.engines.append(fanout)
     secure = tls is not None
+    detecting = secure and detect_tls_ms > 0
     if secure:
         hub.set_keyprint(listener.keyprint)
 
@@ -161,8 +167,10 @@ def start_engine_listener(hub: Hub, net, *, own: bool = False, protocol: str = "
 
     @listener.on_accept
     def accepted(conn, info):
+        on_tls = bool(info.tls()) if detecting else secure
+        proto = ("nmdcs" if on_tls else "nmdc") if detecting else protocol
         s = hub.connect(EngineConn(net, conn, fanout), info.peer_address, info.peer_port,
-                        protocol, secure)
+                        proto, on_tls)
         if s.state != "closed":
             out.sessions[conn] = s
         return None
@@ -199,7 +207,8 @@ def start_engine_listener(hub: Hub, net, *, own: bool = False, protocol: str = "
             why = _REASONS.get(reason, f"engine: {reason}")
         hub.disconnect(s, why)
 
-    log.info("NMDC: listening for %s on %s:%d (native engine, %d I/O threads, %s)", protocol,
-             address, listener.port, net.io_threads(),
+    log.info("NMDC: listening for %s on %s:%d (native engine, %d I/O threads, %s)",
+             f"{protocol} and nmdcs, by the first byte within {detect_tls_ms} ms" if detecting
+             else protocol, address, listener.port, net.io_threads(),
              "its own" if (own if ours is None else ours) else "the host's")
     return out

@@ -336,3 +336,54 @@ def test_location_policy_lets_operators_in_with_their_password(transport):
     users, actions = run(go())
     assert users == {"op"}
     assert "location_exempt" in actions and "refused_location" in actions
+
+
+@needs_openssl
+def test_tls_and_plain_on_one_port(tmp_path):
+    """P7 §1's first-byte detection on the native engine: a TLS client and a plain one log in on
+    the same port, each as what it is."""
+    from sublevels.nmdc.engine import available
+    if not available():
+        pytest.skip("no connection engine")
+    from pycvc.ariadne import net as pnet  # noqa: F401
+    cert, key = make_cert(tmp_path)
+
+    async def go():
+        hub = Hub(HubConfig(nmdc_listen="127.0.0.1:0", nmdcs_listen="off", tls_cert=cert,
+                            tls_key=key, transport="engine", detect_tls=True, detect_tls_ms=200))
+        try:
+            listeners = await start_listeners(hub)
+        except RuntimeError as e:
+            if "TLS" in str(e):
+                pytest.skip(str(e))
+            raise
+        port = {p: n for p, _, n in listeners.addresses()}["nmdc"]
+        try:
+            secure = Client("secure")
+            await secure.connect("127.0.0.1", port, tls=True)
+            await secure.login()
+            plain = Client("plain")
+            await plain.connect("127.0.0.1", port)
+            loop = asyncio.get_running_loop()
+            t0 = loop.time()
+            await plain.login()
+            waited = loop.time() - t0
+            users = {n: (u.protocol, u.tls) for n, u in hub.users.items()}
+            return users, waited, hub.keyprint
+        finally:
+            await listeners.close(hub)
+
+    users, waited, kp = run(go())
+    assert users == {"secure": ("nmdcs", True), "plain": ("nmdc", False)}
+    assert waited >= 0.15  # a plain client waits out the detection
+    assert kp.startswith("SHA256/")
+
+
+def test_tls_detection_needs_the_engine(tmp_path):
+    async def go():
+        hub = Hub(HubConfig(nmdc_listen="127.0.0.1:0", nmdcs_listen="off", tls_cert="c",
+                            tls_key="k", transport="asyncio", detect_tls=True))
+        with pytest.raises(RuntimeError, match="native engine"):
+            await start_listeners(hub)
+
+    run(go())
