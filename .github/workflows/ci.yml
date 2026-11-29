@@ -15,6 +15,7 @@ name: ci
 #   interop-airdcpp  the AirDC++ web client's portable release, through its documented HTTP API.
 #   interop-eiskaltdcpp  EiskaltDC++ through its JSON-lines driver (cvcpkg eiskaltdcpp-py-cp312),
 #           over NMDC and NMDCS, with an operator's redirect and kick (P6).
+#   shared-port  TLS and plain NMDC on one port (P7 §1), with ncdc, AirDC++ and EiskaltDC++.
 #   airdcpp-webclient  cvcpkg's airdcpp-webclient package (its recipe is in
 #           cy-pca/airdcpp-webclient), for the transfers jobs.
 #   transfers  ncdc and that AirDC++ download each other's files through the hub, over NMDC and
@@ -281,6 +282,57 @@ jobs:
         with:
           name: interop-eiskaltdcpp-${{ matrix.hub }}-${{ matrix.transport }}
           path: ${{ runner.temp }}/eiskalt-out
+          retention-days: 14
+
+  shared-port:
+    # TLS and plain NMDC on one port (P7 §1, the migration's G1; server/interop/shared_port.py), on
+    # the engine with SUBLEVELS_DETECT_TLS: ncdc, AirDC++ 2.14.0 and EiskaltDC++ 2.6.2 each log in
+    # plain and over nmdcs:// with ?kp= on the same port, and each refuses a wrong keyprint; TLS
+    # only on that port moves a plain client to nmdcs://…/?kp=. The wait a plain login pays, and
+    # how soon each client sends its ClientHello, go in the job summary.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SUBLEVELS_NMDC_TRANSPORT: engine
+      AIRDCPP_URL: https://web-builds.airdcpp.net/stable/airdcpp_2.14.0_webui-2.14.0_64-bit_portable.tar.gz
+      AIRDCPP_SHA256: fe89c40d1bbb11350e5e175f60ca9de325dbc6e5a778024429ba1bdf633bad1a
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: ./.github/actions/setup-cvcpkg
+      - name: The engine (pycvc 4.0.11 from cvcpkg; the hub runs on its python)
+        run: |
+          bash server/ci/install.sh ~/sublevels-ci
+          echo "PY=$HOME/sublevels-ci/deps/bin/python3.12" >> "$GITHUB_ENV"
+      - name: Install ncdc and tmux (apt)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ncdc tmux
+      - name: Download AirDC++ 2.14.0 (portable, checked)
+        run: |
+          mkdir -p "$RUNNER_TEMP/airdcpp"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/airdcpp.tar.gz" "$AIRDCPP_URL"
+          echo "$AIRDCPP_SHA256  $RUNNER_TEMP/airdcpp.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/airdcpp.tar.gz" -C "$RUNNER_TEMP/airdcpp"
+      - name: EiskaltDC++ and its driver (cvcpkg eiskaltdcpp-py-cp312)
+        run: cvcpkg install eiskaltdcpp-py-cp312 --prefix "$RUNNER_TEMP/eiskalt"
+      - name: Clients on one port
+        run: |
+          $PY server/interop/shared_port.py --ncdc "$(command -v ncdc)" \
+            --airdcppd "$RUNNER_TEMP/airdcpp/airdcpp-webclient/airdcppd" \
+            --eiskaltdcpp-driver "$RUNNER_TEMP/eiskalt/bin/eiskaltdcpp-interop" \
+            --out "$RUNNER_TEMP/shared-port"
+      - name: Findings
+        if: always()
+        run: cat "$RUNNER_TEMP/shared-port/findings.md" >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Keep the captures and the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shared-port
+          path: ${{ runner.temp }}/shared-port
           retention-days: 14
 
   airdcpp-webclient:
