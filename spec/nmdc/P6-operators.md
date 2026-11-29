@@ -1,6 +1,6 @@
 # P6. Operators: kicks, bans, redirects and menus
 
-Sources: [NMDC] §4.1.1 (the kick status line), §4.4.33 (`$Kick`), §4.4.34 (`$Close`), §4.4.35
+Sources: [CAP-airdcpp-2.14.0], [CAP-eiskaltdcpp-2.6.2]; [NMDC] §4.1.1 (the kick status line), §4.4.33 (`$Kick`), §4.4.34 (`$Close`), §4.4.35
 (`$OpForceMove`), §4.4.36 (`$ForceMove`), §4.5.25 (`$UserCommand`), §4.6.14 (OpPlus); [D-9].
 
 Roadmap D9 asks for Verlihub-style hub policy: operators can kick a live connection as a warning,
@@ -134,10 +134,28 @@ Every operator action is logged: the actor, the target, the action, the reason, 
 the time. Refusals by ban or location policy are logged too. The log is in the admin API, and
 counted in the analytics (roadmap D14).
 
+## Captured in M2
+
+Black-box runs against the hub (2026-11-27 and 28, cy-pca/sublevels#33 and #42): the AirDC++ web
+client 2.14.0, driven through its documented HTTP API, and EiskaltDC++ 2.6.2, driven through its
+JSON-lines interop driver.
+
+- **Kick.** Both clients show the hub's `You were kicked by <op> because: <reason>` line, and report
+  the hub disconnected.
+  - AirDC++ does not reconnect by itself within 20 s [CAP-airdcpp-2.14.0].
+  - EiskaltDC++, over NMDCS, reconnects by itself within 15 s [CAP-eiskaltdcpp-2.6.2].
+  - So for EiskaltDC++ a kick without a reconnect block is only a brief interruption. An operator
+    who wants a kick to stick uses `kick_reconnect_block` or a short ban (§2, §4).
+- **Ban.** AirDC++ shows `You are banned until <time> UTC because: <reason>`, and makes no retries in
+  30 s [CAP-airdcpp-2.14.0].
+- **Redirect.** Both follow `$OpForceMove` to the new hub address by themselves [CAP-airdcpp-2.14.0] [CAP-eiskaltdcpp-2.6.2]. AirDC++
+  passes through a `redirect` state on the way, and EiskaltDC++ reports `redirect` with the new
+  address, then connected there.
+
 ## To capture
 
-- How DC++, AirDC++, EiskaltDC++ and ncdc show a kick: the victim's line, the status line, and
-  whether they reconnect by themselves after a kick.
+- How ncdc and DC++ show a kick, and whether they reconnect by themselves; how all four show the
+  operators' status line.
 - Whether each client supports `%[line:…]` in `$UserCommand`, and how each shows the menus.
 - How each client shows `$ForceMove`'s reason, and whether it follows to `nmdcs://` (also P7).
 - What each client sends before `$Kick`: a private message, a main-chat line, or nothing.

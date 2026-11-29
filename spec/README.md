@@ -27,7 +27,8 @@ Every file lists the sources it was written from, by these tags.
 | [OBS-VH] | Behaviour of the Verlihub hub (upstream source), observed by the spec writer and stated here as behaviour only |
 | [OBS-EI] | Behaviour of the EiskaltDC++ client (upstream source), observed the same way (including how it loads XML hub lists) |
 | [CAP-ncdc-1.23.1] | Black-box captures of ncdc 1.23.1 (Ubuntu package) against the hub, from M1's interop and transfer runs, 2026-11-16 (cy-pca/sublevels#8, #10) |
-| [CAP-airdcpp-2.14.0] | Black-box captures of the AirDC++ web client 2.14.0 (portable build, driven through its documented HTTP API), from the same runs |
+| [CAP-airdcpp-2.14.0] | Black-box captures of the AirDC++ web client 2.14.0 (portable build, driven through its documented HTTP API), from the same runs and from #38 and #42 |
+| [CAP-eiskaltdcpp-2.6.2] | Black-box runs of EiskaltDC++ 2.6.2 through its JSON-lines interop driver (`eiskaltdcpp-interop`, transfix/eiskaltdcpp-py#17), against the hub: cy-pca/sublevels#33, #38 |
 | [CAP-…] | Further captures, named by client and version |
 | [OBS-GODCPP] | go-dcpp v0.26.0 (BSD-3-Clause): `hublist/autoreg` (the port-2501 registration client and server) and `hublist` (the XML list types), read by the spec writer for behaviour only |
 | [DCNF] | DCNF/Hublist's list generator (`hublist.py`), read 2026-11-26: the XML layout it writes, its column order, and how it normalises addresses |
