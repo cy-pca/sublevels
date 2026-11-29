@@ -15,9 +15,6 @@ public specifications as Ariadne documents and an `arisrvx` service.
   encrypted messages) reach hub users. How much of this also goes over the NMDC wire is
   decided in the roadmap.
 
-This is a clean-room implementation. It contains no code from eiskaltdcpp, DC++, verlihub or
-any other Direct Connect implementation. See [CLEANROOM.md](CLEANROOM.md).
-
 ## Install
 
 ```bash
