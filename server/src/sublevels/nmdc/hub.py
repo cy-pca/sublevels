@@ -26,7 +26,7 @@ from typing import Any, Callable, Protocol
 
 from .. import NAMESPACE, __version__
 from . import myinfo as mi
-from .codec import CodePage, escape, key_matches, make_lock
+from .codec import CodePage, escape, key_matches, make_lock, unescape
 from .config import HubConfig
 from .counters import Counters
 from .analytics import Analytics
@@ -56,6 +56,16 @@ _PORT = re.compile(r"(\d{1,5})([A-Za-z]*)")
 # What a pinger may not do (P9 §2): dropped.
 _PINGER_DROPS = frozenset({"$To:", "$Search", "$SR", "$ConnectToMe", "$RevConnectToMe"})
 RECENT = 4096  # connections' rows kept in memory (Hub.recent)
+CHAT_KEEP = 100  # main-chat lines published for native clients (Hub.chat_log)
+
+
+def _chat_line(m: dict) -> str:
+    """A published chat line as a view shows it: ``[HH:MM] nick: text`` (UTC), or ``* nick text``
+    for /me."""
+    when = time.strftime("%H:%M", time.gmtime(m["time"]))
+    if m["kind"] == "me":
+        return f"[{when}] * {m['nick']} {m['text'][4:]}"
+    return f"[{when}] {m['nick']}: {m['text']}"
 
 
 class Conn(Protocol):
@@ -237,6 +247,10 @@ class Hub:
         # The last connections' rows, newest last, in memory: for !info, and the addresses a ban
         # covers, which must not wait for the database. load() fills it from the log.
         self.recent: deque[dict] = deque(maxlen=RECENT)
+        # The main chat's last lines, newest last, published under sublevels.hubs.<id>.chat for
+        # native clients (STATE.md "Hubs": head, first, m.<seq>).
+        self.chat_log: deque[dict] = deque(maxlen=CHAT_KEEP)
+        self.chat_seq = 0
         self.documents = Documents({"motd": self.config.motd, "rules": self.config.rules}, db)
         self.topic = self.documents.topic(self.config.topic)  # an admin's !topic outlives a restart
         self.bans = Bans(db)
@@ -245,6 +259,7 @@ class Hub:
         self.analytics = Analytics(self)  # D14; sampling starts with Analytics.start()
         self.actions: deque[dict] = deque(maxlen=1000)  # the operator log, newest last (P6 §7)
         self._ban_hits: dict[str, Window] = {}  # address -> refused-by-ban attempts
+        self._native_chat: dict[str, Window] = {}  # principal id -> sublevels.say lines
         if hasattr(self.accounts, "on_change"):
             self.accounts.on_change = self.refresh_roles
         # Fan-out groups (see _regroup): every member, and the members on the hub's own loop,
@@ -1103,6 +1118,7 @@ class Hub:
             return
         self.counters.add("chat")
         n = self.group_send(ALL, self._enc(text))  # the sender too (P3 §1)
+        self.log_chat(s.nick, unescape(body), "me" if body.startswith("/me ") else "chat")
         self.counters.add("chat_fanout", n)
         if self.bridge is not None:
             self.bridge.chat(s, body)
@@ -1447,6 +1463,39 @@ class Hub:
     def tree_path(self) -> str:
         return f"{NAMESPACE}.hubs.{self.config.hub_id}"
 
+    def log_chat(self, nick: str, text: str, kind: str = "chat") -> None:
+        """One main-chat line, for the published log (kind: chat, me, bot or bridged)."""
+        self.chat_seq += 1
+        self.chat_log.append({"seq": self.chat_seq, "time": round(time.time(), 3), "nick": nick,
+                              "text": text, "kind": kind})
+        self._dirty()
+
+    def say_native(self, principal: dict, text: str) -> dict:
+        """A native client's main-chat line (sublevels.say): through the room bridge, as the
+        conference room's users speak in NMDC (``[room]name``, a prefix no NMDC nick may take),
+        from a signed-in principal only, under the hub's chat limits."""
+        if self.bridge is None:
+            return {"ok": False, "error": "this hub has no room bridge to speak through"}
+        if not str(principal.get("id") or "").startswith("txwtf:"):
+            return {"ok": False, "error": "sign in to chat"}
+        text = text.replace("\r", " ").replace("\n", " ").strip()
+        if not text:
+            return {"ok": False, "error": "nothing to say"}
+        if len(self._enc(text)) > self.limits.chat_text_max:
+            return {"ok": False, "error": f"longer than {self.limits.chat_text_max} bytes"}
+        key = str(principal["id"])
+        rate = self._native_chat.get(key)
+        if rate is None:
+            from .limits import Window
+            rate = self._native_chat[key] = Window(self.limits.chat_lines,
+                                                   self.limits.chat_window)
+        if not rate.allow(self.clock()):
+            self.counters.drop("native_chat_rate")
+            return {"ok": False, "error": "you are sending too fast"}
+        name = self.bridge.say(str(principal.get("name") or key), text)
+        self.counters.add("native_chat")
+        return {"ok": True, "as": name}
+
     def _dirty(self) -> None:
         if self.tree is None or self._publish_timer is not None:
             return
@@ -1474,7 +1523,14 @@ class Hub:
             "room": self.config.room,
             "documents": self.documents.as_tree(),
             "geo_attribution": self.geo.status()["attribution"] or "",
-            "users": {"count": len(self.users), "list": users},
+            "users": {"count": len(self.users), "list": users,
+                      # for a view that only binds (a program walking the list costs steps)
+                      "names": "\n".join(("@" if u.is_op else "") + u.nick for u in sorted(
+                          self.users.values(), key=lambda u: (not u.is_op, u.nick.casefold())))},
+            "chat": {"head": self.chat_seq + 1,
+                     "first": self.chat_log[0]["seq"] if self.chat_log else self.chat_seq + 1,
+                     "m": {str(m["seq"]): m for m in self.chat_log},
+                     "lines": "\n".join(_chat_line(m) for m in self.chat_log)},
         })
 
     def stats(self) -> dict:

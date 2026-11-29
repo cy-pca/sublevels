@@ -1,0 +1,109 @@
+# The sublevels app (v0, for thistledown.sublevels.net: testing, admin and general chat): a shell
+# document (libcvc's ARIADNE_SHELL, `mounts:`) holding
+#
+#   - nicotina's TX.WTF session and sign-in (cy-pca/nicotina's components, loaded by their host
+#     contract, docs/COMPONENTS.md 3 there): the user signs in to the hub's own TX.WTF;
+#   - the hub's main chat and its users (components/sublevels/hub.ari, a minimal C2), from what the
+#     hub publishes and the relay mirrors;
+#   - the admin console, mounted as an application (admin_app.ari) once the hub says the user is an
+#     admin (sublevels.whoami); the hub refuses everyone else's admin calls itself;
+#   - a conference application (cyprty's, once it is componentized), mounted when --conference
+#     names one.
+#
+# The relay join carries the sign-in: run it with `--relay URL --relay-room ROOM
+# --relay-credential txwtf.<TX.WTF host>`, the credential nicotina keeps the session token under,
+# bound by policy lines to TX.WTF's origin and the relay's. The relay's authenticate hook checks the
+# token with TX.WTF and gives the connection the user's roles (docs/IDENTITY.md §3). Until the user
+# signs in, the relay waits; nothing is ever shared. bin/sublevels-client `app` and the web page's
+# config pass all this (client/README.md).
+#
+# Files beside it: components/sublevels/ (this repo's client/components/sublevels) and nicotina/
+# (nicotina's share/nicotina), as client/web/stage.sh lays them out.
+
+meta: { name: sublevels, min_libcvc: 4.0.11 }
+
+requires: [room-call, net, net.auth, json-parse, state-set-tree]
+
+import:
+  - components/sublevels/hub.ari
+
+relay: { room: standup, subscribe: [sublevels] }
+
+args:
+  instance: { type: string, required: true, help: "the hub's TX.WTF, https://host" }
+  conference: { type: string, default: "", help: "a conference application's document, mounted beside" }
+  fake_roles: { type: string, default: "", help: "tests only: these roles, with no hub to ask (the admin console mounts for admin)" }
+
+functions: |
+  (defun sl-app-admin? (roles)
+    (set yes #f)
+    (for r roles (if (= r "admin") (set yes #t) #f))
+    yes)
+
+# nicotina's holes have their targets before its components write through them, then the session
+# resumes a kept sign-in, if the host keeps one (COMPONENTS.md 3.1).
+init: |
+  (state-set "sites.site.instance" (state-get "args.instance"))
+  (state-set "sessions.site.slot" 0)
+  (state-set "nav.site.open" "")
+  (state-set "ui.site_signin.screen" "")
+  (state-set "me.roles" "")
+  (state-set "me.next_whoami" "0")
+  (state-set "sessions.site.cmd" "resume")
+  (if (!= (state-get "args.fake_roles") "") (state-set "me.roles" (state-get "args.fake_roles")))
+  (if (!= (state-get "args.conference") "")
+    (begin (state-set "apps.conference.uri" (state-get "args.conference"))
+           (state-set "apps.conference.catalog" "1")))
+
+# Once the relay has admitted the signed-in user, ask the hub who that is; an admin gets the
+# admin console. Asked again every 30 s (a role can change), and every 3 s until it answers.
+on_tick: |
+  (if (and (!= (state-get "args.fake_roles") "") (is-null (state-get "apps.admin.uri"))
+           (sl-app-admin? (string.split (state-get "args.fake_roles") ", ")))
+    (begin (state-set "apps.admin.uri" "admin_app.ari")
+           (state-set "apps.admin.catalog" "1")))
+  (if (and (= (state-get "args.fake_roles") "") (= (state-get "relay.status") "joined")
+           (> (time-now) (float (state-get "me.next_whoami"))))
+    (begin
+      (set who (try (room-call "sublevels.whoami") (catch (e) #f)))
+      (state-set "me.next_whoami" (str (+ (time-now) (if who 30.0 3.0))))
+      (if who
+        (begin
+          (state-set "me.name" (str (get-attr who "name")))
+          (state-set "me.roles" (string.join (get-attr who "roles") ", "))
+          (if (and (sl-app-admin? (get-attr who "roles")) (is-null (state-get "apps.admin.uri")))
+            (begin (state-set "apps.admin.uri" "admin_app.ari")
+                   (state-set "apps.admin.catalog" "1")))))))
+
+windows:
+  - load: nicotina/components/session.ari
+    as: site
+    link:
+      session: {to: sessions.site, mode: rw}
+      args: {to: sites.site, mode: ro}
+  - window: sublevels
+    id: main
+    pos: [0, 1]
+    size: [900, 620]
+    children:
+      - text: "TX.WTF"
+        bind: '(string.join (list (state-get "sessions.site.state") (state-get "sessions.site.me.username")) " ")'
+      - { text: "Hub connection", bind: relay.status }
+      - { text: "Your roles on the hub", bind: me.roles }
+      - separator
+      - include: sl_hub_view     # the relay's hub, `main` (a unit's args are fixed at load)
+        args: { hub: "main", id: hub }
+  - window: Sign in
+    id: signin
+    pos: [0, 24]
+    visible_when: (!= (state-get "sessions.site.state") "in")
+    children:
+      - load: nicotina/components/signin.ari
+        as: site_signin
+        link:
+          session: {to: sessions.site, mode: rw}
+          nav: {to: nav.site, mode: rw}
+          ui: {to: ui.site_signin, mode: rw}
+
+root:
+  - mounts: apps

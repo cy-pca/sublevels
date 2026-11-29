@@ -201,3 +201,24 @@ def test_against_a_real_txwtf(tmp_path, monkeypatch):
         assert run(auth(cred(token["plainuser"]))) is None
     finally:
         srv.should_exit = True
+
+
+def test_the_admin_console_over_room_call(hooked):
+    """C1's console for a TX.WTF admin with no admin token: its tree and its edits."""
+    from pycvc.ariadne.testing import CallError
+
+    admin = hooked.connect(JWT, transport="ws")
+    got = admin.call("sublevels.console", 0, 10)
+    assert got["ok"] and got["tree"]["role"] == "admin" and "settings" in got["tree"]
+    assert admin.call("sublevels.set", "topic", "set over room-call")["ok"]
+    assert admin.call("sublevels.console")["tree"]["settings"]["topic"] == "set over room-call"
+    assert admin.call("sublevels.set", "nope", "x")["ok"] is False
+    assert admin.call("sublevels.save_doc", "motd", "hello from the browser")["ok"]
+    assert admin.call("sublevels.console")["tree"]["docs"]["motd"] == "hello from the browser"
+    assert admin.call("sublevels.save_doc", "faq", "x")["ok"] is False
+    user = hooked.connect(OTHER, transport="ws")
+    for name, args in (("sublevels.console", ()), ("sublevels.set", ("topic", "x")),
+                       ("sublevels.save_doc", ("motd", "x")), ("sublevels.register_lists", ())):
+        with pytest.raises(CallError) as e:
+            user.call(name, *args)
+        assert e.value.code == "forbidden", name

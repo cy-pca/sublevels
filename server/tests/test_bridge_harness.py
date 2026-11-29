@@ -52,3 +52,44 @@ def test_ariadne_clients_see_nmdc_users_and_chat_with_them(room, harness):
     finally:
         hub.disconnect(s)
     assert not [e for e in harness.connect(name="bea").roster("bridged") if e["uid"] == "zed"]
+
+
+def test_a_signed_in_native_client_speaks_in_main_chat(room, harness, server):
+    """A minimal C2 (STATE.md "Hubs"): sublevels.say puts a TX.WTF user's line in the hub's main
+    chat as [room]name, through the bridge, and the hub publishes its main chat for native
+    clients. A guest may read it, not speak."""
+    from sublevels.identity import Authenticator
+    from sublevels.rpc import SAY
+
+    hub = room
+    s, conn = nmdc_login(hub, "yara")
+
+    async def fetch(url, token):
+        return 200, {"id": 5, "username": "webby", "enabled": True, "is_admin": False}
+
+    old = server.host._authenticate
+    server.host.authenticate(Authenticator("http://t", fetch=fetch))
+    try:
+        web = harness.connect("a.b.c", transport="ws")
+        assert web.call(SAY, "hello from the browser") == {"ok": True, "as": "[standup]webby"}
+        assert conn.take()[-1] == "<[standup]webby> hello from the browser|"
+        hub.message(s, CP.encode("<yara> hello back|"))
+        assert harness.connect("", transport="ws").call(SAY, "me too")["error"] == \
+            "sign in to chat"
+        hub.publish()
+        chat = web.get_tree(f"{hub.tree_path}.chat")
+        lines = [(m["nick"], m["text"], m["kind"]) for _, m in sorted(
+            chat["m"].items(), key=lambda kv: int(kv[0]))][-2:]
+        assert lines == [("[standup]webby", "hello from the browser", "bridged"),
+                         ("yara", "hello back", "chat")]
+        assert int(chat["head"]) == hub.chat_seq + 1
+        assert chat["lines"].endswith("] [standup]webby: hello from the browser\n"
+                                      + chat["lines"].rsplit("\n", 1)[1])
+        assert chat["lines"].rsplit("\n", 1)[1].endswith("] yara: hello back")
+        assert "yara" in web.get(f"{hub.tree_path}.users.names").split("\n")
+        for _ in range(10):
+            got = web.call(SAY, "flood")
+        assert got["ok"] is False and "too fast" in got["error"]
+    finally:
+        server.host._authenticate = old
+        hub.disconnect(s)

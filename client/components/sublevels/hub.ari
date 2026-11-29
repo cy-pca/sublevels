@@ -1,0 +1,72 @@
+# hub.ari: a minimal hub view (C2's beginning; spec/client/LAYOUT.md §2): the hub's header, its
+# main chat and its users, over the native adapter. It binds what the hub publishes under
+# sublevels.hubs.<hub>.* (a document whose relay block subscribes to `sublevels` mirrors it), and
+# speaks with the room-call sublevels.say, as the signed-in TX.WTF user ([room]name in NMDC).
+#
+# Import it, then:
+#     windows:
+#       - include: sl_hub_view
+#         args: { hub: main, id: hub }
+# Units:
+#   sl_hub_view    the header, the chat with its input, and the users beside it (a group)
+#   sl_hub_window  the same in a window (args hub, id, title)
+# Functions:
+#   (sl-hub-say HUB TEXT)   post TEXT to the hub's main chat; a refusal is shown under the input
+#
+# The hub publishes the chat as ready lines (chat.lines) and the users as names (users.names), so
+# the view draws them with no program walking rows each frame.
+
+meta: { name: sublevels hub view, min_libcvc: 4.0.11 }
+
+requires: [room-call]
+
+functions: |
+  (defun sl-hub-say (hub text)
+    (state-set (str-concat "view." hub ".say_error") "")
+    (if (= text "") (return #f))
+    (set r (try (room-call "sublevels.say" text)
+             (catch (e) (dict "ok" #f "error" (str-concat (str (get-attr e "code")) ": "
+                                                         (str (get-attr e "message")))))))
+    (if (get-attr r "ok") #t
+      (begin (state-set (str-concat "view." hub ".say_error") (str (get-attr r "error"))) #f)))
+
+units:
+  sl_hub_view:
+    args: { hub: main, id: hub }
+    type: group
+    id: "{id}_view"
+    children:
+      - { text: "Hub", bind: "sublevels.hubs.{hub}.name" }
+      - { text: "Topic", bind: "sublevels.hubs.{hub}.topic" }
+      - { text: "Users online", bind: "sublevels.hubs.{hub}.users.count" }
+      - separator
+      - type: group
+        layout: { kind: horizontal }
+        children:
+          - type: group
+            id: "{id}_chat"
+            children:
+              - text_view: "Chat"
+                bind: "sublevels.hubs.{hub}.chat.lines"
+                height: 240
+                follow: true
+              - message_input: "Say"
+                bind: "view.{hub}.draft"
+                max_lines: 3
+                max_length: 1024
+                on: (sl-hub-say "{hub}" (get-attr event "text"))
+              - text: ""
+                bind: "view.{hub}.say_error"
+          - type: group
+            id: "{id}_users"
+            children:
+              - text_view: "Users"
+                bind: "sublevels.hubs.{hub}.users.names"
+                height: 260
+  sl_hub_window:
+    args: { hub: main, id: hub, title: Hub }
+    window: "{title}"
+    id: "{id}"
+    children:
+      - include: sl_hub_view
+        args: { hub: "{hub}", id: "{id}" }
