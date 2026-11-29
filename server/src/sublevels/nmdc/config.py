@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field, replace
 
 from .limits import Limits
@@ -36,6 +37,9 @@ class HubConfig:
     password_requires_tls: bool = True  # P2 §4
     tls_required: bool = False  # P7 §1
     nmdcs_address: str = ""  # the nmdcs:// address the bot names, e.g. nmdcs://hub.example:4111
+    # The hub's own country (ISO 3166 alpha-2) for its own hub-list entries, where the pinger's
+    # geolocation has none (no GeoLite2 database, say).
+    country: str = ""
     # TLS on the plain port too (P7 §1): the hub waits detect_tls_ms for a client's first byte, and
     # a TLS record (0x16) makes it an NMDCS connection; nothing in time, or any other byte, and it
     # is plain. It adds the wait to every plain login, so it is off by default. It needs the native
@@ -151,6 +155,11 @@ class HubConfig:
         for var, name in text.items():
             if env.get(var):
                 kw[name] = env[var]
+        if env.get("SUBLEVELS_HUB_COUNTRY"):
+            cc = env["SUBLEVELS_HUB_COUNTRY"].strip()
+            if not re.fullmatch(r"[A-Za-z]{2}", cc):
+                raise ValueError(f"SUBLEVELS_HUB_COUNTRY {cc!r}: a two-letter ISO country code")
+            kw["country"] = cc.upper()
         if kw.get("connlog", "off") != "off":
             raise ValueError("SUBLEVELS_CONNLOG takes only 'off' now: the connection log is in "
                              "the hub's database (SUBLEVELS_DB_URL); `sublevels db import` brings "

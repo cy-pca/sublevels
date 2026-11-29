@@ -82,6 +82,8 @@ The NMDC hub:
 Hub lists (P9):
   --public-address HOST[:PORT]  where users reach the hub's plain NMDC; until it is set, the hub
                            registers with no hub list, and its $HubINFO gives no address
+  --hub-country CC         the hub's country (ISO alpha-2) for its own hub-list entries, where
+                           geolocation has none (SUBLEVELS_HUB_COUNTRY)
   --hublists LIST|off      the targets, comma-separated: host[:port][;key=standard|legacy]
                            [;method=push|pinger] (default hublist.te-home.net,hublist.pwiam.com)
   --hublist-mode           also be a hub list (P10, D16): take registrations on
@@ -158,6 +160,7 @@ while [[ $# -gt 0 ]]; do
     --accounts-file) need "$@"; envs+=("SUBLEVELS_ACCOUNTS_FILE=$2"); shift 2 ;;
     --public-address) need "$@"; envs+=("SUBLEVELS_PUBLIC_ADDRESS=$2"); shift 2 ;;
     --hublists) need "$@"; envs+=("SUBLEVELS_HUBLISTS=$2"); shift 2 ;;
+    --hub-country) need "$@"; envs+=("SUBLEVELS_HUB_COUNTRY=$2"); shift 2 ;;
     --hublist-mode) envs+=("SUBLEVELS_HUBLIST=on"); shift ;;
     --http) need "$@"; envs+=("SUBLEVELS_HTTP_LISTEN=$2"); shift 2 ;;
     --admin-token-file) need "$@"; envs+=("SUBLEVELS_ADMIN_TOKEN_FILE=$2"); shift 2 ;;
