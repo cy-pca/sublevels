@@ -26,10 +26,13 @@ log = logging.getLogger("sublevels.operators")
 KICK_REASON_WINDOW = 10.0  # seconds: the kicker's last private message to the victim (P6 §2)
 _ADDRESS = re.compile(r"((dchub|nmdcs|adcs?)://)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:\d{1,5})?/?")
 
+PASSWORD_MIN, PASSWORD_MAX = 8, 128  # +passwd's new passwords
+
 HELP = [
     ("user", "+help", "this list"),
     ("user", "+motd", "the message of the day"),
     ("user", "+rules", "the hub's rules"),
+    ("account", "+passwd <current> <new>", "change your password (over TLS)"),
     ("op", "!kick <nick> [reason]", "disconnect a user (a warning: no ban)"),
     ("op", "!redirect <nick> <address> [reason]", "send a user to another hub"),
     ("op", "!ban <target> <duration> [reason]", "ban nick:, id:, ip:, net: or account: for "
@@ -254,6 +257,50 @@ class Operators:
         self.hub.oplog(f"edit_{name}", actor, "", "")
         return {"ok": True, **doc}
 
+    # -- +passwd (migration gap G4) -----------------------------------------------------------------
+
+    def passwd(self, s, rest: str) -> list[str]:
+        """``+passwd <current> <new>``: a registered user, logged in with their password, sets a
+        new one (the one-time passwords of MIGRATION 3.2 option B are changed this way). Over TLS
+        when the hub takes passwords only over TLS; the line goes to no one else (P6 §3), and
+        neither password is logged. A wrong current password counts as a wrong login password."""
+        hub = self.hub
+        accounts = hub.accounts
+        if not s.account or not hasattr(accounts, "put"):
+            return ["+passwd is for registered nicks, logged in with their password."]
+        if hub.config.password_requires_tls and not s.tls:
+            return ["Change your password over TLS (nmdcs://): this connection is in the clear."]
+        args = rest.split()
+        if len(args) != 2:
+            return ["Usage: +passwd <current password> <new password>"]
+        old, new = args
+        now = hub.clock()
+        if not accounts.check(s.account, old):
+            from .limits import Window
+
+            w = hub._bad_pass.setdefault(s.identity, Window(hub.limits.bad_password_count,
+                                                            hub.limits.bad_password_window))
+            w.hit(now)
+            hub.counters.refuse("passwd_wrong")
+            hub.oplog("refused_passwd", s.nick, s.account, "wrong current password")
+            if not w.room(now):
+                hub.close(s, "password retries exhausted")
+                return []
+            return ["That is not your current password."]
+        if not PASSWORD_MIN <= len(new) <= PASSWORD_MAX:
+            return [f"A password is {PASSWORD_MIN} to {PASSWORD_MAX} characters."]
+        if new == old:
+            return ["That is your current password."]
+        if "|" in new or any(ord(c) < 32 for c in new):
+            return ["A password can't have | or control characters: $MyPass couldn't send it."]
+        from .accounts import _key, hash_password
+
+        a = accounts.accounts[_key(s.account)]
+        accounts.put(a["nick"], hash_password(new), a["role"], a["location_exempt"])
+        hub.counters.add("passwd")
+        hub.oplog("passwd", s.nick, s.account, "")
+        return ["Password changed. Use the new one from your next login."]
+
     # -- the hub commands (P6 §3) ------------------------------------------------------------------
 
     def command(self, s, body: str, private: bool) -> None:
@@ -272,7 +319,8 @@ class Operators:
         hub, role, me = self.hub, s.role, s.nick
         if sigil == "+" and cmd == "help" or sigil == "!" and cmd == "help":
             lines = ["Commands:"]
-            lines += [f"{c}  {what}" for r, c, what in HELP if RANK[role] >= RANK[r]]
+            lines += [f"{c}  {what}" for r, c, what in HELP
+                      if (bool(s.account) if r == "account" else RANK[role] >= RANK[r])]
             if hub.hublist is not None:
                 lines.insert(4, "+hublist [filter]  the hubs this server lists")
             if hub.geo.enabled:
@@ -280,6 +328,8 @@ class Operators:
             return lines
         if sigil == "+" and cmd in ("motd", "rules"):
             return hub.documents.lines(cmd) or ["(none yet)"]
+        if sigil == "+" and cmd == "passwd":
+            return self.passwd(s, rest)
         if sigil == "+" and cmd == "hublist" and hub.hublist is not None:
             hubs = hub.hublist.listed(rest, limit=20)
             if not hubs:
