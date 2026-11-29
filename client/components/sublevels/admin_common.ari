@@ -1,0 +1,50 @@
+# admin_common.ari: what both admin adapters do once admin.<h> is written (STATE.md "Admin").
+#
+#   (sl-admin-write H TREE)   writes TREE (GET /admin/console's shape) as admin.<H>, keeping each
+#                             table's selected row where it still exists
+#   (sl-admin-write-filled H TREE)  the same, and refills the editors (edit.<H>.*) from it: on a
+#                             load, and after the user's own saves, never on a periodic refresh
+
+meta: { name: sublevels admin common, min_libcvc: 4.0.11 }
+
+import: [core.ari]
+
+functions: |
+  ; Writes TREE as admin.<H>. Every table keeps its selected row while that row still exists.
+  ; An action's budget is 5000 steps, so this calls builtins only.
+  (defun sl-admin-write-filled (h tree)
+    (sl-admin-write h tree)
+    (sl-admin-fill-edits h tree)
+    tree)
+  (defun sl-admin-write (h tree)
+    (set base (str-concat "admin." h "."))
+    (set keep (dict))
+    (for tb (list "hublists" "bans" "oplog" "connections" "online")
+      (set c (state-get (str-concat base tb ".current")))
+      (set-attr keep tb (if (or (is-null c) (= c "")) -1 (int c))))
+    (set rev (state-get (str-concat base "rev")))
+    (state-set-tree (str-concat "admin." h) tree)
+    (for tb (list "hublists" "bans" "oplog" "connections" "online")
+      (set c (get-attr keep tb))
+      (state-set (str-concat base tb ".current")
+                 (str (if (< c (length (get-attr tree tb))) c -1))))
+    (state-set (str-concat base "rev") (str (+ 1 (if (or (is-null rev) (= rev "")) 0 (int rev)))))
+    tree)
+  (defun sl-admin-fill-edits (h tree)
+    (set st (get-attr tree "settings"))
+    (set d (get-attr tree "docs"))
+    (set p (get-attr tree "policy"))
+    (state-set-tree (str-concat "edit." h)
+      (dict "name" (get-attr st "name") "topic" (get-attr st "topic")
+            "description" (get-attr st "description")
+            "motd" (get-attr d "motd") "rules" (get-attr d "rules")
+            "policy_mode" (get-attr p "mode") "policy_countries" (get-attr p "countries")
+            "policy_unknown" (get-attr p "unknown") "policy_exempt" (get-attr p "exempt")
+            "policy_exempt_accounts" (get-attr p "exempt_accounts")
+            "ban_target" "" "ban_duration" "1h" "reason" "" "redirect_to" ""))
+    #t)
+  ; The selected row's FIELD in admin.<h>.<TABLE>, "" when none is selected.
+  (defun sl-admin-selected (h table field)
+    (set c (state-get (str-concat "admin." h "." table ".current")))
+    (if (or (is-null c) (= c "") (< (int c) 0)) ""
+      (state-get (str-concat "admin." h "." table "." c "." field))))

@@ -1,0 +1,31 @@
+# The sublevels admin console as an app (docs/CLIENT_UI.md §4.9): the admin view over a sublevels
+# hub's admin API, with the native adapter. Run it with bin/sublevels-client, which gives the host
+# the hub's origin and the admin token as credential `sublevels-admin`:
+#   sublevels-client admin --hub http://127.0.0.1:8411 --token-file ~/.config/sublevels/admin.token
+# It refreshes every `--every` seconds (15), and on each action. It holds one hub, under the key
+# `hub`: a unit's args are text substituted at load, so the window can't take a key made at run
+# time. The shell (C2) mounts one admin view per hub, each under its own key (STATE.md "Ids").
+meta: { name: sublevels admin, min_libcvc: 4.0.11 }
+requires: [http-get, http-request]
+import: [cvc://components/sublevels/act.ari, cvc://components/sublevels/admin.ari]
+args:
+  hub: { type: string, required: true, help: "the hub's HTTP API, http://host:port" }
+  every: { type: int, default: 15, help: "seconds between refreshes" }
+init: |
+  (state-set "next_refresh" (str (+ (time-now) (float (state-get "args.every")))))
+  (sl-admin-native-connect "hub" (state-get "args.hub"))
+on_tick: |
+  (if (> (time-now) (float (state-get "next_refresh")))
+    (begin
+      (state-set "next_refresh" (str (+ (time-now) (float (state-get "args.every")))))
+      (sl-admin-native-refresh "hub")))
+menubar:
+  - menu: File
+    items:
+      - menu_item: Refresh
+        on: (sublevels-act "refresh" "hub")
+      - menu_item: Quit
+        on: quit
+windows:
+  - include: sl_admin
+    args: { h: hub, title: "Admin" }

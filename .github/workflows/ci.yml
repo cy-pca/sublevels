@@ -21,6 +21,8 @@ name: ci
 #           NMDCS.
 #   soak    6000 synthetic clients against the hub; memory, CPU, fan-out latency and the ceiling
 #           (broadcasts per second to 6000) in the summary.
+#   client  the sublevels client (client/): the admin console's tests in ari (FTXUI, tvision) and
+#           arigl, against fixtures and a real hub, and the sublevels-client package.
 #   bridge-e2e  the room bridge through arisrvx's real host code: an Ariadne client (arigl) and an
 #           NMDC client meet in the conference room and chat both ways.
 #
@@ -435,4 +437,43 @@ jobs:
         with:
           name: bridge-e2e-${{ matrix.transport }}
           path: ${{ runner.temp }}/bridge
+          retention-days: 14
+
+  client:
+    # The sublevels client (client/, docs/CLIENT_UI.md), C1: the admin console, as Ariadne documents
+    # (client/tests/run.sh): ari test of its logic over the fake adapter and a fixture the hub's own
+    # code makes; ari snapshot of every tab in FTXUI and tvision, and arigl snapshot in a window
+    # (cvcpkg's Xvfb and Mesa); the native adapter and the app against a real hub under arisrvx,
+    # with the admin token handed to the host as a credential; and the sublevels-client package.
+    name: client
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-cvcpkg
+      - name: Install arisrvx, pycvc, ari and arigl, Xvfb and Mesa (cvcpkg)
+        run: ARIGL=1 bash server/ci/install.sh ~/sublevels-ci
+      - name: Xvfb
+        run: |
+          ~/sublevels-ci/deps/bin/Xvfb :99 -screen 0 1280x1024x24 > "$RUNNER_TEMP/xvfb.log" 2>&1 &
+          for _ in $(seq 1 50); do [ -e /tmp/.X11-unix/X99 ] && break; sleep 0.2; done
+          [ -e /tmp/.X11-unix/X99 ] || { cat "$RUNNER_TEMP/xvfb.log"; exit 1; }
+          printf '%s\n' DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe >> "$GITHUB_ENV"
+      - name: The client's tests
+        run: |
+          mkdir -p "$RUNNER_TEMP/client"
+          CLIENT_OUT="$RUNNER_TEMP/client" ARISRVX=~/sublevels-ci/deps/bin/arisrvx \
+            bash client/tests/run.sh ~/sublevels-ci/deps
+      - name: The sublevels-client package
+        run: |
+          cvcpkg build sublevels-client --local --platform any --prefix ~/sublevels-ci/deps
+          ~/sublevels-ci/deps/bin/ari validate --component-path ~/sublevels-ci/deps/share/sublevels-client \
+            ~/sublevels-ci/deps/share/sublevels-client/admin.ari
+          ~/sublevels-ci/deps/bin/sublevels-client help
+      - name: Keep the snapshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: client
+          path: ${{ runner.temp }}/client
           retention-days: 14

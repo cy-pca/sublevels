@@ -97,6 +97,17 @@ class Service:
             return {"metrics": a.metrics(), "resolutions": ["10s", "1m", "1h"]}
         return a.query(metric, resolution, since, until)
 
+    def admin_console(self, *, connections_offset: int = 0, connections_limit: int = 50,
+                      metrics: tuple[str, ...] = ("users", "chat", "search", "bytes_out")) -> dict:
+        """The admin console's subtree, admin.<h> in spec/client/STATE.md's shape, in one reply:
+        rows as lists of dicts with text fields, times as UTC ISO 8601, D14's series as the comma
+        text a chart: reads. The client writes it with one state-set-tree (a document's programs
+        have a step budget; this keeps the mapping here, in Python)."""
+        from .nmdc.console import console_tree
+
+        return console_tree(self, connections_offset=connections_offset,
+                            connections_limit=connections_limit, metrics=metrics)
+
     def operator_call(self, principal: dict, action: str, *args) -> dict:
         """A native operator's room-call (P6 §6): the caller has the admin role (the export
         checks it), and acts under its principal's name."""

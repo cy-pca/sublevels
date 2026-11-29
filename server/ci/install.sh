@@ -11,8 +11,8 @@
 # @host.geolocate, transfix/libcvc#1583) is not in 4.0.11; it is on master for the next release. Every pin matters: arisrvx and
 # pycvc-cp312 depend on libcvc with no version, and a libcvc republished under the same upstream
 # version has dropped symbols before (3.7.13+cvc.4 broke arisrvx 3.7.13+cvc.2). Move all three
-# together. ARIGL=1 adds arigl (the same release) with cvcpkg's Xvfb and Mesa, for the room
-# bridge's end-to-end test.
+# together. ARIGL=1 adds arigl and ari (the same release) with cvcpkg's Xvfb and Mesa, for the room
+# bridge's end-to-end test and the client's tests.
 set -euo pipefail
 
 [[ $# -eq 1 ]] || { echo "usage: $0 ROOT" >&2; exit 2; }
@@ -24,7 +24,7 @@ LIBCVC=${LIBCVC:-4.0.11}
 LIBCVC_BUILD=${LIBCVC_BUILD:-cvc.2}
 ARISRVX_BUILD=${ARISRVX_BUILD:-cvc.1}
 extra=()
-[[ "${ARIGL:-}" == 1 ]] && extra=("arigl==$LIBCVC+$ARISRVX_BUILD" xvfb mesa)
+[[ "${ARIGL:-}" == 1 ]] && extra=("arigl==$LIBCVC+$ARISRVX_BUILD" "ari==$LIBCVC+$ARISRVX_BUILD" xvfb mesa)
 
 cvcpkg install \
   "libcvc==$LIBCVC+$LIBCVC_BUILD" \

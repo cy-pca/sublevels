@@ -1,0 +1,110 @@
+# admin_fake.ari: the fake adapter's admin part (STATE.md "The fake adapter"). It writes admin.<h>
+# from a fixture in GET /admin/console's shape (client/tests/fixtures/admin_*.json, which
+# server/tools/make_console_fixture.py makes from the hub's own code), then answers actions as a
+# hub would, on its copy of the tree, so views are tested with no hub, network or host features.
+#
+#   (sl-admin-fake-load H DATASET)   a dataset loaded with `as: text` (data: block) as admin.<H>;
+#                                    #f while it is still loading
+#   (sl-fake-act VERB H ARGS)        an action: recorded at fake.actions (rows: verb, args) and
+#                                    applied to the copy, then the copy is written again
+#
+# The copy is fake.<H>.tree, as JSON text, so an action costs a parse, an edit and one write.
+
+meta: { name: sublevels admin fake adapter, min_libcvc: 4.0.11 }
+
+import: [core.ari, admin_common.ari]
+
+functions: |
+  (defun sl-admin-fake-load (h dataset)
+    (if (= (data-status dataset) "ready")
+      (begin
+        (set raw (state-get (str-concat "data." dataset ".text")))
+        (state-set (str-concat "fake." h ".tree") raw)
+        (state-set (str-concat "adapters." h) "fake")
+        (state-set (str-concat "adapters." h ".state") "online")
+        (sl-admin-write-filled h (json-parse raw))
+        #t)
+      #f))
+  (defun sl-fake-tree (h) (json-parse (state-get (str-concat "fake." h ".tree"))))
+  (defun sl-fake-save (h tree fill)
+    (state-set (str-concat "fake." h ".tree") (json-encode tree))
+    (if fill (sl-admin-write-filled h tree) (sl-admin-write h tree)))
+  (defun sl-fake-without (rows field value)
+    (collections.filter rows (lambda (r) (not (= (get-attr r field) value)))))
+  (defun sl-fake-record (verb a)
+    (set raw (state-get "fake.actions_log"))
+    (set log (if (or (is-null raw) (= raw "")) (list) (json-parse raw)))
+    (append log (dict "verb" verb "args" (json-encode a)))
+    (state-set "fake.actions_log" (json-encode log))
+    (state-set-tree "fake.actions" log))
+  (defun sl-fake-act (verb h a)
+    (sl-fake-record verb a)
+    (set tree (sl-fake-tree h))
+    (set me (sl-text (state-get "me.nick")))
+    (set by (if (= me "") "admin console" me))
+    (set note (sl-fake-do verb tree a by (sl-iso (time-now))))
+    (if (not (is-null note))
+      (set-attr tree "oplog" (cons (dict "time" (get-attr note "time") "actor" by
+                                         "action" (get-attr note "action")
+                                         "target" (get-attr note "target")
+                                         "reason" (get-attr note "reason"))
+                                   (get-attr tree "oplog"))))
+    (sl-fake-save h tree (or (= verb "set") (= verb "save_doc")))
+    #t)
+  ; Applies VERB to TREE in place; returns the operator log's new entry, or nil for none.
+  (defun sl-fake-do (verb tree a by now)
+    (if (or (= verb "kick") (= verb "redirect"))
+      (begin
+        (set-attr tree "online" (sl-fake-without (get-attr tree "online") "nick" (nth a 0)))
+        (sl-event "info" (str-concat (if (= verb "kick") "kicked " "redirected ") (nth a 0)) "admin")
+        (return (dict "time" now "action" verb "target" (nth a 0)
+                      "reason" (nth a (if (= verb "kick") 1 2))))))
+    (if (= verb "ban")
+      (begin
+        (set bans (get-attr tree "bans"))
+        (append bans (dict "id" (sl-text (+ 100 (length bans))) "target" (nth a 0) "start" now
+                           "end" (if (= (nth a 1) "perm") "permanent" (str-concat "+" (nth a 1)))
+                           "reason" (nth a 2) "by" by))
+        (set-attr tree "bans" bans)
+        (sl-event "info" (str-concat "banned " (nth a 0) " (" (nth a 1) ")") "admin")
+        (return (dict "time" now "action" "ban" "target" (nth a 0) "reason" (nth a 2)))))
+    (if (= verb "unban")
+      (begin
+        (set-attr tree "bans" (sl-fake-without (get-attr tree "bans") "target" (nth a 0)))
+        (sl-event "info" (str-concat "removed the ban on " (nth a 0)) "admin")
+        (return (dict "time" now "action" "unban" "target" (nth a 0) "reason" ""))))
+    (if (= verb "set")
+      (begin
+        (set k (nth a 0))
+        (if (string.starts-with k "location_")
+          (set-attr (get-attr tree "policy") (sl-fake-policy-field k) (nth a 1))
+          (set-attr (get-attr tree "settings") k (nth a 1)))
+        (sl-event "info" (str-concat "set " k) "admin")
+        (return (dict "time" now "action" "set" "target" k "reason" (nth a 1)))))
+    (if (= verb "save_doc")
+      (begin
+        (set-attr (get-attr tree "docs") (nth a 0) (nth a 1))
+        (sl-event "info" (str-concat "saved the " (if (= (nth a 0) "motd") "message of the day" "rules")) "admin")
+        (return (dict "time" now "action" (str-concat "edit_" (nth a 0)) "target" "" "reason" ""))))
+    (if (= verb "register_lists")
+      (begin
+        (for r (get-attr tree "hublists")
+          (if (= (get-attr r "method") "push")
+            (begin (set-attr r "outcome" "sent") (set-attr r "at" now))))
+        (sl-event "info" "registered with the hub lists" "admin")
+        (return nil)))
+    (if (= verb "page")
+      (begin
+        (set p (get-attr tree "connections_page"))
+        (set o (+ (float (get-attr p "offset")) (float (nth a 0))))
+        (set-attr p "offset" (sl-text (int (if (< o 0) 0 o))))
+        (return nil)))
+    (if (= verb "refresh") (return nil))
+    (sl-event "error" (str-concat "no action " verb) "admin")
+    nil)
+  (defun sl-fake-policy-field (k)
+    (if (= k "location_policy") (return "mode"))
+    (if (= k "location_countries") (return "countries"))
+    (if (= k "location_unknown") (return "unknown"))
+    (if (= k "location_exempt") (return "exempt"))
+    "exempt_accounts")

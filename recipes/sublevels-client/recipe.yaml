@@ -1,0 +1,48 @@
+schema_version: 1
+recipe:
+  name: sublevels-client
+  upstream_version: "0.1.0"
+  cvc_revision: 1
+  maintainer: "cvcpkg group"
+  maintainer_email: "info@cvcpkg.org"
+  maintainer_url: "https://cvcpkg.org"
+  homepage: https://github.com/cy-pca/sublevels
+  license: MIT
+  tags: [client, direct-connect, nmdc, ariadne, admin]
+  description: >-
+    The sublevels client's apps, as Ariadne documents that run in a terminal (ari, FTXUI or
+    tvision) or a window (arigl). This first cut is the admin console for operators of a sublevels
+    hub: settings, the message of the day and rules, hub lists, the location policy, bans, the
+    operator and connection logs, analytics, and the users online with kick, redirect and ban.
+    `sublevels-client admin --hub URL --token-file FILE` starts it.
+
+# Documents and a launcher, nothing compiled, so one build serves every platform ari runs on. The
+# components install as cvc://components/sublevels/* (docs/CLIENT_UI.md CU-D3). When nicotina and
+# cyprty ship their views as component packages, this depends on them, never the other way round.
+source:
+  # This repository: recipes/sublevels-client/../.. is its root.
+  type: vendored
+  path: ../..
+
+patches: []
+
+depends:
+  build: []
+  runtime:
+    - name: ari
+      version: ">=4.0.11"
+    - name: arigl  # the window form (--window); the terminal needs only ari
+      version: ">=4.0.11"
+  host_tools: []
+
+build:
+  build_type_independent: true
+  matrix:
+    - platform: any
+      script: build.sh
+
+package:
+  files:
+    - bin/sublevels-client
+    - share/sublevels-client/
+    - share/doc/sublevels-client/

@@ -21,6 +21,7 @@ Connect implementation, and a change here names the spec sections it implements.
 | `bans.py` | P6 §4 | Bans by `nick:`, `id:`, `ip:`, `net:` and `account:`, kept in the data directory, and the checks at connect, `$ValidateNick` and `$MyPass` |
 | `operators.py` | P6 | Kick, close, redirect, ban, unban, info, topic and documents, for NMDC operators, native ones (room-call) and the admin API; the `+`/`!` commands; `$UserCommand` menus |
 | `analytics.py` | D14 | Samples every 10 s (gauges, and counter changes), rolled up by the minute and the hour, stored with the connection log; the public user-count series |
+| `console.py` | C1 | `GET /admin/console`: the admin console's subtree in spec/client/STATE.md's shape (rows, text, ISO times, chart series), for one `state-set-tree` in the client |
 | `counters.py` | D14 | The counters, in memory; `Hub.stats()` adds the live values |
 | `config.py` | | `HubConfig`, from `SUBLEVELS_*` variables |
 
