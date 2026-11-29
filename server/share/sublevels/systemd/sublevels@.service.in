@@ -1,0 +1,43 @@
+# sublevels@.service: one sublevels hub per instance (sublevels@main, sublevels@paladin, ...),
+# made by `sublevels unit` for the install it runs from (docs/DEPLOY.md;
+# docs/MIGRATION_FROM_VERLIHUB.md G2). The instance's settings are /etc/sublevels/%i.env.
+[Unit]
+Description=sublevels hub %i
+Documentation=https://github.com/cy-pca/sublevels/blob/main/docs/DEPLOY.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sublevels
+Group=sublevels
+# The hub's data (accounts, bans, documents, the connection log, the salt) and its certificate
+# copy, owned by the service user: /var/lib/sublevels/%i.
+StateDirectory=sublevels/%i
+StateDirectoryMode=0750
+Environment=SUBLEVELS_DATA_DIR=/var/lib/sublevels/%i
+EnvironmentFile=/etc/sublevels/%i.env
+# SUBLEVELS_SERVE_ARGS, from the env file: sublevels serve's flags (relay ports, --nmdc, --http...).
+ExecStart=@PREFIX@/bin/sublevels serve $SUBLEVELS_SERVE_ARGS
+# SIGTERM: the hub closes its connections and the relay drains, as sublevels serve does.
+KillSignal=SIGTERM
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=5
+# Port 411 without root, and nothing else.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

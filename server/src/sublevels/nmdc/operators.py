@@ -120,11 +120,20 @@ class Operators:
 
     # -- §3, §4: bans ------------------------------------------------------------------------------
 
-    def ban(self, actor: str, role: str, target: str, duration: str, reason: str = "") -> dict:
+    def ban(self, actor: str, role: str, target: str, duration: str, reason: str = "",
+            *, until: float | None = None, start: float | None = None) -> dict:
+        """``until`` (Unix seconds, admins only): an end in place of a duration, for an imported
+        ban; ``start``: when it began."""
         need(role, "op")
         try:
             kind, value = parse_target(target)
-            seconds = parse_duration(duration)
+            if until is not None:
+                need(role, "admin")
+                seconds = until - self.hub.bans.wall()
+                if seconds <= 0:
+                    raise OpError("that ban has already ended")
+            else:
+                seconds = parse_duration(duration)
         except BanError as e:
             raise OpError(str(e)) from None
         hub = self.hub
@@ -146,7 +155,7 @@ class Operators:
                 client_id = u.identity
                 addresses = hub.addresses_of(u.identity)[:16]
         reason = reason.strip() or f"banned by {actor}"
-        b = hub.bans.add(kind, value, seconds, reason, actor, client_id, addresses)
+        b = hub.bans.add(kind, value, seconds, reason, actor, client_id, addresses, start=start)
         closed = []
         for s in list(hub.sessions.values()):
             if s.state != "closed" and hub.bans.matches(b, s) \

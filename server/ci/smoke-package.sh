@@ -28,6 +28,8 @@ trap cleanup EXIT
 fail() { echo "smoke-package: FAIL: $*" >&2; exit 1; }
 
 "$bin/sublevels" version | grep -q '^sublevels ' || fail "sublevels version"
+# The systemd unit for this install (docs/DEPLOY.md).
+"$bin/sublevels" unit | grep -qF "ExecStart=$(cd "$bin/.." && pwd)/bin/sublevels serve" || fail "sublevels unit"
 read -r state media ws http nmdc nmdcs < <("$bin/python3.12" -c '
 import socket
 socks = [socket.socket() for _ in range(6)]
