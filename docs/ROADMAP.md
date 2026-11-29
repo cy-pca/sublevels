@@ -164,6 +164,7 @@ runners only.
   - Deploy: `hub.sublevels.net` in the sublevels.net zone (transfix/dns-zones), on the arisrvx host
     with TX.WTF and the rooms. TLS is terminated in the service, with the host's certificate,
     because NMDC is raw TCP and the web reverse proxy does not carry it.
+  - Moving the two Verlihub hubs, wintermute and paladin, onto sublevels: [MIGRATION_FROM_VERLIHUB.md](MIGRATION_FROM_VERLIHUB.md).
 - **M2b, a hublist** (D16, P10): registrations on 2501, the pinger, `hublist.xml.bz2` over HTTP, operator moderation, the cluster's hubs, and the `+hublist` view. It is
   tested with DC++, AirDC++ and ncdc loading the list as black boxes.
 - **M3, the sublevels client, native.** The client UI plan is [CLIENT_UI.md](CLIENT_UI.md): views, the state model, libcvc widgets U1-U7, and order C0-C5. Components in `client/` for the hub list, user list, main chat,
