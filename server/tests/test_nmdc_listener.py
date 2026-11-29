@@ -3,6 +3,7 @@ certificate reload. Each test runs its own event loop; no pycvc is needed."""
 
 import asyncio
 import shutil
+import socket
 import ssl
 import subprocess
 
@@ -336,3 +337,98 @@ def test_location_policy_lets_operators_in_with_their_password(transport):
     users, actions = run(go())
     assert users == {"op"}
     assert "location_exempt" in actions and "refused_location" in actions
+
+
+@needs_openssl
+def test_tls_and_plain_on_one_port(tmp_path):
+    """P7 §1's first-byte detection on the native engine: a TLS client and a plain one log in on
+    the same port, each as what it is."""
+    from sublevels.nmdc.engine import available
+    if not available():
+        pytest.skip("no connection engine")
+    from pycvc.ariadne import net as pnet  # noqa: F401
+    cert, key = make_cert(tmp_path)
+
+    async def go():
+        hub = Hub(HubConfig(nmdc_listen="127.0.0.1:0", nmdcs_listen="off", tls_cert=cert,
+                            tls_key=key, transport="engine", detect_tls=True, detect_tls_ms=200))
+        try:
+            listeners = await start_listeners(hub)
+        except RuntimeError as e:
+            if "TLS" in str(e):
+                pytest.skip(str(e))
+            raise
+        port = {p: n for p, _, n in listeners.addresses()}["nmdc"]
+        try:
+            secure = Client("secure")
+            await secure.connect("127.0.0.1", port, tls=True)
+            await secure.login()
+            plain = Client("plain")
+            await plain.connect("127.0.0.1", port)
+            loop = asyncio.get_running_loop()
+            t0 = loop.time()
+            await plain.login()
+            waited = loop.time() - t0
+            users = {n: (u.protocol, u.tls) for n, u in hub.users.items()}
+            return users, waited, hub.keyprint
+        finally:
+            await listeners.close(hub)
+
+    users, waited, kp = run(go())
+    assert users == {"secure": ("nmdcs", True), "plain": ("nmdc", False)}
+    assert waited >= 0.15  # a plain client waits out the detection
+    assert kp.startswith("SHA256/")
+
+
+def test_tls_only_on_one_port_moves_plain_clients(tmp_path):
+    """TLS only, with detection on: a TLS client logs in, and a plain one on the same port gets
+    the bot's line and $ForceMove to nmdcs:// with the keyprint (P7 §1, D11)."""
+    from sublevels.nmdc.engine import available
+    if not available():
+        pytest.skip("no connection engine")
+    cert, key = make_cert(tmp_path)
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    async def go():
+        hub = Hub(HubConfig(nmdc_listen=f"127.0.0.1:{port}", nmdcs_listen="off", tls_cert=cert,
+                            tls_key=key, transport="engine", detect_tls=True, detect_tls_ms=150,
+                            tls_required=True, nmdcs_address=f"nmdcs://127.0.0.1:{port}"))
+        try:
+            listeners = await start_listeners(hub)
+        except RuntimeError as e:
+            if "TLS" in str(e):
+                pytest.skip(str(e))
+            raise
+        try:
+            secure = Client("secure")
+            await secure.connect("127.0.0.1", port, tls=True)
+            await secure.login()
+            plain = Client("plain")
+            await plain.connect("127.0.0.1", port)
+            got = []
+            try:
+                for _ in range(6):
+                    got.append(await plain.read(timeout=2))
+            except Exception:
+                pass
+            return got, set(hub.users), hub.keyprint
+        finally:
+            await listeners.close(hub)
+
+    got, users, kp = run(go())
+    assert users == {"secure"}
+    assert any(m.startswith("<sublevels> ") for m in got), got
+    assert f"$ForceMove nmdcs://127.0.0.1:{port}/?kp={kp}|" in got, got
+
+
+def test_tls_detection_needs_the_engine(tmp_path):
+    async def go():
+        hub = Hub(HubConfig(nmdc_listen="127.0.0.1:0", nmdcs_listen="off", tls_cert="c",
+                            tls_key="k", transport="asyncio", detect_tls=True))
+        with pytest.raises(RuntimeError, match="native engine"):
+            await start_listeners(hub)
+
+    run(go())

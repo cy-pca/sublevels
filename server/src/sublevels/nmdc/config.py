@@ -36,6 +36,12 @@ class HubConfig:
     password_requires_tls: bool = True  # P2 §4
     tls_required: bool = False  # P7 §1
     nmdcs_address: str = ""  # the nmdcs:// address the bot names, e.g. nmdcs://hub.example:4111
+    # TLS on the plain port too (P7 §1): the hub waits detect_tls_ms for a client's first byte, and
+    # a TLS record (0x16) makes it an NMDCS connection; nothing in time, or any other byte, and it
+    # is plain. It adds the wait to every plain login, so it is off by default. It needs the native
+    # engine with TLS (libcvc 4.0.10+) and the certificate (tls_cert, tls_key).
+    detect_tls: bool = False
+    detect_tls_ms: int = 300
     # Listeners (P7 §1). "off" for none. Port 411 needs privileges a service may not have.
     nmdc_listen: str = "0.0.0.0:411"
     nmdcs_listen: str = "0.0.0.0:4111"
@@ -175,6 +181,8 @@ class HubConfig:
                 kw[name] = float(env[var])
         if env.get("SUBLEVELS_HUBLIST_INTERVAL"):
             kw["hublist_interval"] = float(env["SUBLEVELS_HUBLIST_INTERVAL"])
+        if env.get("SUBLEVELS_DETECT_TLS_MS"):
+            kw["detect_tls_ms"] = int(env["SUBLEVELS_DETECT_TLS_MS"])
         if env.get("SUBLEVELS_ZPIPE_MIN"):
             kw["zpipe_min"] = int(env["SUBLEVELS_ZPIPE_MIN"])
         if env.get("SUBLEVELS_MAX_USERS"):
@@ -184,7 +192,8 @@ class HubConfig:
                           "SUBLEVELS_COUNTRY_PREFIX": "country_prefix",
                           "SUBLEVELS_KICK_NOTICE_ALL": "kick_notice_all",
                           "SUBLEVELS_PASSWORD_REQUIRES_TLS": "password_requires_tls",
-                          "SUBLEVELS_ALLOW_GUESTS": "allow_guests"}.items():
+                          "SUBLEVELS_ALLOW_GUESTS": "allow_guests",
+                          "SUBLEVELS_DETECT_TLS": "detect_tls"}.items():
             if env.get(var):
                 kw[name] = env[var].strip().lower() in ("1", "true", "yes", "on")
         if env.get("SUBLEVELS_RESERVED_NICKS"):
