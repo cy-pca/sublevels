@@ -9,6 +9,8 @@ name: ci
 #           tests, `python -m sublevels.server` end to end, and the S7 ServerHarness tests: none may
 #           skip), then server/ci/smoke.sh: the service in arisrvx, its room-call export
 #           registered, /healthz, NMDC and NMDCS logins, SIGTERM, a clean exit.
+#   db      the hub's database (D17): the whole suite on SQLite in memory and in a file, PostgreSQL
+#           and MySQL (service containers), and the models and migrations checked on each.
 #   package the cvcpkg recipe built into a prefix, and the installed `sublevels` command run in each
 #           TX.WTF mode (server/ci/smoke-package.sh).
 #   interop-ncdc  ncdc (Ubuntu's package) as a black box against the hub (server/interop/).
@@ -62,8 +64,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install fastapi, uvicorn, sqlalchemy, maxminddb, httpx and pytest (PyPI)
-        run: python -m pip install --quiet fastapi uvicorn sqlalchemy maxminddb httpx pytest
+      - name: Install fastapi, uvicorn, the database stack, maxminddb, httpx and pytest (PyPI)
+        run: |
+          python -m pip install --quiet fastapi uvicorn sqlalchemy sqlmodel "alembic>=1.20" \
+            aiosqlite maxminddb httpx pytest
       - name: pytest
         run: python -m pytest -rs
 
@@ -91,6 +95,70 @@ jobs:
         run: bash server/ci/smoke.sh ~/sublevels-ci/deps/bin/arisrvx
       - name: arisrvx smoke run, plain NMDC on asyncio (the fallback setting)
         run: SUBLEVELS_NMDC_TRANSPORT=asyncio bash server/ci/smoke.sh ~/sublevels-ci/deps/bin/arisrvx
+
+  db:
+    # The hub's database (D17, docs/DATABASE.md): the whole test suite on each backend, with
+    # cvcpkg's stack (server/ci/install.sh), so the Host and engine tests run with each too:
+    # SQLite in memory and in a file, and PostgreSQL 16 and MySQL 8.4 as service containers
+    # (SUBLEVELS_TEST_DB, tests/conftest.py). Then `sublevels db check`: the models and the
+    # migrations agree there.
+    name: db (${{ matrix.backend }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: sqlite-memory
+            test_db: memory
+            check_url: sqlite://
+          - backend: sqlite-file
+            test_db: file
+            check_url: sqlite:///check.sqlite3
+          - backend: postgresql
+            test_db: postgresql://sublevels:sublevels@127.0.0.1:5432/hubs
+            check_url: postgresql://sublevels:sublevels@127.0.0.1:5432/hubs
+            postgres: postgres:16
+          - backend: mysql
+            test_db: mysql://root:sublevels@127.0.0.1:3306/sublevels
+            check_url: mysql://root:sublevels@127.0.0.1:3306/sublevels
+            mysql: mysql:8.4
+    services:
+      # A service with an empty image is not started: each leg gets only its own server.
+      postgres:
+        image: ${{ matrix.postgres || '' }}
+        env:
+          POSTGRES_USER: sublevels
+          POSTGRES_PASSWORD: sublevels  # a throwaway container's, not a secret
+          POSTGRES_DB: hubs
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U sublevels" --health-interval 2s --health-timeout 5s
+          --health-retries 30
+      mysql:
+        image: ${{ matrix.mysql || '' }}
+        env:
+          MYSQL_ROOT_PASSWORD: sublevels  # a throwaway container's, not a secret
+          MYSQL_DATABASE: sublevels
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -psublevels" --health-interval 2s
+          --health-timeout 5s --health-retries 60
+    env:
+      SUBLEVELS_TEST_DB: ${{ matrix.test_db }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-cvcpkg
+      - name: Install arisrvx, pycvc, the ASGI and database stacks (cvcpkg)
+        run: bash server/ci/install.sh ~/sublevels-ci
+      - name: pytest, the whole suite on ${{ matrix.backend }}
+        working-directory: server
+        run: ~/sublevels-ci/deps/bin/python3.12 -m pytest -rs -p no:cacheprovider
+      - name: The models and the migrations agree
+        working-directory: server
+        run: |
+          PYTHONPATH=src ~/sublevels-ci/deps/bin/python3.12 -m sublevels.db \
+            --db "${{ matrix.check_url }}" check
 
   package:
     # The cvcpkg recipe (recipes/sublevels) built into a prefix beside arisrvx and pycvc from

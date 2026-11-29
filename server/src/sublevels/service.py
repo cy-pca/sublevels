@@ -87,17 +87,29 @@ class Service:
             return {"registered": [], **self.admin_hublists()}
         return {"registered": await self.hublists.register_now(), **self.hublists.status()}
 
-    def analytics(self, metric: str = "", resolution: str = "10s", since: float | None = None,
-                  until: float | None = None) -> dict:
-        """D14 for operators: one metric's points, or (no metric) the metrics there are."""
+    async def analytics(self, metric: str = "", resolution: str = "10s",
+                        since: float | None = None, until: float | None = None) -> dict:
+        """D14 for operators: one metric's points (every run's, from the database), or (no
+        metric) the metrics there are."""
         if self.hub is None:
             return {"metrics": []}
         a = self.hub.analytics
         if not metric:
             return {"metrics": a.metrics(), "resolutions": ["10s", "1m", "1h"]}
-        return a.query(metric, resolution, since, until)
+        return await a.query(metric, resolution, since, until)
 
-    def admin_console(self, *, connections_offset: int = 0, connections_limit: int = 50,
+    def analytics_live(self, metric: str = "", resolution: str = "10s",
+                       since: float | None = None, until: float | None = None) -> dict:
+        """The same from this run's memory: for room-calls, which run on the hub's loop and so
+        never wait for the database."""
+        if self.hub is None:
+            return {"metrics": []}
+        a = self.hub.analytics
+        if not metric:
+            return {"metrics": a.metrics(), "resolutions": ["10s", "1m", "1h"]}
+        return a.query_live(metric, resolution, since, until)
+
+    async def admin_console(self, *, connections_offset: int = 0, connections_limit: int = 50,
                       metrics: tuple[str, ...] = ("users", "chat", "search", "bytes_out")) -> dict:
         """The admin console's subtree, admin.<h> in spec/client/STATE.md's shape, in one reply:
         rows as lists of dicts with text fields, times as UTC ISO 8601, D14's series as the comma
@@ -105,7 +117,7 @@ class Service:
         have a step budget; this keeps the mapping here, in Python)."""
         from .nmdc.console import console_tree
 
-        return console_tree(self, connections_offset=connections_offset,
+        return await console_tree(self, connections_offset=connections_offset,
                             connections_limit=connections_limit, metrics=metrics)
 
     def operator_call(self, principal: dict, action: str, *args) -> dict:
@@ -132,7 +144,8 @@ class Service:
                 return {"ok": True, **ops.info(str(args[0]))}
             if action == "analytics":
                 since = float(args[2]) if len(args) > 2 and args[2] not in ("", None) else None
-                return {"ok": True, **self.analytics(str(args[0]), str(args[1] or "10s"), since)}
+                return {"ok": True, **self.analytics_live(str(args[0]), str(args[1] or "10s"),
+                                                          since)}
         except (OpError, ValueError) as e:
             return {"ok": False, "error": str(e)}
         return {"ok": False, "error": f"no action {action!r}"}

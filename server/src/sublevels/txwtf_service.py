@@ -13,11 +13,19 @@ The mode is ``--txwtf`` (plain python) or ``$SUBLEVELS_TXWTF``:
 - ``off``: no TX.WTF.
 
 Accounts and native sign-in through TX.WTF are M2's (roadmap D9); M1 only places the service.
+
+**One database server (D17).** Embedded, TX.WTF uses the same server as the hub, with its own
+schema: when ``TXWTF_DB_URL`` is not set, it is set from the hub's database
+(``sublevels.db.txwtf_url``): the same PostgreSQL URL with ``TXWTF_DB_SCHEMA`` set to
+``$SUBLEVELS_TXWTF_DB_SCHEMA`` (``txwtf``), the same MySQL server with the database ``txwtf``, or a
+``txwtf.sqlite3`` beside the hub's SQLite file. An in-memory hub database gives TX.WTF nothing; it
+then uses its own default.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 
 log = logging.getLogger("sublevels.txwtf")
@@ -56,11 +64,32 @@ def load_app():
     return create_app()
 
 
-def start(asked: str | None, listen: str | None, serve_asgi) -> TxwtfPlan:
-    """Carry out the plan: serve TX.WTF here with ``serve_asgi(app, host=, port=)`` if embedded."""
+def database_env(db_url: str, env=None) -> dict[str, str]:
+    """The ``TXWTF_DB_*`` variables an embedded TX.WTF gets from the hub's database URL, unless
+    they are set already."""
+    from .db import redact, txwtf_url
+
+    env = os.environ if env is None else env
+    if not db_url or env.get("TXWTF_DB_URL"):
+        return {}
+    url, schema = txwtf_url(db_url, env.get("SUBLEVELS_TXWTF_DB_SCHEMA") or "txwtf")
+    if not url:
+        return {}
+    out = {"TXWTF_DB_URL": url}
+    if schema:
+        out["TXWTF_DB_SCHEMA"] = schema
+    log.info("TX.WTF: its database on the hub's server: %s%s", redact(url),
+             f" (schema {schema})" if schema else "")
+    return out
+
+
+def start(asked: str | None, listen: str | None, serve_asgi, db_url: str = "") -> TxwtfPlan:
+    """Carry out the plan: serve TX.WTF here with ``serve_asgi(app, host=, port=)`` if embedded,
+    on the hub's database server (``db_url``) unless TX.WTF has its own."""
     p = plan(asked, listen)
     if p.mode != "embedded":
         return p
+    os.environ.update(database_env(db_url))
     try:
         app = load_app()
     except ImportError as e:

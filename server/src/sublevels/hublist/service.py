@@ -1,7 +1,7 @@
 """Hublist mode (D16): its settings, its timers, and what the HTTP API calls.
 
-Off by default. ``SUBLEVELS_HUBLIST=on`` turns it on; it then needs somewhere to keep its entries
-(``SUBLEVELS_HUBLIST_DB``, a SQLAlchemy URL, else ``<data_dir>/hublist.sqlite3``).
+Off by default. ``SUBLEVELS_HUBLIST=on`` turns it on; it keeps its entries in the hub's database
+(``sublevels.db``, D17: ``SUBLEVELS_DB_URL``, or the data directory's), so it needs one.
 
 - ``SUBLEVELS_HUBLIST_LISTEN``: the registration server (default 0.0.0.0:2501; ``off`` for none)
 - ``SUBLEVELS_HUBLIST_NAME``, ``SUBLEVELS_HUBLIST_URL``: what the list calls itself, in the XML
@@ -44,7 +44,6 @@ PUBLISHED = 200  # listed hubs in the published tree, most users first
 class HublistConfig:
     enabled: bool = False
     listen: str = "0.0.0.0:2501"
-    db: str = ""
     name: str = "sublevels"
     url: str = ""
     check_key: bool = True
@@ -59,11 +58,12 @@ class HublistConfig:
             v = env.get(var)
             return default if v is None or v == "" else v.strip().lower() in ("1", "on", "true",
                                                                               "yes")
-        db = env.get("SUBLEVELS_HUBLIST_DB", "")
-        if not db and data_dir:
-            db = "sqlite:///" + os.path.join(os.path.abspath(data_dir), "hublist.sqlite3")
+        if env.get("SUBLEVELS_HUBLIST_DB"):
+            raise ValueError("SUBLEVELS_HUBLIST_DB is gone: the hub list is kept in the hub's "
+                             "database (SUBLEVELS_DB_URL); `sublevels db import` brings an old "
+                             "hublist.sqlite3 in")
         return cls(enabled=on("SUBLEVELS_HUBLIST", False),
-                   listen=env.get("SUBLEVELS_HUBLIST_LISTEN") or cls.listen, db=db,
+                   listen=env.get("SUBLEVELS_HUBLIST_LISTEN") or cls.listen,
                    name=env.get("SUBLEVELS_HUBLIST_NAME") or cls.name,
                    url=env.get("SUBLEVELS_HUBLIST_URL", ""),
                    check_key=on("SUBLEVELS_HUBLIST_CHECK_KEY", True),
@@ -73,15 +73,14 @@ class HublistConfig:
 
 
 class Hublist:
-    def __init__(self, cfg: HublistConfig, *, geo=None, clock=time.time, rand=random.random,
-                 pinger_fn=None, tree=None, own: str = "", fetch_fn=None):
-        if not cfg.db:
-            raise ValueError("SUBLEVELS_HUBLIST=on needs SUBLEVELS_HUBLIST_DB or a data "
-                             "directory for its entries")
-        if cfg.db.startswith("sqlite:///"):
-            os.makedirs(os.path.dirname(cfg.db[len("sqlite:///"):]) or ".", exist_ok=True)
+    def __init__(self, cfg: HublistConfig, *, db=None, geo=None, clock=time.time,
+                 rand=random.random, pinger_fn=None, tree=None, own: str = "", fetch_fn=None):
+        """``db``: the hub's database (``sublevels.db.Database``); without one, the entries last
+        for the run."""
         self.cfg, self.geo, self.clock, self.rand = cfg, geo, clock, rand
-        self.store = Store(cfg.db, clock=clock)
+        self.store = Store(db, clock=clock)
+        if db is not None:  # at startup, before anything is served
+            self.store.load(db.read_sync(lambda conn: Store.fetch(conn, clock())))
         self.lists = Lists(self.store, name=cfg.name, url=cfg.url, clock=clock)
         self.registrar = RegistrationServer(self.store, check_key=cfg.check_key,
                                             on_registered=lambda e: None)

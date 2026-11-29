@@ -42,7 +42,7 @@ def _row(d: dict, fields: dict[str, str]) -> dict[str, str]:
     return out
 
 
-def console_tree(service, *, connections_offset: int = 0, connections_limit: int = 50,
+async def console_tree(service, *, connections_offset: int = 0, connections_limit: int = 50,
                  metrics=("users", "chat", "search", "bytes_out")) -> dict[str, Any]:
     hub = service.hub
     s = hub.settings()
@@ -67,7 +67,7 @@ def console_tree(service, *, connections_offset: int = 0, connections_limit: int
     oplog = [_row(a, {"time": "at@iso", "actor": "actor", "action": "action",
                       "target": "target", "reason": "reason"})
              for a in reversed(list(hub.actions)[-200:])]
-    conns = hub.connections(limit=connections_limit, offset=connections_offset)
+    conns = await hub.connections(limit=connections_limit, offset=connections_offset)
     cfields = {"opened": "opened_at@iso", "closed": "closed_at@iso", "nick": "nick",
                "account": "account", "client_id": "client_id", "address": "address",
                "country": "country", "city": "city", "client": "client", "version": "version",
@@ -85,7 +85,7 @@ def console_tree(service, *, connections_offset: int = 0, connections_limit: int
     online.sort(key=lambda r: r["nick"].casefold())
     stats = {}
     for m in metrics:
-        pts = hub.analytics.query(m, "10s", since=now - 3600)["points"]
+        pts = (await hub.analytics.query(m, "10s", since=now - 3600))["points"]
         stats[m] = ",".join(f"{v:g}" for _, v in pts)
     return {
         "role": "admin",

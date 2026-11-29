@@ -57,6 +57,12 @@ def build() -> dict:
     import time as _time
     real = _time.time
     _time.time = lambda: FIXED
+    import asyncio
+
+    from sublevels.db import Database
+
+    db = Database("sqlite+aiosqlite://").start()  # the hub's database, in memory
+    db.prepare()
     try:
         w = World(HubConfig(name="Example Hub", topic="the example topic",
                             description="a hub for the console's fixture",
@@ -64,13 +70,9 @@ def build() -> dict:
                             hublists=("hublist.example.org", "pinger.example.org;method=pinger"),
                             motd=("Welcome to the example hub.", "Be kind."),
                             rules=("1. No spam.", "2. Share something.")),
-                  accounts=Accounts())
+                  accounts=Accounts(), db=db)
         w.hub.geo = Geo()
         w.hub.bans.wall = lambda: FIXED
-        import tempfile
-        from sublevels.nmdc.connlog import ConnLog
-        db = os.path.join(tempfile.mkdtemp(), "c.sqlite3")
-        w.hub.connlog = ConnLog(f"sqlite:///{db}")
         clock = [FIXED - 600]
         w.hub.analytics.clock = lambda: clock[0]
         w.hub.analytics.tick()
@@ -92,18 +94,17 @@ def build() -> dict:
         clock[0] += 10
         w.hub.analytics.tick()
         w.hub.connlog.flush()
-        w.hub.connlog = ConnLog(f"sqlite:///{db}")
         service = Service()
         service.hub = w.hub
         service.hublists = Publisher(w.hub)
         service.hublists.targets[0].attempts.append(
             {"target": "hublist.example.org:2501", "at": FIXED - 60, "outcome": "sent"})
-        tree = service.admin_console()
+        tree = asyncio.run(service.admin_console())
         tree["updated"] = "2027-01-15T08:00:00Z"
-        w.hub.connlog.flush()
         return tree
     finally:
         _time.time = real
+        db.close()
 
 
 if __name__ == "__main__":

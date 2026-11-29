@@ -1,7 +1,9 @@
 """Run the NMDC hub alone, on plain asyncio with the standard library only (no pycvc, no arisrvx,
 no HTTP): for interop runs and the soak, where the hub is what is measured. Settings are the
 ``SUBLEVELS_*`` variables (``HubConfig.from_env``), with the hub's accounts from
-``SUBLEVELS_ACCOUNTS_FILE`` when it is set. It writes ``hub.stats()`` as JSON to
+``SUBLEVELS_ACCOUNTS_FILE`` when it is set. With ``SUBLEVELS_DB_URL`` or a data directory it keeps
+the hub's database (D17), as the service does; that needs SQLAlchemy, SQLModel, Alembic and the
+backend's async driver. It writes ``hub.stats()`` as JSON to
 ``--stats FILE`` every second and on exit, and stops on SIGTERM or SIGINT.
 
     python tools/run_hub.py [--stats FILE]
@@ -24,17 +26,24 @@ from sublevels.nmdc import Hub, HubConfig, start_listeners  # noqa: E402
 
 async def main(stats_path: str) -> int:
     cfg = HubConfig.from_env()
-    accounts = None
-    if cfg.accounts_file:
-        from sublevels.nmdc.accounts import FileAccounts
+    from sublevels.nmdc.accounts import Accounts
 
-        accounts = FileAccounts(cfg.accounts_file)
-    hub = Hub(cfg, accounts=accounts)
+    db = None
+    if cfg.db_url or cfg.data_dir:
+        from sublevels.db import open_database
+
+        db = await asyncio.to_thread(open_database, cfg)
+    accounts = Accounts(db) if db is not None else (
+        Accounts.from_json(cfg.accounts_file) if cfg.accounts_file else None)
+    hub = Hub(cfg, accounts=accounts, db=db)
+    await hub.load_async()
+    loop = asyncio.get_running_loop()
+    if db is not None:
+        accounts.start(loop.call_later, loop)
     listeners = await start_listeners(hub)
     for proto, host, port in listeners.addresses():
         print(f"listening {proto} {host} {port}", flush=True)
     stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
 
@@ -53,6 +62,9 @@ async def main(stats_path: str) -> int:
             pass
     await listeners.close(hub)
     dump()
+    if db is not None:
+        accounts.stop()
+        await asyncio.to_thread(db.close)
     return 0
 
 

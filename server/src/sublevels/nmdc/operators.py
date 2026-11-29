@@ -13,12 +13,15 @@ room's messages do not carry.
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 
 from .accounts import RANK
 from .bans import BanError, parse_duration, parse_target, until_text
 from .codec import escape, unescape
+
+log = logging.getLogger("sublevels.operators")
 
 KICK_REASON_WINDOW = 10.0  # seconds: the kicker's last private message to the victim (P6 §2)
 _ADDRESS = re.compile(r"((dchub|nmdcs|adcs?)://)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:\d{1,5})?/?")
@@ -164,7 +167,30 @@ class Operators:
                 hub.close(s, f"banned by {actor}")
                 closed.append(s.nick or s.ip)
         hub.oplog("ban", actor, b.target, reason, duration=seconds, ban=b.id, closed=closed)
+        if kind in ("id", "nick") and (client_id or kind == "id") and hub.connlog is not None:
+            self._widen_later(b.id, value if kind == "id" else client_id)
         return {"ok": True, "ban": b.as_dict(hub.bans.wall()), "closed": closed}
+
+    def _widen_later(self, ban_id: int, client_id: str) -> None:
+        """The ban covers the addresses the recent connections had at once; the older ones the
+        connection log has are added when the database answers (never waited for here)."""
+        import asyncio
+
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return  # not on a loop (a test calling straight in): the recent ones it is
+
+        async def widen():
+            try:
+                added = self.hub.bans.add_addresses(ban_id,
+                                                    await self.hub.logged_addresses(client_id))
+                if added:
+                    log.info("ban #%d: also covers %s, from the connection log", ban_id,
+                             ", ".join(added))
+            except Exception as e:
+                log.warning("ban #%d: the connection log's addresses: %s", ban_id, e)
+        loop.create_task(widen())
 
     def unban(self, actor: str, role: str, target: str) -> dict:
         need(role, "op")
@@ -207,7 +233,8 @@ class Operators:
                                             "region", "city", "client", "version", "protocol",
                                             "tls")},
                        role=u.role, online_for=round(hub.clock() - u.online_at))
-        out["recent"] = hub.connlog.query(nick=nick, limit=5) if hub.connlog is not None else []
+        k = nick.casefold()
+        out["recent"] = [r for r in reversed(hub.recent) if (r["nick"] or "").casefold() == k][:5]
         return out
 
     # -- admin: topic and documents ----------------------------------------------------------------

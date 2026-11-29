@@ -99,10 +99,16 @@ class HubConfig:
     location_exempt_roles: tuple[str, ...] = ("op", "admin")
     location_exempt_accounts: tuple[str, ...] = ()
     country_prefix: bool = False  # "[CC] " before descriptions in $MyINFO (D13, P2 §5)
-    # The connection log (D13): a SQLAlchemy URL; "" is <data_dir>/connections.sqlite3 when there
-    # is a data directory, and "off" keeps none.
+    # The database (D17, sublevels.db): a URL; "" is <data_dir>/sublevels.sqlite3 when there is a
+    # data directory, and none (everything for the run, in memory) when there is not. db_schema is
+    # sublevels' schema on PostgreSQL; db_upgrade "auto" migrates it at startup, "off" only checks.
+    db_url: str = ""
+    db_schema: str = "sublevels"
+    db_upgrade: str = "auto"
+    # The connection log (D13), in the database: "off" keeps none.
     connlog: str = ""
-    # Operators (P6). The hub's own accounts: a JSON file (accounts.py); "" is
+    # Operators (P6). The hub's accounts are in the database; this JSON file (accounts.py) is
+    # imported into it when it changes, or read for the run when there is no database. "" is
     # <data_dir>/accounts.json when that exists.
     accounts_file: str = ""
     op_max_ban: float = 86400.0  # the longest ban an op (not an admin) may make, in seconds
@@ -139,10 +145,16 @@ class HubConfig:
                 "SUBLEVELS_LOCATION_POLICY": "location_policy",
                 "SUBLEVELS_LOCATION_UNKNOWN": "location_unknown", "SUBLEVELS_CONNLOG": "connlog",
                 "SUBLEVELS_ACCOUNTS_FILE": "accounts_file", "SUBLEVELS_ZPIPE": "zpipe",
-                "SUBLEVELS_IDENTITY_SALT_FILE": "identity_salt_file"}
+                "SUBLEVELS_IDENTITY_SALT_FILE": "identity_salt_file",
+                "SUBLEVELS_DB_URL": "db_url", "SUBLEVELS_DB_SCHEMA": "db_schema",
+                "SUBLEVELS_DB_UPGRADE": "db_upgrade"}
         for var, name in text.items():
             if env.get(var):
                 kw[name] = env[var]
+        if kw.get("connlog", "off") != "off":
+            raise ValueError("SUBLEVELS_CONNLOG takes only 'off' now: the connection log is in "
+                             "the hub's database (SUBLEVELS_DB_URL); `sublevels db import` brings "
+                             "an old connections.sqlite3 in")
         if env.get("SUBLEVELS_LIMITS"):
             # "name=value,name=value" over the Limits defaults (soaks and tests).
             from dataclasses import fields as _fields

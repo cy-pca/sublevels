@@ -5,17 +5,15 @@ hub's own commands (P6). Vanilla NMDC users get them as chat lines from the hub 
 of the day at login, and either one on ``+motd`` and ``+rules``. Native clients read them under
 ``sublevels.hubs.<hub_id>.documents``, and anyone can read them at ``GET /documents/<name>``.
 
-With a data directory (``HubConfig.data_dir``) they are kept in ``<data_dir>/documents.json``, so
-an edit outlives a restart; without one, edits last for the run. Until an operator edits one, a
-document is the configured text (``HubConfig.motd``, ``HubConfig.rules``).
+With a database (``sublevels.db``, D17) an edit outlives a restart: the hub reads the documents at
+startup and writes each edit back through the database's writer. Without one, edits last for the
+run. Until an operator edits one, a document is the configured text (``HubConfig.motd``,
+``HubConfig.rules``). An admin's topic (P6 §3) is kept with them, as the document ``topic``.
 """
 
 from __future__ import annotations
 
-import json
 import logging
-import os
-import tempfile
 import time
 
 log = logging.getLogger("sublevels.documents")
@@ -30,28 +28,29 @@ class DocumentError(ValueError):
 
 
 class Documents:
-    def __init__(self, defaults: dict[str, tuple[str, ...]], data_dir: str = "",
-                 clock=time.time):
+    def __init__(self, defaults: dict[str, tuple[str, ...]], db=None, clock=time.time):
         self.clock = clock
-        self.path = os.path.join(data_dir, "documents.json") if data_dir else ""
+        self.db = db
         self.docs = {n: {"text": "\n".join(defaults.get(n, ())), "updated": None, "by": ""}
                      for n in NAMES}
         self._topic: dict | None = None  # an admin's !topic (P6 §3), kept with the documents
-        if self.path and os.path.exists(self.path):
-            try:
-                with open(self.path, encoding="utf-8") as f:
-                    saved = json.load(f)
-                if isinstance(saved.get("topic"), dict) and \
-                        isinstance(saved["topic"].get("text"), str):
-                    self._topic = saved["topic"]
-                for n in NAMES:
-                    if isinstance(saved.get(n), dict) and isinstance(saved[n].get("text"), str):
-                        self.docs[n] = {"text": saved[n]["text"],
-                                        "updated": saved[n].get("updated"),
-                                        "by": str(saved[n].get("by", ""))}
-            except (OSError, ValueError) as e:
-                log.warning("documents: could not read %s (%s): using the configured text",
-                            self.path, e)
+
+    @staticmethod
+    async def fetch(conn) -> list[dict]:
+        import sqlalchemy as sa
+
+        from ..db.models import Document
+
+        return [dict(r._mapping) for r in await conn.execute(sa.select(Document.__table__))]
+
+    def load(self, rows: list[dict]) -> None:
+        """The edits the database has (from :meth:`fetch`), at startup."""
+        for r in rows:
+            d = {"text": r["text"] or "", "updated": r["updated_at"], "by": r["by_actor"] or ""}
+            if r["name"] == "topic":
+                self._topic = d
+            elif r["name"] in NAMES:
+                self.docs[r["name"]] = d
 
     def lines(self, name: str) -> list[str]:
         text = self.docs[name]["text"]
@@ -74,7 +73,7 @@ class Documents:
         if any(ord(c) < 32 and c not in "\n\t" for c in text):
             raise DocumentError("control characters")
         self.docs[name] = {"text": text, "updated": round(self.clock(), 3), "by": by}
-        self._save()
+        self._save(name, self.docs[name])
         return self.get(name)
 
     def topic(self, default: str) -> str:
@@ -82,20 +81,20 @@ class Documents:
 
     def set_topic(self, text: str, by: str = "") -> None:
         self._topic = {"text": text, "updated": round(self.clock(), 3), "by": by}
-        self._save()
+        self._save("topic", self._topic)
 
-    def _save(self) -> None:
-        if not self.path:
+    def _save(self, name: str, d: dict) -> None:
+        if self.db is None:
             return
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".documents.", dir=os.path.dirname(self.path))
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            # Only what operators edited: the rest follows the configured text.
-            saved = {n: d for n, d in self.docs.items() if d["updated"] is not None}
-            if self._topic is not None:
-                saved["topic"] = self._topic
-            json.dump(saved, f, indent=1, ensure_ascii=False)
-        os.replace(tmp, self.path)
+        from ..db.models import Document
+
+        t = Document.__table__
+        row = {"name": name, "text": d["text"], "updated_at": d["updated"], "by_actor": d["by"]}
+
+        async def put(conn):
+            await conn.execute(t.delete().where(t.c.name == name))
+            await conn.execute(t.insert(), [row])
+        self.db.op(put)
 
     def as_tree(self) -> dict:
         return {n: {"text": d["text"], "updated": d["updated"] or 0} for n, d in self.docs.items()}

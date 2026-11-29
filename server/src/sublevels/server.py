@@ -32,6 +32,7 @@ from . import txwtf_service as txwtf
 from .nmdc import Hub, HubConfig, start_listeners
 from .nmdc.hublists import Publisher
 from .nmdc.listener import pick_transport
+from .db import open_database
 from .service import Service
 
 log = logging.getLogger("sublevels.server")
@@ -48,6 +49,7 @@ class Server:
     app: Any
     hub: Hub
     exports: list[str] = field(default_factory=list)
+    db: Any = None  # sublevels.db.Database, or None (no data directory and no SUBLEVELS_DB_URL)
 
 
 def admin_token(env=None) -> str:
@@ -59,19 +61,6 @@ def admin_token(env=None) -> str:
     return env.get("SUBLEVELS_ADMIN_TOKEN", "").strip()
 
 
-def connlog_url(cfg: HubConfig) -> str:
-    """The connection log's database (D13): ``SUBLEVELS_CONNLOG``, else SQLite in the data
-    directory; "" for none."""
-    if cfg.connlog == "off":
-        return ""
-    if cfg.connlog:
-        return cfg.connlog
-    if cfg.data_dir:
-        os.makedirs(cfg.data_dir, exist_ok=True)
-        return "sqlite:///" + os.path.join(os.path.abspath(cfg.data_dir), "connections.sqlite3")
-    return ""
-
-
 def build(host: Any = None, config: HubConfig | None = None) -> Server:
     """Make (or adopt) the program's Host and put the service on it: the hub made, the exports
     registered, the HTTP app made. Nothing is served or published until :func:`serve`."""
@@ -81,26 +70,24 @@ def build(host: Any = None, config: HubConfig | None = None) -> Server:
         host = current_host() or Host()
     service = Service(host)
     cfg = config or HubConfig.from_env()
-    accounts = None
-    path = cfg.accounts_file or (os.path.join(cfg.data_dir, "accounts.json") if cfg.data_dir
-                                 else "")
-    if path and (cfg.accounts_file or os.path.exists(path)):
-        from .nmdc.accounts import FileAccounts
+    from .nmdc.accounts import Accounts
 
-        accounts = FileAccounts(path)
-        log.info("accounts: %s (%d)", path, len(accounts.accounts))
-    hub = Hub(cfg, tree=host, accounts=accounts, call_later=host.loop.call_later)
+    # arisrvx check imports the program and binds nothing: it makes or migrates no database.
+    db = None if getattr(host, "checking", False) else open_database(cfg)
+    accounts = None
+    if db is not None:
+        accounts = Accounts(db)
+    elif cfg.accounts_file:
+        accounts = Accounts.from_json(cfg.accounts_file)
+    hub = Hub(cfg, tree=host, accounts=accounts, call_later=host.loop.call_later, db=db)
+    hub.load()
+    if accounts is not None:
+        log.info("accounts: %d", len(accounts.accounts))
     hub.check_ready()
     service.hub = hub
     service.hublists = Publisher(hub)
-    url = connlog_url(hub.config)
-    if url:
-        from .nmdc.connlog import ConnLog
-
-        hub.connlog = ConnLog(url)
-        log.info("connection log: %s", url.split("://", 1)[0] + "://…" if "@" in url else url)
-    else:
-        log.info("connection log: off (no data directory)")
+    log.info("connection log: %s", "on" if hub.connlog is not None else
+             "off" + (" (SUBLEVELS_CONNLOG=off)" if db is not None else " (no database)"))
     if bridge.available(host):
         # The relay's room in arisrvx; under plain python, the hub's (SUBLEVELS_ROOM).
         bridge.RoomBridge(hub, host, getattr(host, "room", None) or hub.config.room)
@@ -111,12 +98,15 @@ def build(host: Any = None, config: HubConfig | None = None) -> Server:
 
     hcfg = HublistConfig.from_env(data_dir=hub.config.data_dir)
     if hcfg.enabled:
+        if db is None:
+            raise ValueError("SUBLEVELS_HUBLIST=on needs the hub's database for its entries: "
+                             "SUBLEVELS_DB_URL, or a data directory")
         own = (hub.config.nmdcs_address if hub.config.tls_required and hub.listed_address()
                else hub.listed_address())  # a TLS-only hub is listed by its nmdcs:// address
-        service.hublist = Hublist(hcfg, geo=hub.geo.lookup, tree=host, own=own)
+        service.hublist = Hublist(hcfg, db=db, geo=hub.geo.lookup, tree=host, own=own)
         hub.hublist = service.hublist  # its +hublist
     service.admin_token = admin_token()
-    return Server(host, service, api.create_app(service), hub, rpc.register(service))
+    return Server(host, service, api.create_app(service), hub, rpc.register(service), db)
 
 
 def split_address(address: str) -> tuple[str, int]:
@@ -180,7 +170,8 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
     if http_listen != "off":
         h, p = split_address(http_listen)
         serve_asgi(server.app, host=h, port=p)
-    server.service.txwtf = txwtf.start(txwtf_mode, txwtf_listen, serve_asgi).as_tree()
+    server.service.txwtf = txwtf.start(txwtf_mode, txwtf_listen, serve_asgi,
+                                       db_url=server.db.url if server.db else "").as_tree()
     host = server.host
     listeners = None
     if not getattr(host, "checking", False):  # arisrvx check binds nothing
@@ -193,6 +184,8 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
         listeners = host.loop.run_until_complete(start_listeners(server.hub, net=net))
         server.service.hublists.start(host.loop)
         server.hub.analytics.start(host.loop.call_later)
+        if hasattr(server.hub.accounts, "start"):  # read again every 5 s (the command line's)
+            server.hub.accounts.start(host.loop.call_later, host.loop)
         if server.service.hublist is not None:
             host.loop.run_until_complete(server.service.hublist.start())
     server.service.start()
@@ -209,9 +202,11 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
         server.hub.analytics.stop()
         if server.service.hublist is not None and not host.loop.is_closed():
             host.loop.run_until_complete(server.service.hublist.close())
-        if server.hub.connlog is not None:
-            server.hub.connlog.flush()
+        if hasattr(server.hub.accounts, "stop"):
+            server.hub.accounts.stop()
         server.service.stop()
+        if server.db is not None:  # last: what the hub queued while closing is written
+            server.db.close()
 
 
 def main(argv: Sequence[str] | None = None) -> int:

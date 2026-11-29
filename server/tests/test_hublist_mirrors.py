@@ -41,7 +41,7 @@ def web(tmp_path):
 
 
 def hublist(tmp_path, **kw):
-    cfg = HublistConfig(enabled=True, db=f"sqlite:///{tmp_path / 'h.sqlite3'}", name="ours",
+    cfg = HublistConfig(enabled=True, name="ours",
                         **{k: v for k, v in kw.items() if k == "mirrors"})
     return Hublist(cfg, **{k: v for k, v in kw.items() if k != "mirrors"})
 

@@ -3,19 +3,17 @@
 A ban's target is ``nick:<nick>``, ``id:<client id>``, ``ip:<address>``, ``net:<cidr>`` or
 ``account:<name>`` (P6 §3). A ``nick:`` ban made while the user is online also records its client
 id, so it holds at connect too. Bans have a start, an end or none (permanent), a reason and who
-made it. With a data directory they are kept in ``<data_dir>/bans.json`` and survive restarts; an
-expired ban stops applying and stays in the file, marked ``expired`` in listings, until it is
-removed.
+made it. With a database (``sublevels.db``, D17) they survive restarts: the hub reads them at
+startup, checks them in memory, and writes each change back through the database's writer, so a
+check never waits for the database. An expired ban stops applying and stays, marked ``expired`` in
+listings, until it is removed.
 """
 
 from __future__ import annotations
 
 import ipaddress
-import json
 import logging
-import os
 import re
-import tempfile
 import time
 from dataclasses import asdict, dataclass, field
 
@@ -93,32 +91,56 @@ def until_text(ban: Ban) -> str:
 
 
 class Bans:
-    def __init__(self, data_dir: str = "", *, wall=time.time):
+    def __init__(self, db=None, *, wall=time.time):
         self.wall = wall
-        self.path = os.path.join(data_dir, "bans.json") if data_dir else ""
+        self.db = db
         self.bans: dict[int, Ban] = {}
         self.next_id = 1
-        if self.path and os.path.exists(self.path):
-            try:
-                with open(self.path, encoding="utf-8") as f:
-                    data = json.load(f)
-                for b in data.get("bans", []):
-                    ban = Ban(**b)
-                    self.bans[ban.id] = ban
-                self.next_id = max([int(data.get("next_id", 1))] + [b + 1 for b in self.bans])
-            except (OSError, ValueError, TypeError) as e:
-                log.error("bans: could not read %s (%s): starting with none", self.path, e)
 
-    def _save(self) -> None:
-        if not self.path:
+    # -- the database --------------------------------------------------------------------------
+
+    @staticmethod
+    async def fetch(conn) -> list[dict]:
+        import sqlalchemy as sa
+
+        from ..db.models import Ban as Row
+
+        return [dict(r._mapping) for r in await conn.execute(sa.select(Row.__table__))]
+
+    def load(self, rows: list[dict]) -> None:
+        """The bans the database has (from :meth:`fetch`), at startup."""
+        self.bans = {}
+        for r in rows:
+            b = Ban(r["id"], r["kind"], r["value"], r["start_at"], r["end_at"], r["reason"] or "",
+                    r["by_actor"] or "", r["client_id"] or "", r["extra"] or {})
+            self.bans[b.id] = b
+        self.next_id = max([1] + [i + 1 for i in self.bans])
+
+    def _save(self, ban: Ban) -> None:
+        if self.db is None:
             return
-        d = os.path.dirname(self.path)
-        os.makedirs(d, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".bans.", dir=d)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"next_id": self.next_id, "bans": [asdict(b) for b in self.bans.values()]},
-                      f, indent=1)
-        os.replace(tmp, self.path)
+        from ..db.models import Ban as Row
+
+        t = Row.__table__
+        row = {"id": ban.id, "kind": ban.kind, "value": ban.value, "start_at": ban.start,
+               "end_at": ban.end, "reason": ban.reason, "by_actor": ban.by,
+               "client_id": ban.client_id, "extra": dict(ban.extra) or None}
+
+        async def put(conn):
+            await conn.execute(t.delete().where(t.c.id == row["id"]))
+            await conn.execute(t.insert(), [row])
+        self.db.op(put)
+
+    def _delete(self, ban_id: int) -> None:
+        if self.db is None:
+            return
+        from ..db.models import Ban as Row
+
+        t = Row.__table__
+
+        async def drop(conn):
+            await conn.execute(t.delete().where(t.c.id == ban_id))
+        self.db.op(drop)
 
     def add(self, kind: str, value: str, seconds: float | None, reason: str, by: str,
             client_id: str = "", addresses: list[str] | None = None,
@@ -132,13 +154,26 @@ class Bans:
                   {"addresses": list(addresses)} if addresses else {})
         self.next_id += 1
         self.bans[ban.id] = ban
-        self._save()
+        self._save(ban)
         return ban
+
+    def add_addresses(self, ban_id: int, addresses: list[str], most: int = 16) -> list[str]:
+        """More addresses an ``id:`` or ``nick:`` ban covers (found in the connection log after
+        it was made); returns the ones added."""
+        ban = self.bans.get(ban_id)
+        if ban is None:
+            return []
+        have = list(ban.extra.get("addresses", ()))
+        new = [a for a in dict.fromkeys(addresses) if a and a not in have][:max(0, most - len(have))]
+        if new:
+            ban.extra = {**ban.extra, "addresses": have + new}
+            self._save(ban)
+        return new
 
     def remove(self, ban_id: int) -> Ban | None:
         ban = self.bans.pop(ban_id, None)
         if ban is not None:
-            self._save()
+            self._delete(ban_id)
         return ban
 
     def find(self, kind: str, value: str) -> list[Ban]:

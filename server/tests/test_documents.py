@@ -1,6 +1,5 @@
 """D9, P2 §7: the message of the day and the rules, as documents operators edit."""
 
-import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -65,19 +64,20 @@ def test_limits():
         d.set("faq", "x")
 
 
-def test_kept_in_the_data_dir(tmp_path):
-    d = Documents({"motd": ("default",)}, str(tmp_path))
+def test_kept_in_the_database(database):
+    d = Documents({"motd": ("default",)}, database)
+    d.load(database.read_sync(Documents.fetch))
     assert d.lines("motd") == ["default"]
     d.set("motd", "edited", by="op")
-    saved = json.loads((tmp_path / "documents.json").read_text())
-    assert saved["motd"]["text"] == "edited" and saved["motd"]["by"] == "op"
-    again = Documents({"motd": ("default",), "rules": ("r",)}, str(tmp_path))
-    assert again.lines("motd") == ["edited"] and again.lines("rules") == ["r"]
-
-
-def test_a_damaged_file_falls_back(tmp_path):
-    (tmp_path / "documents.json").write_text("{not json")
-    assert Documents({"motd": ("default",)}, str(tmp_path)).lines("motd") == ["default"]
+    d.set("motd", "edited again", by="op2")
+    d.set_topic("a topic", by="boss")
+    database.flush_sync()
+    rows = {r["name"]: r for r in database.read_sync(Documents.fetch)}
+    assert rows["motd"]["text"] == "edited again" and rows["motd"]["by_actor"] == "op2"
+    again = Documents({"motd": ("default",), "rules": ("r",)}, database)
+    again.load(database.read_sync(Documents.fetch))
+    assert again.lines("motd") == ["edited again"] and again.lines("rules") == ["r"]
+    assert again.topic("configured") == "a topic"
 
 
 def test_motd_and_rules_files(tmp_path):

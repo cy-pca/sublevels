@@ -1,13 +1,11 @@
 """P6: operators: roles, $Kick, $Close, $OpForceMove, the hub commands, bans, menus, the log."""
 
-import json
 
-import pytest
 
 from nmdc_fakes import World, myinfo
 from sublevels.nmdc import HubConfig
-from sublevels.nmdc.accounts import FileAccounts, hash_password, main as accounts_main, \
-    verify_password
+from sublevels.nmdc.accounts import Accounts as HubAccounts, hash_password, \
+    main as accounts_main, verify_password
 
 MENUS = "NoHello NoGetINFO UserCommand HubTopic"
 
@@ -29,10 +27,10 @@ class Accounts:
         return self.role(nick) in ("op", "admin")
 
 
-def world(roles=None, **kw):
+def world(roles=None, db=None, **kw):
     kw.setdefault("password_requires_tls", False)  # P2 §4 is tested in test_nmdc_p2
     w = World(HubConfig(**kw), accounts=Accounts(roles or {"op": "op", "op2": "op",
-                                                           "boss": "admin"}))
+                                                           "boss": "admin"}), db=db)
     w.wall = [1_800_000_000.0]
     w.hub.bans.wall = lambda: w.wall[0]
     return w
@@ -258,32 +256,35 @@ def test_kick_reconnect_block():
     assert c.closed and "banned" in c.messages()[0]
 
 
-def test_bans_and_topic_survive_a_restart(tmp_path):
-    w = world(data_dir=str(tmp_path))
+def test_bans_and_topic_survive_a_restart(database):
+    w = world(db=database)
     b, cb = login(w, "boss")
-    w.send(b, "<boss> !ban ip:10.7.7.7 perm|", "<boss> !topic kept|")
-    w2 = world(data_dir=str(tmp_path))
+    w.send(b, "<boss> !ban ip:10.7.7.7 perm|", "<boss> !topic kept|",
+           "<boss> !ban ip:10.7.7.8 1d|", "<boss> !unban ip:10.7.7.8|")
+    database.flush_sync()
+    w2 = world(db=database)  # a new hub on the same database: it reads them at startup
     assert [x.target for x in w2.hub.bans.in_force()] == ["ip:10.7.7.7"]
     assert w2.hub.topic == "kept"
-    assert json.loads((tmp_path / "bans.json").read_text())["next_id"] == 2
+    assert w2.hub.bans.next_id == 2  # #2 was removed, so the next is #2 again
 
 
-def test_role_change_resends_menus_and_oplist(tmp_path):
-    path = tmp_path / "accounts.json"
-    path.write_text(json.dumps({"accounts": {"dan": {"password": hash_password("pw"),
-                                                     "role": "user"}}}))
-    acc = FileAccounts(str(path), recheck=0)
-    w = World(HubConfig(password_requires_tls=False), accounts=acc)
+def test_role_change_resends_menus_and_oplist(database):
+    from sublevels.nmdc.accounts import _row, put_account
+
+    acc = HubAccounts(database)
+    acc.put("dan", hash_password("pw"), "user")
+    database.flush_sync()  # written before the hub starts and reads it
+    w = World(HubConfig(password_requires_tls=False), accounts=acc, db=database)
     d, cd = login(w, "dan", supports=MENUS)
     x, cx = login(w, "xena")
     assert d.role == "user" and d.account == "dan"
     cd.take()
     cx.take()
-    import os
-    path.write_text(json.dumps({"accounts": {"dan": {"password": hash_password("pw"),
-                                                     "role": "op"}}}))
-    os.utime(path, ns=(0, os.stat(path).st_mtime_ns + 10**9))
-    acc.is_registered("dan")  # the next look at the file
+    # The command line changes the role in the database; the hub's next read sees it.
+    row = _row("dan", acc.accounts["dan"]["password"], "op", False)
+    database.op(lambda conn: put_account(conn, row))
+    database.flush_sync()
+    acc.load(database.read_sync(HubAccounts.fetch))
     assert d.role == "op"
     out = cd.take()
     assert "$LogedIn dan|" in out and "$UserCommand 255 15|" in out
@@ -291,33 +292,32 @@ def test_role_change_resends_menus_and_oplist(tmp_path):
     assert "$OpList sublevels$$dan$$|" in cx.take()
 
 
-def test_accounts_file_and_cli(tmp_path, monkeypatch, capsys):
+def test_accounts_json_file_and_cli(tmp_path, monkeypatch, capsys):
     import io
     path = str(tmp_path / "accounts.json")
     monkeypatch.setattr("sys.stdin", io.StringIO("s3cret\n"))
     assert accounts_main([path, "add", "Eve", "--role", "op"]) == 0
     assert accounts_main([path, "role", "eve", "admin"]) == 0
-    acc = FileAccounts(path)
+    acc = HubAccounts.from_json(path)
     assert acc.is_registered("EVE") and acc.role("eve") == "admin" and acc.is_operator("eve")
     assert acc.check("eve", "s3cret") and not acc.check("eve", "wrong")
     assert "s3cret" not in open(path).read()
     assert oct(__import__("os").stat(path).st_mode & 0o777) == "0o600"
     assert accounts_main([path, "list"]) == 0 and "Eve\tadmin" in capsys.readouterr().out
     assert accounts_main([path, "remove", "eve"]) == 0
-    assert not FileAccounts(path).is_registered("eve")
+    assert not HubAccounts.from_json(path).is_registered("eve")
     assert verify_password("x", hash_password("x")) and not verify_password("x", "plain")
 
 
-def test_native_operator_calls_and_the_admin_api(tmp_path):
-    pytest.importorskip("sqlalchemy")
+def test_native_operator_calls_and_the_admin_api(database):
+    import asyncio
+
     from fastapi.testclient import TestClient
 
     from sublevels.api import create_app
-    from sublevels.nmdc.connlog import ConnLog
     from sublevels.service import Service
 
-    w = world()
-    w.hub.connlog = ConnLog(f"sqlite:///{tmp_path / 'c.sqlite3'}")
+    w = world(db=database)
     a, ca = login(w, "alice")
     service = Service()
     service.hub = w.hub
@@ -344,5 +344,5 @@ def test_native_operator_calls_and_the_admin_api(tmp_path):
     log = c.get("/admin/oplog", headers=auth).json()
     assert [e["action"] for e in log["recent"]][:3] == ["unban", "ban", "ban"]
     w.hub.connlog.flush()
-    stored = ConnLog(w.hub.connlog.url).query_actions(action="kick")
+    stored = asyncio.run(w.hub.connlog.query_actions(action="kick"))
     assert stored[0]["actor"] == "Joe" and stored[0]["target"] == "alice"

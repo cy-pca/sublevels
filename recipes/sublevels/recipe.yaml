@@ -38,7 +38,14 @@ depends:
       version: ">=4.0.2"
     - name: fastapi-cp312
     - name: uvicorn-cp312
-    - name: sqlalchemy-cp312  # the connection log (D13)
+    - name: sqlalchemy-cp312  # the database (D17): SQLAlchemy's async engine,
+    - name: sqlmodel-cp312  #   the models,
+    - name: alembic-cp312  #   the migrations,
+      version: ">=1.20.0"
+    - name: aiosqlite-cp312  #   and the async drivers: SQLite,
+    - name: asyncpg-cp312  #   PostgreSQL,
+    - name: aiomysql-cp312  #   MySQL and MariaDB
+    - name: cryptography-cp312  #   (MySQL 8's caching_sha2_password)
     - name: maxminddb-cp312  # geolocation (D11)
     - name: python312
   host_tools: []

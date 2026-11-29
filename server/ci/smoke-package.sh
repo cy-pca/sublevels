@@ -30,6 +30,12 @@ fail() { echo "smoke-package: FAIL: $*" >&2; exit 1; }
 "$bin/sublevels" version | grep -q '^sublevels ' || fail "sublevels version"
 # The systemd unit for this install (docs/DEPLOY.md).
 "$bin/sublevels" unit | grep -qF "ExecStart=$(cd "$bin/.." && pwd)/bin/sublevels serve" || fail "sublevels unit"
+# The database by hand (D17): migrated, checked against the models, and an account added.
+"$bin/sublevels" db --db "sqlite:///$work/db.sqlite3" check | grep -q agree || fail "sublevels db check"
+echo pw | "$bin/sublevels" accounts --db "sqlite:///$work/db.sqlite3" add smoke-op --role op \
+  || fail "sublevels accounts add"
+"$bin/sublevels" accounts --db "sqlite:///$work/db.sqlite3" list | grep -q $'^smoke-op	op' \
+  || fail "sublevels accounts list"
 read -r state media ws http nmdc nmdcs < <("$bin/python3.12" -c '
 import socket
 socks = [socket.socket() for _ in range(6)]

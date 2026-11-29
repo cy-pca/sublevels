@@ -90,12 +90,12 @@ def create_app(service: Service) -> FastAPI:
             raise HTTPException(422, f"{name}: {e}")
 
     @app.get("/admin/connections", dependencies=[Depends(operator)])
-    def admin_connections(nick: str = "", address: str = "", client_id: str = "",
-                          country: str = "", limit: int = 100, offset: int = 0) -> dict:
+    async def admin_connections(nick: str = "", address: str = "", client_id: str = "",
+                                country: str = "", limit: int = 100, offset: int = 0) -> dict:
         if service.hub is None:
             raise HTTPException(404, "no hub")
-        return service.hub.connections(nick=nick, address=address, client_id=client_id,
-                                       country=country, limit=limit, offset=offset)
+        return await service.hub.connections(nick=nick, address=address, client_id=client_id,
+                                             country=country, limit=limit, offset=offset)
 
     from .nmdc.operators import OpError
 
@@ -109,10 +109,11 @@ def create_app(service: Service) -> FastAPI:
         return {"bans": _ops().bans(filter)}
 
     @app.post("/admin/bans", dependencies=[Depends(operator)])
-    def admin_ban(target: str = Body(...), duration: str = Body(""), reason: str = Body(""),
-                  by: str = Body("admin API"), until: float | None = Body(None),
-                  start: float | None = Body(None)) -> dict:
+    async def admin_ban(target: str = Body(...), duration: str = Body(""), reason: str = Body(""),
+                        by: str = Body("admin API"), until: float | None = Body(None),
+                        start: float | None = Body(None)) -> dict:
         # ``until``/``start`` (Unix seconds) take the place of ``duration`` for an imported ban.
+        # On the hub's loop (not a worker thread), so the ban can widen from the connection log.
         if until is None and not duration:
             raise HTTPException(422, "a duration, or until")
         try:
@@ -128,11 +129,12 @@ def create_app(service: Service) -> FastAPI:
             raise HTTPException(404, str(e))
 
     @app.get("/admin/console", dependencies=[Depends(operator)])
-    def admin_console(connections_offset: int = 0, connections_limit: int = 50) -> dict:
+    async def admin_console(connections_offset: int = 0, connections_limit: int = 50) -> dict:
         if service.hub is None:
             raise HTTPException(404, "no hub")
-        return service.admin_console(connections_offset=max(0, connections_offset),
-                                     connections_limit=max(1, min(connections_limit, 500)))
+        return await service.admin_console(
+            connections_offset=max(0, connections_offset),
+            connections_limit=max(1, min(connections_limit, 500)))
 
     @app.get("/admin/settings", dependencies=[Depends(operator)])
     def admin_settings() -> dict:
@@ -163,21 +165,21 @@ def create_app(service: Service) -> FastAPI:
             raise HTTPException(422, str(e))
 
     @app.get("/admin/oplog", dependencies=[Depends(operator)])
-    def admin_oplog(actor: str = "", target: str = "", action: str = "",
-                    limit: int = 100) -> dict:
+    async def admin_oplog(actor: str = "", target: str = "", action: str = "",
+                          limit: int = 100) -> dict:
         hub = _ops().hub
         live = [a for a in hub.actions if (not actor or a["actor"] == actor)
                 and (not target or a["target"] == target)
                 and (not action or a["action"] == action)][-limit:][::-1]
-        stored = hub.connlog.query_actions(actor=actor, target=target, action=action,
-                                           limit=limit) if hub.connlog is not None else []
+        stored = await hub.connlog.query_actions(actor=actor, target=target, action=action,
+                                                 limit=limit) if hub.connlog is not None else []
         return {"recent": live, "stored": stored}
 
     @app.get("/admin/analytics", dependencies=[Depends(operator)])
-    def admin_analytics(metric: str = "", resolution: str = "10s", since: float | None = None,
-                        until: float | None = None) -> dict:
+    async def admin_analytics(metric: str = "", resolution: str = "10s",
+                              since: float | None = None, until: float | None = None) -> dict:
         try:
-            return service.analytics(metric, resolution, since, until)
+            return await service.analytics(metric, resolution, since, until)
         except ValueError as e:
             raise HTTPException(422, str(e))
 
@@ -252,10 +254,10 @@ def create_app(service: Service) -> FastAPI:
         return await h.ping_one(e) or {"busy": True}
 
     @app.get("/admin/connections/related", dependencies=[Depends(operator)])
-    def admin_related(client_id: str) -> dict:
+    async def admin_related(client_id: str) -> dict:
         if service.hub is None:
             raise HTTPException(404, "no hub")
-        return service.hub.related(client_id)
+        return await service.hub.related(client_id)
 
     @app.get("/admin/hublists", dependencies=[Depends(operator)])
     def admin_hublists() -> dict:
