@@ -1,0 +1,209 @@
+"""Migration gap G4 with real clients: `+passwd` (P6 §3), as a registered user changes a one-time
+password (docs/MIGRATION_FROM_VERLIHUB.md 3.2 option B), with the clients as black boxes.
+
+    python interop/passwd_probe.py [--airdcppd PATH] [--ncdc PATH] [--out DIR]
+
+The hub (tools/run_hub.py, TLS only on NMDCS, passwords only over TLS) has one account per client,
+each with a one-time password. Each client logs in over nmdcs:// with ?kp= and its password,
+types `+passwd <one-time> <new>` in main chat, and reads the bot's answer. It then logs in again
+with the new password, and once more with the old one, which the hub refuses. The hub's operator
+log must hold neither password.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import secrets
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SERVER = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(SERVER, "tools"))
+sys.path.insert(0, os.path.join(SERVER, "src"))
+sys.path.insert(0, HERE)
+
+from ncdc_interop import check, free_ports, results  # noqa: E402
+
+
+class Hub:
+    def __init__(self, out, accounts, cert, key):
+        self.port, = free_ports(1)
+        self.stats_path = os.path.join(out, "hub-stats.json")
+        env = dict(os.environ, SUBLEVELS_NMDC_LISTEN="off",
+                   SUBLEVELS_NMDCS_LISTEN=f"127.0.0.1:{self.port}", SUBLEVELS_TLS_CERT=cert,
+                   SUBLEVELS_TLS_KEY=key, SUBLEVELS_HUBLISTS="off",
+                   SUBLEVELS_ACCOUNTS_FILE=accounts, SUBLEVELS_HUB_NAME="passwd probe")
+        self.log = open(os.path.join(out, "hub.log"), "w")
+        self.proc = subprocess.Popen([sys.executable, os.path.join(SERVER, "tools", "run_hub.py"),
+                                      "--stats", self.stats_path], env=env, stdout=self.log,
+                                     stderr=subprocess.STDOUT)
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", self.port), 0.2).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        time.sleep(1.2)
+
+    def stats(self) -> dict:
+        time.sleep(1.2)
+        try:
+            return json.load(open(self.stats_path))
+        except (OSError, ValueError):
+            return {}
+
+    def stop(self):
+        self.proc.send_signal(signal.SIGTERM)
+        try:
+            self.proc.wait(15)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+        self.log.close()
+
+
+def airdcpp(binary, root, url, nick, one_time, new, findings) -> None:
+    from airdcpp_interop import Airdcpp
+
+    tcp, udp, tls, http = free_ports(4)
+    dc = Airdcpp(binary, os.path.join(root, "airdcpp"), http)
+    try:
+        if not check("AirDC++: its API answers", dc.wait_up()):
+            return
+        dc.api("POST", "/settings/set", {
+            "nick": nick, "tcp_port": tcp, "udp_port": udp, "tls_port": tls,
+            "connection_auto_v4": False, "connection_mode_v4": 0,
+            "connection_ip_v4": "127.0.0.1", "connection_mode_v6": -1})
+
+        def session(password):
+            sid = dc.api("POST", "/hubs", {"hub_url": url})["id"]
+            st = dc.poll(lambda: (s := dc.api("GET", f"/hubs/{sid}")["connect_state"]["id"])
+                         in ("password", "connected", "disconnected") and s, 30)
+            if st == "password":
+                dc.api("POST", f"/hubs/{sid}/password", {"password": password})
+                st = dc.poll(lambda: (s := dc.api("GET", f"/hubs/{sid}")["connect_state"]["id"])
+                             in ("connected", "disconnected", "password") and s != "password"
+                             and s, 30)
+            return sid, st
+
+        def texts(sid):
+            out = []
+            for m in dc.api("GET", f"/hubs/{sid}/messages/0"):
+                body = m.get("chat_message") or m.get("status_message") or {}
+                out.append(str(body.get("text", "")))
+            return out
+
+        sid, st = session(one_time)
+        check("AirDC++: logs in over nmdcs:// with its one-time password", st == "connected",
+              str(st))
+        dc.api("POST", f"/hubs/{sid}/chat_message", {"text": f"+passwd {one_time} {new}"})
+        said = dc.poll(lambda: next((t for t in texts(sid) if "Password changed" in t
+                                     or "password" in t.lower() and "+passwd" not in t), None),
+                       15)
+        check("AirDC++: +passwd answers that the password changed",
+              bool(said and "Password changed" in said), str(said))
+        echoed = [t for t in texts(sid) if one_time in t or new in t]
+        findings.append(f"- AirDC++ 2.14.0: the bot answered {said!r}; lines in its hub window "
+                        f"with either password: {len(echoed)} (its own typed line, if it echoes)")
+        dc.api("DELETE", f"/hubs/{sid}")
+        time.sleep(1.5)
+        sid, st = session(new)
+        check("AirDC++: logs in again with the new password", st == "connected", str(st))
+        dc.api("DELETE", f"/hubs/{sid}")
+        time.sleep(1.5)
+        sid, st = session(one_time)
+        check("AirDC++: the one-time password is refused now", st != "connected", str(st))
+        findings.append(f"- AirDC++: the new password logs in; the old one leaves it {st!r}")
+        dc.api("DELETE", f"/hubs/{sid}")
+    finally:
+        dc.stop()
+
+
+def ncdc(binary, root, url, nick, one_time, new, out, findings, hub) -> None:
+    from ncdc_interop import Ncdc
+
+    def login(password, again=False):
+        where = os.path.join(root, "second" if again else "first")  # ncdc's own directory each
+        os.makedirs(where, exist_ok=True)
+        n = Ncdc(nick, binary, where)
+        n.cmd(f"/set nick {nick}")
+        n.cmd("/set active false")
+        n.cmd(f"/open h {url}", 1.5)
+        asked = n.wait_screen(r"[Pp]assword", 20)
+        n.cmd(f"/password {password}", 2.0)
+        return n, asked
+
+    n, asked = login(one_time)
+    try:
+        check("ncdc: is asked for its password", asked)
+        n.cmd(f"+passwd {one_time} {new}", 2.0)
+        changed = n.wait_screen(r"Password changed", 15)
+        check("ncdc: +passwd answers that the password changed", changed)
+        findings.append(f"- ncdc: asked for a password {asked}; +passwd answered {changed}")
+    finally:
+        n.stop(out)
+    n, _ = login(new, again=True)
+    try:
+        users = 0
+        for _ in range(10):
+            users = hub.stats().get("users", 0)
+            if users:
+                break
+        check("ncdc: logs in again with the new password", users == 1, f"{users} online")
+    finally:
+        n.stop(out)
+
+
+def main(args) -> int:
+    out = os.path.abspath(args.out)
+    os.makedirs(out, exist_ok=True)
+    root = tempfile.mkdtemp(prefix="sublevels-passwd-")
+    cert, key = os.path.join(root, "hub.crt"), os.path.join(root, "hub.key")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                    "-subj", "/CN=127.0.0.1", "-keyout", key, "-out", cert], check=True,
+                   capture_output=True)
+    from sublevels.nmdc.accounts import hash_password
+
+    clients = {"dcdora": "airdcpp", "ncnick": "ncdc"}
+    one_time = {n: secrets.token_urlsafe(12) for n in clients}  # this run's only
+    new = {n: secrets.token_urlsafe(12) for n in clients}
+    accounts = os.path.join(root, "accounts.json")
+    with open(accounts, "w") as f:
+        json.dump({"accounts": {n: {"password": hash_password(p), "role": "user"}
+                                for n, p in one_time.items()}}, f)
+    hub = Hub(out, accounts, cert, key)
+    findings = ["# +passwd with real clients (G4)", ""]
+    try:
+        kp = hub.stats().get("nmdcs_keyprint", "")
+        url = f"nmdcs://127.0.0.1:{hub.port}/?kp={kp}"
+        if args.airdcppd:
+            airdcpp(args.airdcppd, root, url, "dcdora", one_time["dcdora"], new["dcdora"],
+                    findings)
+        if args.ncdc:
+            ncdc(args.ncdc, root, url, "ncnick", one_time["ncnick"], new["ncnick"], out,
+                 findings, hub)
+    finally:
+        hub.stop()
+    log = open(os.path.join(out, "hub.log")).read()
+    leaked = [p for p in list(one_time.values()) + list(new.values()) if p in log]
+    check("the hub's log holds no password", not leaked)
+    passed = sum(1 for _, ok, _ in results if ok)
+    findings += ["", f"Checks: {passed}/{len(results)} passed."]
+    with open(os.path.join(out, "findings.md"), "w") as f:
+        f.write("\n".join(findings) + "\n")
+    print("\n".join(findings), flush=True)
+    return 0 if passed == len(results) else 1
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--airdcppd", default="")
+    ap.add_argument("--ncdc", default="")
+    ap.add_argument("--out", default="passwd-out")
+    sys.exit(main(ap.parse_args()))
