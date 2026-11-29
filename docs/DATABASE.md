@@ -39,13 +39,18 @@ it:
 | MySQL / MariaDB | database named in the URL | database `txwtf` |
 | SQLite | `sublevels.sqlite3` | `txwtf.sqlite3`, beside it (SQLite has no schemas: one file per app) |
 
-When sublevels runs TX.WTF embedded and `TXWTF_DB_URL` is not set, sublevels sets it from its own
-URL, so both come from one setting: the same server, TX.WTF's own schema, database or file
-(`txwtf_service.database_env`).
-
+When sublevels runs TX.WTF embedded and TX.WTF has no database URL of its own, sublevels sets one
+from its own URL, so both come from one setting: the same server, TX.WTF's own schema, database or
+file (`txwtf_service.database_env`).
+- **Both of TX.WTF's names.** TX.WTF's app reads `TXWTF_API_DB_URL` and its command line and
+  migrations read `TXWTF_DB_URL`, so both get the URL. A URL given under either name goes to the
+  other. Its JWT secret likewise: `TXWTF_API_JWT_SECRET` and `TXWTF_JWT_SECRET`.
+- **Set the secret.** Without one, TX.WTF makes a new one each start, which ends every TX.WTF
+  session, and every native sign-in to the hub, at a restart; sublevels warns.
 - **On PostgreSQL** it also sets `TXWTF_DB_SCHEMA` (`SUBLEVELS_TXWTF_DB_SCHEMA`, default
-  `txwtf`). TX.WTF does not read that variable yet, so until it does, its tables go in the
-  server's default schema. They are still apart from sublevels', which are in `sublevels`.
+  `txwtf`). TX.WTF 0.6.0 reads no schema setting, so its tables go where its role's
+  `search_path` says: give the `txwtf` role `ALTER ROLE txwtf SET search_path = txwtf` (below),
+  and connect as it.
 - **Migrations.** sublevels' version table is `sublevels_alembic_version`, so neither app's
   migrations can take the other's for its own.
 - **Models.** sublevels' models are on a SQLModel registry of their own, so TX.WTF's models never
@@ -60,6 +65,8 @@ CREATE DATABASE hubs OWNER sublevels;
 \c hubs
 CREATE SCHEMA sublevels AUTHORIZATION sublevels;
 CREATE SCHEMA txwtf AUTHORIZATION txwtf;
+ALTER ROLE sublevels SET search_path = sublevels;
+ALTER ROLE txwtf SET search_path = txwtf;   -- TX.WTF 0.6.0 reads no schema setting
 ```
 
 **Two hubs on one server** get a schema each: `SUBLEVELS_DB_SCHEMA=wintermute` and

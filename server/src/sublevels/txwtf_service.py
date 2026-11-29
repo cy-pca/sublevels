@@ -15,11 +15,12 @@ The mode is ``--txwtf`` (plain python) or ``$SUBLEVELS_TXWTF``:
 Accounts and native sign-in through TX.WTF are M2's (roadmap D9); M1 only places the service.
 
 **One database server (D17).** Embedded, TX.WTF uses the same server as the hub, with its own
-schema: when ``TXWTF_DB_URL`` is not set, it is set from the hub's database
-(``sublevels.db.txwtf_url``): the same PostgreSQL URL with ``TXWTF_DB_SCHEMA`` set to
-``$SUBLEVELS_TXWTF_DB_SCHEMA`` (``txwtf``), the same MySQL server with the database ``txwtf``, or a
+schema: when neither ``TXWTF_API_DB_URL`` (its app's) nor ``TXWTF_DB_URL`` (its command line's)
+is set, both are set from the hub's database (``sublevels.db.txwtf_url``): the same PostgreSQL URL
+(schema: see docs/DATABASE.md; TX.WTF 0.6.0 reads no schema setting, so its role's
+``search_path`` places its tables), the same MySQL server with the database ``txwtf``, or a
 ``txwtf.sqlite3`` beside the hub's SQLite file. An in-memory hub database gives TX.WTF nothing; it
-then uses its own default.
+then uses its own default. Its JWT secret likewise goes to both its names (``database_env``).
 """
 
 from __future__ import annotations
@@ -65,21 +66,41 @@ def load_app():
 
 
 def database_env(db_url: str, env=None) -> dict[str, str]:
-    """The ``TXWTF_DB_*`` variables an embedded TX.WTF gets from the hub's database URL, unless
-    they are set already."""
+    """The ``TXWTF_*`` variables an embedded TX.WTF gets, unless they are set already.
+
+    TX.WTF's app (``txwtf.api.create_app``) reads ``TXWTF_API_DB_URL`` (else an in-memory SQLite,
+    lost at every restart) and ``TXWTF_API_JWT_SECRET`` (else a new secret each start, which
+    signs everyone out); its command line and migrations read ``TXWTF_DB_URL`` and
+    ``TXWTF_JWT_SECRET``. Each pair gets the same value: one the operator gave either name, else,
+    for the database, one on the hub's server (``sublevels.db.txwtf_url``)."""
     from .db import redact, txwtf_url
 
     env = os.environ if env is None else env
-    if not db_url or env.get("TXWTF_DB_URL"):
-        return {}
-    url, schema = txwtf_url(db_url, env.get("SUBLEVELS_TXWTF_DB_SCHEMA") or "txwtf")
-    if not url:
-        return {}
-    out = {"TXWTF_DB_URL": url}
-    if schema:
-        out["TXWTF_DB_SCHEMA"] = schema
-    log.info("TX.WTF: its database on the hub's server: %s%s", redact(url),
-             f" (schema {schema})" if schema else "")
+    out: dict[str, str] = {}
+    given = env.get("TXWTF_API_DB_URL") or env.get("TXWTF_DB_URL") or ""
+    if given:
+        url, schema = given, ""
+    elif db_url:
+        url, schema = txwtf_url(db_url, env.get("SUBLEVELS_TXWTF_DB_SCHEMA") or "txwtf")
+    else:
+        url, schema = "", ""
+    if url:
+        for name in ("TXWTF_API_DB_URL", "TXWTF_DB_URL"):
+            if not env.get(name):
+                out[name] = url
+        if schema and not env.get("TXWTF_DB_SCHEMA"):
+            out["TXWTF_DB_SCHEMA"] = schema
+        if not given:
+            log.info("TX.WTF: its database on the hub's server: %s%s", redact(url),
+                     f" (schema {schema}: TX.WTF 0.6.0 reads none, so give its role "
+                     f"search_path={schema}, docs/DATABASE.md)" if schema else "")
+    secret = env.get("TXWTF_API_JWT_SECRET") or env.get("TXWTF_JWT_SECRET") or ""
+    for name in ("TXWTF_API_JWT_SECRET", "TXWTF_JWT_SECRET"):
+        if secret and not env.get(name):
+            out[name] = secret
+    if not secret:
+        log.warning("TX.WTF: no TXWTF_API_JWT_SECRET: it makes a new one each start, so every "
+                    "TX.WTF session (and every native sign-in to the hub) ends at a restart")
     return out
 
 
