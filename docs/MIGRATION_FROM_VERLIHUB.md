@@ -201,6 +201,30 @@ asyncio path geolocates.
 - **Disk.** paladin has 2.6 GB free. The cvcpkg prefix (arisrvx, pycvc and the Python packages)
   needs room, so paladin needs space freed first (MD6).
 
+### 3.10 The database (D17)
+
+Each deployment gets one database server, shared by sublevels and TX.WTF, each with its own role
+and schema (D17, cy-pca/sublevels#51). On every new home (thistledown first, then wintermute and
+paladin):
+
+- **PostgreSQL 18.4 from cvcpkg** (`postgresql-server`, `postgresql-client`), set up the way
+  txwtf's `deploy/systemd/install-services.sh` sets up its own. The cluster lives in its own prefix
+  and state directory, runs as an unprivileged unit, listens on 127.0.0.1 and a local socket only,
+  and its memory settings fit the VM (thistledown has 1.8 GiB).
+- **One database and two schemas:**
+  - role `sublevels`, which owns schema `sublevels`;
+  - role `txwtf`, which owns schema `txwtf`;
+  - each role's `search_path` is its own schema, and neither has rights on the other's.
+- **Credentials** go in a root-only environment file (mode 0600) that the units read with
+  `EnvironmentFile=`. They are never in a repository, a log or a report.
+- The hub uses the async driver (`asyncpg-cp312`), and its schema comes from Alembic
+  (`alembic-cp312`). Migrations run before the unit starts.
+- **Verlihub's MySQL is not reused.** Its data reaches sublevels only through the neutral CSV
+  imports (G3), and it is retired with Verlihub (S4).
+- **Until D17 merges,** the hub keeps its data in JSON and SQLite files in its data directory.
+  D17's one-time import moves those into PostgreSQL (MD8).
+- Backups are a daily `pg_dump` of both schemas, as txwtf's backup timer does, kept off the host.
+
 ## 4. DNS and cutover
 
 Both names keep their addresses (`wintermute.sublevels.net`, `paladin.sublevels.net`, in the
@@ -249,6 +273,7 @@ else, so neither legacy hub nor cyprty is touched. It runs:
 - NMDC on 411, and NMDCS on 4111 with a current Let's Encrypt certificate until G1 lets 411 take
   both; the keyprint is published;
 - the legacy hubs' message of the day, with a new era line, and their rules;
+- the deployment's PostgreSQL (3.10), with the hub's data in schema `sublevels` once D17 lands;
 - a push registration with te-home's list (`hublist.te-home.net:2501`, P9), so it is listed;
 - **hublist mode** (D16, P10): registrations on 2501 and `/hublist.xml.bz2` behind the host's web
   server on 443. It lists itself, and wintermute and paladin push to it after their cutovers.
@@ -271,6 +296,8 @@ Before:
   same port;
 - the password option chosen (3.2) and, for B, G4 built;
 - a VM snapshot taken (Joe's OK; neither VM has snapshots today);
+- D17 merged, and the deployment's PostgreSQL (3.10) installed on wintermute with its roles and
+  schemas;
 - seven days of notice in the message of the day.
 
 Then the side-by-side week and the cutover in section 4. After: two weeks at the hub's normal
@@ -284,6 +311,7 @@ Before:
 - MD4 settled with paws, and the relay handled as decided: cyprty's room must keep working
   through the cutover (its `/cyprty-ws` tunnel and the 7700-7701 clients);
 - at least 10 GB free on the disk (MD6);
+- the deployment's PostgreSQL (3.10) installed, with paladin's own roles and schemas;
 - a snapshot, and notice as for S2.
 
 Then the same steps.
@@ -347,3 +375,4 @@ The roadmap's question about archiving transfix/verlihub stays where it is (M4).
 | MD5 | Keyprints in hub-list entries | Not until renewals keep the keyprint stable |
 | MD6 | Free space on paladin (the game servers use about 21 GB) | Your call; the hub needs about 10 GB free |
 | MD7 | Password option A (wait for I3) or B (one-time passwords now) | A, if I3 is within a month of S2; otherwise B |
+| MD8 | thistledown before D17: bring the hub up on its SQLite files now and move to PostgreSQL with D17's import, or wait for D17 | Joe's call. Up now gets the team trying it sooner; the import is tested anyway |
