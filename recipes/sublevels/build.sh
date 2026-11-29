@@ -13,7 +13,7 @@ DOC="${CVC_INSTALL_DIR}/share/doc/sublevels"
 install -d "${CVC_INSTALL_DIR}/bin" "${SITE}" "${SHARE}" "${DOC}"
 
 rm -rf "${SITE}/sublevels"
-( cd "${SRC}/src" && find sublevels -type f \( -name '*.py' -o -name '*.md' \) \
+( cd "${SRC}/src" && find sublevels -type f \( -name '*.py' -o -name '*.md' -o -name '*.mako' \) \
     ! -path '*/__pycache__/*' -print0 | while IFS= read -r -d '' f; do
       install -D -m 0644 "$f" "${SITE}/$f"
     done )

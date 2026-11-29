@@ -1,7 +1,6 @@
 """IDENTITY.md 3.8-3.9 on the hub: guests on or off, bans that cover an id's addresses, the ids seen
 at the same addresses, and the salt in a file of its own."""
 
-import pytest
 
 from nmdc_fakes import World, myinfo
 from sublevels.nmdc import HubConfig
@@ -47,17 +46,15 @@ def test_guests_on_by_default():
     assert s.state == "online"
 
 
-def test_an_id_ban_covers_the_addresses_it_was_seen_at(tmp_path):
-    pytest.importorskip("sqlalchemy")
-    from sublevels.nmdc.connlog import ConnLog
-
-    w = World(HubConfig(password_requires_tls=False), accounts=Accounts())
-    w.hub.connlog = ConnLog(f"sqlite:///{tmp_path / 'c.sqlite3'}")
+def test_an_id_ban_covers_the_addresses_it_was_seen_at(database):
+    w = World(HubConfig(password_requires_tls=False), accounts=Accounts(), db=database)
     g, _ = attempt(w, "guesty", ip="10.5.0.1")
     gid = g.identity
     w.hub.disconnect(g)
     w.hub.connlog.flush()
-    w.hub.connlog = ConnLog(w.hub.connlog.url)
+    # A restart: the new hub has the address from the log (its recent connections, read at
+    # startup), so the ban covers it without waiting for the database.
+    w = World(HubConfig(password_requires_tls=False), accounts=Accounts(), db=database)
     b, cb = attempt(w, "boss", ip="10.9.9.9")
     w.send(b, f"<boss> !ban id:{gid} 1h repeat guest|")
     ban = w.hub.bans.in_force()[0]
@@ -78,16 +75,15 @@ def test_a_nick_ban_covers_its_users_address():
     assert c.closed and "banned" in c.messages()[-1]
 
 
-def test_related_ids(tmp_path):
-    pytest.importorskip("sqlalchemy")
+def test_related_ids(database):
+    import asyncio
+
     from fastapi.testclient import TestClient
 
     from sublevels.api import create_app
-    from sublevels.nmdc.connlog import ConnLog
     from sublevels.service import Service
 
-    w = World()
-    w.hub.connlog = ConnLog(f"sqlite:///{tmp_path / 'c.sqlite3'}")
+    w = World(db=database)
     a, _ = attempt(w, "alpha", ip="10.7.0.1")
     a_id = a.identity
     w.hub.disconnect(a)
@@ -95,8 +91,7 @@ def test_related_ids(tmp_path):
     w.hub.connlog.record({"hub": "main", "opened_at": 1.0, "closed_at": 2.0, "nick": "native",
                           "client_id": "deadbeefdeadbeef", "address": "10.7.0.1"})
     w.hub.connlog.flush()
-    w.hub.connlog = ConnLog(w.hub.connlog.url)
-    r = w.hub.related(a_id)
+    r = asyncio.run(w.hub.related(a_id))
     assert r["addresses"] == ["10.7.0.1"] and r["others"] == {"deadbeefdeadbeef": ["10.7.0.1"]}
     service = Service()
     service.hub = w.hub

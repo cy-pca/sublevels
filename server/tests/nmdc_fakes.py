@@ -75,10 +75,13 @@ class Conn:
 class World:
     """A hub, its clock, and helpers that act as clients."""
 
-    def __init__(self, config: HubConfig | None = None, tree=None, accounts=None):
+    def __init__(self, config: HubConfig | None = None, tree=None, accounts=None, db=None):
+        """``db``: the hub's database (the ``database`` fixture); the hub reads it first, as at
+        startup."""
         self.clock = Clock()
         self.hub = Hub(config or HubConfig(), tree=tree, accounts=accounts, clock=self.clock,
-                       call_later=self.clock.call_later)
+                       call_later=self.clock.call_later, db=db)
+        self.hub.load()
 
     def connect(self, ip="10.0.0.1", tls=False):
         conn = Conn()

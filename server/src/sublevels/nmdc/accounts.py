@@ -1,31 +1,41 @@
 """The hub's own accounts (P6 §1): registered nicks, their passwords and their roles.
 
 Each account has a role: ``user``, ``op`` or ``admin``. A nick without an account is always
-``user``. Accounts from TX.WTF come with S5; until then the hub reads a file
-(``SUBLEVELS_ACCOUNTS_FILE``, by default ``<data_dir>/accounts.json`` when it exists). It looks
-again when the file changes, so roles can change while the hub runs.
+``user``. Accounts from TX.WTF come with S5; until then the hub keeps its own, in its database
+(``sublevels.db``, D17). It reads them at startup and every 5 seconds after, so an account made or
+changed from the command line reaches a running hub, and roles can change while it runs. A hub
+without a database reads ``SUBLEVELS_ACCOUNTS_FILE`` (JSON) for the run; with one, that file is
+imported into it (``sublevels.db.legacy``) whenever the file changes.
 
-Passwords are stored as scrypt hashes, never in the clear. The file is managed with::
+Passwords are stored as scrypt hashes, never in the clear. Accounts are managed with::
 
-    python -m sublevels.nmdc.accounts FILE add NICK [--role op]   # the password from stdin
-    python -m sublevels.nmdc.accounts FILE role NICK admin
-    python -m sublevels.nmdc.accounts FILE exempt NICK on   # may log in from a refused location
-    python -m sublevels.nmdc.accounts FILE remove NICK
-    python -m sublevels.nmdc.accounts FILE list
+    python -m sublevels.nmdc.accounts [--db URL] add NICK [--role op]   # the password from stdin
+    python -m sublevels.nmdc.accounts [--db URL] role NICK admin
+    python -m sublevels.nmdc.accounts [--db URL] exempt NICK on   # may log in from a refused location
+    python -m sublevels.nmdc.accounts [--db URL] remove NICK
+    python -m sublevels.nmdc.accounts [--db URL] list
+
+``--db`` defaults to the hub's: ``SUBLEVELS_DB_URL``, else ``$SUBLEVELS_DATA_DIR/sublevels.sqlite3``.
+Given a JSON file first (``python -m sublevels.nmdc.accounts FILE add NICK``), they work on that
+file instead, as before D17.
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import sys
 import tempfile
 import time
+
+log = logging.getLogger("sublevels.accounts")
 
 ROLES = ("user", "op", "admin")
 RANK = {r: i for i, r in enumerate(ROLES)}
@@ -56,54 +66,87 @@ def _key(nick: str) -> str:
     return nick.casefold()
 
 
-class FileAccounts:
-    """``Accounts`` (hub.py) over a JSON file: ``{"accounts": {nick: {"password", "role"}}}``."""
+class Accounts:
+    """``Accounts`` (hub.py), in memory: from the database (``db``), read again every
+    ``recheck`` seconds once :meth:`start` has run, or from a JSON file (:meth:`from_json`)."""
 
-    def __init__(self, path: str, *, clock=time.monotonic, recheck: float = 5.0):
-        self.path = path
-        self.clock = clock
+    def __init__(self, db=None, *, recheck: float = 5.0):
+        self.db = db
         self.recheck = recheck
         self.accounts: dict[str, dict] = {}
-        self.mtime = None
-        self.checked = -1e18
         self.on_change = None  # called after a reload changed something
-        self._load()
+        self.timer = None
+        self._loop = None
 
-    def _load(self) -> None:
-        self.checked = self.clock()
-        try:
-            mtime = os.stat(self.path).st_mtime_ns
-        except OSError:
-            if self.accounts:
-                self.accounts, self.mtime = {}, None
-                if self.on_change:
-                    self.on_change()
-            return
-        if mtime == self.mtime:
-            return
-        with open(self.path, encoding="utf-8") as f:
-            data = json.load(f)
-        accounts = {}
-        for nick, a in (data.get("accounts") or {}).items():
-            role = a.get("role", "user")
-            if role not in ROLES or not isinstance(a.get("password"), str):
-                raise ValueError(f"{self.path}: account {nick!r}: bad role or password")
-            accounts[_key(nick)] = {"nick": nick, "password": a["password"], "role": role,
-                                    "location_exempt": bool(a.get("location_exempt", False))}
-        changed = self.mtime is not None and accounts != self.accounts
-        self.accounts, self.mtime = accounts, mtime
+    @classmethod
+    def from_json(cls, path: str) -> "Accounts":
+        a = cls()
+        a.accounts = _parse(_read(path), path)
+        return a
+
+    # -- the database --------------------------------------------------------------------------
+
+    @staticmethod
+    async def fetch(conn) -> list[dict]:
+        import sqlalchemy as sa
+
+        from ..db.models import Account
+
+        return [dict(r._mapping) for r in await conn.execute(sa.select(Account.__table__))]
+
+    def load(self, rows: list[dict]) -> None:
+        accounts = {r["key"]: {"nick": r["nick"], "password": r["password"], "role": r["role"]
+                               if r["role"] in ROLES else "user",
+                               "location_exempt": bool(r["location_exempt"])} for r in rows}
+        changed = accounts != self.accounts
+        self.accounts = accounts
         if changed and self.on_change:
             self.on_change()
 
-    def _fresh(self) -> None:
-        if self.clock() - self.checked >= self.recheck:
-            try:
-                self._load()
-            except (OSError, ValueError):
-                pass  # keep the accounts already read
+    def start(self, call_later, loop=None) -> None:
+        """Read the accounts again every ``recheck`` seconds, on the database's loop; the result
+        is applied on the hub's (``loop``)."""
+        if self.db is None:
+            return
+        self._loop = loop or asyncio.get_event_loop()
+
+        def again():
+            fut = self.db.submit(_fetch_on, self.db)
+            fut.add_done_callback(self._fetched)
+            self.timer = call_later(self.recheck, again)
+
+        self.timer = call_later(self.recheck, again)
+
+    def _fetched(self, fut) -> None:
+        try:
+            rows = fut.result()
+        except Exception as e:
+            log.warning("accounts: could not read them again (%s): keeping the ones read", e)
+            return
+        try:
+            self._loop.call_soon_threadsafe(self.load, rows)
+        except RuntimeError:  # the hub's loop has closed
+            pass
+
+    def stop(self) -> None:
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer = None
+
+    def put(self, nick: str, password_hash: str, role: str = "user",
+            location_exempt: bool = False) -> None:
+        """Add or replace an account (in memory, and queued for the database)."""
+        if role not in ROLES:
+            raise ValueError(f"role {role!r}: one of {', '.join(ROLES)}")
+        self.accounts[_key(nick)] = {"nick": nick, "password": password_hash, "role": role,
+                                     "location_exempt": bool(location_exempt)}
+        if self.db is not None:
+            row = _row(nick, password_hash, role, location_exempt)
+            self.db.op(lambda conn: put_account(conn, row))
+
+    # -- what the hub asks -----------------------------------------------------------------------
 
     def is_registered(self, nick: str) -> bool:
-        self._fresh()
         return _key(nick) in self.accounts
 
     def check(self, nick: str, password: str) -> bool:
@@ -111,7 +154,6 @@ class FileAccounts:
         return a is not None and verify_password(password, a["password"])
 
     def role(self, nick: str) -> str:
-        self._fresh()
         a = self.accounts.get(_key(nick))
         return a["role"] if a else "user"
 
@@ -120,9 +162,45 @@ class FileAccounts:
 
     def location_exempt(self, nick: str) -> bool:
         """The account may log in from a location the policy refuses (D12)."""
-        self._fresh()
         a = self.accounts.get(_key(nick))
         return bool(a and a["location_exempt"])
+
+
+async def _fetch_on(db) -> list[dict]:
+    async with db.connection() as conn:
+        return await Accounts.fetch(conn)
+
+
+def _row(nick: str, password_hash: str, role: str, exempt: bool, now: float | None = None) -> dict:
+    now = round(time.time() if now is None else now, 3)
+    return {"key": _key(nick), "nick": nick, "password": password_hash, "role": role,
+            "location_exempt": bool(exempt), "created_at": now, "updated_at": now}
+
+
+async def put_account(conn, row: dict) -> None:
+    """Add or replace ``row``'s account, keeping when it was made."""
+    import sqlalchemy as sa
+
+    from ..db.models import Account
+
+    t = Account.__table__
+    old = (await conn.execute(sa.select(t.c.created_at).where(t.c.key == row["key"]))).first()
+    if old is not None:
+        await conn.execute(t.update().where(t.c.key == row["key"]).values(
+            {k: v for k, v in row.items() if k not in ("key", "created_at")}))
+    else:
+        await conn.execute(t.insert(), [row])
+
+
+def _parse(data: dict, where: str) -> dict[str, dict]:
+    accounts = {}
+    for nick, a in (data.get("accounts") or {}).items():
+        role = a.get("role", "user")
+        if role not in ROLES or not isinstance(a.get("password"), str):
+            raise ValueError(f"{where}: account {nick!r}: bad role or password")
+        accounts[_key(nick)] = {"nick": nick, "password": a["password"], "role": role,
+                                "location_exempt": bool(a.get("location_exempt", False))}
+    return accounts
 
 
 def _read(path: str) -> dict:
@@ -143,10 +221,16 @@ def _write(path: str, data: dict) -> None:
     os.replace(tmp, path)
 
 
+COMMANDS = ("add", "role", "exempt", "remove", "list")
+
+
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
     p = argparse.ArgumentParser(prog="python -m sublevels.nmdc.accounts",
-                                description="Manage the hub's accounts file.")
-    p.add_argument("file")
+                                description="Manage the hub's accounts.")
+    p.add_argument("--db", default="", metavar="URL",
+                   help="the hub's database (default: $SUBLEVELS_DB_URL, else "
+                        "$SUBLEVELS_DATA_DIR/sublevels.sqlite3)")
     sub = p.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("add", help="add or replace an account; the password is read from stdin")
     a.add_argument("nick")
@@ -160,15 +244,12 @@ def main(argv=None) -> int:
     rm = sub.add_parser("remove")
     rm.add_argument("nick")
     sub.add_parser("list")
+    path = ""
+    if argv and argv[0] not in COMMANDS and not argv[0].startswith("-"):
+        path = argv.pop(0)  # a JSON file first, as before D17
     args = p.parse_args(argv)
-    data = _read(args.file)
-    accounts = data.setdefault("accounts", {})
-    found = next((n for n in accounts if _key(n) == _key(getattr(args, "nick", ""))), None)
-    if args.cmd == "list":
-        for n, acc in sorted(accounts.items()):
-            ex = "\tlocation-exempt" if acc.get("location_exempt") else ""
-            print(f"{n}\t{acc.get('role', 'user')}{ex}")
-        return 0
+    args.file = path
+    password = ""
     if args.cmd == "add":
         if sys.stdin.isatty():
             import getpass
@@ -178,6 +259,21 @@ def main(argv=None) -> int:
         if not password:
             print("no password given", file=sys.stderr)
             return 2
+    if args.file:
+        return _main_json(args, password)
+    return _main_db(args, password)
+
+
+def _main_json(args, password: str) -> int:
+    data = _read(args.file)
+    accounts = data.setdefault("accounts", {})
+    found = next((n for n in accounts if _key(n) == _key(getattr(args, "nick", ""))), None)
+    if args.cmd == "list":
+        for n, acc in sorted(accounts.items()):
+            ex = "\tlocation-exempt" if acc.get("location_exempt") else ""
+            print(f"{n}\t{acc.get('role', 'user')}{ex}")
+        return 0
+    if args.cmd == "add":
         if found and found != args.nick:
             del accounts[found]
         old = accounts.get(found, {}) if found else {}
@@ -194,6 +290,57 @@ def main(argv=None) -> int:
         del accounts[found]
     _write(args.file, data)
     return 0
+
+
+def _main_db(args, password: str) -> int:
+    from ..db import Database, redact, resolve_url
+    from ..db.models import Account
+
+    url = resolve_url(args.db or os.environ.get("SUBLEVELS_DB_URL", ""),
+                      os.environ.get("SUBLEVELS_DATA_DIR", ""))
+    if not url:
+        print("no database: give --db URL, or set SUBLEVELS_DB_URL or SUBLEVELS_DATA_DIR",
+              file=sys.stderr)
+        return 2
+    db = Database(url, schema=os.environ.get("SUBLEVELS_DB_SCHEMA") or "sublevels").start()
+    try:
+        db.prepare(os.environ.get("SUBLEVELS_DB_UPGRADE") or "auto")
+        t = Account.__table__
+
+        async def go():
+            async with db.connection(begin=True) as conn:
+                rows = {r["key"]: r for r in await Accounts.fetch(conn)}
+                k = _key(getattr(args, "nick", ""))
+                if args.cmd == "list":
+                    for r in sorted(rows.values(), key=lambda r: r["nick"]):
+                        ex = "\tlocation-exempt" if r["location_exempt"] else ""
+                        print(f"{r['nick']}\t{r['role']}{ex}")
+                    return 0
+                if args.cmd == "add":
+                    old = rows.get(k)
+                    await put_account(conn, _row(args.nick, hash_password(password), args.role,
+                                                 bool(old and old["location_exempt"])))
+                    return 0
+                if k not in rows:
+                    print(f"no account {args.nick!r}", file=sys.stderr)
+                    return 1
+                now = round(time.time(), 3)
+                if args.cmd == "role":
+                    await conn.execute(t.update().where(t.c.key == k).values(role=args.role,
+                                                                             updated_at=now))
+                elif args.cmd == "exempt":
+                    await conn.execute(t.update().where(t.c.key == k).values(
+                        location_exempt=args.on == "on", updated_at=now))
+                else:
+                    await conn.execute(t.delete().where(t.c.key == k))
+                return 0
+        rc = db.call(go)
+        if args.cmd != "list" and rc == 0:
+            print(f"{args.cmd} {args.nick}: done, in {redact(url)}; a running hub sees it within "
+                  "5 s", file=sys.stderr)
+        return rc
+    finally:
+        db.close()
 
 
 if __name__ == "__main__":

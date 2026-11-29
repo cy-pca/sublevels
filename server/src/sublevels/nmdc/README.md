@@ -14,16 +14,18 @@ Connect implementation, and a change here names the spec sections it implements.
 | `listener.py` | P1 §1, P7 §1 | The asyncio listeners: NMDC (411) and NMDCS (4111, TLS 1.2+, certificate reloaded on change) |
 | `engine.py` | P1 §1, P7 §1 | NMDC and NMDCS on libcvc's native connection engine (N2, N3), the default where pycvc has it; TLS and plain on one port by the first byte (`SUBLEVELS_DETECT_TLS`) |
 | `hublists.py` | P9 §1, D15 | Registration with hub lists: push targets on a timer, with jitter, back-off and every result kept for `/admin/hublists` |
-| `documents.py` | P2 §7, D9 | The message of the day and the rules: configured text until an operator edits it, kept in the data directory, published for native clients |
+| `documents.py` | P2 §7, D9 | The message of the day and the rules: configured text until an operator edits it, kept in the database, published for native clients |
 | `geo.py` | D11, D12 | GeoLite2 lookups (a plain function, for `@host.geolocate` later), reloaded on change; the location policy, with operators and exempt accounts let in by password |
-| `connlog.py` | D13 | The connection log: one row per connection in SQLite (SQLAlchemy), written off the loop |
-| `accounts.py` | P6 §1 | The hub's own accounts: scrypt-hashed passwords and roles (`user`, `op`, `admin`) in a JSON file, reread when it changes, with a command to manage it |
-| `bans.py` | P6 §4 | Bans by `nick:`, `id:`, `ip:`, `net:` and `account:`, kept in the data directory, and the checks at connect, `$ValidateNick` and `$MyPass` |
+| `connlog.py` | D13 | The connection log, the operator log and analytics samples, in the hub's database (D17): queued from the loop, written in batches, read with `await` |
+| `accounts.py` | P6 §1 | The hub's own accounts: scrypt-hashed passwords and roles (`user`, `op`, `admin`) in the database, in memory and read again every 5 s, with a command to manage them (or a JSON file) |
+| `bans.py` | P6 §4 | Bans by `nick:`, `id:`, `ip:`, `net:` and `account:`, checked in memory and kept in the database, and the checks at connect, `$ValidateNick` and `$MyPass` |
 | `operators.py` | P6 | Kick, close, redirect, ban, unban, info, topic and documents, for NMDC operators, native ones (room-call) and the admin API; the `+`/`!` commands; `$UserCommand` menus |
 | `analytics.py` | D14 | Samples every 10 s (gauges, and counter changes), rolled up by the minute and the hour, stored with the connection log; the public user-count series |
 | `console.py` | C1 | `GET /admin/console`: the admin console's subtree in spec/client/STATE.md's shape (rows, text, ISO times, chart series), for one `state-set-tree` in the client |
 | `counters.py` | D14 | The counters, in memory; `Hub.stats()` adds the live values |
 | `config.py` | | `HubConfig`, from `SUBLEVELS_*` variables |
+
+The database itself (D17: the models, the migrations, the writer, the import of the old files) is `../db/`; see docs/DATABASE.md.
 
 The hub runs on the arisrvx script loop with the HTTP API and the room-call exports. Plain NMDC
 has two transports behind one seam: libcvc's native connection engine, whose I/O threads split

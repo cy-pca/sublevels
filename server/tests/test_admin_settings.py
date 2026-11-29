@@ -1,6 +1,5 @@
 """The admin console's API (C1): settings read and changed, redirect, the connection log paged."""
 
-import pytest
 from fastapi.testclient import TestClient
 
 from nmdc_fakes import World
@@ -49,18 +48,13 @@ def test_an_unsound_policy_is_refused_and_nothing_changes():
     assert w.hub.config.location_countries == ("GB", "de")
 
 
-def test_redirect_and_paging(tmp_path):
-    pytest.importorskip("sqlalchemy")
-    from sublevels.nmdc.connlog import ConnLog
-
-    w = World()
-    w.hub.connlog = ConnLog(f"sqlite:///{tmp_path / 'c.sqlite3'}")
+def test_redirect_and_paging(database):
+    w = World(db=database)
     for i in range(5):
         s, _ = w.login(f"user{i}", ip=f"10.0.0.{i + 1}")
         w.hub.disconnect(s)
     a, ca = w.login("alice")
     w.hub.connlog.flush()
-    w.hub.connlog = ConnLog(w.hub.connlog.url)
     c = client(w)
     page1 = c.get("/admin/connections?limit=2", headers=AUTH).json()["stored"]
     page2 = c.get("/admin/connections?limit=2&offset=2", headers=AUTH).json()["stored"]

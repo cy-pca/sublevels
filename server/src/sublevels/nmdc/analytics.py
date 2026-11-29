@@ -186,23 +186,34 @@ class Analytics:
 
     # -- reading -----------------------------------------------------------------------------------
 
-    def query(self, metric: str, resolution: str = "10s", since: float | None = None,
-              until: float | None = None) -> dict:
+    def _span(self, resolution: str, since, until):
         if resolution not in RESOLUTIONS:
             raise ValueError(f"resolution {resolution!r}: one of {', '.join(RESOLUTIONS)}")
-        now = self.clock()
-        until = now if until is None else until
-        since = until - 3600.0 if since is None else since
-        cl = self.hub.connlog
-        if cl is not None:
-            points = cl.query_samples(self.hub.config.hub_id, resolution, metric, since, until)
-        elif resolution in self.rings:
-            points = self.rings[resolution].query(metric, since, until)
-        else:
-            points = []
+        until = self.clock() if until is None else until
+        return until - 3600.0 if since is None else since, until
+
+    def _answer(self, metric, resolution, since, until, points) -> dict:
         return {"metric": metric, "resolution": resolution, "since": since, "until": until,
                 "kind": "counter" if is_counter(metric) else "gauge",
                 "points": [[t, v] for t, v in points]}
+
+    def query_live(self, metric: str, resolution: str = "10s", since: float | None = None,
+                   until: float | None = None) -> dict:
+        """From the rings in memory (this run's, never the database): for the hub's loop."""
+        since, until = self._span(resolution, since, until)
+        points = (self.rings[resolution].query(metric, since, until) if resolution in self.rings
+                  else [])
+        return self._answer(metric, resolution, since, until, points)
+
+    async def query(self, metric: str, resolution: str = "10s", since: float | None = None,
+                    until: float | None = None) -> dict:
+        """From the database when the hub has one (every run's), else the rings."""
+        since, until = self._span(resolution, since, until)
+        cl = self.hub.connlog
+        if cl is None:
+            return self.query_live(metric, resolution, since, until)
+        points = await cl.query_samples(self.hub.config.hub_id, resolution, metric, since, until)
+        return self._answer(metric, resolution, since, until, points)
 
     def metrics(self) -> list[str]:
         return self.rings["10s"].metrics()

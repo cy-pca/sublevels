@@ -36,10 +36,10 @@ class FakeGeo:
         return {"enabled": True, "attribution": ATTRIBUTION}
 
 
-def geo_world(table=None, **kw):
+def geo_world(table=None, db=None, **kw):
     if kw.get("location_policy", "off") != "off":
         kw.setdefault("geoip_db", "/nonexistent/GeoLite2-City.mmdb")  # FakeGeo stands in
-    w = World(HubConfig(**kw))
+    w = World(HubConfig(**kw), db=db)
     w.hub.geo = FakeGeo(table or {"81.2.69.1": Location("GB", "England", "London"),
                                   "2.16.0.1": Location("DE", "", "Berlin")})
     return w
@@ -133,9 +133,8 @@ def test_no_prefix_unless_enabled():
     assert ca.take() == [myinfo("bob")]
 
 
-def test_connection_log(tmp_path):
-    pytest.importorskip("sqlalchemy")
-    from sublevels.nmdc.connlog import ConnLog
+def test_connection_log(database):
+    import asyncio
 
     class Accounts:
         def is_registered(self, nick):
@@ -147,12 +146,11 @@ def test_connection_log(tmp_path):
         def is_operator(self, nick):
             return nick == "op"
 
-    log = ConnLog(f"sqlite:///{tmp_path / 'c.sqlite3'}")
     w = World(HubConfig(location_policy="deny", location_countries=("DE",), geoip_db="/x.mmdb",
-                        password_requires_tls=False), accounts=Accounts())
+                        password_requires_tls=False), accounts=Accounts(), db=database)
+    log = w.hub.connlog
     w.hub.geo = FakeGeo({"81.2.69.1": Location("GB", "England", "London"),
                          "2.16.0.1": Location("DE")})
-    w.hub.connlog = log
     a, ca = w.login("alice", ip="81.2.69.1", client="ncdc")
     o, co = w.connect("10.0.0.5", tls=True)
     w.send(o, "$Supports NoHello|", f"$Key {w.key_for(co)}|", "$ValidateNick op|",
@@ -161,14 +159,13 @@ def test_connection_log(tmp_path):
     d, cd = w.connect("2.16.0.1")  # held: the hub has accounts, so it might be exempt
     w.send(d, "$Supports NoHello|", f"$Key {w.key_for(cd)}|", "$ValidateNick dieter|")
     assert cd.closed  # dieter is not
-    live = w.hub.connections()["live"]
+    live = asyncio.run(w.hub.connections())["live"]
     assert {r["nick"] for r in live} == {"alice", "op", "pinger"}
     for s, why in ((a, "closed by the client"), (o, "closed by the client"),
                    (p, "pinger time limit")):
         w.hub.disconnect(s, why)
     log.flush()
-    log2 = ConnLog(log.url)
-    rows = log2.query()
+    rows = log.query_sync()
     by = {r["nick"]: r for r in rows}
     assert by["alice"]["country"] == "GB" and by["alice"]["city"] == "London"
     assert by["alice"]["client"] == "ncdc" and by["alice"]["version"] == "1.0"
@@ -178,10 +175,9 @@ def test_connection_log(tmp_path):
     assert by["pinger"]["pinger"] and by["pinger"]["close_reason"] == "pinger time limit"
     assert by["dieter"]["close_reason"] == "location policy (DE)"
     assert by["dieter"]["address"] == "2.16.0.1"
-    assert [r["nick"] for r in log2.query(country="gb")] == ["alice"]
-    assert [r["nick"] for r in log2.query(nick="ALICE")] == ["alice"]
+    assert [r["nick"] for r in log.query_sync(country="gb")] == ["alice"]
+    assert [r["nick"] for r in log.query_sync(nick="ALICE")] == ["alice"]
     assert all(r["closed_at"] >= r["opened_at"] for r in rows)
-    log2.flush()
 
 
 def test_salt_kept_in_the_data_dir(tmp_path):
@@ -192,21 +188,17 @@ def test_salt_kept_in_the_data_dir(tmp_path):
     assert World().hub.salt != World().hub.salt  # without one: per run
 
 
-def test_admin_connections_api(tmp_path):
-    pytest.importorskip("sqlalchemy")
+def test_admin_connections_api(database):
     from fastapi.testclient import TestClient
 
     from sublevels.api import create_app
-    from sublevels.nmdc.connlog import ConnLog
     from sublevels.service import Service
 
-    w = geo_world()
-    w.hub.connlog = ConnLog(f"sqlite:///{tmp_path / 'c.sqlite3'}")
+    w = geo_world(db=database)
     a, _ = w.login("alice", ip="81.2.69.1")
     b, _ = w.login("bob", ip="2.16.0.1")
     w.hub.disconnect(b)
     w.hub.connlog.flush()
-    w.hub.connlog = ConnLog(w.hub.connlog.url)
     service = Service()
     service.hub = w.hub
     service.admin_token = "t0ken"

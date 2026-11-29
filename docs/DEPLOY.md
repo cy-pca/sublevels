@@ -46,7 +46,10 @@ SUBLEVELS_TLS_KEY=/var/lib/sublevels/main/tls/privkey.pem
 # TLS and plain NMDC on 411 (G1, P7 §1): nmdcs:// and dchub:// to the same address.
 SUBLEVELS_DETECT_TLS=1
 SUBLEVELS_ADMIN_TOKEN_FILE=/etc/sublevels/main.admin-token
-SUBLEVELS_ACCOUNTS_FILE=/var/lib/sublevels/main/accounts.json
+# The hub's database (D17, docs/DATABASE.md). Without this line it is SQLite in the data directory
+# (/var/lib/sublevels/main/sublevels.sqlite3). One server for every hub and TX.WTF, a schema each:
+SUBLEVELS_DB_URL=postgresql://sublevels:PASSWORD@db.internal/hubs
+SUBLEVELS_DB_SCHEMA=main
 ```
 
 Any `SUBLEVELS_*` setting can go here (server/src/sublevels/nmdc/config.py lists them). The admin
@@ -94,13 +97,15 @@ tables. Check a file first with `--dry-run`.
 # While the hub runs, through its admin API:
 sudo -u sublevels /opt/sublevels/bin/python3.12 -m sublevels.migrate bans bans.csv \
   --api http://127.0.0.1:8411 --token-file /etc/sublevels/main.admin-token
-# Or with the hub stopped, into its data directory:
-sudo -u sublevels /opt/sublevels/bin/python3.12 -m sublevels.migrate bans bans.csv \
-  --data-dir /var/lib/sublevels/main
+# Or with the hub stopped, into its database (--db URL, or --data-dir for SQLite there; with
+# SUBLEVELS_DB_URL and SUBLEVELS_DB_SCHEMA from the env file):
+sudo -u sublevels env $(sudo grep -E '^SUBLEVELS_DB_' /etc/sublevels/main.env | xargs) \
+  /opt/sublevels/bin/python3.12 -m sublevels.migrate bans bans.csv --data-dir /var/lib/sublevels/main
 
-# Accounts: nick,role,location_exempt (role user, op or admin).
-sudo -u sublevels /opt/sublevels/bin/python3.12 -m sublevels.migrate accounts accounts.csv \
-  --accounts-file /var/lib/sublevels/main/accounts.json --one-time-passwords /root/otp-main.csv
+# Accounts: nick,role,location_exempt (role user, op or admin), into the hub's database.
+sudo -u sublevels env $(sudo grep -E '^SUBLEVELS_DB_' /etc/sublevels/main.env | xargs) \
+  /opt/sublevels/bin/python3.12 -m sublevels.migrate accounts accounts.csv \
+  --data-dir /var/lib/sublevels/main --one-time-passwords /root/otp-main.csv
 ```
 
 - **Ranges.** A ban of kind `range` (`a-b`) is added as the CIDRs that cover it exactly. A ban that
@@ -109,11 +114,12 @@ sudo -u sublevels /opt/sublevels/bin/python3.12 -m sublevels.migrate accounts ac
   0600) for an operator to deliver: MIGRATION 3.2's option B. Without it no one learns them, and
   the nick is held for its owner until a password is set: option A, TX.WTF hub passwords, identity
   I3.
-- **The accounts file.** The hub rereads it when it changes, so imported accounts apply at once.
-- **Ban files.** The hub reads `bans.json` only at start, which is why a running hub takes its
-  bans through the API.
+- **Accounts.** The hub reads its accounts again every 5 s, so imported ones apply while it runs.
+- **Bans.** The hub reads its bans only at start and numbers new ones from them, which is why a
+  running hub takes its bans through the API.
 
 ## 7. Several hubs on one host
 
 Each instance needs its own ports: the relay's three, `--nmdc`, `--nmdcs` and `--http`. It also
-needs its own env file and data directory, which the unit gives it per instance.
+needs its own env file and data directory, which the unit gives it per instance, and its own schema
+on the shared database server (`SUBLEVELS_DB_SCHEMA`, or a database each on MySQL).

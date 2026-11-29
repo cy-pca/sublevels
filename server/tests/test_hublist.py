@@ -36,7 +36,7 @@ class Clock:
 
 
 def store(tmp_path, clock=None):
-    return Store(f"sqlite:///{tmp_path / 'h.sqlite3'}", clock=clock or Clock())
+    return Store(None, clock=clock or Clock())  # in memory: test_db.py has it on a database
 
 
 async def push(port, fields, *, legacy=False, key_ok=True):
@@ -208,8 +208,7 @@ def test_states_reliability_and_drop(tmp_path):
 
 def test_backoff_and_the_schedule(tmp_path):
     clock = Clock()
-    h = Hublist(HublistConfig(enabled=True, db=f"sqlite:///{tmp_path / 'h.sqlite3'}"),
-                clock=clock, rand=lambda: 0.5)
+    h = Hublist(HublistConfig(enabled=True), clock=clock, rand=lambda: 0.5)
     assert h.next_after(True, 0) == clock.now + 1800 + 150
     assert [h.next_after(False, n) - clock.now for n in range(5)] == \
         [BACKOFF[0], BACKOFF[1], BACKOFF[2], BACKOFF[2], BACKOFF[2]]
@@ -256,8 +255,7 @@ def test_end_to_end_and_the_http_api(tmp_path):
 
     async def go():
         hub, listeners, ports = await hub_on()
-        h = Hublist(HublistConfig(enabled=True, listen="127.0.0.1:0", name="e2e list",
-                                  db=f"sqlite:///{tmp_path / 'h.sqlite3'}"))
+        h = Hublist(HublistConfig(enabled=True, listen="127.0.0.1:0", name="e2e list"))
         await h.start()
         try:
             await push(h.port, [escape(hub.config.name), f"127.0.0.1:{ports['nmdc']}",

@@ -8,7 +8,7 @@ import pytest
 import mmdb_writer
 from nmdc_fakes import World, myinfo
 from sublevels.nmdc import HubConfig
-from sublevels.nmdc.accounts import FileAccounts, hash_password
+from sublevels.nmdc.accounts import Accounts as JsonAccounts, hash_password
 from sublevels.nmdc.geo import UNKNOWN, Location, LocationPolicy, lookup
 from test_geo import FakeGeo, FakeReader
 
@@ -127,7 +127,7 @@ def test_exempt_by_name_by_flag_and_by_role_setting(tmp_path):
     path.write_text(json.dumps({"accounts": {
         "traveller": {"password": hash_password("pw"), "role": "user", "location_exempt": True},
         "homebody": {"password": hash_password("pw"), "role": "user"}}}))
-    w = world(accounts=FileAccounts(str(path)))
+    w = world(accounts=JsonAccounts.from_json(str(path)))
     s, _ = attempt(w, "traveller")
     assert s.state == "online"
     s, conn = attempt(w, "homebody")

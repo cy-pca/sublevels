@@ -17,8 +17,8 @@ class Tree:
         self.series[key] = list(values)
 
 
-def world(tree=None):
-    w = World(HubConfig(), tree=tree)
+def world(tree=None, db=None):
+    w = World(HubConfig(), tree=tree, db=db)
     w.wall = [1_800_000_000.0]  # on a 10 s, minute and hour boundary
     w.hub.analytics.clock = lambda: w.wall[0]
     return w
@@ -78,12 +78,10 @@ def test_the_user_count_series_is_published_and_nothing_else():
     assert tree.series == {"sublevels.hubs.main.series.users": [0.0, 1.0]}
 
 
-def test_stored_queried_and_pruned(tmp_path):
-    pytest.importorskip("sqlalchemy")
-    from sublevels.nmdc.connlog import ConnLog
+def test_stored_queried_and_pruned(database):
+    import asyncio
 
-    w = world()
-    w.hub.connlog = ConnLog(f"sqlite:///{tmp_path / 'c.sqlite3'}")
+    w = world(db=database)
     a = w.hub.analytics
     a.tick()
     w.login("alice")
@@ -91,14 +89,12 @@ def test_stored_queried_and_pruned(tmp_path):
     old = w.wall[0]
     step(w, 86400 + 3600)  # a day and an hour on: the hour closes, and prunes
     w.hub.connlog.flush()
-    w.hub.connlog = log2 = ConnLog(w.hub.connlog.url)
-    pts = a.query("users", "10s", since=0, until=2e9)["points"]
+    pts = asyncio.run(a.query("users", "10s", since=0, until=2e9))["points"]
     assert [p[0] for p in pts] == [w.wall[0]]  # the day-old 10 s samples are gone
-    hours = a.query("users", "1h", since=0, until=2e9)
+    hours = asyncio.run(a.query("users", "1h", since=0, until=2e9))
     assert hours["kind"] == "gauge" and hours["points"][0][0] == 1_800_000_000.0
-    assert a.query("logins", "1m", since=0, until=2e9)["kind"] == "counter"
+    assert asyncio.run(a.query("logins", "1m", since=0, until=2e9))["kind"] == "counter"
     assert old  # (the sample before the jump was pruned with the rest of its day)
-    log2.flush()
 
 
 def test_admin_api_and_room_call():

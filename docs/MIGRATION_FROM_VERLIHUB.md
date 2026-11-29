@@ -49,7 +49,7 @@ From `docs/ROADMAP.md` and `server/` on main (30c5921):
   when the file changes and the keyprint published at `/stats`.
 - Operators (P6): roles `user`, `op`, `admin` from an accounts file (`--accounts-file`, scrypt
   hashes); kick, close, redirect, bans by `nick:`, `id:`, `ip:`, `net:`, `account:` kept in
-  `<data_dir>/bans.json`; menus; the operator log.
+  the hub's database (D17, docs/DATABASE.md); menus; the operator log.
 - The message of the day and rules as documents operators edit (#31); hub-list push and pingers
   (P9) and hublist mode (P10); geolocation and location policy (D11, D12); the connection log
   (D13); analytics (D14); guests (IDENTITY.md 3.8-3.9); the room bridge.

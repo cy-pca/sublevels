@@ -55,6 +55,7 @@ _TTH = re.compile(r"TTH:[A-Z2-7]{39}")
 _PORT = re.compile(r"(\d{1,5})([A-Za-z]*)")
 # What a pinger may not do (P9 §2): dropped.
 _PINGER_DROPS = frozenset({"$To:", "$Search", "$SR", "$ConnectToMe", "$RevConnectToMe"})
+RECENT = 4096  # connections' rows kept in memory (Hub.recent)
 
 
 class Conn(Protocol):
@@ -204,8 +205,13 @@ class Hub:
 
     def __init__(self, config: HubConfig | None = None, *, tree: Any = None,
                  accounts: Accounts | None = None, clock: Callable[[], float] = time.monotonic,
-                 call_later: Callable[[float, Callable[[], None]], Any] | None = None):
+                 call_later: Callable[[float, Callable[[], None]], Any] | None = None,
+                 db: Any = None):
+        """``db``: the hub's database (``sublevels.db.Database``, D17), started and migrated;
+        :meth:`load` reads it before the hub serves. Without one, bans, documents and the topic
+        last for the run, and there is no connection log."""
         self.config = config or HubConfig()
+        self.db = db
         self.limits = self.config.limits
         self.tree = tree
         self.accounts = accounts or NoAccounts()
@@ -224,11 +230,16 @@ class Hub:
         self.bridge = None  # the room bridge (sublevels.bridge.RoomBridge), when the host has one
         self.geo = GeoDB(self.config.geoip_db, clock=clock)
         self.policy = LocationPolicy.from_config(self.config)
-        self.connlog = None  # the connection log (connlog.ConnLog), when the server keeps one
-        self.documents = Documents({"motd": self.config.motd, "rules": self.config.rules},
-                                   self.config.data_dir)
+        self.connlog = None  # the connection log (connlog.ConnLog), when the hub has a database
+        if db is not None and self.config.connlog != "off":
+            from .connlog import ConnLog
+            self.connlog = ConnLog(db)
+        # The last connections' rows, newest last, in memory: for !info, and the addresses a ban
+        # covers, which must not wait for the database. load() fills it from the log.
+        self.recent: deque[dict] = deque(maxlen=RECENT)
+        self.documents = Documents({"motd": self.config.motd, "rules": self.config.rules}, db)
         self.topic = self.documents.topic(self.config.topic)  # an admin's !topic outlives a restart
-        self.bans = Bans(self.config.data_dir)
+        self.bans = Bans(db)
         self.ops = Operators(self)
         self.hublist = None  # this instance's hub list (hublist mode, D16), for +hublist
         self.analytics = Analytics(self)  # D14; sampling starts with Analytics.start()
@@ -472,8 +483,10 @@ class Hub:
             if t is not None:
                 t.cancel()
         self.pingers.pop(s.id, None)
+        row = self.log_row(s)
+        self.recent.append(row)
         if self.connlog is not None:
-            self.connlog.record(self.log_row(s))
+            self.connlog.record(row)
         self.counters.close(s.close_reason)
         if s.nick and self.claimed.get(s.key) is s:
             del self.claimed[s.key]
@@ -840,39 +853,83 @@ class Hub:
                 "close_reason": s.close_reason}
 
     def addresses_of(self, client_id: str) -> list[str]:
-        """The addresses ``client_id`` is or was seen at: live connections, then the log's."""
+        """The addresses ``client_id`` is or was seen at: live connections, then the recent ones
+        (in memory: this never waits for the database)."""
         seen = [s.ip for s in self.sessions.values() if s.identity == client_id
                 and s.state != CLOSED]
-        if self.connlog is not None:
-            seen += [r["address"] for r in self.connlog.query(client_id=client_id, limit=200)]
+        seen += [r["address"] for r in reversed(self.recent) if r["client_id"] == client_id]
         return list(dict.fromkeys(a for a in seen if a))
 
-    def related(self, client_id: str) -> dict:
+    async def logged_addresses(self, client_id: str) -> list[str]:
+        """The addresses the whole connection log has for ``client_id``, newest first."""
+        if self.connlog is None:
+            return []
+        rows = await self.connlog.query(client_id=client_id, limit=200)
+        return list(dict.fromkeys(r["address"] for r in rows if r["address"]))
+
+    async def related(self, client_id: str) -> dict:
         """IDENTITY.md 3.8: the addresses an id was seen at, and the other ids seen there (a
         native client and DC++ on one machine, say, or one household's NAT)."""
-        addrs = self.addresses_of(client_id)
+        addrs = list(dict.fromkeys(self.addresses_of(client_id)
+                                   + await self.logged_addresses(client_id)))
         others: dict[str, set] = {}
         for a in addrs:
             for s in self.sessions.values():
                 if s.ip == a and s.identity != client_id and s.state != CLOSED:
                     others.setdefault(s.identity, set()).add(a)
-            if self.connlog is not None:
-                for r in self.connlog.query(address=a, limit=200):
-                    if r["client_id"] and r["client_id"] != client_id:
-                        others.setdefault(r["client_id"], set()).add(a)
+            rows = (await self.connlog.query(address=a, limit=200) if self.connlog is not None
+                    else [r for r in self.recent if r["address"] == a])
+            for r in rows:
+                if r["client_id"] and r["client_id"] != client_id:
+                    others.setdefault(r["client_id"], set()).add(a)
         return {"client_id": client_id, "addresses": addrs,
                 "others": {k: sorted(v) for k, v in sorted(others.items())}}
 
-    def connections(self, **filters) -> dict:
+    async def connections(self, **filters) -> dict:
         """The connection log for operators: the live connections that match, and the stored
         rows (newest first)."""
         live = [self.log_row(s) for s in self.sessions.values() if s.state != CLOSED]
         for k, v in filters.items():
             if v and k not in ("limit", "offset"):
                 live = [r for r in live if (str(r.get(k, "")).lower() == str(v).lower())]
-        stored = self.connlog.query(**filters) if self.connlog is not None else []
+        stored = await self.connlog.query(**filters) if self.connlog is not None else []
         return {"live": live, "stored": stored, "kept": self.connlog is not None,
                 "attribution": self.geo.status()["attribution"]}
+
+    # -- the database (D17) -----------------------------------------------------------------------
+
+    async def _snapshot(self, conn) -> dict:
+        import sqlalchemy as sa
+
+        from ..db.models import Connection
+
+        snap = {"bans": await Bans.fetch(conn), "documents": await Documents.fetch(conn)}
+        if hasattr(self.accounts, "fetch") and getattr(self.accounts, "db", None) is self.db:
+            snap["accounts"] = await self.accounts.fetch(conn)
+        if self.connlog is not None:
+            t = Connection.__table__
+            q = sa.select(t).order_by(t.c.opened_at.desc(), t.c.id.desc()).limit(RECENT)
+            snap["recent"] = [dict(r._mapping) for r in await conn.execute(q)]
+        return snap
+
+    def _apply(self, snap: dict) -> None:
+        self.bans.load(snap["bans"])
+        self.documents.load(snap["documents"])
+        self.topic = self.documents.topic(self.config.topic)
+        if "accounts" in snap:
+            self.accounts.load(snap["accounts"])
+        self.recent.clear()
+        self.recent.extend(reversed(snap.get("recent", [])))
+
+    def load(self) -> None:
+        """Read the bans, documents, topic, accounts and recent connections from the database:
+        at startup, before the hub serves (it waits for the database)."""
+        if self.db is not None:
+            self._apply(self.db.read_sync(self._snapshot))
+
+    async def load_async(self) -> None:
+        if self.db is not None:
+            self._apply(await self.db.read(self._snapshot))
 
     # -- settings, for the admin console (C1, CLIENT_UI.md §4.9) ----------------------------------
 
@@ -1431,6 +1488,7 @@ class Hub:
             "share": sum(u.info.share for u in self.users.values() if u.info),
             "transport": self.config.transport,
             **({"engine": self.engines[0].stats()} if self.engines else {}),
+            "database": self.db.stats() if self.db is not None else None,
             **self.counters.snapshot(),
         }
 
