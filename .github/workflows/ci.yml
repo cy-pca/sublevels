@@ -214,8 +214,8 @@ jobs:
           echo "PY=$HOME/sublevels-ci/deps/bin/python3.12" >> "$GITHUB_ENV"
       - name: Install ncdc and tmux (apt)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ncdc tmux
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq ncdc tmux
           ncdc --version | head -1
       - name: ncdc interop
         run: ${PY:-python} server/interop/ncdc_interop.py --out "$RUNNER_TEMP/interop"
@@ -264,8 +264,8 @@ jobs:
           echo "PY=$HOME/sublevels-ci/deps/bin/python3.12" >> "$GITHUB_ENV"
       - name: Install ncdc and tmux (apt)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ncdc tmux
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq ncdc tmux
       - name: Download AirDC++ 2.14.0 (portable, checked)
         run: |
           mkdir -p "$RUNNER_TEMP/airdcpp"
@@ -376,8 +376,8 @@ jobs:
           echo "PY=$HOME/sublevels-ci/deps/bin/python3.12" >> "$GITHUB_ENV"
       - name: Install ncdc and tmux (apt)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ncdc tmux
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq ncdc tmux
       - name: Download AirDC++ 2.14.0 (portable, checked)
         run: |
           mkdir -p "$RUNNER_TEMP/airdcpp"
@@ -458,8 +458,8 @@ jobs:
           echo "PY=$HOME/sublevels-ci/deps/bin/python3.12" >> "$GITHUB_ENV"
       - name: Install ncdc and tmux (apt)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ncdc tmux
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq ncdc tmux
       - uses: actions/download-artifact@v4
         with:
           name: airdcpp-webclient-prefix
