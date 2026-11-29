@@ -13,8 +13,9 @@ def login_raw(w, nick, supports):
     return s, conn
 
 
-def test_off_by_default_and_not_advertised():
-    w = World()
+def test_on_by_default_and_off_when_set_off():
+    assert HubConfig().zpipe == "on"  # P7 §3
+    w = World(HubConfig(zpipe="off", zpipe_min=0))
     w.login("alice")
     s, conn = login_raw(w, "bob", "NoHello NoGetINFO ZPipe0")
     data = bytes(conn.data)
