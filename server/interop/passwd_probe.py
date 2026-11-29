@@ -128,8 +128,10 @@ def airdcpp(binary, root, url, nick, one_time, new, findings) -> None:
 def ncdc(binary, root, url, nick, one_time, new, out, findings, hub) -> None:
     from ncdc_interop import Ncdc
 
-    def login(password):
-        n = Ncdc(nick, binary, root)
+    def login(password, again=False):
+        where = os.path.join(root, "second" if again else "first")  # ncdc's own directory each
+        os.makedirs(where, exist_ok=True)
+        n = Ncdc(nick, binary, where)
         n.cmd(f"/set nick {nick}")
         n.cmd("/set active false")
         n.cmd(f"/open h {url}", 1.5)
@@ -146,7 +148,7 @@ def ncdc(binary, root, url, nick, one_time, new, out, findings, hub) -> None:
         findings.append(f"- ncdc: asked for a password {asked}; +passwd answered {changed}")
     finally:
         n.stop(out)
-    n, _ = login(new)
+    n, _ = login(new, again=True)
     try:
         users = 0
         for _ in range(10):
