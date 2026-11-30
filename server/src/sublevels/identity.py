@@ -83,7 +83,9 @@ class Authenticator:
         self.cache_s = cache_s
         self.cache: dict[str, tuple[float, dict]] = {}
         self.counts = {"session": 0, "refused": 0, "guest": 0, "room": 0, "cached": 0}
-        self.on_admit = None  # called with a guest principal id at every connection's admission
+        # on_admit(principal, transport, peer) at every connection admitted (links.Links.admit):
+        # its relay-connection row (D13), and a reused principal's link ended.
+        self.on_admit = None
 
     @classmethod
     def from_env(cls, txwtf_url: str, env=None) -> "Authenticator":
@@ -97,10 +99,18 @@ class Authenticator:
                    roles=parse_roles(env.get("SUBLEVELS_TXWTF_ROLES", "")))
 
     async def __call__(self, cred) -> dict | None:
+        verdict = await self.judge(cred)
+        if verdict is not None and self.on_admit is not None:
+            try:
+                self.on_admit(dict(verdict), getattr(cred, "transport", "") or "",
+                              getattr(cred, "peer", "") or "")
+            except Exception:  # the log's trouble never refuses a connection
+                log.exception("identity: recording an admission failed")
+        return verdict
+
+    async def judge(self, cred) -> dict | None:
         bearer = getattr(cred, "bearer", "") or ""
         who = f"{getattr(cred, 'transport', '') or '?'}:{getattr(cred, 'peer', '') or '?'}"
-        if self.on_admit is not None:  # a connection on this principal again: links.Links.forget
-            self.on_admit(f"guest:{who}")
         if self.room_token and bearer and hmac.compare_digest(bearer, self.room_token):
             self.counts["room"] += 1
             return {"id": f"guest:{who}", "name": "guest", "roles": []}

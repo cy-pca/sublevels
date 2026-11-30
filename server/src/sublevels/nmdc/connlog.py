@@ -168,7 +168,10 @@ class ConnLog:
         matches a nick, account, client id or address (any part, ignoring case)."""
         sa, t = self.sa, self.table
         key = self._person_key().label("key")
-        where = [self._not_pinger()]
+        # Someone: an account, or a client id. A guest's relay connection that never linked has
+        # neither (pycvc 4.0.11 gives the hook no client id), so it is no one's (IDENTITY.md §3.8).
+        where = [self._not_pinger(), sa.or_(sa.and_(t.c.account.is_not(None), t.c.account != ""),
+                                            t.c.client_id.is_not(None))]
         if text:
             like = f"%{text.lower()}%"
             where.append(sa.or_(*(sa.func.lower(sa.func.coalesce(c, "")).like(like)
