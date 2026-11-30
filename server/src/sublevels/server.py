@@ -135,9 +135,13 @@ def authenticate(server: Server, plan) -> None:
     from .links import Links
 
     # A guest connection that signs in links to the account (links.py, an interim).
-    server.service.links = Links(lambda token: auth.session(token, "a link"),
-                                 oplog=server.hub.oplog)
-    auth.on_admit = server.service.links.forget  # a principal admitted again inherits no link
+    hub = server.hub
+    server.service.links = Links(lambda token: auth.session(token, "a link"), oplog=hub.oplog,
+                                 relay_log=hub.log_relay,
+                                 name_of=lambda pid: hub.native_names.get(pid, ""))
+    # Every admitted connection opens its relay row (D13), and a guest principal admitted again
+    # inherits no link.
+    auth.on_admit = server.service.links.admit
     log.info("identity: TX.WTF sessions at %s become principals; %s", auth.txwtf_url,
              "the room token admits guests" if auth.room_token else "guests are admitted")
 

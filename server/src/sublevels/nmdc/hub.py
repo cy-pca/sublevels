@@ -942,6 +942,26 @@ class Hub:
                 "online_at": round(s.opened_wall + s.online_at - s.connected_at, 3)
                 if s.online_at else None, "refusal": s.refusal or None}
 
+    def log_relay(self, row: dict) -> dict:
+        """A closed relay connection (links.Links, IDENTITY.md §3.8) as a connection-log row (D13):
+        protocol ``relay``, placed by the hub's geolocation, kept with the recent rows and in the
+        database."""
+        loc = self.geo.lookup(row.get("address") or "")
+        out = {"hub": self.config.hub_id, "opened_at": row.get("opened_at"),
+               "closed_at": row.get("closed_at"), "nick": row.get("nick") or None,
+               "account": row.get("account") or None, "client_id": row.get("client_id"),
+               "address": row.get("address"), "port": row.get("port"),
+               "country": loc.country, "region": loc.region, "city": loc.city,
+               "asn": loc.asn or None, "asn_org": loc.asn_org or None,
+               "client": row.get("client") or "relay", "version": "", "protocol": "relay",
+               "tls": None, "bytes_in": 0, "bytes_out": 0, "pinger": False,
+               "close_reason": row.get("close_reason"), "online_at": row.get("online_at"),
+               "refusal": None}
+        self.recent.append(out)
+        if self.connlog is not None:
+            self.connlog.record(out)
+        return out
+
     def addresses_of(self, client_id: str) -> list[str]:
         """The addresses ``client_id`` is or was seen at: live connections, then the recent ones
         (in memory: this never waits for the database)."""
