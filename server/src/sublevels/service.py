@@ -39,6 +39,10 @@ class Service:
         self.hublist = None  # hublist mode (sublevels.hublist.service.Hublist), when it is on
         self.admin_token = ""  # the admin API's bearer token; "" turns the admin API off
         self.identity = None  # identity.Authenticator, when the relay's connections are judged
+        self.links = None  # links.Links: guest connections linked to accounts, with identity
+        from .guest_settings import GuestSettings
+
+        self.guest_settings = GuestSettings()  # given the hub's database when it has one
         self.txwtf = {"mode": "off", "url": ""}  # where TX.WTF is (sublevels.txwtf)
 
     @property

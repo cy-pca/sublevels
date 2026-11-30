@@ -51,6 +51,9 @@ from .service import Service
 
 def create_app(service: Service) -> FastAPI:
     app = FastAPI(title="sublevels", version=__version__)
+    from .links import install
+
+    install(app, service)  # POST /sublevels/link (links.py)
 
     @app.get("/healthz")
     def healthz() -> dict:

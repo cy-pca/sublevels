@@ -85,6 +85,7 @@ def build(host: Any = None, config: HubConfig | None = None) -> Server:
         log.info("accounts: %d", len(accounts.accounts))
     hub.check_ready()
     service.hub = hub
+    service.guest_settings.db = db  # kept in D17 (guest_settings.py)
     service.hublists = Publisher(hub)
     log.info("connection log: %s", "on" if hub.connlog is not None else
              "off" + (" (SUBLEVELS_CONNLOG=off)" if db is not None else " (no database)"))
@@ -128,6 +129,11 @@ def authenticate(server: Server, plan) -> None:
     auth = Authenticator.from_env(local_url(plan.url))
     host.authenticate(auth)
     server.service.identity = auth
+    from .links import Links
+
+    # A guest connection that signs in links to the account (links.py, an interim).
+    server.service.links = Links(lambda token: auth.session(token, "a link"),
+                                 oplog=server.hub.oplog)
     log.info("identity: TX.WTF sessions at %s become principals; %s", auth.txwtf_url,
              "the room token admits guests" if auth.room_token else "guests are admitted")
 
@@ -193,8 +199,11 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
     if http_listen != "off":
         h, p = split_address(http_listen)
         serve_asgi(server.app, host=h, port=p)
+    from . import links
+
     plan = txwtf.start(txwtf_mode, txwtf_listen, serve_asgi,
-                       db_url=server.db.url if server.db else "")
+                       db_url=server.db.url if server.db else "",
+                       extend=lambda app: links.install(app, server.service))
     server.service.txwtf = plan.as_tree()
     authenticate(server, plan)
     host = server.host
@@ -209,6 +218,12 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
         listeners = host.loop.run_until_complete(start_listeners(server.hub, net=net))
         server.service.hublists.start(host.loop)
         server.hub.analytics.start(host.loop.call_later)
+
+        def sweep_links():
+            if server.service.links is not None:
+                server.service.links.sweep()
+            host.loop.call_later(60.0, sweep_links)
+        host.loop.call_later(60.0, sweep_links)
         if hasattr(server.hub.accounts, "start"):  # read again every 5 s (the command line's)
             server.hub.accounts.start(host.loop.call_later, host.loop)
         if server.service.hublist is not None:

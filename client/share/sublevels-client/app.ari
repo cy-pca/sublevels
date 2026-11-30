@@ -60,6 +60,9 @@ init: |
   (state-set "edit.name" "")
   (state-set "ui.signin_open" "")
   (state-set "me.next_whoami" "0")
+  (state-set "me.linked" "")
+  (state-set "me.link_error" "")
+  (state-set "me.next_link" "0")
   (state-set "sessions.site.cmd" "resume")
   (if (!= (state-get "args.fake_roles") "") (state-set "me.roles" (state-get "args.fake_roles")))
   (if (!= (state-get "args.conference") "")
@@ -80,13 +83,25 @@ on_tick: |
       (state-set "me.next_whoami" (str (+ (time-now) (if who 30.0 3.0))))
       (if who
         (begin
-          (if (get-attr who "guest")
+          (state-set "me.linked" (if (get-attr who "linked") "1" ""))
+          (if (and (get-attr who "guest") (not (get-attr who "linked")))
             (if (= (state-get "me.name") "") (sl-me-name) #f)
             (state-set "me.name" (sl-me-text (get-attr who "name"))))
           (state-set "me.roles" (string.join (get-attr who "roles") ", "))
           (if (and (sl-app-admin? (get-attr who "roles")) (is-null (state-get "apps.admin.uri")))
             (begin (state-set "apps.admin.uri" "admin_app.ari")
                    (state-set "apps.admin.catalog" "1")))))))
+  ; Signed in to TX.WTF while joined as a guest: link this connection to the account (links.py,
+  ; an interim until libcvc re-authenticates a joined relay connection). Signed out: unlink.
+  (if (and (= (state-get "relay.status") "joined") (= (state-get "sessions.site.state") "in")
+           (!= (state-get "me.linked") "1") (> (time-now) (float (state-get "me.next_link"))))
+    (begin
+      (state-set "me.next_link" (str (+ (time-now) 10.0)))
+      (if (sl-me-link (state-get "sessions.site.site") (state-get "sessions.site.cred"))
+        (begin (state-set "me.linked" "1") (state-set "me.next_whoami" "0"))
+        #f)))
+  (if (and (= (state-get "me.linked") "1") (!= (state-get "sessions.site.state") "in"))
+    (begin (sl-me-unlink) (state-set "me.name" "") (state-set "me.next_whoami" "0")))
 
 windows:
   - load: nicotina/components/session.ari
@@ -114,6 +129,7 @@ windows:
             visible_when: (!= (state-get "sessions.site.state") "in")
             on: (state-set "ui.signin_open" (if (= (state-get "ui.signin_open") "1") "" "1"))
       - { text: "", bind: me.name_error }
+      - { text: "", bind: me.link_error }
       - { text: "Your roles on the hub", bind: me.roles, visible_when: (!= (state-get "me.roles") "") }
       - separator
       - include: sl_hub_view     # the relay's hub, `main` (a unit's args are fixed at load)

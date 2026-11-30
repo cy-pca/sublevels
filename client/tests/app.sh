@@ -145,14 +145,24 @@ if has "$work/guest.txt" "Hub connection: joined" && has "$work/guest.txt" "You 
    && ! grep -qF "waiting for credential" "$work/guest.txt" && ! grep -qF "Create an account" "$work/guest.txt"; then
   pass "a guest: joined at once as guest-<hex>, the chat and users, Sign in offered, no credential waited for"
 else fail "a guest"; cat "$work/guest.txt"; fi
-if "$ari" test --relay "grpc://127.0.0.1:$st" --relay-room standup --component-path "$client" \
-     "$here/app_guest.ari" >"$work/guest-test.log" 2>&1; then
+if "$ari" test --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" --relay-room standup \
+     --component-path "$client" "$here/app_guest.ari" >"$work/guest-test.log" 2>&1; then
   pass "a guest renames under the hub's rules (not an online user's nick) and chats"
 else fail "a guest renames and chats"; cat "$work/guest-test.log"; fi
 guest "$work/guest2.txt"
 if has "$work/guest2.txt" "You are: visitor42" && has "$work/guest2.txt" "[standup]visitor42: hello as a guest"; then
   pass "a second run keeps the guest's name, and its line is in the hub's chat"
 else fail "a second run: the guest's name and line"; cat "$work/guest2.txt"; fi
+# Joined as a guest, then signed in (the host holds hubadmin's session): the app links its guest
+# connection to the account (links.py), and the hub then treats it as hubadmin, so the admin
+# console mounts with no --relay-credential.
+(cd "$stage" && "$ari" snapshot --net-policy "$work/real.policy" --credential-env txwtf=TXWTF_TOKEN \
+   --relay "grpc://127.0.0.1:$st" --relay-room standup --frames 2400 --width 220 --height 60 \
+   app.ari --instance "$txwtf" >"$work/linked.txt" 2>&1) || true
+if has "$work/linked.txt" "Signed in to TX.WTF as: hubadmin" && has "$work/linked.txt" "Hub admin" \
+   && has "$work/linked.txt" "Hub: App Test Hub" && grep -q "links: .* is now hubadmin" "$work/hub.log"; then
+  pass "a guest that signs in is linked to its account, and the admin console mounts"
+else fail "a guest's link to its account"; cat "$work/linked.txt"; grep "links:" "$work/hub.log"; fi
 PATH="$prefix/bin:$PATH" bash "$client/bin/sublevels-client" app --txwtf "$txwtf" \
   --relay "grpc://127.0.0.1:$st" --room standup --nicotina "$nicotina/share/nicotina" \
   --credential-store "$work/launcher-store" --snapshot 600 >"$work/launcher.txt" 2>&1 || true

@@ -18,6 +18,10 @@ PING = "sublevels.ping"
 WHOAMI = "sublevels.whoami"
 SAY = "sublevels.say"
 NICK = "sublevels.nick"
+# A guest connection's link to the account its user signed in to (links.py, an interim).
+LINK = ("sublevels.link_begin", "sublevels.unlink")
+# A guest's settings, kept per client id until libcvc keeps a document's (guest_settings.py).
+GUEST = ("sublevels.guest_settings", "sublevels.guest_settings_set")
 # Native operators' functions (P6 §6), each for callers with the admin role.
 OPERATOR = ("sublevels.kick", "sublevels.redirect", "sublevels.ban", "sublevels.unban",
             "sublevels.bans", "sublevels.info", "sublevels.analytics")
@@ -40,6 +44,16 @@ def available() -> bool:
 def _actor(ctx) -> str:
     p = ctx.principal or {}
     return str(p.get("name") or p.get("id") or "native operator")
+
+
+async def acting(service, ctx) -> dict:
+    """Who a call's connection acts as: the account it is linked to (links.py), else its own
+    principal. Every staff and admin function asks this, and only this (rpc.register's gate):
+    never anything the document sends."""
+    links = getattr(service, "links", None)
+    if links is None:
+        return dict(ctx.principal or {})
+    return await links.acting(ctx.principal or {})
 
 
 def _guard(fn) -> dict:
@@ -65,40 +79,95 @@ def register(service: Service) -> list[str]:
         return service.ping(str(ctx.principal.get("id") or ""))
 
     @export(name=WHOAMI, clients=True, timeout=5)
-    def whoami(ctx):
-        """Who this connection is, as the relay admitted it: for a client to show what its user
-        may do (the admin console for admins). The session's hash is not said."""
-        p = ctx.principal or {}
+    async def whoami(ctx):
+        """Who this connection is: as the relay admitted it, or the account it is linked to
+        (links.py): for a client to show what its user may do (the admin console for admins).
+        The app calls it every 30 s, which tells the hub the connection is still there. The
+        session's hash is not said."""
+        p = await acting(service, ctx)
         pid = str(p.get("id") or "")
         name = str(p.get("name") or "")
         if service.hub is not None and not pid.startswith("txwtf:"):
             name = service.hub.native_names.get(pid, "")
         return {"id": pid, "name": name, "account": str(p.get("account") or ""),
                 "roles": [str(r) for r in p.get("roles") or ()],
-                "guest": not pid.startswith("txwtf:"),
+                "guest": not pid.startswith("txwtf:"), "linked": "via" in p,
                 "guests": bool(service.hub is not None and service.hub.config.allow_guests)}
 
     @export(name=SAY, clients=True, timeout=5)
-    def say(ctx, text, name=""):
-        """The hub's main chat, from a native client: an account, or a guest under the name it
-        chose (a minimal C2)."""
+    async def say(ctx, text, name=""):
+        """The hub's main chat, from a native client: an account (signed in, or linked), or a
+        guest under the name it chose (a minimal C2)."""
         if service.hub is None:
             return {"ok": False, "error": "no hub"}
-        return service.hub.say_native(ctx.principal or {}, str(text), str(name or ""))
+        return service.hub.say_native(await acting(service, ctx), str(text), str(name or ""))
 
     @export(name=NICK, clients=True, timeout=5)
-    def nick(ctx, name):
+    async def nick(ctx, name):
         """A guest's name in the hub's chat (P2 §3-4): checked, then kept for this connection's
         principal. The client then asks the relay for the same name (server.set)."""
         if service.hub is None:
             return {"ok": False, "error": "no hub"}
-        got, why = service.hub.native_name(ctx.principal or {}, str(name or ""))
+        got, why = service.hub.native_name(await acting(service, ctx), str(name or ""))
         return {"ok": False, "error": why} if why else {"ok": True, "name": got}
 
-    def op(name):
+    @export(name=LINK[0], clients=True, timeout=5)
+    def link_begin(ctx):
+        """A one-time code (60 s) for this guest connection to link to the account its user
+        signs in to: POST /sublevels/link {nonce} with the TX.WTF session (links.py)."""
+        links = getattr(service, "links", None)
+        if links is None:
+            return {"ok": False, "error": "this hub has no TX.WTF to link to"}
+        try:
+            return {"ok": True, "nonce": links.begin(str((ctx.principal or {}).get("id") or ""))}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
+    @export(name=GUEST[0], clients=True, timeout=5)
+    async def guest_settings(ctx, client_id):
+        """A guest's kept settings (guest_settings.py, an interim): {nick, description, prefs}."""
+        try:
+            return {"ok": True, "settings": await service.guest_settings.get(str(client_id))}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
+    @export(name=GUEST[1], clients=True, timeout=5)
+    def guest_settings_set(ctx, client_id, settings):
+        try:
+            return {"ok": True, "settings": service.guest_settings.put(str(client_id), settings)}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
+    @export(name=LINK[1], clients=True, timeout=5)
+    def unlink(ctx):
+        """Sign-out: this connection is a guest again."""
+        links = getattr(service, "links", None)
+        pid = str((ctx.principal or {}).get("id") or "")
+        return {"ok": True, "unlinked": bool(links is not None and links.unlink(pid))}
+
+    def gate(name, roles):
+        """Export ``fn`` for callers that act (acting()) with one of ``roles``; anyone else gets
+        ``forbidden``. The check is this program's, not the relay's ``roles=``, since a linked
+        guest's roles are known only here. ``ctx.principal`` is then the acting principal."""
+        import inspect
+
+        from pycvc.ariadne import CallError
+
         def wrap(fn):
-            return export(fn, name=name, clients=True, roles=["admin"], timeout=10)
+            async def run(ctx, *args, **kwargs):
+                p = await acting(service, ctx)
+                if not set(p.get("roles") or ()) & set(roles):
+                    raise CallError("forbidden", f"{name} is for {' and '.join(roles)} only")
+                ctx.principal = p
+                got = fn(ctx, *args, **kwargs)
+                return await got if inspect.isawaitable(got) else got
+            run.__name__ = fn.__name__
+            run.__doc__ = fn.__doc__
+            return export(run, name=name, clients=True, timeout=10)
         return wrap
+
+    def op(name):
+        return gate(name, ["admin"])
 
     @op("sublevels.kick")
     def kick(ctx, target, reason=""):
@@ -147,9 +216,7 @@ def register(service: Service) -> list[str]:
         return _guard(lambda: service.hub.set_document(str(name), str(text), _actor(ctx)))
 
     def staff(name):
-        def wrap(fn):
-            return export(fn, name=name, clients=True, roles=["op", "admin"], timeout=10)
-        return wrap
+        return gate(name, ["op", "admin"])
 
     @staff("sublevels.people")
     async def people(ctx, text="", limit=50):
@@ -198,4 +265,4 @@ def register(service: Service) -> list[str]:
     async def register_lists(ctx):
         return {"ok": True, **(await service.register_hublists())}
 
-    return [PING, WHOAMI, SAY, NICK, *OPERATOR, *CONSOLE, *PEOPLE]
+    return [PING, WHOAMI, SAY, NICK, *LINK, *GUEST, *OPERATOR, *CONSOLE, *PEOPLE]
