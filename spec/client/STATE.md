@@ -32,6 +32,7 @@ No view reads an adapter directly, so a view behaves the same whatever the hub.
 | Path | Holds |
 |---|---|
 | `me.{nick, description, email, mode, away, away_message}` | the user's own settings (mode: `active`, `passive` or `relay`, D6) |
+| `me.{signed_in, account, guest_name, client_id}` | `signed_in` is `0` for a guest (who can chat, message and rename) and `1` once signed in to TX.WTF; `guest_name` is the default `guest-<4 hex>` from the client id |
 | `status.{hubs_normal, hubs_registered, hubs_op, up_speed, down_speed, up_total, down_total, free_space, hashing}` | the status bar (LAYOUT §1) |
 | `views` (rows: `kind, key, title, unread`) | the open views (LAYOUT §1's views panel), with `current` |
 | `events` (rows: `time, level, text, view`) | results, errors and notices |

@@ -26,7 +26,17 @@ with txwtf, sublevels-client should build on that"):
 - nicotina depends on nothing from sublevels, and stays a TX.WTF client with no Direct Connect
   code and no DC host features (raw sockets, share folders, `--net-allow` for hub ports).
 
-A user of the sublevels app sees one app, signed in once with TX.WTF. A hub user who has a TX.WTF account links to their
+A user of the sublevels app sees one app. **Signing in is optional** (Joe, 2026-11-30):
+- a guest joins the hub, chats, sends private messages and changes nick without any TX.WTF
+  credential;
+- the guest is named by default after its client id (`guest-<4 hex>`, as libcvc's client registry
+  names one), and keeps that name, or the one it chose, across visits;
+- signing in once with TX.WTF upgrades the same session to an account, which is needed for admin;
+- a missing credential is never an error. The app shows a Sign in action instead.
+
+The client's own settings (nick, open views, layout, chat preferences) persist per device, in the
+browser's storage on the web and in the host's settings natively. Tokens never do: they stay
+host-held. A hub user who has a TX.WTF account links to their
 nicotina profile, and a hub's main chat can be bridged to a conference room (#17).
 
 nicotina's rules apply here too:
