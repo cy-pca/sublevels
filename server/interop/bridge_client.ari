@@ -5,7 +5,7 @@
 #
 # It joins the room, finds zed in the roster as a bridged NMDC user, reads zed's main-chat line in
 # the room's chat, posts to the room and reads zed's answer (sent from NMDC after zed saw the post as
-# <[room]Alice>), sends zed a direct message and reads the reply. It prints "bridge_e2e: ok" and
+# <Alice>), sends zed a direct message and reads the reply. It prints "bridge_e2e: ok" and
 # quits 0; running out of its frame budget quits 1, saying where it was.
 meta: { name: a room participant beside the NMDC hub's users, min_libcvc: 4.0.9 }
 requires: [room-join, room-roster, chat-post, chat-messages]

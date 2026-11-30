@@ -83,10 +83,12 @@ def test_read_takes_open_relay_connections_with_their_labels():
     r.participant("standup", "ari_5", "intent", "presence")  # a document: no conference state
     got = {x.name: x for x in read(r, "standup", {"visitor42": ("sublevels", "0.3.1")})}
     assert set(got) == {"visitor42", "walker", "plain", "shell"}
-    assert got["visitor42"] == Participant("visitor42", "ari_1", "sublevels", "0.3.1")
+    assert (got["visitor42"].pid, got["visitor42"].label, got["visitor42"].version) == (
+        "ari_1", "sublevels", "0.3.1")
     assert got["walker"].label == "cyprty"
-    assert got["plain"] == Participant("plain", "ari_5", "ariadne", "")  # its newest open one
-    assert got["shell"] == Participant("shell", "n_6", "nicotina", "nicotina1.2")
+    assert (got["plain"].pid, got["plain"].label) == ("ari_5", "ariadne")  # its newest open one
+    assert (got["shell"].label, got["shell"].version) == ("nicotina", "nicotina1.2")
+    assert got["shell"].client_id == "c6" and got["shell"].username == "shell"
 
 
 def test_sync_keeps_the_last_list_when_the_registry_cant_be_read():
@@ -216,21 +218,22 @@ def test_a_pm_to_a_conference_client_is_a_room_dm_and_to_the_app_a_bot_answer():
 
 # -- sublevels.hello -------------------------------------------------------------------------------
 
-def test_hello_labels_a_guest_by_its_name_and_an_account_by_its_own():
+def test_hello_labels_a_guest_by_the_name_it_took_and_an_account_by_its_own():
     w = World(HubConfig())
     a, ca = w.login("alice")
     w.hub.set_participants([p("guest-1a2b", "ariadne", version=""), p("ada", "ariadne", "a_2", "")])
     ca.take()
     guest = {"id": "guest:grpc:127.0.0.1:5000"}
-    assert w.hub.declare(guest, "sublevels", "0.3.1", "guest-1a2b") == {
+    assert not w.hub.declare(guest, "sublevels")["ok"]  # no name taken at the hub yet
+    assert w.hub.native_name(guest, "guest-1a2b") == ("guest-1a2b", "")  # the app's sl-me-name
+    assert w.hub.declare(guest, "sublevels", "0.3.1") == {
         "ok": True, "label": "sublevels", "name": "guest-1a2b"}
     assert ca.take() == [info("guest-1a2b", "sublevels")]
     assert w.hub.declared["guest-1a2b"] == ("sublevels", "0.3.1")
     account = {"id": "txwtf:7", "name": "ada"}
-    assert w.hub.declare(account, "nicotina", "1.0", "someone-else")["name"] == "ada"
+    assert w.hub.declare(account, "nicotina", "1.0")["name"] == "ada"
     assert ca.take() == [info("ada", "nicotina", "1.0")]
     assert not w.hub.declare(guest, "nmdc")["ok"]  # nmdc is the hub's own
-    assert not w.hub.declare({"id": "guest:x"}, "sublevels")["ok"]  # no name
 
 
 def test_a_relay_client_may_keep_or_take_a_name_the_participant_list_has():
@@ -239,3 +242,64 @@ def test_a_relay_client_may_keep_or_take_a_name_the_participant_list_has():
     w.hub.set_participants([p("guest-1a2b", "ariadne")])
     assert w.hub.native_name({"id": "guest:grpc:127.0.0.1:5000"}, "guest-1a2b") == (
         "guest-1a2b", "")
+
+
+# -- names (P2 §3, D18 step 2) ---------------------------------------------------------------------
+
+def reserved_hub(*names):
+    from sublevels.reserved import ReservedNames, fold
+    w = World(HubConfig())
+    w.hub.reserved = ReservedNames(None)
+    w.hub.reserved.names = {fold(n) for n in names}
+    return w
+
+
+def test_an_entry_holding_an_accounts_name_is_kept_out_of_nmdc_and_logged_once():
+    r = Registry()
+    r.client("c1", "TFX", conns=[{"pid": "ari_1"}])  # took an account's name with server.set
+    r.client("c2", "ｔｆｘ2", conns=[{"pid": "ari_2"}])  # not an account's
+    r.client("c3", "guest-0c3d", conns=[{"pid": "gl_3"}])
+    w = reserved_hub("tfx", "ada")
+    # Even the account's own hello can't vouch for an entry: the hub can't tell whose it is.
+    w.hub.declare({"id": "txwtf:1", "name": "tfx"}, "sublevels")
+    a, ca = w.login("alice")
+    ca.take()
+    sync = Sync(w.hub, r, "standup", w.clock.call_later)
+    sync.step()
+    assert set(w.hub.participants) == {"ｔｆｘ2", "guest-0c3d"}
+    assert all(not m.startswith(("$Hello TFX", "$MyINFO $ALL TFX ")) for m in ca.take())
+    r.client("c3", "Ada", conns=[{"pid": "gl_3"}])
+    sync.step()
+    sync.step()  # logged once each
+    assert set(w.hub.participants) == {"ｔｆｘ2"}
+    assert [x["target"] for x in w.hub.actions if x["action"] == "refused_name"] == ["TFX", "Ada"]
+
+
+def test_a_hello_naming_another_connection_renames_and_relabels_nothing():
+    """Client ids aren't secret (ops see them): a hello carrying another connection's name or
+    client id must not move that connection's name or label (libcvc 4.0.11 can't bind them)."""
+    r = Registry()
+    r.client("c2", "bob", conns=[{"pid": "ari_2"}])
+    r.client("c3", "mallory", conns=[{"pid": "ari_3"}])
+    w = reserved_hub("ada")
+    linked = {"id": "txwtf:9", "name": "ada", "via": "link"}
+    assert w.hub.declare(linked, "nicotina", "9")["name"] == "ada"  # its own name only
+    Sync(w.hub, r, "standup", w.clock.call_later).step()
+    got = {x.name: x for x in w.hub.participants.values()}
+    assert set(got) == {"bob", "mallory"}  # nobody listed as ada
+    assert got["bob"].label == "ariadne" and got["mallory"].label == "ariadne"
+
+
+def test_a_guest_cant_take_a_conference_clients_name_at_the_hub():
+    w = World(HubConfig())
+    w.hub.set_participants([p("walker", "cyprty", "gl_1", ""), p("visitor42", "sublevels")])
+    guest = {"id": "guest:grpc:127.0.0.1:6000"}
+    assert "taken by a user online" in w.hub.native_name(guest, "Walker")[1]
+
+
+def test_a_hub_accounts_name_is_owned_too():
+    class Accounts:
+        def is_registered(self, nick):
+            return nick.casefold() == "hubop"
+    w = World(HubConfig(), accounts=Accounts())
+    assert w.hub.name_owned("HubOp") and not w.hub.name_owned("someone")

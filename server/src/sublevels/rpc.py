@@ -150,15 +150,15 @@ def register(service: Service) -> list[str]:
 
     @export(name=HELLO, clients=True, timeout=5)
     @with_link
-    async def hello(ctx, label, version="", name=""):
+    async def hello(ctx, label, version="", *_):
         """Which client this is (``sublevels``, ``nicotina``, ``cyprty`` or ``ariadne``) and its
-        version, for its label in the NMDC user list (D18, P2 §5). A guest still under the
-        relay's guest-<hex> names itself (``name``); an account or a guest that chose a name is
-        known by that. Informational: nothing is granted by it."""
+        version, for its label in the NMDC user list (D18, P2 §5), kept by the caller's own name
+        as the hub knows it (Hub.declare). Any further arguments are ignored: a caller can't say
+        which entry is its own (transfix/libcvc#1657). Informational."""
         if service.hub is None:
             return {"ok": False, "error": "no hub"}
         return service.hub.declare(await acting(service, ctx), str(label or ""),
-                                   str(version or ""), str(name or ""))
+                                   str(version or ""))
 
     @export(name=LINK[0], clients=True, timeout=5)
     def link_begin(ctx):

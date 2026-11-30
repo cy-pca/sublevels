@@ -95,7 +95,8 @@ export TXWTF_DB_URL="sqlite+aiosqlite:///$tx/txwtf.sqlite3" TXWTF_STORAGE_PATH="
 TXWTF_API_JWT_SECRET=$(head -c 32 /dev/urandom | base64 | tr -dc A-Za-z0-9)   # this run's only
 export TXWTF_API_JWT_SECRET
 (cd "$tx" && "$py" -m txwtf init-db --skip-root-user >"$work/initdb.log" 2>&1)
-(cd "$server" && env SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
+# exec: $! is the hub itself, so the cleanup stops it (a subshell's kill would leave it running)
+(cd "$server" && exec env SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
    SUBLEVELS_NMDCS_LISTEN=off SUBLEVELS_DATA_DIR="$work/data" SUBLEVELS_HUBLISTS=off \
    SUBLEVELS_HUB_NAME="App Test Hub" SUBLEVELS_TXWTF=embedded SUBLEVELS_TXWTF_LISTEN=127.0.0.1:$tp \
    "$ARISRVX" --python main.py --doc share/sublevels/server.ari --state-listen 127.0.0.1:$st \
@@ -135,7 +136,7 @@ if grep -q "REFUSED" "$work/reserved.log" && grep -q "nick of a registered accou
   pass "an NMDC guest can't take a TX.WTF account's username (HubAdmin for hubadmin)"
 else fail "a TX.WTF account's username on NMDC"; cat "$work/reserved.log"; grep -i "reserved" "$work/hub.log"; fi
 # An NMDC user, to say something the app's chat must show.
-(cd "$server" && "$py" - "$nm" <<'EOF' >"$work/nmdc.log" 2>&1) &
+(cd "$server" && exec "$py" - "$nm" <<'EOF' >"$work/nmdc.log" 2>&1) &
 import asyncio, sys
 sys.path.insert(0, "tools")
 from nmdc_client import Client
@@ -177,6 +178,18 @@ if "$ari" test --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" -
      --component-path "$client" "$here/app_guest.ari" >"$work/guest-test.log" 2>&1; then
   pass "a guest renames under the hub's rules (not an online user's nick) and chats"
 else fail "a guest renames and chats"; cat "$work/guest-test.log"; fi
+# D18 (P2 §3): another live device holds holder7; renaming to it, which the hub may accept but the
+# relay refuses, leaves the app with its old name, at the hub too.
+CVC_DEVICE_ID=sublevels-app-test-holder "$ari" test --net-policy "$work/real.policy" \
+  --relay "grpc://127.0.0.1:$st" --relay-room standup --component-path "$client" \
+  "$here/app_hold.ari" >"$work/hold-test.log" 2>&1 &
+hpid=$!
+sleep 6
+if "$ari" test --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" --relay-room standup \
+     --component-path "$client" "$here/app_clash.ari" >"$work/clash-test.log" 2>&1; then
+  pass "a rename the relay refuses (another live device's name) leaves the old name, app and hub"
+else fail "a refused rename"; cat "$work/clash-test.log" "$work/hold-test.log"; fi
+wait "$hpid" || true
 # D18 (P2 §5): the app's guest is in NMDC's user list, labelled [sublevels] (its sublevels.hello),
 # and NMDC users are labelled [nmdc].
 "$ari" test --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" --relay-room standup \
@@ -207,7 +220,8 @@ if grep -q '^\$MyINFO \$ALL [^ ]* \[sublevels\]<sublevels V:' "$work/labels.log"
   pass "NMDC lists the app's guest as a user labelled [sublevels], and NMDC users [nmdc] (D18)"
 else fail "client labels in NMDC's user list"; cat "$work/labels.log" "$work/label-test.log"; fi
 guest "$work/guest2.txt"
-if has "$work/guest2.txt" "You are: visitor42" && has "$work/guest2.txt" "[standup]visitor42: hello as a guest"; then
+if has "$work/guest2.txt" "You are: visitor42" && has "$work/guest2.txt" "visitor42: hello as a guest" \
+   && ! grep -qF "[standup]visitor42" "$work/guest2.txt"; then
   pass "a second run keeps the guest's name, and its line is in the hub's chat"
 else fail "a second run: the guest's name and line"; cat "$work/guest2.txt"; fi
 # Joined as a guest, then signed in (the host holds hubadmin's session): the app links its guest

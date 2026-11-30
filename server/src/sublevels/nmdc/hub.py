@@ -290,7 +290,9 @@ class Hub:
         # by nick key; and what each name declared with sublevels.hello: (label, version).
         self.participants: dict[str, "Participant"] = {}
         self.participant_bytes: dict[str, bytes] = {}
+        self.participant_pids: dict[str, "Participant"] = {}  # the same, by participant id
         self.declared: dict[str, tuple[str, str]] = {}
+        self._impostors: set[tuple[str, str]] = set()  # logged: (client id, folded name)
         if hasattr(self.accounts, "on_change"):
             self.accounts.on_change = self.refresh_roles
         # Fan-out groups (see _regroup): every member, and the members on the hub's own loop,
@@ -1540,10 +1542,19 @@ class Hub:
                            f"{self.limits.pm_text_max} bytes.")
             return
         u = self.users.get(k)
+        # A room user who wrote by room DM (the bridge knows its pid) can read one back, whatever
+        # its label; then a listed relay client (Hub._pm_participant).
+        if u is None and self.bridge is not None and self.bridge.pm(s, target, body):
+            return
         if u is None and k in self.participants:
             self._pm_participant(s, self.participants[k], body)
             return
-        if u is None and self.bridge is not None and self.bridge.pm(s, target, body):
+        if u is None and self.is_app_user(target):
+            # P3 §5: the app can't read room DMs until libcvc gives a relay-joined document its
+            # chat verbs (transfix/libcvc#1655), so say so, rather than "not online".
+            self.counters.drop("pm_participant")
+            self.bot_pm(s, f"{target} is on the sublevels app and can't receive private "
+                           "messages yet.")
             return
         if u is None:
             self.counters.drop("pm_offline")
@@ -1953,6 +1964,10 @@ class Hub:
         elif not why and self.reserved is not None and self.reserved.holds(wanted):
             from ..reserved import refusal
             return "", refusal(wanted)  # P2 §3: a TX.WTF account's username
+        elif not why and k in self.participants and self.participants[k].label == "cyprty":
+            # a conference client's relay name: it never takes a name at the hub, so whoever asks
+            # for it here is someone else (D18)
+            why = "taken by a user online"
         if why:
             return "", f"{wanted!r} can't be used ({why})"
         if len(self.native_names) > 4096 and pid not in self.native_names:
@@ -2036,19 +2051,22 @@ class Hub:
                 self.counters.add("participants_in")
             self.counters.add("myinfo_out", self.group_send(ALL, data))
             changed = True
+        self.participant_pids = {p.pid: p for p in self.participants.values()}
         if changed:
             self._dirty()
 
-    def declare(self, principal: dict, label: str, version: str = "", name: str = "") -> dict:
-        """sublevels.hello: which client a relay connection is (P2 §5), for its label. Kept by its
-        name: an account's, a guest's chosen one, or (a guest still under the relay's
-        guest-<hex>) ``name``. A label is informational: nothing is granted by it."""
+    def declare(self, principal: dict, label: str, version: str = "") -> dict:
+        """sublevels.hello: which client a relay connection is (P2 §5), for its label. Kept by the
+        caller's own name, as the hub knows it from its principal: an account's username, or the
+        name a guest took with sublevels.nick (the app takes its relay name so at once). Never a
+        name or a registry entry the caller gives: libcvc 4.0.11 can't say which entry is the
+        caller's (transfix/libcvc#1657). A label is informational: nothing is granted by it."""
         label = declared_label(label)
         if not label:
             return {"ok": False, "error": "a label is one of sublevels, nicotina, cyprty, ariadne"}
         pid = str(principal.get("id") or "")
         who = (str(principal.get("name") or "") if pid.startswith("txwtf:")
-               else self.native_names.get(pid) or str(name or "").strip())
+               else self.native_names.get(pid, ""))
         if not who:
             return {"ok": False, "error": "no name to label"}
         key = who.casefold()
@@ -2058,9 +2076,34 @@ class Hub:
         k = nick_key(nick_safe(who))
         p = self.participants.get(k)
         if p is not None and (p.label, p.version) != self.declared[key]:
-            self.set_participants([q if q is not p else Participant(
-                p.name, p.pid, label, self.declared[key][1]) for q in self.participants.values()])
+            from dataclasses import replace
+            self.set_participants([q if q is not p else replace(
+                p, label=label, version=self.declared[key][1]) for q in self.participants.values()])
         return {"ok": True, "label": label, "name": who}
+
+    def name_owned(self, name: str) -> bool:
+        """Whether ``name`` is an account's (P2 §3): a hub account's, or a TX.WTF username."""
+        return bool(name) and (self.accounts.is_registered(name) or (
+            self.reserved is not None and self.reserved.holds(name)))
+
+    def refuse_impostors(self, impostors: list[Participant]) -> None:
+        """Relay clients holding an account's name (participants.split): kept out of NMDC (the
+        caller lists them nowhere) and logged once each. libcvc 4.0.11 gives a program no way to
+        rename or close a registry entry, nor its principal; transfix/libcvc#1657 asks for them,
+        and for a verdict that refuses the name in the first place."""
+        from ..reserved import fold
+        for p in impostors:
+            key = (p.client_id, fold(p.username))
+            if key in self._impostors:
+                continue
+            if len(self._impostors) >= 4096:
+                self._impostors.clear()
+            self._impostors.add(key)
+            self.counters.drop("participant_impostor")
+            self.oplog("refused_name", "hub", p.username, "an account's name on the relay",
+                       client_id=p.client_id, pid=p.pid, label=p.label)
+            log.warning("participants: %s (%s) holds an account's name on the relay; kept out of "
+                        "NMDC", p.username, p.client_id)
 
     def _pm_participant(self, s: Session, p: Participant, body: str) -> None:
         """An NMDC user's private message to a relay client: a conference client's is a room DM

@@ -18,6 +18,14 @@ Each one's label (P2 §5) is, in order:
 - ``ariadne`` for anything else on the relay.
 
 A label says which client someone uses. It proves nothing, and the hub trusts nothing by it.
+
+**Names** (P2 §3, P3 §5). Each is listed under its relay username. libcvc 4.0.11 tells a program
+neither which registry entry a caller is (``ctx.client`` is later) nor who holds an entry, so the
+hub can't tie a principal to an entry: a linked connection keeps its relay name here (the hub's
+own surfaces keyed by the caller, its chat lines, use the account's), and a hello can't name an
+entry it isn't sure is the caller's. libcvc 4.0.11 has no verdict on ``server.set username``
+either (transfix/libcvc#1657), so a client may take an account's name on the relay: :func:`split`
+keeps it out of NMDC, and the hub logs it.
 """
 
 from __future__ import annotations
@@ -44,10 +52,12 @@ _VERSION = re.compile(r"[^\x21-\x7e]")
 
 @dataclass(frozen=True)
 class Participant:
-    name: str  # as NMDC clients see it (nick-safe)
+    name: str  # as NMDC clients see it (nick-safe): its account's, else its relay username
     pid: str  # its connection's participant id
     label: str
     version: str = ""
+    client_id: str = ""  # the relay registry's
+    username: str = ""  # the relay's name for it
 
 
 def nick_safe(name: str) -> str:
@@ -126,9 +136,23 @@ def read(tree, room: str | None, declared: dict[str, tuple[str, str]]) -> list[P
                 label = "cyprty"
             shown = nick_safe(name)
             out[shown.casefold()] = Participant(shown, pid, label or "ariadne",
-                                                clean_version(version))
+                                                clean_version(version), cid, name)
             break
     return list(out.values())
+
+
+def split(got: list[Participant], owned) -> tuple[list[Participant], list[Participant]]:
+    """``got`` as (listed, impostors): an impostor holds, on the relay, a name ``owned(name)``
+    says is an account's (P2 §3). The relay names an account's own connection guest-<hex> (the app
+    never asks it for the account's name), and the hub can't tell an owner's entry from another's
+    (transfix/libcvc#1657), so any such entry is one."""
+    listed, impostors = [], []
+    for p in got:
+        if owned(p.username):
+            impostors.append(p)
+        else:
+            listed.append(p)
+    return listed, impostors
 
 
 class Sync:
@@ -151,7 +175,10 @@ class Sync:
             self.failed = True
             return
         self.failed = False
-        self.hub.set_participants(got)
+        listed, impostors = split(got, self.hub.name_owned)
+        self.hub.set_participants(listed)
+        if impostors:
+            self.hub.refuse_impostors(impostors)
 
     def start(self) -> None:
         def tick():

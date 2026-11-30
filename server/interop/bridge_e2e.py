@@ -5,9 +5,10 @@ interop/bridge_client.ari) joins the relay's room. Between them:
 
   1. the room lists zed as a bridged NMDC user;
   2. zed's main-chat line reaches the room's chat;
-  3. the room's post reaches zed as <[room]Alice> text, and zed's answer reaches the room;
-  4. a direct message from the room reaches zed as a private message from [room]Alice, and zed's
-     reply reaches the participant's conversation with zed.
+  3. the room's post reaches zed as <Alice> text (plain names, D18), and zed's answer reaches the
+     room;
+  4. a direct message from the room reaches zed as a private message from Alice, and zed's reply
+     reaches the participant's conversation with zed.
 
     python interop/bridge_e2e.py --prefix PREFIX [--out DIR]
 
@@ -25,7 +26,6 @@ import signal
 import socket
 import subprocess
 import sys
-import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -60,12 +60,12 @@ async def zed(port: int, log: list, done: asyncio.Event) -> None:
             m = await c.read(timeout=1.0)
         except (TimeoutError, asyncio.TimeoutError):
             continue
-        if m == f"<[{ROOM}]Alice> hello from the room|":
+        if m == "<Alice> hello from the room|":
             log.append(f"zed: got {m!r}")
             c.send("<zed> zed saw: hello from the room|")
-        elif m.startswith(f"$To: zed From: [{ROOM}]Alice $<[{ROOM}]Alice> psst|"):
+        elif m.startswith("$To: zed From: Alice $<Alice> psst|"):
             log.append(f"zed: got {m!r}")
-            c.send(f"$To: [{ROOM}]Alice From: zed $<zed> psst back|")
+            c.send("$To: Alice From: zed $<zed> psst back|")
     await c.close()
 
 
