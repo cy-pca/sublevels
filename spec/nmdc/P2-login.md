@@ -41,6 +41,18 @@ hub     the user list (§6), $HubTopic, the message of the day (§7)
 2. **`$Supports`** lists the client's features, separated by spaces. A trailing space before the
    `|` is allowed [NMDC] §4.5.9. The hub records the set; feature names are case-sensitive.
 3. **`$Key`** is checked as P1 §5 says.
+   - **Order is not enforced** (2026-11-30). `$Supports` and `$Key` may come in either order, and
+     either may be missing. `$ValidateNick` is accepted once `$Lock` is sent, whether or not
+     `$Key` came first.
+   - **A missing or late `$Key`** counts as `key_mismatch`, and is refused only with `strict_key`
+     on. Verlihub also takes `$ValidateNick` without a `$Key` first [OBS-VH].
+   - **Why:** te-home.net's pinger (from 5.252.102.106, nick `TEPinger_<random>`, hourly at about
+     :47) sent 152-170 bytes after `$Lock` on all 24 of its checks of thistledown from
+     2026-11-29 08:48 to 2026-11-30 07:48 UTC. The hub took it for a pinger, but never answered its
+     nick, and closed it after 30 s with `login_timeout`. te-home showed thistledown "Offline: Login
+     timeout".
+   - **Cause, likely but not yet captured:** a `$ValidateNick` before `$Key`, which the hub dropped
+     as out of state. The bytes themselves are still to be captured [To capture].
 4. **`$ValidateNick <nick>|`**. The hub checks the nick (§3). On refusal it sends
    `$ValidateDenide <nick>|` and closes. On success it sends its own `$Supports`:
 
