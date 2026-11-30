@@ -45,7 +45,9 @@ units:
       - { text: "Users online", bind: "sublevels.hubs.{hub}.users.count" }
       - separator
       - type: group
-        layout: { kind: horizontal }
+        # The chat takes three quarters of the spare width and the users the rest: with natural
+        # widths (no col_widths) a narrow first frame can leave the chat a sliver.
+        layout: { kind: horizontal, col_widths: ["75%", "25%"] }
         children:
           - type: group
             id: "{id}_chat"
