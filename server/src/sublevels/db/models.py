@@ -158,6 +158,9 @@ class HublistEntry(Model, table=True):
     country: Optional[str] = Field(default=None, sa_type=sa.Text)
     encoding: Optional[str] = Field(default=None, sa_type=sa.Text)
     kp: Optional[str] = Field(default=None, sa_type=sa.Text)
+    icon: Optional[str] = Field(default=None, sa_type=sa.Text)  # $SetIcon's URL (P10 §4)
+    logo: Optional[str] = Field(default=None, sa_type=sa.Text)  # $SetLogo's URL
+    network: Optional[str] = Field(default=None, sa_type=sa.Text)  # $HubINFO's category
     topic: Optional[str] = Field(default=None, sa_type=sa.Text)
     errcode: Optional[int] = Field(default=None, sa_type=sa.BigInteger)
 

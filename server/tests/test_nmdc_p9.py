@@ -1,5 +1,7 @@
 """P9 §2: hub-list pingers, and $HubINFO."""
 
+import pytest
+
 from nmdc_fakes import World, myinfo
 from sublevels import __version__
 from sublevels.nmdc import HubConfig
@@ -33,7 +35,7 @@ def test_a_pinger_is_answered_and_not_announced():
     assert list(w.hub.users) == ["alice"] and list(w.hub.pingers) == [p.id]
     w.send(p, "$BotINFO te-home.net pinger|")
     assert cp.take() == [f"$HubINFO Test Hub$hub.example.org:411$the &#36;topic$500$1024$2$10$"
-                         f"sublevels {__version__}$op@example.org|"]
+                         f"sublevels {__version__}$op@example.org$$CP1252|"]  # no category set
     assert w.hub.stats()["users"] == 1 and w.hub.stats()["pingers"] == 1
     assert w.hub.counters.snapshot()["totals"]["pinger_visits"] == 1
     v = w.hub.visits[-1]
@@ -91,3 +93,44 @@ def test_hubinfo_never_gives_a_loopback_address():
     assert world(public_address="hub.example.org:4012").hub.listed_address() == \
         "hub.example.org:4012"
     assert world(public_address="[2001:db8::1]:411").hub.listed_address() == "[2001:db8::1]:411"
+
+
+ICON = "https://sublevels.net/favicon.ico"
+LOGO = "https://sublevels.net/wp-content/uploads/2019/12/cropped-sublevels-void-crop.png"
+
+
+def test_a_pinger_gets_the_icon_the_logo_and_eleven_fields():
+    """P9 §2 (Verlihub's answer): $SetIcon and $SetLogo when they are set, then $HubINFO with the
+    category and the encoding, in that order."""
+    w = world(hub_icon_url=ICON, hub_logo_url=LOGO, hub_category="SubLevels", codepage="cp1251")
+    p, cp = w.login("pinger", supports=PINGER, share=0)
+    cp.take()
+    w.send(p, "$BotINFO te-home.net|")
+    assert cp.take() == [f"$SetIcon {ICON}|", f"$SetLogo {LOGO}|",
+                         f"$HubINFO Test Hub$hub.example.org:411$the &#36;topic$500$1024$2$10$"
+                         f"sublevels {__version__}$op@example.org$SubLevels$CP1251|"]
+    only_logo = world(hub_logo_url=LOGO)
+    p, cp = only_logo.login("pinger", supports=PINGER, share=0)
+    cp.take()
+    only_logo.send(p, "$BotINFO x|")
+    assert [m.split(" ", 1)[0] for m in cp.take()] == ["$SetLogo", "$HubINFO"]
+
+
+def test_the_listing_settings():
+    from sublevels.nmdc.config import HubConfig as C
+
+    c = C.from_env({"SUBLEVELS_HUB_ICON_URL": ICON, "SUBLEVELS_HUB_LOGO_URL": LOGO,
+                    "SUBLEVELS_HUB_CATEGORY": "SubLevels"})
+    assert (c.hub_icon_url, c.hub_logo_url, c.hub_category) == (ICON, LOGO, "SubLevels")
+    for bad in ("http://sublevels.net/favicon.ico", "https://a b/x.png", "https://x/$|"):
+        with pytest.raises(ValueError, match="https://"):
+            C.from_env({"SUBLEVELS_HUB_LOGO_URL": bad})
+    with pytest.raises(ValueError, match="category"):
+        C.from_env({"SUBLEVELS_HUB_CATEGORY": "a|b"})
+    w = world()
+    got = w.hub.set_setting("hub_logo_url", LOGO, by="joe")
+    assert got["hub_logo_url"] == LOGO and got["encoding"] == "CP1252"
+    assert "hub_logo_url" in got["settable"] and w.hub.actions[-1]["target"] == "hub_logo_url"
+    with pytest.raises(ValueError):
+        w.hub.set_setting("hub_icon_url", "ftp://x/icon.ico")
+    assert w.hub.set_setting("hub_logo_url", "")["hub_logo_url"] == ""  # cleared: none is sent

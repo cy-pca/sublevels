@@ -886,7 +886,7 @@ class Hub:
             s.visit["botinfo"] = said
         else:
             s.visit = {"botinfo": said}  # kept for _pinger_start
-        self.send(s, self.hub_info())
+        self._write(s, self.pinger_answer())
 
     def _unannounce(self, s: Session) -> None:
         if self.users.get(s.key) is s:
@@ -902,12 +902,28 @@ class Hub:
 
     def hub_info(self) -> str:
         """``$HubINFO`` (P9 §2): name, address, description, max users, min share, min slots, max
-        hubs, hub type, owner."""
+        hubs, hub type, owner, category and encoding."""
         c = self.config
         fields = (c.name, self.listed_address(), self.listed_description(), str(c.max_users),
                   str(c.min_share), str(c.min_slots), str(c.max_hubs), f"sublevels {__version__}",
-                  c.owner)
+                  c.owner, c.hub_category, self.encoding_name())
         return "$HubINFO " + "$".join(escape(f) for f in fields) + "|"
+
+    def encoding_name(self) -> str:
+        """The hub's code page as lists name it: ``CP1252``."""
+        return self.config.codepage.strip().upper().replace("_", "-")
+
+    def pinger_answer(self) -> bytes:
+        """What a pinger's ``$BotINFO`` gets, in one write (P9 §2): ``$SetIcon`` and ``$SetLogo``
+        when they are set, then ``$HubINFO``."""
+        c = self.config
+        out = []
+        if c.hub_icon_url:
+            out.append(f"$SetIcon {c.hub_icon_url}|")
+        if c.hub_logo_url:
+            out.append(f"$SetLogo {c.hub_logo_url}|")
+        out.append(self.hub_info())
+        return self._enc("".join(out))
 
     def log_row(self, s: Session) -> dict:
         """``s`` as the connection log keeps it (D13)."""
@@ -1233,6 +1249,7 @@ class Hub:
         "name": str, "topic": str, "description": str,
         "allow_guests": "bool", "kick_notice_all": "bool",
         "bot_nick": "bot", "bot_description": "bot",
+        "hub_icon_url": "image_url", "hub_logo_url": "image_url", "hub_category": "category",
         "location_policy": str, "location_countries": "list", "location_unknown": str,
         "location_exempt": "list", "location_exempt_accounts": "list",
     }
@@ -1246,11 +1263,12 @@ class Hub:
             "name_warning": "the name holds ' - ': EiskaltDC++ and hub lists show only what comes "
                             "before it" if " - " in c.name else "",
             "bot_nick": c.bot_nick, "bot_description": c.bot_description,
-            "encoding": c.codepage.upper(),
             "hub_id": c.hub_id, "transport": c.transport, "max_users": c.max_users,
             "min_share": c.min_share, "min_slots": c.min_slots, "max_hubs": c.max_hubs,
             "allow_guests": c.allow_guests, "kick_notice_all": c.kick_notice_all,
             "zpipe": c.zpipe, "public_address": c.public_address,
+            "hub_icon_url": c.hub_icon_url, "hub_logo_url": c.hub_logo_url,
+            "hub_category": c.hub_category, "encoding": self.encoding_name(),
             "limits": {k: getattr(lim, k) for k in ("login_timeout", "online_message_max",
                                                      "chat_lines", "chat_window", "search_count",
                                                      "search_window", "output_queue_max")},
@@ -1277,6 +1295,12 @@ class Hub:
         elif kind == "list":
             items = value if isinstance(value, list) else str(value).split(",")
             v = tuple(str(x).strip() for x in items if str(x).strip())
+        elif kind == "image_url":
+            from .config import check_image_url
+            v = check_image_url(str(value), key)
+        elif kind == "category":
+            from .config import check_category
+            v = check_category(str(value))
         else:
             v = str(value)
         if kind == "bot":

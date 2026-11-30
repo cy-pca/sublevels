@@ -148,6 +148,25 @@ def test_the_pinger_against_a_real_hub():
     assert got["software"].startswith("sublevels ") and got["peer"] == "127.0.0.1"
     assert visits[-1]["botinfo"] == "test list https://list.example/"  # the hub saw a pinger
     assert "sublevels-pinger" not in users
+    assert (got["icon"], got["logo"], got["network"], got["encoding"]) == ("", "", "", "CP1252")
+
+
+def test_the_pinger_reads_the_icon_logo_and_category():
+    """P10 §2: $SetIcon and $SetLogo as the entry's Icon and Logo, $HubINFO's category as its
+    Network and its encoding."""
+    icon, logo = "https://sublevels.net/favicon.ico", "https://sublevels.net/logo.png"
+
+    async def go():
+        hub, listeners, ports = await hub_on(hub_icon_url=icon, hub_logo_url=logo,
+                                             hub_category="SubLevels")
+        try:
+            return await pinger.ping(f"dchub://127.0.0.1:{ports['nmdc']}")
+        finally:
+            await listeners.close(hub)
+
+    got = run(go())
+    assert (got["icon"], got["logo"], got["network"], got["encoding"]) == (
+        icon, logo, "SubLevels", "CP1252")
 
 
 def test_the_pinger_over_tls_records_the_keyprint(tmp_path):
@@ -223,7 +242,10 @@ def test_the_xml_list(tmp_path):
         st.register(addr, "10.0.0.1", {"name": f"Hub <{addr[8]}> & co", "users": 4,
                                        "share": 5_497_558_138_880})
         st.record_ping(addr, True, {"country": cc, "kp": "SHA256/K" if "nmdcs" in addr else "",
-                                    "encoding": "CP1252", "software": "sublevels 0.1.0"},
+                                    "encoding": "CP1252", "software": "sublevels 0.1.0",
+                                    "network": "SubLevels" if cc == "DE" else "",
+                                    "logo": "https://a.example/logo.png" if cc == "DE" else "",
+                                    "icon": "https://a.example/favicon.ico" if cc == "DE" else ""},
                        clock.now)
     st.register("dchub://pending.example:411", "10.0.0.1", {"name": "not yet"})
     lists = Lists(st, name="test list", url="https://list.example/", clock=clock)
@@ -240,6 +262,9 @@ def test_the_xml_list(tmp_path):
     assert a.get("Reliability") == "100.0%" and a.get("Country") == "DE"
     assert list(a.attrib) == [c for c, _ in COLUMNS]  # every attribute, in the columns' order
     assert hubs[2].get("KP") == "SHA256/K"
+    assert (a.get("Network"), a.get("Logo"), a.get("Icon")) == (
+        "SubLevels", "https://a.example/logo.png", "https://a.example/favicon.ico")  # P10 §4
+    assert hubs[1].get("Logo") == "" and {"Network", "Logo", "Icon"} <= set(cols)
     assert bz2.decompress(lists.get("hublist.xml.bz2")[0]) == body
     de = ET.fromstring(bz2.decompress(lists.get("hublist-de.xml.bz2")[0]))
     assert [h.get("Address") for h in de.iter("Hub")] == ["dchub://a.example:411"]
@@ -326,6 +351,23 @@ def test_the_hubs_own_entries_have_its_keyprint_and_country():
     h.store.record_ping(plain["address"], True, {"country": "DE"}, clock.now + 1800)
     h.refresh_own()
     assert h.store.get(plain["address"])["country"] == "DE"
+
+
+def test_the_hubs_own_entries_take_its_icon_logo_and_category():
+    """P10 §4: the instance's own hub takes them from its settings, which an admin may change."""
+    listing = {"icon": "https://sublevels.net/favicon.ico", "logo": "", "network": "SubLevels"}
+    clock = Clock()
+    h = Hublist(HublistConfig(enabled=True), clock=clock, own=["dchub://hub.example.org:411"],
+                own_listing=lambda: dict(listing))
+    h.include_own()
+    e = h.store.get("dchub://hub.example.org:411")
+    assert (e["icon"], e["logo"] or "", e["network"]) == (listing["icon"], "", "SubLevels")
+    h.store.record_ping(e["address"], True, {"name": "Example", "users": 3}, clock.now + 1800)
+    xml = bz2.decompress(h.lists.get("hublist.xml.bz2")[0]).decode()
+    assert 'Network="SubLevels"' in xml and 'Icon="https://sublevels.net/favicon.ico"' in xml
+    listing["logo"] = "https://sublevels.net/logo.png"  # an admin set it
+    assert h.refresh_own() and h.store.get(e["address"])["logo"] == listing["logo"]
+    assert not h.refresh_own()
 
 
 def test_the_hubs_listed_tls_address():

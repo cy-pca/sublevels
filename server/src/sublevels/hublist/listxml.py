@@ -15,6 +15,7 @@ COLUMNS = (("Address", "string"), ("Name", "string"), ("Description", "string"),
            ("Reliability", "string"), ("Rating", "string"), ("Encoding", "string"),
            ("Software", "string"), ("Website", "string"), ("Email", "string"),
            ("Operators", "int"), ("Bots", "int"), ("Status", "string"), ("Failover", "string"),
+           ("Network", "string"), ("Logo", "string"), ("Icon", "string"),  # P10 §4, as te-home.net
            ("KP", "string"))
 
 
@@ -33,7 +34,8 @@ def _attrs(e: dict, reliability: float | None) -> dict[str, str]:
             "Software": e.get("software") or "", "Website": "", "Email": e.get("owner") or "",
             "Operators": n(e.get("operators")), "Bots": n(e.get("bots")),
             "Status": "Full" if e.get("errcode") == 226 else "Online", "Failover": "",
-            "KP": e.get("kp") or ""}
+            "Network": e.get("network") or "", "Logo": e.get("logo") or "",
+            "Icon": e.get("icon") or "", "KP": e.get("kp") or ""}
 
 
 def render(entries: list[dict], reliability, *, name: str, url: str, now: float) -> bytes:
