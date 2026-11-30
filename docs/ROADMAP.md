@@ -199,3 +199,11 @@ runners only.
   id (D9), and the connection log (D13) keeps addresses and locations. How long each is kept, what an operator can see, and what
   a user can see of their own log (TX.WTF shows users their own sessions with locations) are
   written down before M2 deploys.
+- **A host-driven sign-in hook** (Joe, 2026-11-30: "There might be value for option 2 but we need
+  to think about whether it is necessary"). The question: should an outer app replace nicotina's
+  sign-in component's own behaviour by passing an action name as a mount argument?
+  - **Today and next:** the app follows nicotina's sign-in by watching state, and moves to nicotina
+    N6's documented sign-in events next (CLIENT_UI §6).
+  - **What decides it:** whether N6 covers every case, and whether libcvc's application shell can
+    run an action named in a mount argument (unverified; a libcvc ask if not).
+  - Decided before the app's account features grow past the guest link.
