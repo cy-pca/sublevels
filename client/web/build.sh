@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # client/web/build.sh OUT --nicotina DIR --arigl-web DIR --origin URL [--base PATH]
 #                         [--room NAME] [--relay-path PATH | --relay URL] [--instance URL]
-#                         [--credential NAME]
+#                         [--credential NAME] [--sign-in]
 #
 # The sublevels app for a browser: OUT is a directory to serve as it is, at the URL path --base
 # (default /apps/sublevels/) of the site whose origin is URL (https://thistledown.sublevels.net):
@@ -12,16 +12,18 @@
 #
 # The page runs app.ari with its relay at {ws_origin}PATH (--relay-path, default /relay-ws: a
 # WebSocket the site proxies to the relay's --ws-listen) in room NAME (default standup), and the
-# hub's TX.WTF at --instance (default the page's origin). The sign-in is kept, in the page's
-# memory only, as nicotina's credential txwtf.<host>, bound to that one origin, and the relay join
-# presents it: the hub's authenticate hook checks it with TX.WTF (docs/IDENTITY.md §3). A reload
-# signs out (a browser has no credential store). --credential names another credential (nicotina
-# falls back to `txwtf` when that one is bound): for a local TX.WTF on a port, which nicotina's own
-# name can't be.
+# hub's TX.WTF at --instance (default the page's origin). The page joins the relay as a guest at
+# once: guests chat and pick a name with no sign-in (Joe, 2026-11-30). Signing in to TX.WTF is
+# optional, and kept in the page's memory only as nicotina's credential txwtf.<host>, bound to that
+# one origin (a reload signs out: a browser has no credential store). --sign-in makes the relay
+# join present that sign-in instead (it waits for one; the hub's authenticate hook checks it with
+# TX.WTF, docs/IDENTITY.md §3), which the admin console needs until libcvc can move a joined guest
+# to a credential. --credential names another credential (nicotina falls back to `txwtf` when that
+# one is bound): for a local TX.WTF on a port, which nicotina's own name can't be.
 set -euo pipefail
 
 usage() { sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
-out="" nicotina="" web="" origin="" room=standup path=/relay-ws instance="" base=/apps/sublevels/ cred="" relay=""
+out="" nicotina="" web="" origin="" room=standup path=/relay-ws instance="" base=/apps/sublevels/ cred="" relay="" signin=""
 [[ $# -ge 1 ]] || { usage >&2; exit 2; }
 out=$1; shift
 while [[ $# -gt 0 ]]; do
@@ -35,6 +37,7 @@ while [[ $# -gt 0 ]]; do
     --base) base=${2:?}; shift 2 ;;
     --relay) relay=${2:?}; shift 2 ;;
     --credential) cred=${2:?}; shift 2 ;;
+    --sign-in) signin=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "build: unknown option $1" >&2; exit 2 ;;
   esac
@@ -76,16 +79,16 @@ inst_origin=$(printf '%s' "$instance" | sed -E 's#^(https?://[^/]+).*#\1#')
 # Every document the page may load: the app's (admin_app.ari is mounted by URI, so nothing names
 # it), its components and nicotina's, fetched with the page.
 preload=$(cd "$out" && find . -name '*.ari' ! -name app.ari -printf '%P\n' | sort)
-"${PYTHON:-python3}" - "$out" "$path" "$room" "$cred" "$instance" "$origin" "$base" "$relay" $preload <<'EOF'
+"${PYTHON:-python3}" - "$out" "$path" "$room" "$cred" "$instance" "$origin" "$base" "$relay" "$signin" $preload <<'EOF'
 import json, sys
-out, path, room, cred, instance, origin, base, relay, *preload = sys.argv[1:]
+out, path, room, cred, instance, origin, base, relay, signin, *preload = sys.argv[1:]
 inst = "{origin}" if instance == origin else instance
 config = {
     "title": "sublevels",
     "src": "app.ari",
     "src_param": False,
     "flags": ["--net-policy", base + "app.policy", "--relay", relay or "{ws_origin}" + path,
-              "--relay-room", room, "--relay-credential", cred],
+              "--relay-room", room] + (["--relay-credential", cred] if signin else []),
     "args": ["--instance", inst],
     "preload": ["app.policy"] + preload,
     "fullscreen_button": True,

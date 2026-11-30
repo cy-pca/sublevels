@@ -57,9 +57,10 @@ def test_ariadne_clients_see_nmdc_users_and_chat_with_them(room, harness):
 def test_a_signed_in_native_client_speaks_in_main_chat(room, harness, server):
     """A minimal C2 (STATE.md "Hubs"): sublevels.say puts a TX.WTF user's line in the hub's main
     chat as [room]name, through the bridge, and the hub publishes its main chat for native
-    clients. A guest may read it, not speak."""
+    clients. A guest speaks too, under a name it chose (Joe, 2026-11-30: guests are first-class),
+    never an account's or an online user's."""
     from sublevels.identity import Authenticator
-    from sublevels.rpc import SAY
+    from sublevels.rpc import NICK, SAY, WHOAMI
 
     hub = room
     s, conn = nmdc_login(hub, "yara")
@@ -74,18 +75,24 @@ def test_a_signed_in_native_client_speaks_in_main_chat(room, harness, server):
         assert web.call(SAY, "hello from the browser") == {"ok": True, "as": "[standup]webby"}
         assert conn.take()[-1] == "<[standup]webby> hello from the browser|"
         hub.message(s, CP.encode("<yara> hello back|"))
-        assert harness.connect("", transport="ws").call(SAY, "me too")["error"] == \
-            "sign in to chat"
+        guest = harness.connect("", transport="ws")
+        assert guest.call(SAY, "me too")["error"] == "choose a name first"
+        assert guest.call(WHOAMI)["guest"] is True and guest.call(WHOAMI)["name"] == ""
+        assert "taken by a user online" in guest.call(NICK, "YARA")["error"]
+        assert "reserved" in guest.call(NICK, hub.config.bot_nick)["error"]
+        assert "characters" in guest.call(NICK, "a|b")["error"]
+        assert guest.call(NICK, "guest-1a2b") == {"ok": True, "name": "guest-1a2b"}
+        assert guest.call(WHOAMI)["name"] == "guest-1a2b"
+        assert guest.call(SAY, "me too", "guest-1a2b") == {"ok": True, "as": "[standup]guest-1a2b"}
+        assert conn.take()[-1] == "<[standup]guest-1a2b> me too|"
         hub.publish()
         chat = web.get_tree(f"{hub.tree_path}.chat")
         lines = [(m["nick"], m["text"], m["kind"]) for _, m in sorted(
             chat["m"].items(), key=lambda kv: int(kv[0]))][-2:]
-        assert lines == [("[standup]webby", "hello from the browser", "bridged"),
-                         ("yara", "hello back", "chat")]
+        assert lines == [("yara", "hello back", "chat"),
+                         ("[standup]guest-1a2b", "me too", "bridged")]
         assert int(chat["head"]) == hub.chat_seq + 1
-        assert chat["lines"].endswith("] [standup]webby: hello from the browser\n"
-                                      + chat["lines"].rsplit("\n", 1)[1])
-        assert chat["lines"].rsplit("\n", 1)[1].endswith("] yara: hello back")
+        assert chat["lines"].rsplit("\n", 1)[1].endswith("] [standup]guest-1a2b: me too")
         assert "yara" in web.get(f"{hub.tree_path}.users.names").split("\n")
         for _ in range(10):
             got = web.call(SAY, "flood")

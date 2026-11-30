@@ -21,7 +21,8 @@ for testing, admin and general chat, signed in with the hub's TX.WTF.
 | `components/sublevels/tables.ari` | the console's tables, over `type: table`; U1 replaces only this file |
 | `components/sublevels/admin.ari` | the admin view: `sl_admin` (a window) and `sl_admin_view` (a group) |
 | `share/sublevels-client/admin.ari` | the admin console as an app |
-| `share/sublevels-client/app.ari` | the sublevels app: nicotina's sign-in, the hub view, the admin console mounted for admins |
+| `components/sublevels/me.ari` | who this client is in the hub's chat: a guest's name, and renaming |
+| `share/sublevels-client/app.ari` | the sublevels app: the hub view for guests and accounts, nicotina's sign-in, the admin console mounted for admins |
 | `share/sublevels-client/admin_app.ari` | the admin console as the app mounts it, over room-call |
 | `web/stage.sh` | lays the app out with nicotina's components (every load relative, for the browser too) |
 | `web/build.sh` | the app as a web page: the staged app beside arigl-web's page, with its config and policy |
@@ -48,14 +49,20 @@ sublevels-client app --txwtf https://thistledown.sublevels.net --relay grpcs://t
   --room thistledown --nicotina ~/src/nicotina/share/nicotina
 ```
 
-1. **Sign-in.** nicotina's components sign the user in to the hub's TX.WTF. The host keeps the
-   session as nicotina's credential (`txwtf.<host>`), bound to TX.WTF's origin and the relay's.
-2. **The relay.** The app's relay block joins with that credential, once it holds a token. The
-   hub's authenticate hook (server/src/sublevels/identity.py, docs/IDENTITY.md §3) checks it with
-   TX.WTF and gives the connection the user's roles.
+1. **Guests first** (Joe, 2026-11-30). The app joins the relay at once, with no sign-in. The relay
+   names it `guest-<first 4 hex of its client id>`, and a returning client id keeps its last name,
+   so a guest's name survives a reload or a new run. **Change name** asks the hub
+   (`sublevels.nick`: P2 §3's nick rules, never a registered account's or an online user's nick)
+   and then the relay (`server.set`). A guest chats under that name.
+2. **Sign in** is optional: nicotina's sign-in, which the host keeps as nicotina's credential
+   (`txwtf.<host>`), bound to TX.WTF's origin and the relay's. With `--sign-in`, the relay join
+   presents it instead (it waits for one), and the hub's authenticate hook
+   (server/src/sublevels/identity.py, docs/IDENTITY.md §3) gives the connection the account and
+   its roles, which the admin console needs. libcvc 4.0.11 can't move a joined guest to a
+   credential, so for now it's a choice made at launch.
 3. **Chat.** The hub view binds what the relay mirrors (`sublevels.hubs.main.*`: the chat as lines,
-   the users as names). `sublevels.say` speaks in the main chat as `[room]<username>`, through
-   the room bridge.
+   the users as names). `sublevels.say` speaks in the main chat as `[room]<name>`, through the
+   room bridge.
 4. **Admin.** `sublevels.whoami` says who the hub thinks the user is. An admin gets the admin
    console, mounted as an application (`admin_app.ari`), over room-call. Everyone else's admin
    calls are refused by the hub.
@@ -69,9 +76,19 @@ What libcvc 4.0.11's shell allows, and so how it is laid out:
 - **Paths:** every load is relative, so the staged tree works from disk and over https.
 
 `client/tests/app.sh` covers it:
-- signed out, and signed in (nicotina's stub TX.WTF) as an admin and not, in FTXUI and tvision;
-- a real hub under arisrvx with TX.WTF embedded: a TX.WTF admin's session admitted by the hook,
-  and the admin console reading the hub over room-call.
+- with `--sign-in`: signed out, and signed in (nicotina's stub TX.WTF) as an admin and not, in
+  FTXUI and tvision;
+- a real hub under arisrvx with TX.WTF embedded:
+  - a TX.WTF admin's session admitted by the hook, and the admin console reading the hub over
+    room-call;
+  - a guest joined at once as `guest-<hex>`, with Sign in offered and no credential waited for;
+  - a guest renaming under the hub's rules and chatting (`tests/app_guest.ari`), and a second run
+    keeping its name;
+  - `sublevels-client app` from the checkout, every import resolved.
+
+A native host joins a relay with no token at its load, so `sublevels-client app` fails at start
+when the relay can't be reached (a browser page joins from its frames and says so instead).
+`grpcs://` is the native transport: libcvc's native client has no `wss://` yet.
 
 ## In a browser
 
@@ -86,8 +103,8 @@ sublevels-client web OUT --nicotina NICOTINA/share/nicotina --arigl-web W/share/
 through, which carries the token.
 
 **The page** (`ariadne.config.json`):
-- runs `app.ari` with the relay at `{ws_origin}/relay-ws` and `--relay-credential
-  txwtf.<host>`, nicotina's credential;
+- runs `app.ari` with the relay at `{ws_origin}/relay-ws`, joined as a guest; `--sign-in` adds
+  `--relay-credential txwtf.<host>`, nicotina's credential, as the app's `--sign-in` does;
 - `app.policy` binds that credential to the site's origin;
 - every document is preloaded.
 
@@ -98,7 +115,8 @@ signs out.
 none, as a site's is.
 
 **Checked in Chrome 152 against a local hub with TX.WTF embedded:**
-- the page loads (nicotina's sign-in, the hub view, the relay waiting for the sign-in);
+- the page loads, joins as a guest at once (`guest-<hex>`), and stays steady; Sign in opens
+  nicotina's sign-in (2026-11-30);
 - given a TX.WTF admin's token as its relay token, it joined over WebSocket, and the hub's hook
   admitted it as that user with `admin, op`;
 - the admin console mounted and read the hub, and an edit reached the hub as that user;

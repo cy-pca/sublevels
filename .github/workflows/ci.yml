@@ -622,7 +622,8 @@ jobs:
           assert not missing, f"preloaded but not staged: {missing}"
           for f in ("index.html", "arigl.wasm", "arigl-web.js", "app.policy"):
               assert os.path.isfile(f), f
-          assert "--relay-credential" in c["flags"] and "txwtf.thistledown.sublevels.net" in c["flags"]
+          assert "--relay-credential" not in c["flags"], "the page joins as a guest (Joe, 2026-11-30)"
+          assert "credential txwtf.thistledown.sublevels.net" in open("app.policy").read()
           print("web page:", len(c["preload"]), "documents preloaded; flags", c["flags"])
           PY
           cat app.policy

@@ -1,7 +1,8 @@
 # hub.ari: a minimal hub view (C2's beginning; spec/client/LAYOUT.md §2): the hub's header, its
 # main chat and its users, over the native adapter. It binds what the hub publishes under
 # sublevels.hubs.<hub>.* (a document whose relay block subscribes to `sublevels` mirrors it), and
-# speaks with the room-call sublevels.say, as the signed-in TX.WTF user ([room]name in NMDC).
+# speaks with the room-call sublevels.say, as the signed-in TX.WTF user or as a guest under the
+# name in me.name ([room]name in NMDC).
 #
 # Import it, then:
 #     windows:
@@ -24,7 +25,10 @@ functions: |
   (defun sl-hub-say (hub text)
     (state-set (str-concat "view." hub ".say_error") "")
     (if (= text "") (return #f))
-    (set r (try (room-call "sublevels.say" text)
+    (set me (if (is-null (state-get "me.name")) "" (state-get "me.name")))
+    (set key (state-get "me.link_secret"))
+    (set r (try (if (or (is-null key) (= key "")) (room-call "sublevels.say" text me)
+                  (room-call "sublevels.say" text me (dict "__link" key)))
              (catch (e) (dict "ok" #f "error" (str-concat (str (get-attr e "code")) ": "
                                                          (str (get-attr e "message")))))))
     (if (get-attr r "ok") #t

@@ -83,6 +83,7 @@ class Authenticator:
         self.cache_s = cache_s
         self.cache: dict[str, tuple[float, dict]] = {}
         self.counts = {"session": 0, "refused": 0, "guest": 0, "room": 0, "cached": 0}
+        self.on_admit = None  # called with a guest principal id at every connection's admission
 
     @classmethod
     def from_env(cls, txwtf_url: str, env=None) -> "Authenticator":
@@ -98,6 +99,8 @@ class Authenticator:
     async def __call__(self, cred) -> dict | None:
         bearer = getattr(cred, "bearer", "") or ""
         who = f"{getattr(cred, 'transport', '') or '?'}:{getattr(cred, 'peer', '') or '?'}"
+        if self.on_admit is not None:  # a connection on this principal again: links.Links.forget
+            self.on_admit(f"guest:{who}")
         if self.room_token and bearer and hmac.compare_digest(bearer, self.room_token):
             self.counts["room"] += 1
             return {"id": f"guest:{who}", "name": "guest", "roles": []}

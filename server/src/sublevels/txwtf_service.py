@@ -104,9 +104,11 @@ def database_env(db_url: str, env=None) -> dict[str, str]:
     return out
 
 
-def start(asked: str | None, listen: str | None, serve_asgi, db_url: str = "") -> TxwtfPlan:
+def start(asked: str | None, listen: str | None, serve_asgi, db_url: str = "",
+          extend=None) -> TxwtfPlan:
     """Carry out the plan: serve TX.WTF here with ``serve_asgi(app, host=, port=)`` if embedded,
-    on the hub's database server (``db_url``) unless TX.WTF has its own."""
+    on the hub's database server (``db_url``) unless TX.WTF has its own. ``extend(app)`` adds the
+    hub's own routes to TX.WTF's origin first (links.install: /sublevels/link)."""
     p = plan(asked, listen)
     if p.mode != "embedded":
         return p
@@ -120,6 +122,8 @@ def start(asked: str | None, listen: str | None, serve_asgi, db_url: str = "") -
         log.warning("TX.WTF is not installed, so it is not served here (%s). Install txwtf-cp312, "
                     "or set SUBLEVELS_TXWTF=off or a URL to say so.", e)
         return TxwtfPlan("off", note="txwtf not installed")
+    if extend is not None:
+        extend(app)
     host, _, port = p.listen.rpartition(":")
     serve_asgi(app, host=host.strip("[]") or "127.0.0.1", port=int(port))
     log.info("TX.WTF: serving in this process on %s", p.listen)

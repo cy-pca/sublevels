@@ -1,0 +1,96 @@
+# me.ari: who this client is in the hub's chat (Joe, 2026-11-30: guests are first-class). A guest
+# joins the relay with no sign-in, and the relay names it guest-<first 4 hex of its client id>
+# (ARISRV_IDENTITY §2.3; a returning client id keeps its last name). The hub holds the name it chats
+# as (sublevels.nick: P2 §3's nick rules, and never an account's or an online user's nick), and the
+# relay's registry holds the same name (server.set), so a reload or a new run keeps it.
+#
+#   (sl-me-name)          ask the relay for this client's name and claim it at the hub: me.name;
+#                         with the settings the hub keeps for this client id (a nick it chose)
+#   (sl-me-rename NAME)   take NAME: me.name, or why not in me.name_error
+#   (sl-me-link SITE CRED)  link this guest connection to the account signed in at SITE, whose
+#                         session the host holds as credential CRED (server/src/sublevels/links.py)
+#   (sl-me-unlink)        sign-out: a guest again
+#   (sl-me-key)           the last argument a linked connection's calls carry, (dict "__link"
+#                         <secret>), or #f: the secret the link answered with (me.link_secret),
+#                         which only this app holds (a principal used again by another
+#                         connection has no link without it)
+#   (sl-me-text V)        V as text ("" for nil)
+#
+# Two interims, until libcvc can (1) re-authenticate a joined relay connection once a credential
+# holds a token, and (2) keep a document's settings across runs: the link, and the guest settings
+# the hub keeps per client id (sublevels.guest_settings).
+
+meta: { name: sublevels me, min_libcvc: 4.0.11 }
+
+requires: [room-call]  # http-request is optional: only sl-me-link needs it
+
+functions: |
+  (defun sl-me-text (v) (if (is-null v) "" (if (is-string v) v (json-encode v))))
+  (defun sl-me-key ()
+    (if (= (sl-me-text (state-get "me.link_secret")) "") #f
+      (dict "__link" (state-get "me.link_secret"))))
+  ; The name this client chats as: the relay's for it (guest-<hex>, or its last), held at the hub.
+  (defun sl-me-name ()
+    (set me (try (room-call "server.whoami") (catch (e) #f)))
+    (if (not me) (return #f))
+    (set want (sl-me-text (get-attr me "username")))
+    (state-set "me.client_id" (sl-me-text (get-attr me "client_id")))
+    (set r (try (if (sl-me-key) (room-call "sublevels.nick" want (sl-me-key)) (room-call "sublevels.nick" want))
+             (catch (e) #f)))
+    (if (and r (get-attr r "ok")) (state-set "me.name" (get-attr r "name"))
+      (state-set "me.name_error" (if r (sl-me-text (get-attr r "error")) "the hub did not answer")))
+    ; What the hub kept for this client id: its chosen nick, when the relay no longer has it.
+    (set kept (try (room-call "sublevels.guest_settings" (state-get "me.client_id")) (catch (e) #f)))
+    (set nick (if (and kept (get-attr kept "ok"))
+                (try (sl-me-text (get-attr (get-attr kept "settings") "nick")) (catch (e) ""))
+                ""))
+    (if (and (!= nick "") (!= nick (sl-me-text (state-get "me.name")))) (sl-me-rename nick) #f)
+    #t)
+  (defun sl-me-link (site cred)
+    (set r (try (room-call "sublevels.link_begin") (catch (e) #f)))
+    (if (not (and r (get-attr r "ok")))
+      (begin (state-set "me.link_error" (if r (sl-me-text (get-attr r "error")) "the hub did not answer"))
+             (return #f)))
+    (set h (if (has? "http-request")
+             (http-request "POST" (str-concat site "/sublevels/link")
+                           (dict "auth" cred "headers" (dict "Content-Type" "application/json")
+                                 "body" (json-encode (dict "nonce" (get-attr r "nonce")))))
+             (dict "ok" #f "error" "this host has no network to link with")))
+    (if (and (get-attr h "ok") (= (get-attr h "status") 200))
+      (begin
+        (state-set "me.link_secret" (sl-me-text (get-attr (json-parse (get-attr h "body")) "link_secret")))
+        (state-set "me.link_error" "")
+        #t)
+      (begin (state-set "me.link_error" (str-concat "link: " (sl-me-text (get-attr h "status"))
+                                                    " " (sl-me-text (get-attr h "body"))))
+             #f)))
+  (defun sl-me-unlink ()
+    (try (room-call "sublevels.unlink") (catch (e) #f))
+    (state-set "me.linked" "")
+    (state-set "me.link_secret" "")
+    #t)
+  ; A guest's new name: the hub's rules first (sublevels.nick), then the relay's (server.set,
+  ; which refuses a name another active client has). A refusal there takes the old name back.
+  (defun sl-me-rename (name)
+    (state-set "me.name_error" "")
+    (if (= name "") (return #f))
+    (set old (sl-me-text (state-get "me.name")))
+    (set r (try (room-call "sublevels.nick" name)
+             (catch (e) (dict "ok" #f "error" (sl-me-text (get-attr e "message"))))))
+    (if (not (get-attr r "ok"))
+      (begin (state-set "me.name_error" (sl-me-text (get-attr r "error"))) (return #f)))
+    (set why (try (begin (room-call "server.set" (dict "username" (get-attr r "name"))) "")
+               (catch (e) (sl-me-text (get-attr e "message")))))
+    (if (!= why "")
+      (begin
+        (if (!= old "") (try (room-call "sublevels.nick" old) (catch (e) #f)) #f)
+        (state-set "me.name_error" (str-concat name ": " why))
+        (return #f)))
+    (state-set "me.name" (get-attr r "name"))
+    (state-set "edit.name" "")
+    (if (!= (sl-me-text (state-get "me.client_id")) "")
+      (try (room-call "sublevels.guest_settings_set" (state-get "me.client_id")
+                      (dict "nick" (get-attr r "name")))
+           (catch (e) #f))
+      #f)
+    #t)
