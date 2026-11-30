@@ -22,10 +22,12 @@ NICK = "sublevels.nick"
 LINK = ("sublevels.link_begin", "sublevels.unlink")
 # A guest's settings, kept per client id until libcvc keeps a document's (guest_settings.py).
 GUEST = ("sublevels.guest_settings", "sublevels.guest_settings_set")
-# Native operators' functions (P6 §6), each for callers with the admin role.
+# Native operators' functions (P6 §6), for ops and admins, under P6's rules for each role (an op
+# may not ban for good or past op_max_ban, nor lift another's ban); analytics too (P11 §6.6).
 OPERATOR = ("sublevels.kick", "sublevels.redirect", "sublevels.ban", "sublevels.unban",
             "sublevels.bans", "sublevels.info", "sublevels.analytics")
-# The admin console's (C1) own reads and edits, likewise for admins.
+# The admin console's (C1) own read, for ops and admins (P11 §6.6: an op sees it all, and the
+# settings read-only), and its edits, for admins.
 CONSOLE = ("sublevels.console", "sublevels.set", "sublevels.save_doc", "sublevels.register_lists")
 # Who has been here, and from where (D13), for ops as well as admins (Joe, 2026-11-30).
 PEOPLE = ("sublevels.people", "sublevels.person", "sublevels.geo", "sublevels.console_people",
@@ -201,43 +203,49 @@ def register(service: Service) -> list[str]:
     def op(name):
         return gate(name, ["admin"])
 
-    @op("sublevels.kick")
+    def staff(name):
+        return gate(name, ["op", "admin"])
+
+    @staff("sublevels.kick")
     def kick(ctx, target, reason=""):
         return service.operator_call(ctx.principal, "kick", target, reason)
 
-    @op("sublevels.redirect")
+    @staff("sublevels.redirect")
     def redirect(ctx, target, address, reason=""):
         return service.operator_call(ctx.principal, "redirect", target, address, reason)
 
-    @op("sublevels.ban")
+    @staff("sublevels.ban")
     def ban(ctx, target, duration, reason=""):
         return service.operator_call(ctx.principal, "ban", target, duration, reason)
 
-    @op("sublevels.unban")
+    @staff("sublevels.unban")
     def unban(ctx, target):
         return service.operator_call(ctx.principal, "unban", target)
 
-    @op("sublevels.bans")
+    @staff("sublevels.bans")
     def bans(ctx, text=""):
         return service.operator_call(ctx.principal, "bans", text)
 
-    @op("sublevels.info")
+    @staff("sublevels.info")
     def info(ctx, target):
         return service.operator_call(ctx.principal, "info", target)
 
-    @op("sublevels.analytics")
+    @staff("sublevels.analytics")
     def analytics(ctx, metric="", resolution="10s", since=""):
         return service.operator_call(ctx.principal, "analytics", metric, resolution, since)
 
     # The admin console (C1) over room-call, for a client signed in with TX.WTF (no admin token):
     # the same tree and edits as GET /admin/console and the admin API.
 
-    @op("sublevels.console")
+    @staff("sublevels.console")
     async def console(ctx, offset=0, limit=50):
         if service.hub is None:
             return {"ok": False, "error": "no hub"}
-        return {"ok": True, "tree": await service.admin_console(
-            connections_offset=max(0, int(offset)), connections_limit=max(1, min(int(limit), 500)))}
+        tree = await service.admin_console(
+            connections_offset=max(0, int(offset)), connections_limit=max(1, min(int(limit), 500)))
+        # The console shows the settings editable to an admin only (STATE.md "Admin").
+        tree["role"] = "admin" if "admin" in (ctx.principal.get("roles") or ()) else "op"
+        return {"ok": True, "tree": tree}
 
     @op("sublevels.set")
     def set_(ctx, key, value):
@@ -246,9 +254,6 @@ def register(service: Service) -> list[str]:
     @op("sublevels.save_doc")
     def save_doc(ctx, name, text):
         return _guard(lambda: service.hub.set_document(str(name), str(text), _actor(ctx)))
-
-    def staff(name):
-        return gate(name, ["op", "admin"])
 
     @staff("sublevels.people")
     async def people(ctx, text="", limit=50):

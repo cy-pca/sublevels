@@ -6,7 +6,8 @@
 #   - the hub's main chat and its users (components/sublevels/hub.ari, a minimal C2), from what the
 #     hub publishes and the relay mirrors;
 #   - the admin console, mounted as an application (admin_app.ari) once the hub says the user is an
-#     admin (sublevels.whoami); the hub refuses everyone else's admin calls itself;
+#     op or an admin (sublevels.whoami; an op sees the settings read-only); the hub refuses
+#     everyone else's calls itself;
 #   - a conference application (cyprty's, once it is componentized), mounted when --conference
 #     names one.
 #
@@ -41,9 +42,10 @@ args:
   fake_roles: { type: string, default: "", help: "tests only: these roles, with no hub to ask (the admin console mounts for admin)" }
 
 functions: |
+  ; Ops and admins get the admin console (P11 §6.6: an op sees it all, the settings read-only).
   (defun sl-app-admin? (roles)
     (set yes #f)
-    (for r roles (if (= r "admin") (set yes #t) #f))
+    (for r roles (if (or (= r "admin") (= r "op")) (set yes #t) #f))
     yes)
 
 
