@@ -1,7 +1,7 @@
 schema_version: 1
 recipe:
   name: sublevels-client
-  upstream_version: "0.1.0"
+  upstream_version: "0.2.0"
   cvc_revision: 1
   maintainer: "cvcpkg group"
   maintainer_email: "info@cvcpkg.org"

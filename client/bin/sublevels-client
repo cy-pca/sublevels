@@ -21,6 +21,12 @@
 #         --credential-store keeps the sign-in across runs (default: sublevels, in the user's
 #         config dir).
 #
+#   sublevels-client web OUT --nicotina DIR --arigl-web DIR --origin URL [build.sh's options]
+#
+# web     the app as a web page (client/web/build.sh): OUT to serve at --base of the site at URL,
+#         with arigl-web's page (cvcpkg install arigl-web --platform wasm: share/arigl-web), the
+#         relay at {ws_origin}/relay-ws, and TX.WTF at the page's origin. See build.sh --help.
+#
 # The components (cvc://components/sublevels/*) are found beside this script: under
 # ../share/sublevels-client when installed, or .. in a checkout (client/). ari and arigl come from
 # cvcpkg (cvcpkg install ari arigl).
@@ -36,13 +42,15 @@ else
 fi
 docs=$root/share/sublevels-client
 
-usage() { sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 app=${1:-}
 [[ -n "$app" ]] || { usage; exit 2; }
 shift
+if [[ -d "$root/share/sublevels-client/web" ]]; then webdir=$root/share/sublevels-client/web; else webdir=$root/web; fi
 case "$app" in
   admin) ;;
+  web) exec bash "$webdir/build.sh" "$@" ;;
   app)
     txwtf="" relay="" room=standup nicotina="" window="" conference="" store=sublevels extra=()
     while [[ $# -gt 0 ]]; do

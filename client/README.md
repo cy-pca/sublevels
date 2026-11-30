@@ -24,6 +24,7 @@ for testing, admin and general chat, signed in with the hub's TX.WTF.
 | `share/sublevels-client/app.ari` | the sublevels app: nicotina's sign-in, the hub view, the admin console mounted for admins |
 | `share/sublevels-client/admin_app.ari` | the admin console as the app mounts it, over room-call |
 | `web/stage.sh` | lays the app out with nicotina's components (every load relative, for the browser too) |
+| `web/build.sh` | the app as a web page: the staged app beside arigl-web's page, with its config and policy |
 | `bin/sublevels-client` | the launcher |
 | `tests/` | `ari test` documents, the view's snapshot document, fixtures, and `run.sh` |
 
@@ -71,6 +72,37 @@ What libcvc 4.0.11's shell allows, and so how it is laid out:
 - signed out, and signed in (nicotina's stub TX.WTF) as an admin and not, in FTXUI and tvision;
 - a real hub under arisrvx with TX.WTF embedded: a TX.WTF admin's session admitted by the hook,
   and the admin console reading the hub over room-call.
+
+## In a browser
+
+```sh
+cvcpkg install arigl-web --platform wasm --prefix W      # 4.0.11+
+sublevels-client web OUT --nicotina NICOTINA/share/nicotina --arigl-web W/share/arigl-web \
+  --origin https://thistledown.sublevels.net --room thistledown   # serve OUT at /apps/sublevels/
+```
+
+**The site.** It serves OUT at `--base` (`/apps/sublevels/`), TX.WTF at its origin, and proxies
+`--relay-path` (`/relay-ws`) to the relay's `--ws-listen`, passing `Sec-WebSocket-Protocol`
+through, which carries the token.
+
+**The page** (`ariadne.config.json`):
+- runs `app.ari` with the relay at `{ws_origin}/relay-ws` and `--relay-credential
+  txwtf.<host>`, nicotina's credential;
+- `app.policy` binds that credential to the site's origin;
+- every document is preloaded.
+
+**The sign-in** lives in the page's memory: a browser has no credential store, so a reload
+signs out.
+
+**No port.** nicotina's credential name can't hold a port, so the TX.WTF must be at a host with
+none, as a site's is.
+
+**Checked in Chrome 152 against a local hub with TX.WTF embedded:**
+- the page loads (nicotina's sign-in, the hub view, the relay waiting for the sign-in);
+- given a TX.WTF admin's token as its relay token, it joined over WebSocket, and the hub's hook
+  admitted it as that user with `admin, op`;
+- the admin console mounted and read the hub, and an edit reached the hub as that user;
+- an interactive sign-in can only be checked on a host with no port, the site itself.
 
 ## How it works
 
