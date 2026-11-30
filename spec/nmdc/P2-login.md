@@ -66,6 +66,27 @@ hub     the user list (§6), $HubTopic, the message of the day (§7)
 - **Unique:** no two online users, bots included, share a nick case-insensitively (P1 §2).
 - **Reserved:** a registered nick (§4), a bot nick, and any nick on the hub's reserved list. A
   user who logs in with a registered nick must give its password.
+- **Every TX.WTF account's username is a registered nick** (Joe, 2026-11-30: "We should reject
+  users that try to change their name to a registered user").
+  - **Which accounts:** the hub's TX.WTF, embedded or configured. A guest, on NMDC or in the app,
+    may not take one.
+  - **Comparison:** case-insensitive, after Unicode NFKC and case folding, so `TFX` and a
+    full-width `ｔｆｘ` both match `tfx`.
+  - **Where it is checked:** at `$ValidateNick`, and at every rename. A rename is an app guest's
+    `sublevels.nick`, or an NMDC user's new nick on reconnect.
+  - **Until hub passwords exist (§4),** an NMDC login with such a nick is refused: one bot line, `The
+    nick <nick> belongs to a registered account. Choose another nick, or sign in on the sublevels
+    app.`, then `$ValidateDenide <nick>|` and the close. Once §4's hub passwords exist, the hub
+    sends `$GetPass` instead.
+  - **App renames** are refused with the same text as the call's error.
+  - **A signed-in app user linked to an account** is shown under that account's username, which only
+    they may use.
+  - **The list of usernames** is read from TX.WTF without blocking the hub (D17): cached, refreshed
+    at least every 5 minutes and when the hub's embedded TX.WTF creates or renames an account.
+  - **A failed refresh** keeps the last list. With no list at all, logins go ahead unchecked, and
+    the hub logs a warning.
+  - **Nicks taken earlier.** A guest who held a nick before its account was created keeps it until
+    they disconnect. An op can kick them (P6).
 - **Taken by a live connection:** if the nick belongs to a registered account, and the newcomer
   gives the right password, the hub closes the old connection (the user reconnecting) and lets the
   new one in. Otherwise the newcomer is refused with `$ValidateDenide`.
