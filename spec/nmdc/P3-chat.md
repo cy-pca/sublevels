@@ -95,6 +95,15 @@ built (P2 §2).
   - **History** lives only in the app, per device (STATE `conversations`).
   - **Not chosen:** state scoped per principal, which would be readable by a reused principal and
     needs a new scope mechanism, and polling, which is slow.
+  - **Blocked in libcvc 4.0.11.** A `relay:` document has no room or chat verbs in any host (`ari`,
+    `arigl` terminal and window, arigl-web). This waits for transfix/libcvc#1655, or for a pid on
+    CallContext (transfix/libcvc#1653), which would allow a delivery scoped to one connection.
+  - **Until then:**
+    - an NMDC private message to an app user's nick gets a bot answer saying that user is on the
+      sublevels app and can't receive private messages yet, not "not online", because they are
+      online;
+    - the app's conversations area says private messages aren't available in this client yet;
+    - main chat works both ways as before.
 
 ## Captured in M1
 
