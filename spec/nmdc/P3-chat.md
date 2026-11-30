@@ -78,9 +78,12 @@ built (P2 §2).
   NMDC users as `<nick> text|` and their private messages as `$To:`, encoded in the hub's code page
   (P1 §2), so characters it cannot hold arrive as `?`.
 - **Text from NMDC users** reaches native clients decoded and unescaped (P1 §3).
-- **The bridge to a conference room** (M2) carries main chat both ways. Room users who are not hub
-  users appear in NMDC chat with a prefix that marks them as bridged, so their nicks cannot be
-  confused with hub users'. The prefix is decided with the bridge.
+- **The bridge to a conference room** (M2) carries main chat both ways.
+  - **Room users** appear in NMDC under their plain names, with the client label (P2 §5).
+  - **No `[room]` prefix any more** (D18, 2026-11-30): names are unique across the relay registry
+    and the hub's nicks (D9), and TX.WTF account names are reserved on every path (P2 §3).
+- **One main chat** (docs/EVERY_CLIENT.md §2): a line from NMDC, from the app or from the room's
+  chat reaches every side once, and is never echoed back to its own side.
 - **Private messages between app users and NMDC users** (2026-11-30, C2) go as **libcvc room DMs**,
   addressed to the participant's pid. App users include guests and linked accounts on the relay.
   - **NMDC to app:** an NMDC `$To: <nick> From: <sender> $<<sender>> text|` to an app user's nick
