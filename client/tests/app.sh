@@ -178,6 +178,18 @@ if "$ari" test --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" -
      --component-path "$client" "$here/app_guest.ari" >"$work/guest-test.log" 2>&1; then
   pass "a guest renames under the hub's rules (not an online user's nick) and chats"
 else fail "a guest renames and chats"; cat "$work/guest-test.log"; fi
+# D18 (P2 §3): another live device holds holder7; renaming to it, which the hub may accept but the
+# relay refuses, leaves the app with its old name, at the hub too.
+CVC_DEVICE_ID=sublevels-app-test-holder "$ari" test --net-policy "$work/real.policy" \
+  --relay "grpc://127.0.0.1:$st" --relay-room standup --component-path "$client" \
+  "$here/app_hold.ari" >"$work/hold-test.log" 2>&1 &
+hpid=$!
+sleep 6
+if "$ari" test --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" --relay-room standup \
+     --component-path "$client" "$here/app_clash.ari" >"$work/clash-test.log" 2>&1; then
+  pass "a rename the relay refuses (another live device's name) leaves the old name, app and hub"
+else fail "a refused rename"; cat "$work/clash-test.log" "$work/hold-test.log"; fi
+wait "$hpid" || true
 # D18 (P2 §5): the app's guest is in NMDC's user list, labelled [sublevels] (its sublevels.hello),
 # and NMDC users are labelled [nmdc].
 "$ari" test --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" --relay-room standup \

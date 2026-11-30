@@ -1,0 +1,13 @@
+# A second device (client/tests/app.sh runs it with its own CVC_DEVICE_ID) that takes the name
+# holder7 and stays joined, for app_clash.ari.
+meta: { name: sublevels app name holder, min_libcvc: 4.0.11 }
+requires: [room-call]
+import: [cvc://components/sublevels/me.ari]
+relay: { room: standup, subscribe: [sublevels] }
+root:
+  - text: holder
+tests:
+  holds_a_name: |
+    (assert (sl-me-name) "server.whoami answered")
+    (assert (sl-me-rename "holder7") (state-get "me.name_error"))
+    (sleep 14)

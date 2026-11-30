@@ -1,0 +1,20 @@
+# D18 (P2 §3): a rename needs both the hub (sublevels.nick) and the relay (server.set, unique among
+# its active clients). The hub can't tell another live app guest's entry from this one's, so it
+# may accept a name the relay then refuses; the app must then keep its old name, at the hub too.
+# client/tests/app.sh runs it while app_hold.ari holds holder7.
+meta: { name: sublevels app rename clash test, min_libcvc: 4.0.11 }
+requires: [room-call]
+import: [cvc://components/sublevels/me.ari]
+relay: { room: standup, subscribe: [sublevels] }
+root:
+  - text: clash
+tests:
+  keeps_its_name_when_the_relay_refuses: |
+    (assert (sl-me-name) "server.whoami answered")
+    (set old (sl-me-text (state-get "me.name")))
+    (assert (!= old "") "named")
+    (assert (not (sl-me-rename "holder7")) "the relay refuses another active client's name")
+    (assert (string.contains (state-get "me.name_error") "holder7") (state-get "me.name_error"))
+    (assert (= (sl-me-text (state-get "me.name")) old) "the app keeps its name")
+    (assert (= (sl-me-text (get-attr (room-call "sublevels.whoami") "name")) old) "and the hub has it back")
+    (assert (= (sl-me-text (get-attr (room-call "server.whoami") "username")) old) "and the relay")
