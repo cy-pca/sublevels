@@ -114,7 +114,8 @@ async def hub_on(tmp_path=None, **kw):
     kw.setdefault("nmdc_listen", "127.0.0.1:0")
     kw.setdefault("nmdcs_listen", "off")
     kw.setdefault("max_users", 500)
-    hub = Hub(HubConfig(name="Pinged Hub", topic="the topic", owner="op@example.org",
+    kw.setdefault("topic", "the topic")
+    hub = Hub(HubConfig(name="Pinged Hub", owner="op@example.org",
                         min_share=1024, public_address="hub.example.org", **kw))
     listeners = await start_listeners(hub)
     ports = {p: n for p, _, n in listeners.addresses()}
@@ -148,6 +149,21 @@ def test_the_pinger_against_a_real_hub():
     assert got["software"].startswith("sublevels ") and got["peer"] == "127.0.0.1"
     assert visits[-1]["botinfo"] == "test list https://list.example/"  # the hub saw a pinger
     assert "sublevels-pinger" not in users
+
+
+def test_the_pinger_takes_the_name_sent_with_lock():
+    """P2 §7 (#101): the hub sends its name alone with $Lock and "<name> - <description>" after
+    login when it has no topic; the name is the first, as te-home's pinger takes it."""
+    async def go():
+        hub, listeners, ports = await hub_on(topic="", description="hub with experimental services")
+        try:
+            return await pinger.ping(f"dchub://127.0.0.1:{ports['nmdc']}", list_name="test list",
+                                     list_url="https://list.example/")
+        finally:
+            await listeners.close(hub)
+
+    got = run(go())
+    assert got["name"] == "Pinged Hub" and got["errcode"] == 0
     assert (got["icon"], got["logo"], got["network"], got["encoding"]) == ("", "", "", "CP1252")
 
 
@@ -382,3 +398,29 @@ def test_the_hubs_listed_tls_address():
     assert HubConfig.from_env({"SUBLEVELS_HUB_COUNTRY": "us"}).country == "US"
     with pytest.raises(ValueError, match="SUBLEVELS_HUB_COUNTRY"):
         HubConfig.from_env({"SUBLEVELS_HUB_COUNTRY": "USA"})
+
+
+def test_the_pinger_strips_a_topic_from_a_hub_that_sends_it_with_the_name_first():
+    """The other way (P10 §2): a hub whose first $HubName is "<name> - <topic>", with $HubTopic."""
+    async def hub(reader, writer):
+        writer.write(b"$Lock EXTENDEDPROTOCOL_fake Pk=fakehub|$HubName Other Hub - its topic|")
+        while True:
+            line = await reader.readuntil(b"|")
+            if line.startswith(b"$ValidateNick "):
+                nick = line[len(b"$ValidateNick "):-1]
+                writer.write(b"$Hello " + nick + b"|$HubTopic its topic|")
+                break
+        await asyncio.sleep(1.5)
+        writer.close()
+
+    async def go():
+        server = await asyncio.start_server(hub, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        try:
+            return await pinger.ping(f"dchub://127.0.0.1:{port}", list_name="test list",
+                                     list_url="https://list.example/")
+        finally:
+            server.close()
+
+    got = run(go())
+    assert got["name"] == "Other Hub" and got["topic"] == "its topic"

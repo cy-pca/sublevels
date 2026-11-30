@@ -527,7 +527,9 @@ class Hub:
             return s
         s.lock = make_lock()
         self._write(s, b"$Lock " + s.lock + f" Pk=sublevels{__version__}|".encode())
-        self.send(s, self.hub_name_line())
+        # The name alone here, as Verlihub sends it: hub lists' pingers (te-home's) take this one
+        # as the hub's name. After login, " - <topic>" too (P2 §7).
+        self.send(s, self.hub_name_line(full=False))
         s.login_timer = self.call_later(self.limits.login_timeout, lambda: self._login_timeout(s))
         return s
 
@@ -1596,13 +1598,14 @@ class Hub:
                      f" ({reason})" if reason else "")
         return entry
 
-    def hub_name_line(self) -> str:
-        """``$HubName <name> - <topic>|`` (P2 §7), to every client: EiskaltDC++ splits the name at
-        the first `` - ``, and without one keeps only the first word as the name. With no topic,
-        the description stands in; with neither, the name alone."""
+    def hub_name_line(self, full: bool = True) -> str:
+        """``$HubName <name> - <topic>|`` (P2 §7), to every client after login: EiskaltDC++ splits
+        the name at the first `` - ``, and without one keeps only the first word as the name. With
+        no topic, the description stands in; with neither, the name alone. ``full=False``: the
+        name alone, the one sent with ``$Lock``, which hub lists' pingers take as the name."""
         extra = self.topic or self.config.description
         name = escape(self.config.name)
-        return f"$HubName {name} - {escape(extra)}|" if extra else f"$HubName {name}|"
+        return f"$HubName {name} - {escape(extra)}|" if extra and full else f"$HubName {name}|"
 
     def _topic_line(self, s: Session) -> str:
         """The hub's name and topic for ``s``: ``$HubName``, and ``$HubTopic`` too for a client that
