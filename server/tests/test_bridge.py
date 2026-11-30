@@ -66,12 +66,31 @@ def test_nmdc_chat_reaches_the_room_unescaped_but_commands_do_not():
                            "name": "alice", "via": "nmdc", "to": None}]
 
 
-def test_room_posts_reach_nmdc_users_with_the_room_prefix():
+def test_room_posts_reach_nmdc_users_under_plain_names():
     w, host, b = bridged()
     s, c = w.login("alice")
     c.take()
     host.hooks["chat"](Msg("p1", "Bob Smith", "hi $ all"))
-    assert c.take() == ["<[standup]Bob_Smith> hi &#36; all|"]
+    assert c.take() == ["<Bob_Smith> hi &#36; all|"]  # D18: no [room] prefix
+
+
+def test_a_room_name_that_would_pass_for_someone_elses_keeps_the_prefix():
+    w, host, b = bridged()
+    s, c = w.login("alice")
+    c.take()
+    host.hooks["chat"](Msg("p1", "ALICE", "it's me"))  # an online NMDC user's nick
+    host.hooks["chat"](Msg("p2", "sublevels", "the bot"))
+    assert c.take() == ["<[standup]ALICE> it's me|", "<[standup]sublevels> the bot|"]
+
+
+def test_a_listed_room_user_speaks_under_its_listed_name():
+    from sublevels.participants import Participant
+    w, host, b = bridged()
+    s, c = w.login("alice")
+    w.hub.set_participants([Participant("ada", "p9", "cyprty", account="ada")])
+    c.take()
+    host.hooks["chat"](Msg("p9", "guest-77aa", "hello"))  # the relay's name; listed as ada
+    assert c.take() == ["<ada> hello|"]
 
 
 def test_direct_messages_both_ways():
@@ -79,8 +98,8 @@ def test_direct_messages_both_ways():
     s, c = w.login("alice")
     c.take()
     host.hooks["dm"](Msg("p1", "bob", "psst", to=user_id("alice")))
-    assert c.take() == ["$To: alice From: [standup]bob $<[standup]bob> psst|"]
-    w.send(s, "$To: [standup]bob From: alice $<alice> hi &#36;back|")
+    assert c.take() == ["$To: alice From: bob $<bob> psst|"]
+    w.send(s, "$To: bob From: alice $<alice> hi &#36;back|")
     assert host.posts[-1] == {"room": "standup", "text": "hi $back", "from": "alice",
                               "name": "alice", "via": "nmdc", "to": "p1"}
 
@@ -91,6 +110,8 @@ def test_pm_to_an_unknown_room_user():
     c.take()
     w.send(s, "$To: [standup]nobody From: alice $<alice> hi|")
     assert "not in the room" in c.take()[0] and host.posts == []
+    w.send(s, "$To: nobody From: alice $<alice> hi|")
+    assert c.take() == ["$To: alice From: sublevels $<sublevels> nobody is not online.|"]
 
 
 def test_hub_nicks_cannot_take_the_room_prefix():

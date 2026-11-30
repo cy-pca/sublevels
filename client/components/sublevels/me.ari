@@ -54,12 +54,19 @@ functions: |
     (if (and (!= nick "") (!= nick (sl-me-text (state-get "me.name")))) (sl-me-rename nick) (sl-me-hello))
     #t)
   ; D18 (P2 §5): tell the hub this connection is the sublevels app, for its label in the NMDC
-  ; user list ("[sublevels]"). Again after each rename: the hub keeps it by name.
+  ; user list ("[sublevels]"), with its registry client id (server.whoami's, which the relay sends
+  ; no other client): the hub then lists a signed-in or linked connection under its account's
+  ; name (P2 §3). Again after each rename, and on the app's whoami tick (a link or an unlink).
   (defun sl-me-hello ()
+    (if (= (sl-me-text (state-get "me.client_id")) "")
+      (begin
+        (set me (try (room-call "server.whoami") (catch (e) #f)))
+        (if me (state-set "me.client_id" (sl-me-text (get-attr me "client_id"))) #f))
+      #f)
     (set name (sl-me-text (state-get "me.name")))
-    (if (= name "") (return #f))
-    (try (if (sl-me-key) (room-call "sublevels.hello" "sublevels" "" name (sl-me-key))
-           (room-call "sublevels.hello" "sublevels" "" name))
+    (set cid (sl-me-text (state-get "me.client_id")))
+    (try (if (sl-me-key) (room-call "sublevels.hello" "sublevels" "" name cid (sl-me-key))
+           (room-call "sublevels.hello" "sublevels" "" name cid))
          (catch (e) #f)))
   (defun sl-me-link (site cred)
     (set r (try (room-call "sublevels.link_begin") (catch (e) #f)))

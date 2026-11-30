@@ -96,6 +96,7 @@ on_tick: |
             (if (= (state-get "me.name") "") (sl-me-name) #f)
             (state-set "me.name" (sl-me-text (get-attr who "name"))))
           (state-set "me.roles" (string.join (get-attr who "roles") ", "))
+          (sl-me-hello)
           (if (and (sl-app-admin? (get-attr who "roles")) (is-null (state-get "apps.admin.uri")))
             (begin (state-set "apps.admin.args.link" (sl-me-text (state-get "me.link_secret")))
                    (state-set "apps.admin.uri" "admin_app.ari")

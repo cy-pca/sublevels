@@ -83,10 +83,12 @@ def test_read_takes_open_relay_connections_with_their_labels():
     r.participant("standup", "ari_5", "intent", "presence")  # a document: no conference state
     got = {x.name: x for x in read(r, "standup", {"visitor42": ("sublevels", "0.3.1")})}
     assert set(got) == {"visitor42", "walker", "plain", "shell"}
-    assert got["visitor42"] == Participant("visitor42", "ari_1", "sublevels", "0.3.1")
+    assert (got["visitor42"].pid, got["visitor42"].label, got["visitor42"].version) == (
+        "ari_1", "sublevels", "0.3.1")
     assert got["walker"].label == "cyprty"
-    assert got["plain"] == Participant("plain", "ari_5", "ariadne", "")  # its newest open one
-    assert got["shell"] == Participant("shell", "n_6", "nicotina", "nicotina1.2")
+    assert (got["plain"].pid, got["plain"].label) == ("ari_5", "ariadne")  # its newest open one
+    assert (got["shell"].label, got["shell"].version) == ("nicotina", "nicotina1.2")
+    assert got["shell"].client_id == "c6" and got["shell"].username == "shell"
 
 
 def test_sync_keeps_the_last_list_when_the_registry_cant_be_read():
@@ -239,3 +241,83 @@ def test_a_relay_client_may_keep_or_take_a_name_the_participant_list_has():
     w.hub.set_participants([p("guest-1a2b", "ariadne")])
     assert w.hub.native_name({"id": "guest:grpc:127.0.0.1:5000"}, "guest-1a2b") == (
         "guest-1a2b", "")
+
+
+# -- names (P2 §3, D18 step 2) ---------------------------------------------------------------------
+
+def reserved_hub(*names):
+    from sublevels.reserved import ReservedNames, fold
+    w = World(HubConfig())
+    w.hub.reserved = ReservedNames(None)
+    w.hub.reserved.names = {fold(n) for n in names}
+    return w
+
+
+class Closer(Registry):
+    def __init__(self):
+        super().__init__()
+        self.closed = []
+
+    def disconnect(self, principal):
+        self.closed.append(principal)
+
+
+def test_a_signed_in_or_linked_client_is_listed_under_its_account():
+    r = Registry()
+    r.client("c1", "guest-77aa", conns=[{"pid": "ari_1"}])
+    w = reserved_hub("tfx")
+    assert w.hub.declare({"id": "txwtf:1", "name": "tfx", "via": "link"}, "sublevels", "", "",
+                         "c1")["ok"]
+    got = read(r, "standup", w.hub.declared, w.hub.claims)
+    assert [(x.name, x.username, x.account, x.label) for x in got] == [
+        ("tfx", "guest-77aa", "tfx", "sublevels")]
+    a, ca = w.login("alice")
+    ca.take()
+    Sync(w.hub, r, "standup", w.clock.call_later).step()
+    assert ca.take() == [info("tfx", "sublevels", "0")]
+
+
+def test_an_impostor_on_the_relay_is_kept_out_of_nmdc_logged_and_closed():
+    r = Closer()
+    r.client("c1", "TFX", conns=[{"pid": "ari_1"}])  # took an account's name with server.set
+    r.client("c2", "ｔｆｘ2", conns=[{"pid": "ari_2"}])  # not an account's
+    r.client("c3", "guest-0c3d", conns=[{"pid": "gl_3"}])  # a pure conference client
+    w = reserved_hub("tfx", "ada")
+    w.hub.declare({"id": "guest:grpc:10.0.0.9:5"}, "sublevels", "", "TFX", "c1")
+    a, ca = w.login("alice")
+    ca.take()
+    sync = Sync(w.hub, r, "standup", w.clock.call_later)
+    sync.step()
+    assert set(w.hub.participants) == {"ｔｆｘ2", "guest-0c3d"}
+    assert all(not m.startswith(("$Hello TFX", "$MyINFO $ALL TFX ")) for m in ca.take())
+    assert r.closed == ["guest:grpc:10.0.0.9:5"]
+    logged = [x for x in w.hub.actions if x["action"] == "refused_name"]
+    assert len(logged) == 1 and logged[0]["target"] == "TFX"
+    r.client("c3", "Ada", conns=[{"pid": "gl_3"}])  # one with no hello: hidden, not closed
+    sync.step()
+    sync.step()  # logged once each
+    assert set(w.hub.participants) == {"ｔｆｘ2"}
+    assert r.closed == ["guest:grpc:10.0.0.9:5"]
+    assert [x["target"] for x in w.hub.actions if x["action"] == "refused_name"] == ["TFX", "Ada"]
+
+
+def test_the_owner_keeps_its_name_on_the_relay():
+    r = Registry()
+    r.client("c1", "tfx", conns=[{"pid": "ari_1"}])
+    w = reserved_hub("tfx")
+    w.hub.declare({"id": "txwtf:1", "name": "tfx"}, "sublevels", "", "", "c1")
+    Sync(w.hub, r, "standup", w.clock.call_later).step()
+    assert set(w.hub.participants) == {"tfx"} and not w.hub.actions
+
+
+def test_a_hub_accounts_name_is_owned_too():
+    class Accounts:
+        def is_registered(self, nick):
+            return nick.casefold() == "hubop"
+    w = World(HubConfig(), accounts=Accounts())
+    assert w.hub.name_owned("HubOp") and not w.hub.name_owned("someone")
+
+
+def test_hello_refuses_a_client_id_that_isnt_one():
+    w = World(HubConfig())
+    assert not w.hub.declare({"id": "guest:x"}, "sublevels", "", "", "c1.x")["ok"]

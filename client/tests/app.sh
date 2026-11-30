@@ -207,9 +207,34 @@ if grep -q '^\$MyINFO \$ALL [^ ]* \[sublevels\]<sublevels V:' "$work/labels.log"
   pass "NMDC lists the app's guest as a user labelled [sublevels], and NMDC users [nmdc] (D18)"
 else fail "client labels in NMDC's user list"; cat "$work/labels.log" "$work/label-test.log"; fi
 guest "$work/guest2.txt"
-if has "$work/guest2.txt" "You are: visitor42" && has "$work/guest2.txt" "[standup]visitor42: hello as a guest"; then
+if has "$work/guest2.txt" "You are: visitor42" && has "$work/guest2.txt" "visitor42: hello as a guest" \
+   && ! grep -qF "[standup]visitor42" "$work/guest2.txt"; then
   pass "a second run keeps the guest's name, and its line is in the hub's chat"
 else fail "a second run: the guest's name and line"; cat "$work/guest2.txt"; fi
+# While the next run is linked, an NMDC client keeps the user list: the linked guest connection is
+# listed under its account's name (P2 §3, D18), not the relay's guest-<hex>.
+(cd "$server" && "$py" - "$nm" "$work/linked.stop" <<'EOF' >"$work/linked-nmdc.log" 2>&1) &
+import asyncio, os, sys
+sys.path.insert(0, "tools")
+from nmdc_client import Client
+async def go():
+    c = Client("listwatch")
+    await c.connect("127.0.0.1", int(sys.argv[1]))
+    await c.login()
+    for _ in range(240):
+        if os.path.exists(sys.argv[2]):
+            break
+        try:
+            await c.read(0.5)
+        except asyncio.TimeoutError:
+            pass
+    for m in c.received:
+        if m.startswith(("$MyINFO ", "$Quit ")):
+            print(m)
+asyncio.run(go())
+EOF
+wpid=$!
+sleep 2
 # Joined as a guest, then signed in (the host holds hubadmin's session): the app links its guest
 # connection to the account (links.py), and the hub then treats it as hubadmin, so the admin
 # console mounts with no --relay-credential and reads the hub (its calls carry the link secret).
@@ -220,6 +245,11 @@ if has "$work/linked.txt" "Signed in to TX.WTF as: hubadmin" && has "$work/linke
    && has "$work/linked.txt" "Name: App Test Hub" && grep -q "links: .* is now hubadmin" "$work/hub.log"; then
   pass "a guest that signs in is linked to its account, and the admin console mounts"
 else fail "a guest's link to its account"; cat "$work/linked.txt"; grep "links:" "$work/hub.log"; fi
+touch "$work/linked.stop"
+wait "$wpid" || true
+if grep -q '^\$MyINFO \$ALL hubadmin \[sublevels\]<sublevels V:' "$work/linked-nmdc.log"; then
+  pass "NMDC lists the linked guest connection under its account's name, hubadmin [sublevels]"
+else fail "the linked connection's name in NMDC"; cat "$work/linked-nmdc.log"; fi
 # nicotina's sign-in events (COMPONENTS.md §3.11) drive the link: each kind (tests/app_events.ari).
 sed "s#@TXWTF@#$txwtf#" "$here/app_events.ari" >"$work/app_events.ari"
 if "$ari" test --net-policy "$work/real.policy" --credential-env txwtf=TXWTF_TOKEN \

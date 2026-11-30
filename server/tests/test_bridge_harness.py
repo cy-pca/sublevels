@@ -43,11 +43,11 @@ def test_ariadne_clients_see_nmdc_users_and_chat_with_them(room, harness):
         assert (last["name"], last["text"], last["via"]) == ("zed", "hello from NMDC", "nmdc")
 
         ann.chat_post("hello from the room")
-        assert conn.take()[-1] == "<[standup]ann> hello from the room|"
+        assert conn.take()[-1] == "<ann> hello from the room|"
 
         ann.chat_post("just you", to=entry["pid"])
-        assert conn.take()[-1] == "$To: zed From: [standup]ann $<[standup]ann> just you|"
-        hub.message(s, CP.encode("$To: [standup]ann From: zed $<zed> just you too|"))
+        assert conn.take()[-1] == "$To: zed From: ann $<ann> just you|"
+        hub.message(s, CP.encode("$To: ann From: zed $<zed> just you too|"))
         assert ann.chat_messages(entry["pid"])[-1]["text"] == "just you too"
     finally:
         hub.disconnect(s)
@@ -72,8 +72,8 @@ def test_a_signed_in_native_client_speaks_in_main_chat(room, harness, server):
     server.host.authenticate(Authenticator("http://t", fetch=fetch))
     try:
         web = harness.connect("a.b.c", transport="ws")
-        assert web.call(SAY, "hello from the browser") == {"ok": True, "as": "[standup]webby"}
-        assert conn.take()[-1] == "<[standup]webby> hello from the browser|"
+        assert web.call(SAY, "hello from the browser") == {"ok": True, "as": "webby"}
+        assert conn.take()[-1] == "<webby> hello from the browser|"
         hub.message(s, CP.encode("<yara> hello back|"))
         guest = harness.connect("", transport="ws")
         assert guest.call(SAY, "me too")["error"] == "choose a name first"
@@ -83,12 +83,12 @@ def test_a_signed_in_native_client_speaks_in_main_chat(room, harness, server):
         assert "characters" in guest.call(NICK, "a|b")["error"]
         assert guest.call(NICK, "guest-1a2b") == {"ok": True, "name": "guest-1a2b"}
         assert guest.call(WHOAMI)["name"] == "guest-1a2b"
-        assert guest.call(SAY, "me too", "guest-1a2b") == {"ok": True, "as": "[standup]guest-1a2b"}
-        assert conn.take()[-1] == "<[standup]guest-1a2b> me too|"
+        assert guest.call(SAY, "me too", "guest-1a2b") == {"ok": True, "as": "guest-1a2b"}
+        assert conn.take()[-1] == "<guest-1a2b> me too|"
         # P3 §5: the app can't read room DMs yet (transfix/libcvc#1655), so a PM to an app user
         # says so, not "not online"; and an unknown room name still gets "not in the room".
-        hub.message(s, CP.encode("$To: [standup]guest-1a2b From: yara $<yara> psst|"))
-        assert conn.take()[-1] == ("$To: yara From: sublevels $<sublevels> [standup]guest-1a2b is "
+        hub.message(s, CP.encode("$To: guest-1a2b From: yara $<yara> psst|"))
+        assert conn.take()[-1] == ("$To: yara From: sublevels $<sublevels> guest-1a2b is "
                                    "on the sublevels app and can't receive private messages yet.|")
         hub.message(s, CP.encode("$To: [standup]nobody From: yara $<yara> psst|"))
         assert "is not in the room now" in conn.take()[-1]
@@ -97,9 +97,9 @@ def test_a_signed_in_native_client_speaks_in_main_chat(room, harness, server):
         lines = [(m["nick"], m["text"], m["kind"]) for _, m in sorted(
             chat["m"].items(), key=lambda kv: int(kv[0]))][-2:]
         assert lines == [("yara", "hello back", "chat"),
-                         ("[standup]guest-1a2b", "me too", "bridged")]
+                         ("guest-1a2b", "me too", "bridged")]
         assert int(chat["head"]) == hub.chat_seq + 1
-        assert chat["lines"].rsplit("\n", 1)[1].endswith("] [standup]guest-1a2b: me too")
+        assert chat["lines"].rsplit("\n", 1)[1].endswith("] guest-1a2b: me too")
         assert "yara" in web.get(f"{hub.tree_path}.users.names").split("\n")
         for _ in range(10):
             got = web.call(SAY, "flood")

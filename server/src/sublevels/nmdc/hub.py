@@ -288,7 +288,12 @@ class Hub:
         # by nick key; and what each name declared with sublevels.hello: (label, version).
         self.participants: dict[str, "Participant"] = {}
         self.participant_bytes: dict[str, bytes] = {}
+        self.participant_pids: dict[str, "Participant"] = {}  # the same, by participant id
         self.declared: dict[str, tuple[str, str]] = {}
+        # sublevels.hello with a registry client id: client id -> {label, version, account,
+        # principal}; and the impostors already logged, (client id, folded name).
+        self.claims: dict[str, dict] = {}
+        self._impostors: set[tuple[str, str]] = set()
         if hasattr(self.accounts, "on_change"):
             self.accounts.on_change = self.refresh_roles
         # Fan-out groups (see _regroup): every member, and the members on the hub's own loop,
@@ -1524,6 +1529,13 @@ class Hub:
             return
         if u is None and self.bridge is not None and self.bridge.pm(s, target, body):
             return
+        if u is None and self.is_app_user(target):
+            # P3 §5: the app can't read room DMs until libcvc gives a relay-joined document its
+            # chat verbs (transfix/libcvc#1655), so say so, rather than "not online".
+            self.counters.drop("pm_participant")
+            self.bot_pm(s, f"{target} is on the sublevels app and can't receive private "
+                           "messages yet.")
+            return
         if u is None:
             self.counters.drop("pm_offline")
             self.bot_pm(s, f"{target} is not online.")
@@ -2014,17 +2026,31 @@ class Hub:
                 self.counters.add("participants_in")
             self.counters.add("myinfo_out", self.group_send(ALL, data))
             changed = True
+        self.participant_pids = {p.pid: p for p in self.participants.values()}
         if changed:
             self._dirty()
 
-    def declare(self, principal: dict, label: str, version: str = "", name: str = "") -> dict:
-        """sublevels.hello: which client a relay connection is (P2 §5), for its label. Kept by its
-        name: an account's, a guest's chosen one, or (a guest still under the relay's
-        guest-<hex>) ``name``. A label is informational: nothing is granted by it."""
+    def declare(self, principal: dict, label: str, version: str = "", name: str = "",
+                client_id: str = "") -> dict:
+        """sublevels.hello: which client a relay connection is (P2 §5), for its label. With its
+        registry ``client_id`` (server.whoami's, which no other client is sent), kept by that, with
+        its principal: a signed-in or linked one is then listed under its account's username
+        (P2 §3). Else kept by its name: an account's, a guest's chosen one, or (a guest still under
+        the relay's guest-<hex>) ``name``. A label is informational: nothing is granted by it."""
         label = declared_label(label)
         if not label:
             return {"ok": False, "error": "a label is one of sublevels, nicotina, cyprty, ariadne"}
         pid = str(principal.get("id") or "")
+        client_id = str(client_id or "")
+        if client_id:
+            if not (client_id.isalnum() and len(client_id) <= 64):
+                return {"ok": False, "error": "not a client id"}
+            account = str(principal.get("name") or "") if pid.startswith("txwtf:") else ""
+            if client_id not in self.claims and len(self.claims) >= 4096:
+                self.claims.pop(next(iter(self.claims)))
+            self.claims[client_id] = {"label": label, "version": clean_version(version),
+                                      "account": account, "principal": pid}
+            return {"ok": True, "label": label, "name": account or str(name or "").strip()}
         who = (str(principal.get("name") or "") if pid.startswith("txwtf:")
                else self.native_names.get(pid) or str(name or "").strip())
         if not who:
@@ -2039,6 +2065,38 @@ class Hub:
             self.set_participants([q if q is not p else Participant(
                 p.name, p.pid, label, self.declared[key][1]) for q in self.participants.values()])
         return {"ok": True, "label": label, "name": who}
+
+    def name_owned(self, name: str) -> bool:
+        """Whether ``name`` is an account's (P2 §3): a hub account's, or a TX.WTF username."""
+        return bool(name) and (self.accounts.is_registered(name) or (
+            self.reserved is not None and self.reserved.holds(name)))
+
+    def refuse_impostors(self, impostors: list[Participant], disconnect=None) -> None:
+        """Relay clients holding an account's name that aren't that account (participants.split):
+        kept out of NMDC (the caller lists them nowhere), logged once each, and closed when the
+        hub knows their principal (their hello's). transfix/libcvc#1657 would refuse the name."""
+        for p in impostors:
+            from ..reserved import fold
+            key = (p.client_id, fold(p.username))
+            if key in self._impostors:
+                continue
+            if len(self._impostors) >= 4096:
+                self._impostors.clear()
+            self._impostors.add(key)
+            closed = False
+            if p.principal and disconnect is not None:
+                try:
+                    disconnect(p.principal)
+                    closed = True
+                except Exception as e:  # noqa: BLE001 - the relay's; logged below
+                    log.warning("participants: closing %s failed: %s", p.principal, e)
+            self.counters.drop("participant_impostor")
+            self.oplog("refused_name", "hub", p.username,
+                       "an account's name on the relay" + (", closed" if closed else ""),
+                       client_id=p.client_id, pid=p.pid, label=p.label,
+                       account=p.account or None)
+            log.warning("participants: %s (%s) holds an account's name on the relay; kept out of "
+                        "NMDC%s", p.username, p.client_id, ", closed" if closed else "")
 
     def _pm_participant(self, s: Session, p: Participant, body: str) -> None:
         """An NMDC user's private message to a relay client: a conference client's is a room DM
