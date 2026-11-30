@@ -24,8 +24,8 @@ from ..db.models import AnalyticsSample, Connection, OperatorAction
 log = logging.getLogger("sublevels.connlog")
 
 COLUMNS = ("hub", "opened_at", "closed_at", "nick", "account", "client_id", "address", "port",
-           "country", "region", "city", "client", "version", "protocol", "tls", "bytes_in",
-           "bytes_out", "pinger", "close_reason")
+           "country", "region", "city", "asn", "asn_org", "client", "version", "protocol", "tls",
+           "bytes_in", "bytes_out", "pinger", "close_reason")
 ACTION_COLUMNS = ("at", "hub", "action", "actor", "target", "reason", "duration", "extra")
 
 
@@ -239,8 +239,8 @@ class ConnLog:
         return await self.db.read(go)
 
     async def geo(self, since: float, until: float, top: int = 25) -> dict[str, Any]:
-        """Where connections came from between ``since`` and ``until``: by country, region and city,
-        each with its logins, its people (distinct accounts and guests) and its bytes."""
+        """Where connections came from between ``since`` and ``until``: by country, region, city and
+        ASN (the rows that have one), each with its logins, its people (distinct accounts and guests) and its bytes."""
         sa, t = self.sa, self.table
         where = [t.c.opened_at >= since, t.c.opened_at <= until, self._not_pinger()]
         people = sa.func.count(sa.distinct(self._person_key()))
@@ -262,7 +262,9 @@ class ConnLog:
                     "regions": [dict(r._mapping) for r in await conn.execute(
                         by(t.c.country, t.c.region))],
                     "cities": [dict(r._mapping) for r in await conn.execute(
-                        by(t.c.country, t.c.region, t.c.city))]}
+                        by(t.c.country, t.c.region, t.c.city))],
+                    "asns": [dict(r._mapping) for r in await conn.execute(
+                        by(t.c.asn, t.c.asn_org).where(t.c.asn.is_not(None)))]}
         return await self.db.read(go)
 
     def query_sync(self, **filters) -> list[dict[str, Any]]:

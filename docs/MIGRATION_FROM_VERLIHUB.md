@@ -165,7 +165,8 @@ wintermute has GeoLite2 loaded; paladin's lookup is broken (URLs where file path
 either hub refuses countries is a database setting (MD1). The plan:
 
 - `--geoip-db` with the GeoLite2 City file already on wintermute, copied to the new host under the
-  operator's MaxMind licence;
+  operator's MaxMind licence, and `--geoip-asn-db` (`SUBLEVELS_GEOIP_ASN_DB`) with its GeoLite2
+  ASN file, for the console's by-network breakdowns (P11 §6.5; without it they are absent);
 - `location_policy` set to match whatever is configured, or `off` if nothing is;
 - the `[CC]` description prefix (D13) off unless Joe wants it.
 

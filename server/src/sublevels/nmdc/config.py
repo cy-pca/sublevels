@@ -91,6 +91,7 @@ class HubConfig:
     pinger_time: float = 60.0  # a pinger is closed this long after it logs in (P9 §2)
     # Geolocation (D11): a GeoLite2 City database the operator downloaded ("" for none).
     geoip_db: str = ""
+    geoip_asn_db: str = ""  # a GeoLite2 ASN database (P11 §6.5): ASN breakdowns; none without it
     # Location policy (D12), applied before $Lock: "off", "deny" (the countries) or "allow"
     # (only the countries); exempt networks bypass it; unplaceable addresses "admit" or "refuse".
     location_policy: str = "off"
@@ -146,6 +147,7 @@ class HubConfig:
                 "SUBLEVELS_PUBLIC_ADDRESS": "public_address",
                 "SUBLEVELS_HUB_DESCRIPTION": "description", "SUBLEVELS_HUB_OWNER": "owner",
                 "SUBLEVELS_DATA_DIR": "data_dir", "SUBLEVELS_GEOIP_DB": "geoip_db",
+                "SUBLEVELS_GEOIP_ASN_DB": "geoip_asn_db",
                 "SUBLEVELS_LOCATION_POLICY": "location_policy",
                 "SUBLEVELS_LOCATION_UNKNOWN": "location_unknown", "SUBLEVELS_CONNLOG": "connlog",
                 "SUBLEVELS_ACCOUNTS_FILE": "accounts_file", "SUBLEVELS_ZPIPE": "zpipe",

@@ -44,13 +44,16 @@ class Location:
     country: str = ""  # ISO 3166-1 alpha-2, upper case; "" when unknown
     region: str = ""
     city: str = ""
+    asn: int = 0  # the autonomous system, from a GeoLite2 ASN database (P11 §6.5); 0 when unknown
+    asn_org: str = ""
 
     @property
     def known(self) -> bool:
         return bool(self.country)
 
     def as_dict(self) -> dict:
-        return {"country": self.country, "region": self.region, "city": self.city}
+        return {"country": self.country, "region": self.region, "city": self.city,
+                "asn": self.asn, "asn_org": self.asn_org}
 
 
 UNKNOWN = Location()
@@ -59,6 +62,38 @@ UNKNOWN = Location()
 def _name(rec: Any) -> str:
     names = rec.get("names") if isinstance(rec, dict) else None
     return str(names.get("en", "")) if isinstance(names, dict) else ""
+
+
+def _public(ip: str):
+    """``ip`` as an address worth looking up: public, IPv4-mapped unwrapped; None otherwise."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return None
+    if addr.version == 6 and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast:
+        return None
+    return addr
+
+
+def asn_of(reader: Any, ip: str) -> tuple[int, str]:
+    """``ip``'s autonomous system number and organisation from a GeoLite2 ASN ``reader``;
+    (0, "") when it has none. Local only: nothing is ever asked of a service (P11 §6.5)."""
+    addr = _public(ip) if reader is not None else None
+    if addr is None:
+        return 0, ""
+    try:
+        rec = reader.get(str(addr))
+    except Exception:
+        return 0, ""
+    if not isinstance(rec, dict):
+        return 0, ""
+    try:
+        return int(rec.get("autonomous_system_number") or 0), \
+            str(rec.get("autonomous_system_organization") or "")
+    except (TypeError, ValueError):
+        return 0, ""
 
 
 def lookup(reader: Any, ip: str) -> Location:
@@ -88,10 +123,12 @@ def lookup(reader: Any, ip: str) -> Location:
 
 
 class GeoDB:
-    """The operator's database at ``path``, reopened when the file changes ("" for none)."""
+    """The operator's database at ``path``, reopened when the file changes ("" for none), and
+    the ASN database at ``asn_path`` likewise (P11 §6.5; "" for none: no ASN, never guessed)."""
 
     def __init__(self, path: str = "", *, clock: Callable[[], float],
-                 opener: Callable[[str], Any] | None = None):
+                 opener: Callable[[str], Any] | None = None, asn_path: str = ""):
+        self.asn = GeoDB(asn_path, clock=clock, opener=opener) if asn_path else None
         self.path = path
         self.clock = clock
         self.opener = opener or _open_maxminddb
@@ -133,14 +170,28 @@ class GeoDB:
 
     def lookup(self, ip: str) -> Location:
         if not self.path:
-            return UNKNOWN
-        if self.clock() - self.checked >= RECHECK:
-            self._check()
-        return lookup(self.reader, ip)
+            loc = UNKNOWN
+        else:
+            if self.clock() - self.checked >= RECHECK:
+                self._check()
+            loc = lookup(self.reader, ip)
+        if self.asn is not None:
+            if self.asn.clock() - self.asn.checked >= RECHECK:
+                self.asn._check()
+            n, org = asn_of(self.asn.reader, ip)
+            if n:
+                from dataclasses import replace
+                loc = replace(loc, asn=n, asn_org=org)
+        return loc
 
     def status(self) -> dict:
-        return {"enabled": self.enabled, "path": self.path, "loaded": self.reader is not None,
-                "error": self.error or None, "attribution": ATTRIBUTION if self.enabled else None}
+        out = {"enabled": self.enabled, "path": self.path, "loaded": self.reader is not None,
+               "error": self.error or None,
+               "attribution": ATTRIBUTION if self.enabled or self.asn is not None else None}
+        if self.asn is not None:
+            out["asn"] = {"path": self.asn.path, "loaded": self.asn.reader is not None,
+                          "error": self.asn.error or None}
+        return out
 
 
 def _open_maxminddb(path: str):

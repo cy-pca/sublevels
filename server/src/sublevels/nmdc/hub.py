@@ -245,7 +245,7 @@ class Hub:
         self._bad_pass: dict[str, Window] = {}  # identity -> failures
         self.keyprint = ""  # the NMDCS certificate's (P7 §1), once the listener has loaded it
         self.bridge = None  # the room bridge (sublevels.bridge.RoomBridge), when the host has one
-        self.geo = GeoDB(self.config.geoip_db, clock=clock)
+        self.geo = GeoDB(self.config.geoip_db, clock=clock, asn_path=self.config.geoip_asn_db)
         self.policy = LocationPolicy.from_config(self.config)
         self.connlog = None  # the connection log (connlog.ConnLog), when the hub has a database
         if db is not None and self.config.connlog != "off":
@@ -881,7 +881,8 @@ class Hub:
                 "closed_at": round(time.time(), 3) if s.state == CLOSED else None,
                 "nick": s.nick, "account": s.account, "client_id": s.identity, "address": s.ip,
                 "port": s.port, "country": s.location.country, "region": s.location.region,
-                "city": s.location.city, "client": i.client if i else "",
+                "city": s.location.city, "asn": s.location.asn or None,
+                "asn_org": s.location.asn_org or None, "client": i.client if i else "",
                 "version": mi.parse_tag(i.tag)[1].get("V", "") if i and i.tag else "",
                 "protocol": s.protocol, "tls": s.tls,
                 "bytes_in": s.bytes_in, "bytes_out": s.bytes_out, "pinger": s.pinger,
@@ -996,6 +997,69 @@ class Hub:
                    "nicks": [], "accounts": []}
         return {**out, "online": live, "kept": self.connlog is not None}
 
+    @property
+    def asn_enabled(self) -> bool:
+        """Whether the operator installed an ASN database (P11 §6.5)."""
+        return getattr(self.geo, "asn", None) is not None
+
+    def live_stats(self, private: bool = True, top: int = 50) -> dict:
+        """P11 §6.1's live snapshots, from the users online now. ``private`` adds what only
+        operators and admins see (§6.6): modes, region, city, ASN, and addresses with their clone
+        groups. Everyone may read the rest: totals, the share distribution, and by country."""
+        import statistics
+
+        users = list(self.users.values())
+        shares = [(u.info.share if u.info else 0, u.nick) for u in users]
+        total = sum(sh for sh, _ in shares)
+        biggest = max(shares, default=(0, ""))
+        out = {
+            "totals": {"users": len(users), "max_users": self.config.max_users,
+                       "ops": sum(1 for u in users if u.is_op), "bots": 1,
+                       "share": total, "average_share": round(total / len(users)) if users else 0,
+                       "name": self.config.name,
+                       "uptime": round(time.time() - self.counters.started, 1)},
+            "share": {"total": total,
+                      "mean": round(total / len(users)) if users else 0,
+                      "median": round(statistics.median(sh for sh, _ in shares)) if shares else 0,
+                      "max": biggest[0], "max_nick": biggest[1] if users else "",
+                      "min": min((sh for sh, _ in shares), default=0),
+                      "zero": sum(1 for sh, _ in shares if sh == 0)},
+        }
+
+        def by(key) -> list[dict]:
+            acc: dict = {}
+            for u in users:
+                k = key(u)
+                n, sh = acc.get(k, (0, 0))
+                acc[k] = (n + 1, sh + (u.info.share if u.info else 0))
+            rows = [{"key": k, "users": n, "share": sh} for k, (n, sh) in acc.items()]
+            rows.sort(key=lambda r: (-r["users"], -r["share"], str(r["key"])))
+            return rows[:top]
+
+        out["countries"] = by(lambda u: u.location.country)
+        out["country_count"] = len({u.location.country for u in users if u.location.country})
+        if not private:
+            return out
+        modes = Counter(u.mode for u in users)
+        out["modes"] = {"active": modes.get(mi.ACTIVE, 0), "passive": modes.get(mi.PASSIVE, 0),
+                        "socks5": modes.get(mi.SOCKS5, 0), "unknown": modes.get(mi.UNKNOWN, 0),
+                        "relay": 0}  # D6's relay mode is a native client's: none on NMDC yet
+        out["regions"] = by(lambda u: f"{u.location.country} {u.location.region}".strip())
+        out["cities"] = by(lambda u: ", ".join(x for x in (u.location.city, u.location.region,
+                                                           u.location.country) if x))
+        if self.asn_enabled:  # without the ASN database there are no ASN rows (P11 §6.5)
+            out["asns"] = by(lambda u: f"AS{u.location.asn} {u.location.asn_org}".strip()
+                             if u.location.asn else "")
+        clones: dict[str, list[str]] = {}
+        for u in users:
+            clones.setdefault(u.ip, []).append(u.nick)
+        out["addresses"] = sorted(
+            ({"address": ip, "users": len(n), "nicks": ", ".join(sorted(n, key=str.casefold)),
+              "clone": len(n) > 1} for ip, n in clones.items()),
+            key=lambda r: (-r["users"], r["address"]))[:top]
+        out["clone_groups"] = sum(1 for n in clones.values() if len(n) > 1)
+        return out
+
     async def accounts_table(self) -> dict:
         """The registered accounts (P11 §4, §6.4): each with its role, whether it is online and
         with what, its logins, its client ids (machines), and its first and last login."""
@@ -1023,7 +1087,8 @@ class Hub:
 
     async def geo_stats(self, days: float = 7.0, top: int = 25) -> dict:
         """Where people connect from: online now (by country, region and city) and over the
-        last ``days`` (ConnLog.geo: logins, people and bytes by country, region and city)."""
+        last ``days`` (ConnLog.geo: logins, people and bytes by country, region, city and, with
+        the ASN database or rows from it, ASN)."""
         now = time.time()
         live: dict[str, dict] = {}
         for u in self.users.values():
@@ -1041,8 +1106,18 @@ class Hub:
                           "cities": rows("cities", ("country", "region", "city"))},
                "kept": self.connlog is not None,
                "attribution": self.geo.status()["attribution"]}
+        if self.asn_enabled:
+            acc: dict = {}
+            for u in self.users.values():
+                if u.location.asn:
+                    k = (u.location.asn, u.location.asn_org)
+                    acc[k] = acc.get(k, 0) + 1
+            out["online"]["asns"] = [{"asn": k[0], "asn_org": k[1], "users": n} for k, n in sorted(
+                acc.items(), key=lambda kv: (-kv[1], kv[0][0]))[:top]]
         if self.connlog is not None:
             out["history"] = await self.connlog.geo(now - max(0.0, days) * 86400.0, now, top)
+            if not self.asn_enabled and not out["history"]["asns"]:
+                del out["history"]["asns"]
         return out
 
     # -- the database (D17) -----------------------------------------------------------------------

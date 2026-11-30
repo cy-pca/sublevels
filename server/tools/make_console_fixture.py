@@ -41,7 +41,9 @@ class Accounts:
 
 class Geo:
     enabled = True
-    table = {"81.2.69.1": Location("GB", "England", "London"), "2.16.0.1": Location("DE")}
+    table = {"81.2.69.1": Location("GB", "England", "London", 64500, "Example Net"),
+             "2.16.0.1": Location("DE")}
+    asn = object()  # an ASN database is installed (P11 §6.5)
 
     def lookup(self, ip):
         from sublevels.nmdc.geo import UNKNOWN

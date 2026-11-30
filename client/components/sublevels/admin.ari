@@ -12,8 +12,9 @@
 #   sl_admin          a window: the sections as tabs (args h, id, title)
 #   sl_admin_view     the same as a group, for a window of the shell's own (args h, id)
 #
-# The sections: Hub, Documents, Hub lists, Location policy, Bans, Logs, Analytics, Users online,
-# People (everyone seen, online or not: their logins, machines and addresses) and Geography.
+# The sections: Hub, Documents, Hub lists, Location policy, Bans, Logs, Live (P11 §6.1's snapshots),
+# Analytics, Users online, People (everyone seen, online or not: their logins, machines and
+# addresses) and Geography.
 # Settings the server owns are read-only to an op; admin.<h>.role "admin" makes them editable.
 # Actions (sublevels-act ...): kick, redirect, ban, unban, set, save_doc, register_lists, page,
 # refresh, and the on-demand views people (text), person (key) and geo (days).
@@ -193,6 +194,34 @@ units:
                   - button: Older
                     on: (sublevels-act "page" "{h}" "50")
           # -- analytics (D14) ----------------------------------------------------------------
+          # -- live: P11 §6.1's snapshots, from the users online now ---------------------------
+          - type: group
+            tab: Live
+            children:
+              - { text: "Users online", bind: "admin.{h}.stats.live.totals.users" }
+              - { text: "User limit", bind: "admin.{h}.stats.live.totals.max_users" }
+              - { text: "Operators online", bind: "admin.{h}.stats.live.totals.ops" }
+              - { text: "Total share", bind: "admin.{h}.stats.live.totals.share" }
+              - { text: "Average share", bind: "admin.{h}.stats.live.totals.average_share" }
+              - { text: "Median share", bind: "admin.{h}.stats.live.share.median" }
+              - text: "Largest share"
+                bind: '(string.join (list (state-get "admin.{h}.stats.live.share.max") (state-get "admin.{h}.stats.live.share.max_nick")) ", ")'
+              - { text: "Sharing nothing", bind: "admin.{h}.stats.live.share.zero" }
+              - text: "Active / passive / SOCKS5 / relay"
+                bind: '(string.join (list (state-get "admin.{h}.stats.live.modes.active") (state-get "admin.{h}.stats.live.modes.passive") (state-get "admin.{h}.stats.live.modes.socks5") (state-get "admin.{h}.stats.live.modes.relay")) " / ")'
+              - { text: "Countries", bind: "admin.{h}.stats.live.country_count" }
+              - include: sl_table_keyed
+                args: { rows: "admin.{h}.stats.live.countries", id: "{id}_live_countries", what: country }
+              - include: sl_table_keyed
+                args: { rows: "admin.{h}.stats.live.regions", id: "{id}_live_regions", what: region }
+              - include: sl_table_keyed
+                args: { rows: "admin.{h}.stats.live.cities", id: "{id}_live_cities", what: city }
+              - { text: "ASN database", bind: "admin.{h}.stats.live.asn" }
+              - include: sl_table_keyed
+                args: { rows: "admin.{h}.stats.live.asns", id: "{id}_live_asns", what: network }
+              - { text: "Clone groups", bind: "admin.{h}.stats.live.clone_groups" }
+              - include: sl_table_addresses
+                args: { rows: "admin.{h}.stats.live.addresses", id: "{id}_live_addresses" }
           - type: group
             tab: Analytics
             children:
@@ -303,5 +332,8 @@ units:
               - text: "By city"
               - include: sl_table_geo
                 args: { rows: "admin_geo.{h}.history.cities", id: "{id}_geo_cities" }
+              - text: "By network (ASN; with the operator's GeoLite2 ASN database)"
+              - include: sl_table_asn
+                args: { rows: "admin_geo.{h}.history.asns", id: "{id}_geo_asns" }
               - text: ""
                 bind: "admin_geo.{h}.attribution"

@@ -10,8 +10,8 @@ class Counters:
     """Totals since the hub started. Live values (connections, users, the client mix) are the hub's
     own and are added by ``Hub.stats()``."""
 
-    def __init__(self, clock=time.time):
-        self.started = clock()
+    def __init__(self, clock=None):
+        self.started = (clock or time.time)()  # time.time looked up now, so a test's patch holds
         self.totals: Counter[str] = Counter()
         self.refusals: Counter[str] = Counter()  # by reason
         self.drops: Counter[str] = Counter()  # messages dropped, by reason

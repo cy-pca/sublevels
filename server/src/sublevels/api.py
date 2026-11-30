@@ -60,6 +60,12 @@ def create_app(service: Service) -> FastAPI:
     def stats() -> dict:
         return service.public_stats()
 
+    @app.get("/stats/live")
+    def stats_live() -> dict:
+        """Anyone may read: the hub's totals, its share distribution and users by country
+        (P11 §6.6). Nothing that names a user or an address."""
+        return service.public_live()
+
     def operator(authorization: str = Header(default="")) -> None:
         token = service.admin_token
         if not token:
@@ -273,6 +279,11 @@ def create_app(service: Service) -> FastAPI:
         got = await h.ping_one(e)
         h.lists.built_at = -1e18  # an operator's ping shows in the next list, not in 5 minutes
         return got or {"busy": True}
+
+    @app.get("/admin/stats/live", dependencies=[Depends(operator)])
+    def admin_stats_live() -> dict:
+        """P11 §6.1's live snapshots in full: modes, places, networks, addresses and clones."""
+        return _ops().hub.live_stats()
 
     @app.get("/admin/people", dependencies=[Depends(operator)])
     async def admin_people(q: str = "", limit: int = 50) -> dict:

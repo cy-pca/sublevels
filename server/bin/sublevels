@@ -78,6 +78,9 @@ The NMDC hub:
                            A location policy lets ops and admins in with their password, and
                            accounts in SUBLEVELS_LOCATION_EXEMPT_ACCOUNTS or flagged with
                            sublevels accounts exempt NICK on
+  --geoip-asn-db FILE      a GeoLite2 ASN database (P11 §6.5): users and connections by network
+                           (ASN and organisation); without it, no ASN. Addresses are only ever
+                           looked up in local files, never sent to a service
 
 Hub lists (P9):
   --public-address HOST[:PORT]  where users reach the hub's plain NMDC; until it is set, the hub
@@ -162,6 +165,7 @@ while [[ $# -gt 0 ]]; do
     --motd-file) need "$@"; envs+=("SUBLEVELS_MOTD_FILE=$2"); shift 2 ;;
     --rules-file) need "$@"; envs+=("SUBLEVELS_RULES_FILE=$2"); shift 2 ;;
     --geoip-db) need "$@"; envs+=("SUBLEVELS_GEOIP_DB=$2"); shift 2 ;;
+    --geoip-asn-db) need "$@"; envs+=("SUBLEVELS_GEOIP_ASN_DB=$2"); shift 2 ;;
     --accounts-file) need "$@"; envs+=("SUBLEVELS_ACCOUNTS_FILE=$2"); shift 2 ;;
     --public-address) need "$@"; envs+=("SUBLEVELS_PUBLIC_ADDRESS=$2"); shift 2 ;;
     --hublists) need "$@"; envs+=("SUBLEVELS_HUBLISTS=$2"); shift 2 ;;

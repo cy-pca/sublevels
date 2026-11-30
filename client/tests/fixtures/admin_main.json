@@ -217,6 +217,126 @@
  "stats": {
   "bytes_out": "0,1581,669,842,1294",
   "chat": "0,0,0,0,0",
+  "live": {
+   "addresses": [
+    {
+     "address": "10.0.0.3",
+     "clone": "",
+     "nicks": "carol",
+     "users": "1"
+    },
+    {
+     "address": "10.0.0.9",
+     "clone": "",
+     "nicks": "joe",
+     "users": "1"
+    },
+    {
+     "address": "2.16.0.1",
+     "clone": "",
+     "nicks": "bob",
+     "users": "1"
+    },
+    {
+     "address": "81.2.69.1",
+     "clone": "",
+     "nicks": "alice",
+     "users": "1"
+    }
+   ],
+   "asn": "on",
+   "asns": [
+    {
+     "key": "(unknown)",
+     "share": "1.0 GB",
+     "users": "3"
+    },
+    {
+     "key": "AS64500 Example Net",
+     "share": "5.0 GB",
+     "users": "1"
+    }
+   ],
+   "cities": [
+    {
+     "key": "(unknown)",
+     "share": "1.0 GB",
+     "users": "2"
+    },
+    {
+     "key": "London, England, GB",
+     "share": "5.0 GB",
+     "users": "1"
+    },
+    {
+     "key": "DE",
+     "share": "0 B",
+     "users": "1"
+    }
+   ],
+   "clone_groups": "0",
+   "countries": [
+    {
+     "key": "(unknown)",
+     "share": "1.0 GB",
+     "users": "2"
+    },
+    {
+     "key": "GB",
+     "share": "5.0 GB",
+     "users": "1"
+    },
+    {
+     "key": "DE",
+     "share": "0 B",
+     "users": "1"
+    }
+   ],
+   "country_count": "2",
+   "modes": {
+    "active": "4",
+    "passive": "0",
+    "relay": "0",
+    "socks5": "0",
+    "unknown": "0"
+   },
+   "regions": [
+    {
+     "key": "(unknown)",
+     "share": "1.0 GB",
+     "users": "2"
+    },
+    {
+     "key": "GB England",
+     "share": "5.0 GB",
+     "users": "1"
+    },
+    {
+     "key": "DE",
+     "share": "0 B",
+     "users": "1"
+    }
+   ],
+   "share": {
+    "max": "5.0 GB",
+    "max_nick": "alice",
+    "mean": "1.5 GB",
+    "median": "512.5 MB",
+    "min": "0 B",
+    "total": "6.0 GB",
+    "zero": "1"
+   },
+   "totals": {
+    "average_share": "1.5 GB",
+    "bots": "1",
+    "max_users": "10000",
+    "name": "Example Hub",
+    "ops": "1",
+    "share": "6.0 GB",
+    "uptime": "0.0",
+    "users": "4"
+   }
+  },
   "search": "0,0,0,0,0",
   "users": "0,1,2,3,4"
  },
