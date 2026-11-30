@@ -69,7 +69,7 @@ Everything in §1-§4, plus Joe's additions, shown in the admin console (spec/cl
 ### 6.1 Live snapshots
 
 All of §1's rows, from the online set. The geographic ones are in `admin_geo.<h>.online`
-(STATE.md "People and geography"); the rest are in `admin.<h>.stats.live`:
+(STATE.md "People and geography"); the rest are in `admin.<h>.stats.live` (STATE.md "Live snapshots"):
 - totals;
 - the share distribution;
 - active / passive / relay (relay is D6's third mode);
