@@ -18,6 +18,8 @@ PING = "sublevels.ping"
 WHOAMI = "sublevels.whoami"
 SAY = "sublevels.say"
 NICK = "sublevels.nick"
+# Which client a relay connection is, for its label in the NMDC user list (D18, P2 §5).
+HELLO = "sublevels.hello"
 # A guest connection's link to the account its user signed in to (links.py, an interim).
 LINK = ("sublevels.link_begin", "sublevels.unlink")
 # A guest's settings, kept per client id until libcvc keeps a document's (guest_settings.py).
@@ -145,6 +147,18 @@ def register(service: Service) -> list[str]:
             return {"ok": False, "error": "no hub"}
         got, why = service.hub.native_name(await acting(service, ctx), str(name or ""))
         return {"ok": False, "error": why} if why else {"ok": True, "name": got}
+
+    @export(name=HELLO, clients=True, timeout=5)
+    @with_link
+    async def hello(ctx, label, version="", name=""):
+        """Which client this is (``sublevels``, ``nicotina``, ``cyprty`` or ``ariadne``) and its
+        version, for its label in the NMDC user list (D18, P2 §5). A guest still under the
+        relay's guest-<hex> names itself (``name``); an account or a guest that chose a name is
+        known by that. Informational: nothing is granted by it."""
+        if service.hub is None:
+            return {"ok": False, "error": "no hub"}
+        return service.hub.declare(await acting(service, ctx), str(label or ""),
+                                   str(version or ""), str(name or ""))
 
     @export(name=LINK[0], clients=True, timeout=5)
     def link_begin(ctx):
@@ -339,4 +353,4 @@ def register(service: Service) -> list[str]:
     async def register_lists(ctx):
         return {"ok": True, **(await service.register_hublists())}
 
-    return [PING, WHOAMI, SAY, NICK, *LINK, *GUEST, *PUBLIC, *OPERATOR, *CONSOLE, *PEOPLE]
+    return [PING, WHOAMI, SAY, NICK, HELLO, *LINK, *GUEST, *PUBLIC, *OPERATOR, *CONSOLE, *PEOPLE]

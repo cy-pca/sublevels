@@ -90,8 +90,10 @@ class Client:
         if not m.startswith("$Hello "):
             raise RuntimeError(f"login refused: {m!r}")
         self.send("$Version 1,0091|", "$GetNickList|", self.myinfo())
-        mine = self.myinfo()
-        await self.read_until(lambda m: m == mine, timeout)
+        # Our own $MyINFO back, as others get it: the hub may label it (" [nmdc]", D18) or put
+        # our country first (D13), so by its nick.
+        mine = f"$MyINFO $ALL {self.nick} "
+        await self.read_until(lambda m: m.startswith(mine), timeout)
         await self.writer.drain()
 
     async def close(self) -> None:

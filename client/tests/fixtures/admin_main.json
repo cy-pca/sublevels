@@ -209,6 +209,7 @@
   "allow_guests": "true",
   "bot_description": "the hub",
   "bot_nick": "sublevels",
+  "client_labels": "true",
   "description": "a hub for the console's fixture",
   "encoding": "CP1252",
   "hub_category": "Example Network",
@@ -245,7 +246,7 @@
   "zpipe": "on"
  },
  "stats": {
-  "bytes_out": "0,1710,712,885,1491",
+  "bytes_out": "0,1728,730,915,1533",
   "chat": "0,0,0,0,0",
   "live": {
    "addresses": [

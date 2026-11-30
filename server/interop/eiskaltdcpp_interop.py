@@ -26,6 +26,7 @@ Over plain NMDC, or with --tls over nmdcs://…/?kp=<the hub's keyprint>. Checks
 from __future__ import annotations
 
 import argparse
+import ast
 import asyncio
 import hashlib
 import json
@@ -131,6 +132,39 @@ def users_of(d: Driver) -> list[str]:
     d.send(op="users")
     e = d.wait(lambda e: e.get("event") == "users", 10)
     return e["nicks"] if e else []
+
+
+def myinfo_seen(cap: str) -> dict[str, dict]:
+    """From the hub's capture, per connection's nick: the nicks whose $MyINFO it was sent with
+    " [nmdc]" (D18, P2 §5), and how many $MyINFO it sent itself."""
+    out: dict[str, dict] = {}
+    for name in sorted(os.listdir(cap)):
+        nick, labelled, sent = "", set(), 0
+        with open(os.path.join(cap, name)) as f:
+            for line in f:
+                parts = [] if line.startswith("#") else line.split(None, 2)  # time, way, bytes
+                if len(parts) < 3 or parts[1] not in ("<", ">"):
+                    continue
+                try:
+                    m = ast.literal_eval(parts[2])
+                except (ValueError, SyntaxError):
+                    continue
+                m = m if isinstance(m, bytes) else str(m).encode("latin-1", "replace")
+                if parts[1] == "<" and m.startswith(b"$ValidateNick "):
+                    nick = m[len(b"$ValidateNick "):-1].decode("utf-8", "replace")
+                elif parts[1] == "<" and m.startswith(b"$MyINFO "):
+                    sent += 1
+                elif parts[1] == ">" and m.startswith(b"$MyINFO $ALL "):
+                    who, _, rest = m[len(b"$MyINFO $ALL "):].partition(b" ")
+                    description = rest.partition(b"$")[0]
+                    if b" [nmdc]<" in description or description.endswith(b"[nmdc]") \
+                            or description.startswith(b"[nmdc]"):
+                        labelled.add(who.decode("utf-8", "replace"))
+        if nick:
+            got = out.setdefault(nick, {"labelled": set(), "sent": 0})
+            got["labelled"] |= labelled
+            got["sent"] += sent
+    return out
 
 
 def search_and_download(getter: Driver, owner: Driver) -> tuple[bool, str]:
@@ -257,6 +291,38 @@ async def run(driver: str, tls: bool, out: str) -> int:
         check("eiskaltA <- eiskaltP (active <- passive)", ok, detail)
         ok, detail = search_and_download(p, a)
         check("eiskaltP <- eiskaltA (passive <- active)", ok, detail)
+
+        # D18 (P2 §5, To capture): the hub labels every NMDC user " [nmdc]", so each client gets
+        # its own $MyINFO back changed. Whether EiskaltDC++ minds: it stayed on through chat,
+        # search and downloads above (a lost hub would have failed them), and, where the hub
+        # captures (the asyncio transport; the engine's connections aren't captured), how often it
+        # sent its $MyINFO (a client that took the echo for a change might send it again and again).
+        watcher = Client("labelwatch")
+        await watcher.connect("127.0.0.1", nmdcs if tls else nmdc, tls=tls)
+        await watcher.login()
+        await asyncio.sleep(1.0)
+        listed = {m.split(" ", 3)[2]: m for m in watcher.received if m.startswith("$MyINFO $ALL ")}
+        await watcher.close()
+        for d in drivers:
+            info = listed.get(d.nick, "")
+            check(f"{d.nick}'s $MyINFO reaches others labelled [nmdc]",
+                  "[nmdc]" in info.partition("$ $")[0], info)
+        seen = myinfo_seen(cap)
+        for d in drivers:
+            got = seen.get(d.nick)
+            if got is not None:
+                check(f"{d.nick} is sent its own $MyINFO back labelled [nmdc]",
+                      d.nick in got["labelled"], ", ".join(sorted(got["labelled"])))
+        lost = [d.nick for d in drivers if any(x.get("event") == "hub" and x.get("state") ==
+                                               "disconnected" for x in d.events_so_far())]
+        findings += [
+            "- **Client labels** (D18, P2 §5 To capture): the hub sent every NMDC user's `$MyINFO` "
+            "with ` [nmdc]` before the tag, the clients' own echoes included.",
+            *(f"  - {d.nick} sent `$MyINFO` {seen[d.nick]['sent']} times through login, chat, "
+              "search and downloads" for d in drivers if d.nick in seen),
+            *([] if seen else ["  - (the engine transport's connections aren't captured: no counts)"]),
+            f"  - lost the hub before the operator tests: {', '.join(lost) or 'neither'}",
+        ]
 
         # 5. an operator: redirect, then kick
         op = await operator(nmdcs if tls else nmdc, tls, password)

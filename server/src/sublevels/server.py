@@ -252,6 +252,9 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
         listeners = host.loop.run_until_complete(start_listeners(server.hub, net=net))
         server.service.hublists.start(host.loop)
         server.hub.analytics.start(host.loop.call_later)
+        # The relay's clients, in the NMDC user list (D18); under plain python there are none.
+        from .participants import Sync
+        Sync(server.hub, host, getattr(host, "room", None), host.loop.call_later).start()
         if server.hub.reserved is not None and server.hub.reserved.load is not None:
             host.loop.create_task(server.hub.reserved.run())
 

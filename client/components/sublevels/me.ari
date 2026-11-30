@@ -7,6 +7,7 @@
 #   (sl-me-name)          ask the relay for this client's name and claim it at the hub: me.name;
 #                         with the settings the hub keeps for this client id (a nick it chose)
 #   (sl-me-rename NAME)   take NAME: me.name, or why not in me.name_error
+#   (sl-me-hello)         say this is the sublevels app, for its label in NMDC (D18)
 #   (sl-me-link SITE CRED)  link this guest connection to the account signed in at SITE, whose
 #                         session the host holds as credential CRED (server/src/sublevels/links.py)
 #   (sl-me-unlink)        sign-out: a guest again
@@ -50,8 +51,16 @@ functions: |
     (set nick (if (and kept (get-attr kept "ok"))
                 (try (sl-me-text (get-attr (get-attr kept "settings") "nick")) (catch (e) ""))
                 ""))
-    (if (and (!= nick "") (!= nick (sl-me-text (state-get "me.name")))) (sl-me-rename nick) #f)
+    (if (and (!= nick "") (!= nick (sl-me-text (state-get "me.name")))) (sl-me-rename nick) (sl-me-hello))
     #t)
+  ; D18 (P2 §5): tell the hub this connection is the sublevels app, for its label in the NMDC
+  ; user list ("[sublevels]"). Again after each rename: the hub keeps it by name.
+  (defun sl-me-hello ()
+    (set name (sl-me-text (state-get "me.name")))
+    (if (= name "") (return #f))
+    (try (if (sl-me-key) (room-call "sublevels.hello" "sublevels" "" name (sl-me-key))
+           (room-call "sublevels.hello" "sublevels" "" name))
+         (catch (e) #f)))
   (defun sl-me-link (site cred)
     (set r (try (room-call "sublevels.link_begin") (catch (e) #f)))
     (if (not (and r (get-attr r "ok")))
@@ -123,6 +132,7 @@ functions: |
         (return #f)))
     (state-set "me.name" (get-attr r "name"))
     (state-set "edit.name" "")
+    (sl-me-hello)
     (if (!= (sl-me-text (state-get "me.client_id")) "")
       (try (room-call "sublevels.guest_settings_set" (state-get "me.client_id")
                       (dict "nick" (get-attr r "name")))

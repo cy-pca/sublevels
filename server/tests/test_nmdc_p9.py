@@ -2,7 +2,7 @@
 
 import pytest
 
-from nmdc_fakes import World, myinfo
+from nmdc_fakes import World, labelled, myinfo
 from sublevels import __version__
 from sublevels.nmdc import HubConfig
 
@@ -28,7 +28,7 @@ def test_a_pinger_is_answered_and_not_announced():
     p, cp = w.login("pinger", supports=PINGER, share=0)
     assert p.pinger and p.state == "online"
     out = cp.take()
-    assert myinfo("alice", share=5000) in out  # it reads the user list
+    assert labelled(myinfo("alice", share=5000)) in out  # it reads the user list
     assert "$HubTopic the &#36;topic|" not in out  # no HubTopic in its $Supports
     assert not any(m.startswith("<sublevels>") for m in out)  # no message of the day
     assert ca.take() == []  # nobody hears of it
