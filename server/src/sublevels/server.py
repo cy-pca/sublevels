@@ -71,6 +71,14 @@ def build(host: Any = None, config: HubConfig | None = None) -> Server:
     service = Service(host)
     cfg = config or HubConfig.from_env()
     from .nmdc.accounts import Accounts
+    from .nmdc.listener import config_problem
+
+    # What the listeners can't start with, said before anything is made: `sublevels check` (arisrvx
+    # check) fails on it too, rather than `serve` crash-looping.
+    problem = config_problem(cfg)
+    if problem:
+        log.error("%s", problem)
+        raise RuntimeError(problem)
 
     # arisrvx check imports the program and binds nothing: it makes or migrates no database.
     db = None if getattr(host, "checking", False) else open_database(cfg)

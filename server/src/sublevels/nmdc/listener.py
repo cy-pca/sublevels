@@ -15,9 +15,9 @@ import logging
 import os
 import re
 import ssl
-import time
 from dataclasses import dataclass, field
 
+from .capture import Capture
 from .hub import Hub, Session
 
 log = logging.getLogger("sublevels.nmdc")
@@ -39,19 +39,11 @@ class NmdcConnection(asyncio.Protocol):
 
     # -- the hub's Conn ----------------------------------------------------------------------------
 
-    def _record(self, way: str, data: bytes) -> None:
-        """One capture line per message: seconds since connect, the direction, and the bytes as
-        Python escapes them (so \\x05 and the code page's high bytes stay visible)."""
-        t = time.monotonic() - self.t0
-        for m in data.split(b"|")[:-1] if data.endswith(b"|") else data.split(b"|"):
-            self.capture.write(f"{t:9.3f} {way} {(m + b'|')!r}\n")
-        self.capture.flush()
-
     def write(self, data: bytes) -> None:
         if self.closing or self.transport is None:
             return
         if self.capture is not None:
-            self._record(">", data)
+            self.capture.sent(data)
         if not self.out:
             self.loop.call_soon(self.flush)
         self.out.append(data)
@@ -90,14 +82,9 @@ class NmdcConnection(asyncio.Protocol):
     def connection_made(self, transport) -> None:
         self.transport = transport
         peer = transport.get_extra_info("peername") or ("0.0.0.0", 0)
-        self.t0 = time.monotonic()
         cap = self.hub.config.capture_dir
         if cap:
-            os.makedirs(cap, exist_ok=True)
-            self.capture = open(os.path.join(cap, f"{self.hub._ids + 1:05d}-{self.protocol}.log"),
-                                "w", encoding="ascii", errors="backslashreplace")
-            self.capture.write(f"# {self.protocol} from {peer[0]}:{peer[1]} at "
-                               f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n")
+            self.capture = Capture(cap, self.hub._ids + 1, self.protocol, peer)
         self.session = self.hub.connect(self, peer[0], peer[1], self.protocol, self.tls)
 
     def data_received(self, data: bytes) -> None:
@@ -118,7 +105,7 @@ class NmdcConnection(asyncio.Protocol):
                 return
             msg = bytes(buf[start:end + 1])
             if self.capture is not None:
-                self.capture.write(f"{time.monotonic() - self.t0:9.3f} < {msg!r}\n")
+                self.capture.received(msg)
             self.hub.message(s, msg)
             start = end + 1
         if start:
@@ -130,8 +117,7 @@ class NmdcConnection(asyncio.Protocol):
         self.closing = True
         if self.capture is not None:
             reason = self.session.close_reason if self.session is not None else ""
-            self.capture.write(f"# closed: {reason or exc or 'by the client'}\n")
-            self.capture.close()
+            self.capture.close(str(reason or exc or "by the client"))
             self.capture = None
         if self.session is not None:
             self.hub.disconnect(self.session, f"connection lost ({exc})" if exc else
@@ -246,8 +232,7 @@ async def _watch_cert(tls: TlsContext, every: float) -> None:
 
 def pick_transport(cfg) -> str:
     """The plain-NMDC transport ``cfg.transport`` names: "auto" is the engine when this pycvc has
-    it (libcvc 4.0.9+) and no capture is asked for (the per-connection capture is the asyncio
-    listener's), else asyncio."""
+    it (libcvc 4.0.9+), else asyncio. Both capture (capture.py)."""
     if cfg.transport in ("asyncio", "engine"):
         return cfg.transport
     if cfg.transport != "auto":
@@ -255,9 +240,21 @@ def pick_transport(cfg) -> str:
                          "asyncio")
     from .engine import available
 
-    if cfg.capture_dir or not available():
-        return "asyncio"
-    return "engine"
+    return "engine" if available() else "asyncio"
+
+
+def config_problem(cfg) -> str:
+    """Why the listeners can't start as ``cfg`` says ("" when they can), found before anything is
+    bound, so ``sublevels check`` says it too, not only a crash-looping ``serve``."""
+    if cfg.detect_tls and cfg.nmdc_listen != "off":
+        if pick_transport(cfg) != "engine":
+            why = ("SUBLEVELS_NMDC_TRANSPORT=asyncio" if cfg.transport == "asyncio"
+                   else "this pycvc has no connection engine (libcvc 4.0.9+)")
+            return ("SUBLEVELS_DETECT_TLS needs plain NMDC on the native engine with TLS "
+                    f"(libcvc 4.0.10+), and it is on asyncio: {why}")
+        if not (cfg.tls_cert and cfg.tls_key):
+            return "SUBLEVELS_DETECT_TLS needs SUBLEVELS_TLS_CERT and SUBLEVELS_TLS_KEY"
+    return ""
 
 
 async def start_listeners(hub: Hub, *, cert_check_every: float = 30.0, net=None) -> Listeners:
@@ -283,11 +280,12 @@ async def start_listeners(hub: Hub, *, cert_check_every: float = 30.0, net=None)
     if cfg.detect_tls and cfg.nmdc_listen != "off":
         from .engine import tls_available
 
-        if not on_engine or not tls_available(net):
+        problem = config_problem(cfg)
+        if problem:
+            raise RuntimeError(problem)
+        if not tls_available(net):
             raise RuntimeError("SUBLEVELS_DETECT_TLS needs the native engine with TLS (libcvc "
-                               "4.0.10+): set SUBLEVELS_NMDC_TRANSPORT=engine")
-        if not (cfg.tls_cert and cfg.tls_key):
-            raise RuntimeError("SUBLEVELS_DETECT_TLS needs SUBLEVELS_TLS_CERT and SUBLEVELS_TLS_KEY")
+                               "4.0.10+), and this engine has none")
     if cfg.nmdc_listen != "off" and on_engine:
         from .engine import start_engine_listener
 

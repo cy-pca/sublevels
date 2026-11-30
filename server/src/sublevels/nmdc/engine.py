@@ -60,18 +60,21 @@ class EngineFanout:
 
 class EngineConn:
     """One engine connection, as the hub's Conn: ``write`` queues on the engine, ``close`` sends
-    what is queued and then closes."""
+    what is queued and then closes. ``capture``: its Capture, when the hub captures."""
 
-    __slots__ = ("net", "id", "fanout", "closing")
+    __slots__ = ("net", "id", "fanout", "closing", "capture")
 
-    def __init__(self, net, conn_id: int, fanout: EngineFanout):
+    def __init__(self, net, conn_id: int, fanout: EngineFanout, capture=None):
         self.net = net
         self.id = conn_id
         self.fanout = fanout
         self.closing = False
+        self.capture = capture
 
     def write(self, data: bytes) -> None:
         if not self.closing:
+            if self.capture is not None:
+                self.capture.sent(data)
             self.net.send(self.id, data)
 
     def close(self) -> None:
@@ -169,10 +172,17 @@ def start_engine_listener(hub: Hub, net, *, own: bool = False, protocol: str = "
     def accepted(conn, info):
         on_tls = bool(info.tls()) if detecting else secure
         proto = ("nmdcs" if on_tls else "nmdc") if detecting else protocol
-        s = hub.connect(EngineConn(net, conn, fanout), info.peer_address, info.peer_port,
+        cap = None
+        if hub.config.capture_dir:
+            from .capture import Capture
+            cap = Capture(hub.config.capture_dir, hub._ids + 1, proto,
+                          (info.peer_address, info.peer_port))
+        s = hub.connect(EngineConn(net, conn, fanout, cap), info.peer_address, info.peer_port,
                         proto, on_tls)
         if s.state != "closed":
             out.sessions[conn] = s
+        elif cap is not None:  # refused at once (a ban, a TLS-only hub): no close callback follows
+            cap.close(s.close_reason)
         return None
 
     @listener.on_frames
@@ -188,7 +198,10 @@ def start_engine_listener(hub: Hub, net, *, own: bool = False, protocol: str = "
                 if len(f) > limit:
                     hub.too_long(s)
                     break
-                hub.message(s, bytes(f))
+                msg = bytes(f)
+                if s.conn.capture is not None:
+                    s.conn.capture.received(msg)
+                hub.message(s, msg)
                 if s.state == "closed":
                     break
 
@@ -206,6 +219,9 @@ def start_engine_listener(hub: Hub, net, *, own: bool = False, protocol: str = "
         else:
             why = _REASONS.get(reason, f"engine: {reason}")
         hub.disconnect(s, why)
+        if s.conn.capture is not None:
+            s.conn.capture.close(s.close_reason or why)
+            s.conn.capture = None
 
     log.info("NMDC: listening for %s on %s:%d (native engine, %d I/O threads, %s)",
              f"{protocol} and nmdcs, by the first byte within {detect_tls_ms} ms" if detecting

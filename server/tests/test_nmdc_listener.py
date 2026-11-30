@@ -194,9 +194,10 @@ def test_certificate_reload(tmp_path):
     assert not tls.reload_if_changed()  # a bad file keeps the old certificate
 
 
-def test_capture_records_both_ways(tmp_path):
+def test_capture_records_both_ways(tmp_path, transport):
+    """On either transport (the engine too, so a hub detecting TLS on one port can be captured)."""
     async def go():
-        hub, listeners, ports = await hub_on(plain(capture_dir=str(tmp_path)))
+        hub, listeners, ports = await hub_on(plain(transport, capture_dir=str(tmp_path)))
         c = Client("cap")
         await c.connect("127.0.0.1", ports["nmdc"])
         await c.login()
@@ -288,7 +289,7 @@ def test_transport_auto_picks_the_engine_where_pycvc_has_it(monkeypatch):
     assert HubConfig().transport == "auto"
     assert pick_transport(HubConfig()) == "engine"
     assert pick_transport(HubConfig(transport="asyncio")) == "asyncio"  # the fallback setting
-    assert pick_transport(HubConfig(capture_dir="/tmp/x")) == "asyncio"  # captures are asyncio's
+    assert pick_transport(HubConfig(capture_dir="/tmp/x")) == "engine"  # the engine captures too
     monkeypatch.setattr(engine, "available", lambda: False)
     assert pick_transport(HubConfig()) == "asyncio"
     assert pick_transport(HubConfig(transport="engine")) == "engine"  # start_listeners refuses it
@@ -428,7 +429,30 @@ def test_tls_detection_needs_the_engine(tmp_path):
     async def go():
         hub = Hub(HubConfig(nmdc_listen="127.0.0.1:0", nmdcs_listen="off", tls_cert="c",
                             tls_key="k", transport="asyncio", detect_tls=True))
-        with pytest.raises(RuntimeError, match="native engine"):
+        with pytest.raises(RuntimeError, match="native engine.*SUBLEVELS_NMDC_TRANSPORT=asyncio"):
             await start_listeners(hub)
 
     run(go())
+
+
+def test_config_problems_are_found_before_anything_is_bound(monkeypatch):
+    """`sublevels check` fails on them (server.build), not only `serve`, which would crash-loop."""
+    from sublevels.nmdc import engine
+    from sublevels.nmdc.listener import config_problem
+    from sublevels.server import build
+
+    monkeypatch.setattr(engine, "available", lambda: True)
+    detect = dict(detect_tls=True, tls_cert="c", tls_key="k")
+    assert config_problem(HubConfig(**detect)) == ""
+    assert config_problem(HubConfig(capture_dir="/tmp/x", **detect)) == ""  # captured on the engine
+    assert "SUBLEVELS_NMDC_TRANSPORT=asyncio" in config_problem(HubConfig(transport="asyncio",
+                                                                         **detect))
+    assert "SUBLEVELS_TLS_CERT" in config_problem(HubConfig(detect_tls=True))
+    monkeypatch.setattr(engine, "available", lambda: False)
+    assert "no connection engine" in config_problem(HubConfig(**detect))
+
+    class Checking:
+        checking = True
+
+    with pytest.raises(RuntimeError, match="SUBLEVELS_DETECT_TLS"):
+        build(Checking(), HubConfig(detect_tls=True))
