@@ -209,9 +209,26 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
         serve_asgi(server.app, host=h, port=p)
     from . import links
 
+    from .reserved import ReservedNames, install_refresh_hook, txwtf_loader
+
+    # TX.WTF's usernames, which no guest may take (P2 §3): read from TX.WTF's database when the
+    # hub knows it (the embedded one's, or TXWTF_DB_URL for a separate one), refreshed when the
+    # embedded TX.WTF changes an account.
+    reserved = ReservedNames(None)
+
+    def extend(app):
+        links.install(app, server.service)
+        install_refresh_hook(app, reserved)
+
     plan = txwtf.start(txwtf_mode, txwtf_listen, serve_asgi,
-                       db_url=server.db.url if server.db else "",
-                       extend=lambda app: links.install(app, server.service))
+                       db_url=server.db.url if server.db else "", extend=extend)
+    txwtf_db = os.environ.get("TXWTF_API_DB_URL") or os.environ.get("TXWTF_DB_URL") or ""
+    if plan.mode != "off":
+        reserved.load = txwtf_loader(txwtf_db) if txwtf_db else None
+        server.hub.reserved = reserved
+        if not txwtf_db:
+            log.warning("reserved nicks: no TX.WTF database URL (TXWTF_DB_URL), so TX.WTF's "
+                        "usernames can't be read and no nick is refused as an account's")
     server.service.txwtf = plan.as_tree()
     authenticate(server, plan)
     host = server.host
@@ -226,6 +243,8 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
         listeners = host.loop.run_until_complete(start_listeners(server.hub, net=net))
         server.service.hublists.start(host.loop)
         server.hub.analytics.start(host.loop.call_later)
+        if server.hub.reserved is not None and server.hub.reserved.load is not None:
+            host.loop.create_task(server.hub.reserved.run())
 
         def sweep_links():
             if server.service.links is not None:

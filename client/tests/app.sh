@@ -114,6 +114,26 @@ TXWTF_TOKEN=$(curl -fsS -X POST "$txwtf/user/login" -H 'Content-Type: applicatio
 print(json.load(sys.stdin)['token'])")
 grep -q "identity: TX.WTF sessions at $txwtf become principals" "$work/hub.log" \
   && pass "the hub judges the relay's connections with its TX.WTF" || fail "the hub has no authenticate hook"
+# P2 §3: hubadmin's username is a registered nick now (its registration reads the list again
+# soon): an NMDC guest can't take it, whatever its case.
+sleep 3
+(cd "$server" && "$py" - "$nm" <<'EOF' >"$work/reserved.log" 2>&1) || true
+import asyncio, sys
+sys.path.insert(0, "tools")
+from nmdc_client import Client
+async def go():
+    c = Client("HubAdmin")
+    await c.connect("127.0.0.1", int(sys.argv[1]))
+    try:
+        await c.login(timeout=5)
+        print("LOGGED IN")
+    except Exception as e:
+        print("REFUSED", type(e).__name__, e)
+asyncio.run(go())
+EOF
+if grep -q "REFUSED" "$work/reserved.log" && grep -q "nick of a registered account" "$work/hub.log"; then
+  pass "an NMDC guest can't take a TX.WTF account's username (HubAdmin for hubadmin)"
+else fail "a TX.WTF account's username on NMDC"; cat "$work/reserved.log"; grep -i "reserved" "$work/hub.log"; fi
 # An NMDC user, to say something the app's chat must show.
 (cd "$server" && "$py" - "$nm" <<'EOF' >"$work/nmdc.log" 2>&1) &
 import asyncio, sys

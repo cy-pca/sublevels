@@ -17,6 +17,8 @@ tests:
     (assert (not (sl-me-rename "ncuser")) "an online NMDC user's nick")
     (assert (string.contains (state-get "me.name_error") "taken") (state-get "me.name_error"))
     (assert (not (sl-me-rename "a|b")) "not a nick")
+    (assert (not (sl-me-rename "HubAdmin")) "a TX.WTF account's username (P2 §3)")
+    (assert (string.contains (state-get "me.name_error") "belongs to a registered account") (state-get "me.name_error"))
     (assert (sl-me-rename "visitor42") (state-get "me.name_error"))
     (assert (= (state-get "me.name") "visitor42"))
     (assert (= (sl-me-text (get-attr (room-call "server.whoami") "username")) "visitor42") "the relay has it too")
