@@ -40,6 +40,17 @@ hub     the user list (§6), $HubTopic, the message of the day (§7)
    bot saying why (P3 §4), then `$HubIsFull|` for capacity, and closes.
 2. **`$Supports`** lists the client's features, separated by spaces. A trailing space before the
    `|` is allowed [NMDC] §4.5.9. The hub records the set; feature names are case-sensitive.
+   - **The hub answers it at once with its own `$Supports`** (the line in step 4), before any
+     `$Key` or `$ValidateNick`, as Verlihub does: it sends its `$Supports` in reply to the
+     client's [OBS-VH].
+   - **Why** (2026-11-30): te-home.net's pinger sends 161 bytes, its `$Supports` and `$Key`, and
+     then waits for the hub's `$Supports` before its `$ValidateNick`. This is inferred from the
+     byte counts and not yet captured.
+     - thistledown sent nothing after its greeting, so every te-home check ended in a 30 s "Login
+       timeout", on 0.1.0 to 0.3.1.
+     - #104's any-order login didn't help, because the nick never came.
+   - **Sent once** per connection. A client with no `$Supports` gets the hub's at step 4, as
+     before.
 3. **`$Key`** is checked as P1 §5 says.
    - **Order is not enforced** (2026-11-30). `$Supports` and `$Key` may come in either order, and
      either may be missing. `$ValidateNick` is accepted once `$Lock` is sent, whether or not
@@ -54,7 +65,8 @@ hub     the user list (§6), $HubTopic, the message of the day (§7)
    - **Cause, likely but not yet captured:** a `$ValidateNick` before `$Key`, which the hub dropped
      as out of state. The bytes themselves are still to be captured [To capture].
 4. **`$ValidateNick <nick>|`**. The hub checks the nick (§3). On refusal it sends
-   `$ValidateDenide <nick>|` and closes. On success it sends its own `$Supports`:
+   `$ValidateDenide <nick>|` and closes. On success it sends its own `$Supports`, unless step 2
+   already did:
 
    `$Supports NoGetINFO NoHello UserIP2 BotList HubTopic|`
 
