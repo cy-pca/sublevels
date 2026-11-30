@@ -22,6 +22,9 @@ OPERATOR = ("sublevels.kick", "sublevels.redirect", "sublevels.ban", "sublevels.
             "sublevels.bans", "sublevels.info", "sublevels.analytics")
 # The admin console's (C1) own reads and edits, likewise for admins.
 CONSOLE = ("sublevels.console", "sublevels.set", "sublevels.save_doc", "sublevels.register_lists")
+# Who has been here, and from where (D13), for ops as well as admins (Joe, 2026-11-30).
+PEOPLE = ("sublevels.people", "sublevels.person", "sublevels.geo", "sublevels.console_people",
+          "sublevels.console_person", "sublevels.console_geo")
 
 
 def available() -> bool:
@@ -127,8 +130,56 @@ def register(service: Service) -> list[str]:
     def save_doc(ctx, name, text):
         return _guard(lambda: service.hub.set_document(str(name), str(text), _actor(ctx)))
 
+    def staff(name):
+        def wrap(fn):
+            return export(fn, name=name, clients=True, roles=["op", "admin"], timeout=10)
+        return wrap
+
+    @staff("sublevels.people")
+    async def people(ctx, text="", limit=50):
+        if service.hub is None:
+            return {"ok": False, "error": "no hub"}
+        return {"ok": True, **await service.hub.people(str(text), int(limit))}
+
+    @staff("sublevels.person")
+    async def person(ctx, key, limit=100, offset=0):
+        if service.hub is None:
+            return {"ok": False, "error": "no hub"}
+        try:
+            return {"ok": True, **await service.hub.person(str(key), int(limit), int(offset),
+                                                           actor=_actor(ctx))}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
+    @staff("sublevels.geo")
+    async def geo(ctx, days=7, top=25):
+        if service.hub is None:
+            return {"ok": False, "error": "no hub"}
+        return {"ok": True, **await service.hub.geo_stats(float(days), int(top))}
+
+    # The same, shaped for the admin console (nmdc/console.py), one state-set-tree each.
+
+    @staff("sublevels.console_people")
+    async def console_people(ctx, text="", limit=50):
+        from .nmdc.console import people_tree
+        return {"ok": True, "tree": await people_tree(service.hub, str(text), int(limit))}
+
+    @staff("sublevels.console_person")
+    async def console_person(ctx, key, limit=100, offset=0):
+        from .nmdc.console import person_tree
+        try:
+            return {"ok": True, "tree": await person_tree(service.hub, str(key), int(limit),
+                                                          int(offset), actor=_actor(ctx))}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
+    @staff("sublevels.console_geo")
+    async def console_geo(ctx, days=7, top=25):
+        from .nmdc.console import geo_tree
+        return {"ok": True, "tree": await geo_tree(service.hub, float(days), int(top))}
+
     @op("sublevels.register_lists")
     async def register_lists(ctx):
         return {"ok": True, **(await service.register_hublists())}
 
-    return [PING, WHOAMI, SAY, *OPERATOR, *CONSOLE]
+    return [PING, WHOAMI, SAY, *OPERATOR, *CONSOLE, *PEOPLE]

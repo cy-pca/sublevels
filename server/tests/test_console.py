@@ -35,6 +35,21 @@ def test_the_endpoint_and_the_fixture_agree():
         "client/tests/fixtures/admin_main.json is out of date: run tools/make_console_fixture.py"
 
 
+def test_the_views_and_their_fixture_agree():
+    """People, a person and geography (admin_people.json) in the shape the hub gives them."""
+    from make_console_fixture import build
+
+    _, views = build(views=True)
+    fixture = json.load(open(os.path.join(os.path.dirname(FIXTURE), "admin_people.json")))
+    assert shape(views) == shape(fixture), \
+        "client/tests/fixtures/admin_people.json is out of date: run tools/make_console_fixture.py"
+    people = {r["nick"]: r for r in views["people"]["rows"]}
+    assert people["joe"]["kind"] == "account" and people["joe"]["online"] == "online"
+    assert people["erin"]["kind"] == "guest" and people["erin"]["online"] == ""
+    assert views["geo"]["online"]["users"] == "4"
+    assert {r["country"] for r in views["geo"]["history"]["countries"]} >= {"GB"}
+
+
 def test_the_console_tree():
     from make_console_fixture import build
 

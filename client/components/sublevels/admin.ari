@@ -12,10 +12,11 @@
 #   sl_admin          a window: the sections as tabs (args h, id, title)
 #   sl_admin_view     the same as a group, for a window of the shell's own (args h, id)
 #
-# The sections: Hub, Documents, Hub lists, Location policy, Bans, Logs, Analytics, Users online.
+# The sections: Hub, Documents, Hub lists, Location policy, Bans, Logs, Analytics, Users online,
+# People (everyone seen, online or not: their logins, machines and addresses) and Geography.
 # Settings the server owns are read-only to an op; admin.<h>.role "admin" makes them editable.
 # Actions (sublevels-act ...): kick, redirect, ban, unban, set, save_doc, register_lists, page,
-# refresh.
+# refresh, and the on-demand views people (text), person (key) and geo (days).
 
 meta: { name: sublevels admin console, min_libcvc: 4.0.11 }
 
@@ -227,3 +228,80 @@ units:
                     on: (sublevels-act "redirect" "{h}" (sl-admin-selected "{h}" "online" "nick") (state-get "edit.{h}.redirect_to") (state-get "edit.{h}.reason"))
                   - button: Ban
                     on: (sublevels-act "ban" "{h}" (str-concat "nick:" (sl-admin-selected "{h}" "online" "nick")) (state-get "edit.{h}.ban_duration") (state-get "edit.{h}.reason"))
+          # -- people: everyone seen, online or not (D13; Joe 2026-11-30) ---------------------
+          # A person is an account once it logged in, or a guest's client id (its client hash);
+          # an account's machines are its client ids. Ops and admins both see addresses.
+          - type: group
+            tab: People
+            children:
+              - { input_text: "Find (a nick, account, client id, address or range a.b.c.d/n; empty for the latest)", bind: "edit.{h}.people_q" }
+              - type: group
+                layout: { kind: horizontal }
+                children:
+                  - button: Find
+                    on: (sublevels-act "people" "{h}" (state-get "edit.{h}.people_q"))
+                  - button: Open selected
+                    on: (sublevels-act "person" "{h}" (sl-admin-part-selected "{h}" "people" "rows" "key"))
+                  - button: Logins from this address
+                    on: (sublevels-act "person" "{h}" (str-concat "ip:" (state-get "edit.{h}.people_q")))
+                  - button: Logins from this range
+                    on: (sublevels-act "person" "{h}" (str-concat "net:" (state-get "edit.{h}.people_q")))
+              - include: sl_table_people
+                args: { rows: "admin_people.{h}.rows", id: "{id}_people" }
+              - text: "Registered accounts"
+              - include: sl_table_accounts
+                args: { rows: "admin_people.{h}.accounts", id: "{id}_accounts_table" }
+              - separator
+              - { text: "Person", bind: "admin_person.{h}.key" }
+              - { text: "Logins kept", bind: "admin_person.{h}.total" }
+              - text: "Online now"
+              - include: sl_table_logins
+                args: { rows: "admin_person.{h}.online", id: "{id}_person_online" }
+              - text: "Machines (client ids)"
+              - include: sl_table_seen
+                args: { rows: "admin_person.{h}.machines", id: "{id}_machines", what: client id }
+              - text: "Addresses"
+              - include: sl_table_seen
+                args: { rows: "admin_person.{h}.addresses", id: "{id}_addresses", what: address }
+              - type: group
+                layout: { kind: horizontal }
+                children:
+                  - button: Open machine
+                    on: (sublevels-act "person" "{h}" (str-concat "id:" (sl-admin-part-selected "{h}" "person" "machines" "value")))
+                  - button: Open address
+                    on: (sublevels-act "person" "{h}" (str-concat "ip:" (sl-admin-part-selected "{h}" "person" "addresses" "value")))
+              - text: "Nicks"
+              - include: sl_table_seen
+                args: { rows: "admin_person.{h}.nicks", id: "{id}_nicks", what: nick }
+              - text: "Accounts"
+              - include: sl_table_seen
+                args: { rows: "admin_person.{h}.accounts", id: "{id}_accounts", what: account }
+              - text: "Logins, newest first"
+              - include: sl_table_logins
+                args: { rows: "admin_person.{h}.history", id: "{id}_history" }
+          # -- geography: where users connect from (D11, D13, D14) ------------------------------
+          - type: group
+            tab: Geography
+            children:
+              - { input_text: "Days back", bind: "edit.{h}.geo_days" }
+              - button: Refresh
+                on: (sublevels-act "geo" "{h}" (state-get "edit.{h}.geo_days"))
+              - { text: "Online now", bind: "admin_geo.{h}.online.users" }
+              - include: sl_table_geo_now
+                args: { rows: "admin_geo.{h}.online.countries", id: "{id}_geo_now" }
+              - include: sl_table_geo_now
+                args: { rows: "admin_geo.{h}.online.cities", id: "{id}_geo_now_cities" }
+              - separator
+              - { text: "Logins in the period", bind: "admin_geo.{h}.history.logins" }
+              - { text: "People in the period", bind: "admin_geo.{h}.history.people" }
+              - text: "By country"
+              - include: sl_table_geo
+                args: { rows: "admin_geo.{h}.history.countries", id: "{id}_geo_countries" }
+              - text: "By region"
+              - include: sl_table_geo
+                args: { rows: "admin_geo.{h}.history.regions", id: "{id}_geo_regions" }
+              - text: "By city"
+              - include: sl_table_geo
+                args: { rows: "admin_geo.{h}.history.cities", id: "{id}_geo_cities" }
+              - text: ""
+                bind: "admin_geo.{h}.attribution"

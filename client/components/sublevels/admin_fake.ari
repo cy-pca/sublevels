@@ -7,6 +7,9 @@
 #                                    #f while it is still loading
 #   (sl-fake-act VERB H ARGS)        an action: recorded at fake.actions (rows: verb, args) and
 #                                    applied to the copy, then the copy is written again
+#   (sl-admin-fake-views H DATASET)  the on-demand views (people, person, geo) from a fixture in
+#                                    {people, person, geo} shape (fixtures/admin_people.json); the
+#                                    verbs people, person and geo then answer from it
 #
 # The copy is fake.<H>.tree, as JSON text, so an action costs a parse, an edit and one write.
 
@@ -37,7 +40,17 @@ functions: |
     (append log (dict "verb" verb "args" (json-encode a)))
     (state-set "fake.actions_log" (json-encode log))
     (state-set-tree "fake.actions" log))
+  (defun sl-admin-fake-views (h dataset)
+    (if (= (data-status dataset) "ready")
+      (begin (state-set (str-concat "fake." h ".views") (state-get (str-concat "data." dataset ".text"))) #t)
+      #f))
   (defun sl-fake-act (verb h a)
+    (if (or (= verb "people") (= verb "person") (= verb "geo"))
+      (begin
+        (sl-fake-record verb a)
+        (set raw (state-get (str-concat "fake." h ".views")))
+        (if (or (is-null raw) (= raw "")) (return (sl-event "error" "no views fixture" "admin")))
+        (return (sl-admin-write-part h verb (get-attr (json-parse raw) verb)))))
     (sl-fake-record verb a)
     (set tree (sl-fake-tree h))
     (set me (sl-text (state-get "me.nick")))

@@ -4,6 +4,9 @@
 #                             table's selected row where it still exists
 #   (sl-admin-write-filled H TREE)  the same, and refills the editors (edit.<H>.*) from it: on a
 #                             load, and after the user's own saves, never on a periodic refresh
+#   (sl-admin-write-part H PART TREE)  an on-demand view (PART people, person or geo; the hub's
+#                             /admin/console/<PART> shape) as admin_<PART>.<H>, beside admin.<H>
+#                             so a console refresh leaves it be
 
 meta: { name: sublevels admin common, min_libcvc: 4.0.11 }
 
@@ -30,6 +33,19 @@ functions: |
                  (str (if (< c (length (get-attr tree tb))) c -1))))
     (state-set (str-concat base "rev") (str (+ 1 (if (or (is-null rev) (= rev "")) 0 (int rev)))))
     tree)
+  (defun sl-admin-write-part (h part tree)
+    (set base (str-concat "admin_" part "." h))
+    (state-set-tree base tree)
+    (for tb (list "rows" "machines" "addresses")
+      (state-set (str-concat base "." tb ".current") "-1"))
+    (state-set (str-concat base ".rev") (str (time-now)))
+    tree)
+  ; The selected row's FIELD in admin_<PART>.<h>.<TABLE>, "" when none is selected.
+  (defun sl-admin-part-selected (h part table field)
+    (set p (str-concat "admin_" part "." h "." table))
+    (set c (state-get (str-concat p ".current")))
+    (if (or (is-null c) (= c "") (< (int c) 0)) ""
+      (state-get (str-concat p "." c "." field))))
   (defun sl-admin-fill-edits (h tree)
     (set st (get-attr tree "settings"))
     (set d (get-attr tree "docs"))

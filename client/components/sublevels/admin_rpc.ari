@@ -52,11 +52,21 @@ functions: |
   (defun sl-admin-rpc-connect (h)
     (state-set (str-concat "adapters." h) "rpc")
     (state-set (str-concat "adapters." h ".offset") "0")
-    (sl-admin-rpc-load h))
+    (set ok (sl-admin-rpc-load h))
+    (if ok (begin (sl-rpc-act "people" h (list "")) (sl-rpc-act "geo" h (list "7"))) #f)
+    ok)
   (defun sl-rpc-send (what name args)
     (set r (sl-rpc what name args))
     (if (sl-rpc-ok r what) (begin (sl-event "info" what "admin") #t) #f))
+  (defun sl-rpc-part (h part name args)
+    (set r (sl-rpc part name args))
+    (if (sl-rpc-ok r part) (begin (sl-admin-write-part h part (get-attr r "tree")) #t) #f))
   (defun sl-rpc-act (verb h a)
+    (if (= verb "people") (return (sl-rpc-part h "people" "sublevels.console_people"
+                                               (list (if (is-null (nth a 0)) "" (nth a 0)) 100))))
+    (if (= verb "person") (return (sl-rpc-part h "person" "sublevels.console_person" (list (nth a 0) 100))))
+    (if (= verb "geo") (return (sl-rpc-part h "geo" "sublevels.console_geo"
+                                            (list (if (or (is-null (nth a 0)) (= (nth a 0) "")) 7.0 (float (nth a 0)))))))
     (sl-rpc-do verb h a)
     (if (or (= verb "set") (= verb "save_doc")) (sl-admin-rpc-load h) (sl-admin-rpc-refresh h)))
   ; The hub acts as the signed-in user (its TX.WTF username is the principal's name).

@@ -111,3 +111,84 @@ async def console_tree(service, *, connections_offset: int = 0, connections_limi
         "stats": stats,
         "updated": iso(now),
     }
+
+
+# -- people and places (D13; Joe 2026-11-30), on demand ---------------------------------------------
+
+def _bytes(n) -> str:
+    n = float(n or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return ""
+
+
+def _who(r: dict) -> str:
+    return "account" if str(r.get("key", "")).startswith("account:") else "guest"
+
+
+async def people_tree(hub, text_: str = "", limit: int = 50) -> dict[str, Any]:
+    """admin.<h>.people: everyone seen, online or not, newest first."""
+    got = await hub.people(text_, limit)
+    accts = await hub.accounts_table()
+    accounts = [{**_row(a, {"nick": "nick", "role": "role", "location_exempt": "location_exempt",
+                            "logins": "logins", "machines": "client_ids", "address": "address",
+                            "country": "country", "client": "client", "share": "share",
+                            "mode": "mode", "online_since": "online_since@iso",
+                            "first_seen": "first_seen@iso", "last_seen": "last_seen@iso"}),
+                 "online": "online" if a["online"] else ""} for a in accts["accounts"]]
+    rows = [{**_row(r, {"key": "key", "nick": "nick", "account": "account",
+                        "client_id": "client_id", "address": "address", "country": "country",
+                        "city": "city", "client": "client", "logins": "logins",
+                        "machines": "client_ids", "addresses": "addresses",
+                        "first_seen": "first_seen@iso", "last_seen": "last_seen@iso"}),
+             "kind": _who(r), "online": "online" if r.get("online") else ""}
+            for r in got["people"]]
+    return {"query": text_, "kept": text(got["kept"]), "rows": rows, "accounts": accounts}
+
+
+async def person_tree(hub, key: str, limit: int = 100, offset: int = 0,
+                      actor: str = "") -> dict[str, Any]:
+    """admin.<h>.person: one person's logins, machines (client ids), addresses and nicks (the view
+    is recorded in the operator log, by ``actor``)."""
+    got = await hub.person(key, limit, offset, actor=actor)
+    conn = {"opened": "opened_at@iso", "closed": "closed_at@iso", "nick": "nick",
+            "account": "account", "client_id": "client_id", "address": "address",
+            "country": "country", "city": "city", "client": "client", "version": "version",
+            "protocol": "protocol", "close_reason": "close_reason"}
+    seen = {"value": "value", "logins": "logins", "first_seen": "first_seen@iso",
+            "last_seen": "last_seen@iso", "country": "country", "client": "client"}
+    return {"key": key, "total": text(got["total"]), "offset": text(offset),
+            "online": [_row(r, conn) for r in got["online"]],
+            "history": [_row(r, conn) for r in got["history"]],
+            "machines": [_row(r, seen) for r in got["machines"]],
+            "addresses": [_row(r, seen) for r in got["addresses"]],
+            "nicks": [_row(r, seen) for r in got["nicks"]],
+            "accounts": [_row(r, seen) for r in got["accounts"]]}
+
+
+async def geo_tree(hub, days: float = 7.0, top: int = 25) -> dict[str, Any]:
+    """admin.<h>.geo: users online by country, region and city, and the last `days`' logins,
+    people and bytes by each."""
+    got = await hub.geo_stats(days, top)
+    live = got["online"]
+    out = {"days": text(days), "attribution": text(got["attribution"]),
+           "online": {"users": text(live["users"]),
+                      "countries": [_row(r, {"country": "country", "users": "users"})
+                                    for r in live["countries"]],
+                      "cities": [_row(r, {"country": "country", "region": "region", "city": "city",
+                                          "users": "users"}) for r in live["cities"]]}}
+    h = got.get("history")
+    if h is not None:
+        def rows(level, fields):
+            return [{**_row(r, {**fields, "logins": "logins", "people": "people",
+                                "client_ids": "client_ids"}),
+                     "bytes": _bytes(r.get("bytes"))} for r in h[level]]
+        out["history"] = {"logins": text(h["logins"]), "people": text(h["people"]),
+                          "client_ids": text(h["client_ids"]),
+                          "countries": rows("countries", {"country": "country"}),
+                          "regions": rows("regions", {"country": "country", "region": "region"}),
+                          "cities": rows("cities", {"country": "country", "region": "region",
+                                                    "city": "city"})}
+    return out

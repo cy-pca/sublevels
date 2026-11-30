@@ -1,0 +1,262 @@
+{
+ "geo": {
+  "attribution": "This hub includes GeoLite2 data created by MaxMind, available from https://www.maxmind.com.",
+  "days": "10950",
+  "history": {
+   "cities": [
+    {
+     "bytes": "521 B",
+     "city": "",
+     "client_ids": "1",
+     "country": "",
+     "logins": "1",
+     "people": "1",
+     "region": ""
+    },
+    {
+     "bytes": "522 B",
+     "city": "London",
+     "client_ids": "1",
+     "country": "GB",
+     "logins": "1",
+     "people": "1",
+     "region": "England"
+    }
+   ],
+   "client_ids": "2",
+   "countries": [
+    {
+     "bytes": "522 B",
+     "client_ids": "1",
+     "country": "GB",
+     "logins": "1",
+     "people": "1"
+    },
+    {
+     "bytes": "521 B",
+     "client_ids": "1",
+     "country": "",
+     "logins": "1",
+     "people": "1"
+    }
+   ],
+   "logins": "2",
+   "people": "2",
+   "regions": [
+    {
+     "bytes": "521 B",
+     "client_ids": "1",
+     "country": "",
+     "logins": "1",
+     "people": "1",
+     "region": ""
+    },
+    {
+     "bytes": "522 B",
+     "client_ids": "1",
+     "country": "GB",
+     "logins": "1",
+     "people": "1",
+     "region": "England"
+    }
+   ]
+  },
+  "online": {
+   "cities": [
+    {
+     "city": "",
+     "country": "",
+     "region": "",
+     "users": "2"
+    },
+    {
+     "city": "London",
+     "country": "GB",
+     "region": "England",
+     "users": "1"
+    },
+    {
+     "city": "",
+     "country": "DE",
+     "region": "",
+     "users": "1"
+    }
+   ],
+   "countries": [
+    {
+     "country": "",
+     "users": "2"
+    },
+    {
+     "country": "GB",
+     "users": "1"
+    },
+    {
+     "country": "DE",
+     "users": "1"
+    }
+   ],
+   "users": "4"
+  }
+ },
+ "people": {
+  "accounts": [],
+  "kept": "true",
+  "query": "",
+  "rows": [
+   {
+    "account": "",
+    "address": "10.0.0.5",
+    "addresses": "1",
+    "city": "",
+    "client": "ncdc",
+    "client_id": "d11c977c87387935",
+    "country": "",
+    "first_seen": "2027-01-15T08:00:00Z",
+    "key": "id:d11c977c87387935",
+    "kind": "guest",
+    "last_seen": "2027-01-15T08:00:00Z",
+    "logins": "1",
+    "machines": "1",
+    "nick": "erin",
+    "online": ""
+   },
+   {
+    "account": "",
+    "address": "81.2.69.1",
+    "addresses": "1",
+    "city": "London",
+    "client": "EiskaltDC++",
+    "client_id": "0c6a759aa7938f77",
+    "country": "GB",
+    "first_seen": "2027-01-15T08:00:00Z",
+    "key": "id:0c6a759aa7938f77",
+    "kind": "guest",
+    "last_seen": "2027-01-15T08:00:00Z",
+    "logins": "2",
+    "machines": "1",
+    "nick": "alice",
+    "online": "online"
+   },
+   {
+    "account": "",
+    "address": "2.16.0.1",
+    "addresses": "1",
+    "city": "",
+    "client": "EiskaltDC++",
+    "client_id": "48a9ef4b35aa5d46",
+    "country": "DE",
+    "first_seen": "2027-01-15T08:00:00Z",
+    "key": "id:48a9ef4b35aa5d46",
+    "kind": "guest",
+    "last_seen": "2027-01-15T08:00:00Z",
+    "logins": "1",
+    "machines": "1",
+    "nick": "bob",
+    "online": "online"
+   },
+   {
+    "account": "",
+    "address": "10.0.0.3",
+    "addresses": "1",
+    "city": "",
+    "client": "EiskaltDC++",
+    "client_id": "98765222d071f8fb",
+    "country": "",
+    "first_seen": "2027-01-15T08:00:00Z",
+    "key": "id:98765222d071f8fb",
+    "kind": "guest",
+    "last_seen": "2027-01-15T08:00:00Z",
+    "logins": "1",
+    "machines": "1",
+    "nick": "carol",
+    "online": "online"
+   },
+   {
+    "account": "joe",
+    "address": "10.0.0.9",
+    "addresses": "1",
+    "city": "",
+    "client": "test",
+    "client_id": "4f4a384277c1ec92",
+    "country": "",
+    "first_seen": "2027-01-15T08:00:00Z",
+    "key": "account:joe",
+    "kind": "account",
+    "last_seen": "2027-01-15T08:00:00Z",
+    "logins": "1",
+    "machines": "1",
+    "nick": "joe",
+    "online": "online"
+   }
+  ]
+ },
+ "person": {
+  "accounts": [],
+  "addresses": [
+   {
+    "client": "ncdc",
+    "country": "GB",
+    "first_seen": "2027-01-15T08:00:00Z",
+    "last_seen": "2027-01-15T08:00:00Z",
+    "logins": "1",
+    "value": "81.2.69.1"
+   }
+  ],
+  "history": [
+   {
+    "account": "",
+    "address": "81.2.69.1",
+    "city": "London",
+    "client": "ncdc",
+    "client_id": "0c6a759aa7938f77",
+    "close_reason": "closed by the client",
+    "closed": "2027-01-15T08:00:00Z",
+    "country": "GB",
+    "nick": "dave",
+    "opened": "2027-01-15T08:00:00Z",
+    "protocol": "nmdc",
+    "version": "1.0"
+   }
+  ],
+  "key": "id:0c6a759aa7938f77",
+  "machines": [
+   {
+    "client": "ncdc",
+    "country": "GB",
+    "first_seen": "2027-01-15T08:00:00Z",
+    "last_seen": "2027-01-15T08:00:00Z",
+    "logins": "1",
+    "value": "0c6a759aa7938f77"
+   }
+  ],
+  "nicks": [
+   {
+    "client": "ncdc",
+    "country": "GB",
+    "first_seen": "2027-01-15T08:00:00Z",
+    "last_seen": "2027-01-15T08:00:00Z",
+    "logins": "1",
+    "value": "dave"
+   }
+  ],
+  "offset": "0",
+  "online": [
+   {
+    "account": "",
+    "address": "81.2.69.1",
+    "city": "London",
+    "client": "EiskaltDC++",
+    "client_id": "0c6a759aa7938f77",
+    "close_reason": "",
+    "closed": "",
+    "country": "GB",
+    "nick": "alice",
+    "opened": "2027-01-15T08:00:00Z",
+    "protocol": "nmdc",
+    "version": "1.0"
+   }
+  ],
+  "total": "1"
+ }
+}

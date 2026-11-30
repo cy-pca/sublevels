@@ -33,3 +33,13 @@ tests:
     (sublevels-act "set" "hub" "location_policy" "deny")
     (assert (= (state-get "events_last_level") "error") "the hub refused it")
     (assert (= (state-get "admin.hub.policy.mode") "off"))
+  people_and_places: |
+    (sl-admin-native-connect "hub" (state-get "hub_url"))
+    (assert (= (state-get "admin_people.hub.kept") "true")
+            (str-concat "people.kept=" (str (state-get "admin_people.hub.kept")) " " (str (state-get "events_last"))))
+    (assert (not (is-null (state-get "admin_geo.hub.online.users")))
+            (str-concat "geo=" (str (state-get "admin_geo.hub.days")) " " (str (state-get "events_last"))))
+    (sublevels-act "person" "hub" "ip:192.0.2.1")
+    (assert (= (state-get "admin_person.hub.key") "ip:192.0.2.1")
+            (str-concat "person=" (str (state-get "admin_person.hub.key")) " " (str (state-get "events_last"))))
+    (assert (= (state-get "admin_person.hub.total") "0"))
