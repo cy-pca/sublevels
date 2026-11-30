@@ -11,6 +11,19 @@ the views read it and send actions:
 
 No view reads an adapter directly, so a view behaves the same whatever the hub.
 
+**Hub roots** (2026-11-30, when C2 began). A hub's subtree (LAYOUT §2: `name` … `users`, `chat`,
+`menus`) is defined by its **shape**, not by one path:
+- **The view is given the root.** A hub view takes the hub's root as a mount argument, and binds
+  every path under it.
+- **The native adapter's root** is the hub's own published mirror, `sublevels.hubs.<h>`, which
+  the hub writes in this shape (`users.rows`, `share_total` and so on). Nothing copies rows each
+  frame, since a copy costs steps.
+- **The vanilla adapter's root** (C4) is `sublevels.client.hubs.<h>`, which it writes in the same
+  shape.
+- **The rule that stays:** a view never reads anything outside the root it was given, and the
+  fixtures (the fake adapter) are trees in the same shape. So a view still behaves the same
+  whatever the hub.
+
 ## Conventions
 
 - **Rows** are state arrays as libcvc's `list:` and the planned `table:` (U1) bind them: the count
@@ -44,7 +57,7 @@ No view reads an adapter directly, so a view behaves the same whatever the hub.
 | `hubs` (rows: `key, address, name, state`) | connected and connecting hubs |
 | `hubs.<h>.{address, name, topic, users_count, share_total, tls, keyprint, state, last_status, my_state}` | one hub. `state`: `connecting`, `login`, `online`, `redirect`, `disconnected` |
 | `hubs.<h>.{motd, rules}` | the hub's documents (D9) |
-| `hubs.<h>.users` (rows) | `nick, description, tag, client, version, connection, email, share, ip, country, mode, tls, op, bot, account, away` |
+| `<root>.users` (rows; the native root binds `sublevels.hubs.<h>.users.rows`) | `nick, description, tag, client, version, connection, email, share, ip, country, mode, tls, op, bot, account, away` |
 | `hubs.<h>.chat` | the main chat, paged as libcvc's ARIADNE_CHAT pages a room's: `head`, `first`, and `m.<seq>` = `{seq, time, nick, text, kind}`, with kind `chat`, `me`, `status` or `bot` |
 | `hubs.<h>.menus` (rows: `context, title, command`) | the hub's `$UserCommand` items (P6 §5) |
 | `hubs.<h>.bridge.{room, people}` | the conference room a bridged hub joins (#17), for "join the room" |
