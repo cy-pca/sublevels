@@ -9,11 +9,14 @@
 # nicotina-components package's once it ships (nicotina N5). Its fleet.policy is left out.
 set -euo pipefail
 [[ $# -eq 2 ]] || { echo "usage: $0 OUT NICOTINA_SHARE" >&2; exit 2; }
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)   # client/
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# A checkout (client/: share/sublevels-client/*.ari, components/) or an install
+# (share/sublevels-client/: *.ari, components/, web/ beside them).
+if [[ -d "$here/share/sublevels-client" ]]; then docs=$here/share/sublevels-client; else docs=$here; fi
 out=$1 nic=$2
 [[ -f "$nic/components/session.ari" ]] || { echo "stage: no nicotina components in $nic" >&2; exit 1; }
 mkdir -p "$out/components/sublevels" "$out/nicotina"
-install -m 0644 "$here"/share/sublevels-client/*.ari "$out/"
+install -m 0644 "$docs"/*.ari "$out/"
 install -m 0644 "$here"/components/sublevels/*.ari "$out/components/sublevels/"
 (cd "$nic" && find . -type f ! -name fleet.policy -print0) | while IFS= read -r -d '' f; do
   install -D -m 0644 "$nic/$f" "$out/nicotina/$f"

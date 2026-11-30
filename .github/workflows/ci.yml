@@ -607,6 +607,25 @@ jobs:
           cvcpkg install txwtf-cp312 --prefix ~/sublevels-ci/deps --config release --link shared \
             --no-fallback-to-source
           ARISRVX=~/sublevels-ci/deps/bin/arisrvx bash client/tests/app.sh ~/sublevels-ci/deps nicotina
+      - name: The app as a web page (arigl-web 4.0.11, client/web/build.sh)
+        run: |
+          cvcpkg install "arigl-web==4.0.11+cvc.1" --platform wasm --prefix "$RUNNER_TEMP/web-prefix" \
+            --config release --no-fallback-to-source
+          bash client/web/build.sh "$RUNNER_TEMP/client/web" --nicotina nicotina/share/nicotina \
+            --arigl-web "$RUNNER_TEMP/web-prefix/share/arigl-web" \
+            --origin https://thistledown.sublevels.net --room thistledown
+          cd "$RUNNER_TEMP/client/web"
+          python3 - <<'PY'
+          import json, os
+          c = json.load(open("ariadne.config.json"))
+          missing = [p for p in [c["src"]] + c["preload"] if not os.path.isfile(p)]
+          assert not missing, f"preloaded but not staged: {missing}"
+          for f in ("index.html", "arigl.wasm", "arigl-web.js", "app.policy"):
+              assert os.path.isfile(f), f
+          assert "--relay-credential" in c["flags"] and "txwtf.thistledown.sublevels.net" in c["flags"]
+          print("web page:", len(c["preload"]), "documents preloaded; flags", c["flags"])
+          PY
+          cat app.policy
       - name: The sublevels-client package
         run: |
           cvcpkg build sublevels-client --local --platform any --prefix ~/sublevels-ci/deps
