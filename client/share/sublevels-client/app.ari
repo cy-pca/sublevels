@@ -135,7 +135,7 @@ windows:
       - { text: "Your roles on the hub", bind: me.roles, visible_when: (!= (state-get "me.roles") "") }
       - separator
       - include: sl_hub_view     # the relay's hub, `main` (a unit's args are fixed at load)
-        args: { hub: "main", id: hub }
+        args: { hub: "main", id: hub, root: sublevels.hubs.main }
   - window: Sign in
     id: signin
     pos: [0, 24]

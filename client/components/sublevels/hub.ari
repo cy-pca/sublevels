@@ -1,16 +1,20 @@
-# hub.ari: a minimal hub view (C2's beginning; spec/client/LAYOUT.md §2): the hub's header, its
-# main chat and its users, over the native adapter. It binds what the hub publishes under
-# sublevels.hubs.<hub>.* (a document whose relay block subscribes to `sublevels` mirrors it), and
+# hub.ari: the hub view (C2; spec/client/LAYOUT.md §2): the hub's header, its main chat and its
+# users, its documents. It binds one hub's subtree, its `root` argument (STATE.md "Hubs"): what a
+# sublevels hub publishes under sublevels.hubs.<hub>.* (a document whose relay block subscribes to
+# `sublevels` mirrors it), or the same shape the vanilla adapter writes (C4), and
 # speaks with the room-call sublevels.say, as the signed-in TX.WTF user or as a guest under the
 # name in me.name ([room]name in NMDC).
 #
 # Import it, then:
 #     windows:
 #       - include: sl_hub_view
-#         args: { hub: main, id: hub }
+#         args: { hub: main, id: hub, root: sublevels.hubs.main }
 # Units:
 #   sl_hub_view    the header (users, share, the TLS address and keyprint), and tabs: the chat with
 #                  its input and the users beside it, the user table, the MOTD and the rules
+#                  (args hub: the key for view.<hub>.*, id, and root: the hub's subtree, which the
+#                  view binds and nothing else; STATE.md "Hubs": sublevels.hubs.<h> for a sublevels
+#                  hub's mirror, sublevels.client.hubs.<h> for the vanilla adapter's)
 #   sl_hub_users_table  the users online as a table (args rows, id)
 #   sl_hub_window  the same in a window (args hub, id, title)
 # Functions:
@@ -38,20 +42,20 @@ functions: |
 
 units:
   sl_hub_view:
-    args: { hub: main, id: hub }
+    args: { hub: main, id: hub, root: sublevels.hubs.main }
     type: group
     id: "{id}_view"
     children:
-      - { text: "Hub", bind: "sublevels.hubs.{hub}.name" }
-      - { text: "Topic", bind: "sublevels.hubs.{hub}.topic" }
-      - { text: "Users online", bind: "sublevels.hubs.{hub}.users.count" }
-      - { text: "Shared", bind: "sublevels.hubs.{hub}.share_total" }
+      - { text: "Hub", bind: "{root}.name" }
+      - { text: "Topic", bind: "{root}.topic" }
+      - { text: "Users online", bind: "{root}.users.count" }
+      - { text: "Shared", bind: "{root}.share_total" }
       - text: "Secure address"
-        bind: "sublevels.hubs.{hub}.nmdcs.address"
-        visible_when: (and (not (is-null (state-get "sublevels.hubs.{hub}.nmdcs.address"))) (!= (state-get "sublevels.hubs.{hub}.nmdcs.address") ""))
+        bind: "{root}.nmdcs.address"
+        visible_when: (and (not (is-null (state-get "{root}.nmdcs.address"))) (!= (state-get "{root}.nmdcs.address") ""))
       - text: "Keyprint"
-        bind: "sublevels.hubs.{hub}.nmdcs.keyprint"
-        visible_when: (and (not (is-null (state-get "sublevels.hubs.{hub}.nmdcs.keyprint"))) (!= (state-get "sublevels.hubs.{hub}.nmdcs.keyprint") ""))
+        bind: "{root}.nmdcs.keyprint"
+        visible_when: (and (not (is-null (state-get "{root}.nmdcs.keyprint"))) (!= (state-get "{root}.nmdcs.keyprint") ""))
       - separator
       # C2 (CLIENT_UI §4.2): the chat with the users beside it, the full user list, and the hub's
       # documents (D9), each a tab.
@@ -69,7 +73,7 @@ units:
                 id: "{id}_chat"
                 children:
                   - text_view: "Chat"
-                    bind: "sublevels.hubs.{hub}.chat.lines"
+                    bind: "{root}.chat.lines"
                     height: 240
                     follow: true
                   - message_input: "Say"
@@ -83,27 +87,27 @@ units:
                 id: "{id}_users"
                 children:
                   - text_view: "Users"
-                    bind: "sublevels.hubs.{hub}.users.names"
+                    bind: "{root}.users.names"
                     height: 260
           - type: group
             tab: Users
             children:
               - include: sl_hub_users_table
-                args: { rows: "sublevels.hubs.{hub}.users.rows", id: "{id}_user_table" }
+                args: { rows: "{root}.users.rows", id: "{id}_user_table" }
           - type: group
             tab: Message of the day
             children:
               - text_view: "Message of the day"
-                bind: "sublevels.hubs.{hub}.documents.motd.text"
+                bind: "{root}.documents.motd.text"
                 height: 300
           - type: group
             tab: Rules
             children:
               - text_view: "Rules"
-                bind: "sublevels.hubs.{hub}.documents.rules.text"
+                bind: "{root}.documents.rules.text"
                 height: 300
   # The users online (STATE.md "Hubs"), ops first and the bot leading, as the hub publishes them
-  # (sublevels.hubs.<h>.users.rows, every field text).
+  # (<root>.users.rows, every field text).
   sl_hub_users_table:
     args: { rows: sublevels.hubs.main.users.rows, id: hub_users }
     type: table
@@ -120,9 +124,9 @@ units:
       - { text: "", bind: "{rows}.{i}.tls" }
       - { text: "", bind: "{rows}.{i}.op" }
   sl_hub_window:
-    args: { hub: main, id: hub, title: Hub }
+    args: { hub: main, id: hub, title: Hub, root: sublevels.hubs.main }
     window: "{title}"
     id: "{id}"
     children:
       - include: sl_hub_view
-        args: { hub: "{hub}", id: "{id}" }
+        args: { hub: "{hub}", id: "{id}", root: "{root}" }

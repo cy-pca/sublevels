@@ -17,4 +17,4 @@ on_tick: |
       (state-set "view.main.tab" (state-get "args.tab"))))
 windows:
   - include: sl_hub_window
-    args: { hub: main, id: hub, title: "Example Hub" }
+    args: { hub: main, id: hub, title: "Example Hub", root: sublevels.hubs.main }
