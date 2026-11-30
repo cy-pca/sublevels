@@ -63,6 +63,28 @@ def test_urls(tmp_path):
         Database("postgresql://h/db", schema="Robert'); DROP")
 
 
+def test_an_embedded_txwtf_gets_the_hubs_server(tmp_path, monkeypatch):
+    """TX.WTF's own app (txwtf-cp312, when installed) opens the database database_env names: its
+    accounts outlive a restart, on the hub's server."""
+    pytest.importorskip("txwtf.api")
+    from sublevels.txwtf_service import database_env
+
+    for k in ("TXWTF_API_DB_URL", "TXWTF_DB_URL", "TXWTF_DB_SCHEMA", "TXWTF_API_JWT_SECRET",
+              "TXWTF_JWT_SECRET"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("TXWTF_STORAGE_PATH", str(tmp_path / "storage"))
+    (tmp_path / "storage").mkdir()
+    for k, v in database_env(f"sqlite+aiosqlite:///{tmp_path}/sublevels.sqlite3", {}).items():
+        monkeypatch.setenv(k, v)
+    import txwtf.api as api
+
+    opened = []
+    real = api.get_engine
+    monkeypatch.setattr(api, "get_engine", lambda url, **kw: opened.append(url) or real(url, **kw))
+    api.create_app()
+    assert opened == [f"sqlite+aiosqlite:///{tmp_path}/txwtf.sqlite3"]
+
+
 def test_txwtf_on_the_same_server(tmp_path):
     from sublevels.txwtf_service import database_env
 
@@ -73,9 +95,16 @@ def test_txwtf_on_the_same_server(tmp_path):
     assert txwtf_url(f"sqlite+aiosqlite:///{tmp_path}/sublevels.sqlite3") == \
         (f"sqlite+aiosqlite:///{tmp_path}/txwtf.sqlite3", "")
     assert txwtf_url("sqlite+aiosqlite://") == ("", "")
-    assert database_env(pg, {}) == {"TXWTF_DB_URL": pg, "TXWTF_DB_SCHEMA": "txwtf"}
+    # TX.WTF's app reads TXWTF_API_DB_URL, its command line TXWTF_DB_URL: both, the same.
+    assert database_env(pg, {}) == {"TXWTF_API_DB_URL": pg, "TXWTF_DB_URL": pg,
+                                    "TXWTF_DB_SCHEMA": "txwtf"}
     assert database_env(pg, {"SUBLEVELS_TXWTF_DB_SCHEMA": "tx"})["TXWTF_DB_SCHEMA"] == "tx"
-    assert database_env(pg, {"TXWTF_DB_URL": "sqlite://"}) == {}  # TX.WTF's own wins
+    own = "postgresql+asyncpg://tx@db.example/tx"
+    assert database_env(pg, {"TXWTF_DB_URL": own}) == {"TXWTF_API_DB_URL": own}  # theirs wins
+    assert database_env(pg, {"TXWTF_API_DB_URL": own, "TXWTF_DB_URL": own}) == {}
+    # The JWT secret, likewise: one given under either name goes to both.
+    got = database_env(pg, {"TXWTF_JWT_SECRET": "s"})
+    assert got["TXWTF_API_JWT_SECRET"] == "s" and "TXWTF_JWT_SECRET" not in got
 
 
 # -- the schema -----------------------------------------------------------------------------------

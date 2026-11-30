@@ -40,6 +40,7 @@ def test_embedded_serves_txwtf_on_the_loop(fake_txwtf):
 
 def test_default_without_txwtf_warns_and_runs_without_it(monkeypatch, caplog):
     monkeypatch.setitem(sys.modules, "txwtf", None)  # importing it raises ImportError
+    monkeypatch.setitem(sys.modules, "txwtf.api", None)  # even after another test imported it
     served = []
     p = tx.start(None, None, lambda *a, **k: served.append(a))
     assert p.mode == "off" and served == [] and "not installed" in caplog.text
@@ -47,6 +48,7 @@ def test_default_without_txwtf_warns_and_runs_without_it(monkeypatch, caplog):
 
 def test_embedded_asked_for_without_txwtf_stops(monkeypatch):
     monkeypatch.setitem(sys.modules, "txwtf", None)
+    monkeypatch.setitem(sys.modules, "txwtf.api", None)
     with pytest.raises(SystemExit):
         tx.start("embedded", None, lambda *a, **k: None)
 
