@@ -1279,7 +1279,7 @@ class Hub:
     # What an admin may change while the hub runs, and how each value is read.
     SETTABLE = {
         "name": str, "topic": str, "description": str,
-        "allow_guests": "bool", "kick_notice_all": "bool",
+        "allow_guests": "bool", "kick_notice_all": "bool", "public_lists": "list",
         "bot_nick": "bot", "bot_description": "bot",
         "hub_icon_url": "image_url", "hub_logo_url": "image_url", "hub_category": "category",
         "location_policy": str, "location_countries": "list", "location_unknown": str,
@@ -1299,6 +1299,7 @@ class Hub:
             "min_share": c.min_share, "min_slots": c.min_slots, "max_hubs": c.max_hubs,
             "allow_guests": c.allow_guests, "kick_notice_all": c.kick_notice_all,
             "zpipe": c.zpipe, "public_address": c.public_address,
+            "public_lists": list(c.public_lists),
             "hub_icon_url": c.hub_icon_url, "hub_logo_url": c.hub_logo_url,
             "hub_category": c.hub_category, "encoding": self.encoding_name(),
             "limits": {k: getattr(lim, k) for k in ("login_timeout", "online_message_max",
@@ -1321,6 +1322,10 @@ class Hub:
         kind = self.SETTABLE.get(key)
         if kind is None:
             raise ValueError(f"{key!r} cannot be changed while the hub runs")
+        if key == "public_lists":
+            from ..hublist.public import parse_sources
+            items = value if isinstance(value, list) else str(value).split(",")
+            parse_sources(x for x in items if str(x).strip())  # ValueError: refused
         if kind == "bool":
             v = value if isinstance(value, bool) else str(value).strip().lower() in (
                 "1", "true", "yes", "on")

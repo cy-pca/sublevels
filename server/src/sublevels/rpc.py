@@ -22,6 +22,8 @@ NICK = "sublevels.nick"
 LINK = ("sublevels.link_begin", "sublevels.unlink")
 # A guest's settings, kept per client id until libcvc keeps a document's (guest_settings.py).
 GUEST = ("sublevels.guest_settings", "sublevels.guest_settings_set")
+# The client's Public hubs (LAYOUT §9): the hub lists configured on this hub, by name.
+PUBLIC = ("sublevels.public_lists", "sublevels.public_hubs")
 # Native operators' functions (P6 §6), for ops and admins, under P6's rules for each role (an op
 # may not ban for good or past op_max_ban, nor lift another's ban); analytics too (P11 §6.6).
 OPERATOR = ("sublevels.kick", "sublevels.redirect", "sublevels.ban", "sublevels.unban",
@@ -171,6 +173,24 @@ def register(service: Service) -> list[str]:
         except ValueError as e:
             return {"ok": False, "error": str(e)}
 
+    @export(name=PUBLIC[0], clients=True, timeout=5)
+    def public_lists(ctx):
+        """The hub lists configured on this hub (STATE hublists.sources)."""
+        pl = service.public_lists
+        return {"ok": True, "sources": pl.listing() if pl is not None else []}
+
+    @export(name=PUBLIC[1], clients=True, timeout=45)
+    async def public_hubs(ctx, name, text=""):
+        """The hubs of the configured list ``name`` (never a URL: hublist/public.py), filtered by
+        ``text``."""
+        pl = service.public_lists
+        if pl is None:
+            return {"ok": False, "error": "this hub serves no public lists"}
+        try:
+            return {"ok": True, **await pl.hubs(str(name), str(text or ""))}
+        except KeyError as e:
+            return {"ok": False, "error": str(e).strip("'\"")}
+
     @export(name=LINK[1], clients=True, timeout=5)
     def unlink(ctx):
         """Sign-out: this connection is a guest again."""
@@ -319,4 +339,4 @@ def register(service: Service) -> list[str]:
     async def register_lists(ctx):
         return {"ok": True, **(await service.register_hublists())}
 
-    return [PING, WHOAMI, SAY, NICK, *LINK, *GUEST, *OPERATOR, *CONSOLE, *PEOPLE]
+    return [PING, WHOAMI, SAY, NICK, *LINK, *GUEST, *PUBLIC, *OPERATOR, *CONSOLE, *PEOPLE]

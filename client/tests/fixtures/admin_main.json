@@ -232,7 +232,8 @@
   "name": "Example Hub",
   "name_warning": "",
   "public_address": "hub.example.org",
-  "settable": "allow_guests, bot_description, bot_nick, description, hub_category, hub_icon_url, hub_logo_url, kick_notice_all, location_countries, location_exempt, location_exempt_accounts, location_policy, location_unknown, name, topic",
+  "public_lists": "",
+  "settable": "allow_guests, bot_description, bot_nick, description, hub_category, hub_icon_url, hub_logo_url, kick_notice_all, location_countries, location_exempt, location_exempt_accounts, location_policy, location_unknown, name, public_lists, topic",
   "tls": {
    "keyprint": "",
    "nmdcs_address": "",

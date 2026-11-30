@@ -37,6 +37,7 @@ class Service:
         self.hub = None  # the NMDC hub (sublevels.nmdc.Hub), once the server makes it
         self.hublists = None  # its hub-list registrations (sublevels.nmdc.hublists.Publisher)
         self.hublist = None  # hublist mode (sublevels.hublist.service.Hublist), when it is on
+        self.public_lists = None  # hublist.public.PublicLists: the client's Public hubs
         self.admin_token = ""  # the admin API's bearer token; "" turns the admin API off
         self.identity = None  # identity.Authenticator, when the relay's connections are judged
         self.links = None  # links.Links: guest connections linked to accounts, with identity

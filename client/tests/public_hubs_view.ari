@@ -1,0 +1,27 @@
+# The Public hubs view (components/sublevels/hublists.ari, LAYOUT §9) over
+# client/tests/fixtures/public_hubs.json: what the hub's sublevels.public_lists and public_hubs
+# answer (server/tools/make_public_fixture.py), written where the view's calls would, with one
+# favorite. For `ari snapshot` in FTXUI and tvision (client/tests/run.sh).
+meta: { name: sublevels public hubs view test, min_libcvc: 4.0.11 }
+requires: [json-parse, state-set-tree]
+import: [cvc://components/sublevels/hublists.ari]
+data:
+  lists: { uri: fixtures/public_hubs.json, as: text }
+on_tick: |
+  (if (and (is-null (state-get "hublists.current")) (= (data-status "lists") "ready"))
+    (begin
+      (set d (json-parse (state-get "data.lists.text")))
+      (state-set-tree "hublists.sources" (get-attr d "sources"))
+      (state-set-tree "hublists.hubs" (get-attr (get-attr d "list") "hubs"))
+      (state-set "hublists.count" (get-attr (get-attr d "list") "count"))
+      (state-set "hublists.current" (get-attr (get-attr d "list") "name"))
+      (state-set "favorites.hubs.0.name" "wintermute")
+      (state-set "favorites.hubs.0.address" "dchub://wintermute.example.net:411")
+      (state-set "favorites.hubs.0.description" "the other one")
+      (state-set "favorites.count" "1")))
+windows:
+  - window: Public hubs
+    id: public
+    children:
+      - include: sl_public_hubs
+        args: { id: public }

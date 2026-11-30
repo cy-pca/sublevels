@@ -78,7 +78,9 @@ def parse(xml: bytes) -> list[dict]:
                     "share": num("shared"), "min_share": num("minshare"),
                     "min_slots": num("minslots"), "max_hubs": num("maxhubs"),
                     "max_users": num("maxusers"), "country": (a.get("country") or "")[:2].upper(),
-                    "software": a.get("software", ""), "kp": a.get("kp", "")})
+                    "software": a.get("software", ""), "kp": a.get("kp", ""),
+                    "reliability": (a.get("reliability") or "")[:16],
+                    "rating": (a.get("rating") or "")[:16]})
     return out
 
 

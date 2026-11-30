@@ -20,6 +20,7 @@ import re
 _CLIENT_ID = re.compile(r"[0-9A-Za-z_-]{8,64}")
 MAX_PREFS = 32
 MAX_VALUE = 256
+MAX_FAVORITES = 50  # favorite hubs (STATE favorites.hubs): name, address, description; no password
 MAX_CACHED = 4096
 
 
@@ -46,6 +47,18 @@ def check(settings: dict) -> dict:
         clean[str(k)] = str(v)
     if clean:
         out["prefs"] = clean
+    favs = settings.get("favorites")
+    if favs is not None:
+        if not isinstance(favs, list) or len(favs) > MAX_FAVORITES:
+            raise ValueError(f"favorites: a list of at most {MAX_FAVORITES}")
+        out["favorites"] = []
+        for f in favs:
+            if not isinstance(f, dict):
+                raise ValueError("favorites: each a dict of name, address, description")
+            fav = {k: str(f.get(k) or "")[:MAX_VALUE] for k in ("name", "address", "description")}
+            if not fav["address"]:
+                raise ValueError("favorites: each has an address")
+            out["favorites"].append(fav)  # never a password: STATE keeps those with the host
     return out
 
 

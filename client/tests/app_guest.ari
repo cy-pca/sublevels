@@ -3,7 +3,7 @@
 # renames under the hub's rules (components/sublevels/me.ari), and chats with no sign-in.
 meta: { name: sublevels app guest test, min_libcvc: 4.0.11 }
 requires: [room-call]
-import: [cvc://components/sublevels/me.ari, cvc://components/sublevels/hub.ari]
+import: [cvc://components/sublevels/me.ari, cvc://components/sublevels/hub.ari, cvc://components/sublevels/hublists.ari]
 relay: { room: standup, subscribe: [sublevels] }
 root:
   - text: guest
@@ -24,3 +24,9 @@ tests:
   a_guests_kick_is_refused: |
     (sl-hub-op "main" "kick" (list "ncuser" "no"))
     (assert (string.contains (state-get "view.main.op_result") "forbidden") (state-get "view.main.op_result"))
+  public_lists_are_the_hubs_own: |
+    ; This hub is configured with no public lists: none are listed, and a URL is no list's name.
+    (assert (sl-lists-load))
+    (assert (= (state-get "hublists.sources_count") "0"))
+    (sl-lists-show "http://127.0.0.1:1/admin/console" "")
+    (assert (string.contains (state-get "hublists.error") "no list") (state-get "hublists.error"))

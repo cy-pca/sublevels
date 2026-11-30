@@ -1,0 +1,78 @@
+{
+ "list": {
+  "count": "3",
+  "error": "",
+  "hubs": [
+   {
+    "address": "nmdcs://paladin.example.net:4111",
+    "country": "US",
+    "description": "the sublevels hub",
+    "here": "",
+    "kp": "SHA256/PALADINKEY",
+    "link": "nmdcs://paladin.example.net:4111?kp=SHA256/PALADINKEY",
+    "maxhubs": "10",
+    "maxusers": "1000",
+    "minshare": "5.0 GiB",
+    "minslots": "2",
+    "name": "paladin",
+    "rating": "",
+    "reliability": "98.0%",
+    "shared": "9.0 TiB",
+    "source": "te",
+    "tls": "TLS",
+    "users": "120"
+   },
+   {
+    "address": "dchub://wintermute.example.net:411",
+    "country": "GB",
+    "description": "the other one",
+    "here": "",
+    "kp": "",
+    "link": "dchub://wintermute.example.net:411",
+    "maxhubs": "0",
+    "maxusers": "500",
+    "minshare": "0 B",
+    "minslots": "1",
+    "name": "wintermute",
+    "rating": "",
+    "reliability": "98.0%",
+    "shared": "3.0 TiB",
+    "source": "te",
+    "tls": "",
+    "users": "64"
+   },
+   {
+    "address": "dchub://hub.example.org:411",
+    "country": "DE",
+    "description": "this hub",
+    "here": "this hub",
+    "kp": "",
+    "link": "dchub://hub.example.org:411",
+    "maxhubs": "0",
+    "maxusers": "10000",
+    "minshare": "0 B",
+    "minslots": "0",
+    "name": "Example Hub",
+    "rating": "",
+    "reliability": "98.0%",
+    "shared": "6.0 GiB",
+    "source": "te",
+    "tls": "",
+    "users": "3"
+   }
+  ],
+  "name": "te",
+  "state": "ok",
+  "url": "https://lists.example/hublist.xml"
+ },
+ "sources": [
+  {
+   "count": "3",
+   "error": "",
+   "fetched": "2027-01-15T08:00:00Z",
+   "name": "te",
+   "state": "ok",
+   "url": "https://lists.example/hublist.xml"
+  }
+ ]
+}

@@ -199,6 +199,13 @@ def test_guest_settings_per_client_id(database):
     again = GuestSettings(database)
     assert run(again.get(cid)) == {"nick": "visitor42", "description": "hi",
                                    "prefs": {"theme": "dark", "chat_lines": "200"}}
+    # Favorite hubs (STATE favorites.hubs): name, address, description, and never a password.
+    favs = gs.put(cid, {"favorites": [{"name": "Alpha", "address": "dchub://a.example:411",
+                                       "description": "first", "password": "hunter2"}]})
+    assert favs["favorites"] == [{"name": "Alpha", "address": "dchub://a.example:411",
+                                  "description": "first"}] and favs["nick"] == "visitor42"
+    with pytest.raises(ValueError):
+        gs.put(cid, {"favorites": [{"name": "no address"}]})
     for bad in ({"nick": "x" * 40}, {"prefs": {"a b": "c"}}, {"prefs": "no"}):
         with pytest.raises(ValueError):
             gs.put(cid, bad)

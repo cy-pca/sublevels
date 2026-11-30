@@ -55,6 +55,22 @@ def create_app(service: Service) -> FastAPI:
 
     install(app, service)  # POST /sublevels/link (links.py)
 
+    # The client's Public hubs (LAYOUT §9): the lists configured on this hub, by name only.
+    @app.get("/hublists")
+    def public_lists() -> dict:
+        pl = service.public_lists
+        return {"sources": pl.listing() if pl is not None else []}
+
+    @app.get("/hublists/{name}.json")
+    async def public_hubs(name: str, q: str = "") -> dict:
+        pl = service.public_lists
+        if pl is None:
+            raise HTTPException(404, "this hub serves no public lists")
+        try:
+            return await pl.hubs(name, q)
+        except KeyError as e:
+            raise HTTPException(404, str(e).strip("'\""))
+
     @app.get("/healthz")
     def healthz() -> dict:
         return service.health()

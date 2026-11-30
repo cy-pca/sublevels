@@ -82,6 +82,22 @@ for backend in ftxui tvision; do
   done
 done
 
+# Public hubs (LAYOUT §9): the hub's configured lists, their hubs and the favorites.
+for backend in ftxui tvision; do
+  out=$work/public-$backend.txt
+  "$ari" snapshot --backend "$backend" --component-path "$client" --frames 8 --width 220 \
+    --height 40 "$here/public_hubs_view.ari" >"$out" 2>&1
+  missing=()
+  for w in "Lists on this hub" "2027-01-15T08:00:00Z" "paladin" "9.0 TiB" "SHA256/PALADINKEY" \
+           "this hub" "dchub://wintermute.example.net:411" "98.0%" "Favorite hubs (this device)" \
+           "[ Copy ]" "[ Remove ]"; do
+    grep -qF -- "$w" "$out" || missing+=("$w")
+  done
+  if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
+  if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: Public hubs"
+  else fail "$backend: Public hubs: missing ${missing[*]}"; cat "$out"; fi
+done
+
 # The op's view: the same console, read-only where the server owns the setting.
 "$ari" snapshot --net --component-path "$client" --frames 8 --width 140 --height 44 \
   "$here/admin_view.ari" --tab Hub --role op >"$work/op.txt" 2>&1
