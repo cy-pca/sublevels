@@ -68,7 +68,8 @@ Everything in §1-§4, plus Joe's additions, shown in the admin console (spec/cl
 
 ### 6.1 Live snapshots
 
-All of §1's rows, from the online set, in `admin.<h>.stats.live`:
+All of §1's rows, from the online set. The geographic ones are in `admin_geo.<h>.online`
+(STATE.md "People and geography"); the rest are in `admin.<h>.stats.live`:
 - totals;
 - the share distribution;
 - active / passive / relay (relay is D6's third mode);
@@ -101,7 +102,8 @@ the connection log (D13), so they can be rebuilt for any past window.
 
 ### 6.3 From the connection log
 
-The connection log (D13; one row per connection, in D17's database) answers, for any time window:
+The connection log (D13; one row per connection, in D17's database) answers, for any time window
+(the geographic parts in `admin_geo.<h>.history`):
 - connections and unique client ids per country, region, city and ASN;
 - logins per day and per hour of day (the hub's busy hours);
 - session length (median, 90th percentile);
@@ -109,6 +111,9 @@ The connection log (D13; one row per connection, in D17's database) answers, for
 - refusals by reason (bans, location policy D12, capacity, wrong password).
 
 ### 6.4 People (Joe's additions, 2026-11-30)
+
+In `admin_people.<h>` (search) and `admin_person.<h>` (one person), STATE.md "People and geography".
+
 
 - **User lookup,** including users not online, by nick, account, client id, IP or range.
 - **Login history** by IP, by client id, and by account, each row a connection from the log.

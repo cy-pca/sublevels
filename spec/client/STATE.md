@@ -140,6 +140,25 @@ Actions (role-gated, as P6 §6): `kick h u reason`, `redirect h u address reason
 `ban h target duration reason`, `unban h target`, `set h key value`, `save_doc h which text`,
 `register_lists h`.
 
+**People and geography** (P11 §6.3-§6.5; built in cy-pca/sublevels#68). These sit beside
+`admin.<h>`, so refreshing the console's subtree leaves them alone. Every field is text, and times are
+ISO 8601. A person is `account:<name>` once logged in, otherwise `id:<client id>` (a guest is its
+client id). An account's machines are its client ids. Operators and admins both see addresses.
+
+| Path | Holds |
+|---|---|
+| `admin_people.<h>.{query, kept}` and `.rows` | a people search: `key, kind (account or guest), online, nick, account, client_id, address, country, city, client, logins, machines, addresses, first_seen, last_seen` |
+| `admin_person.<h>.{key, total, offset}` | one person, and the page of their history shown |
+| `admin_person.<h>.online` (rows) | that person's live connections |
+| `admin_person.<h>.history` (rows) | `opened, closed, nick, account, client_id, address, country, city, client, version, protocol, close_reason` |
+| `admin_person.<h>.{machines, addresses, nicks, accounts}` (rows) | `value, logins, first_seen, last_seen, country, client` |
+| `admin_geo.<h>.{days, attribution}` | the window in days, and the GeoLite2 attribution line |
+| `admin_geo.<h>.online.{users, countries, cities}` | now: users, `countries` rows (`country, users`), `cities` rows (`country, region, city, users`) |
+| `admin_geo.<h>.history.{logins, people, countries, regions, cities}` | over the window: totals, and rows of `country, region, city, logins, people, bytes` |
+
+Actions: `people h TEXT` (search), `person h KEY` (`account:`, `id:`, `ip:` or `nick:`),
+`geo h DAYS`.
+
 ## The fake adapter
 
 `client/tests/fixtures/*.json` hold trees in this shape, and the fake adapter writes them, then
