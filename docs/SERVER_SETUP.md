@@ -1,0 +1,259 @@
+# Setting up a sublevels server, start to finish
+
+How to bring up a public sublevels site on one Linux host. It covers the NMDC hub, its embedded
+TX.WTF (accounts and sign-in), the browser app, the hub lists, mail and backups, and the first
+admin. It follows thistledown.sublevels.net, the first one (2026-11-29 and 30); its values are the
+examples. [DEPLOY.md](DEPLOY.md) is the reference for the unit and the hub's settings;
+[DATABASE.md](DATABASE.md) and [IDENTITY.md](IDENTITY.md) are the designs behind them.
+
+## What you end up with
+
+| Address | What answers |
+|---|---|
+| `dchub://HOST:411`, `nmdcs://HOST:411` | The hub: plain NMDC and TLS on one port, told apart by the first byte |
+| `nmdcs://HOST:4111` | NMDCS only, for clients that want a TLS-only port |
+| `HOST:2501` | Push registrations from other hubs, in hublist mode |
+| `https://HOST/` | The sublevels app (arigl-web), with TX.WTF sign-in |
+| `https://HOST/app` | TX.WTF's own pages: sign-up, sign-in, admin |
+| `https://HOST/hublist.xml.bz2` | The hub list, in hublist mode |
+| `wss://HOST/relay-ws` | The relay's WebSocket for the browser app |
+
+Behind Apache, on loopback only: the relay (7700-7702), the hub's HTTP API (8411), TX.WTF (8086)
+and PostgreSQL (5432).
+
+## 1. The host
+
+- **A VM with a public address.** Ubuntu 24.04 works; 2 vCPU and 2 GB is enough to start. Inbound
+  411, 4111, 2501, 80 and 443 must reach it. Check each from outside with a throwaway listener
+  before installing anything: a closed port can time out instead of refusing, so silence proves
+  nothing.
+- **A name**, as an A record, for example `thistledown.sublevels.net → 38.57.161.74`. TX.WTF needs a
+  name with no port: nicotina's sign-in names its credential `txwtf.<host>`, which can't hold a `:`.
+- **Packages:** `apache2`, `certbot`, `python3-certbot-apache`, `git`, `python3-venv`, `bzip2`.
+- **A service user:** `useradd --system --home-dir /var/lib/sublevels --shell /usr/sbin/nologin sublevels`.
+- **The cvcpkg CLI** in its own venv: `python3 -m venv /opt/cvcpkg-cli && /opt/cvcpkg-cli/bin/pip install "cvcpkg @ git+https://github.com/cy-pca/cvcpkg@master"`.
+
+## 2. The certificate
+
+1. Make an Apache vhost for the name (`ServerName HOST`, a DocumentRoot such as `/var/www/HOST`).
+2. `certbot --apache -d HOST --redirect` gives a Let's Encrypt certificate, HTTPS and the renewal
+   timer.
+3. The hub reads its own copy. Add a certbot deploy hook that installs `fullchain.pem` and
+   `privkey.pem` into `/var/lib/sublevels/<hub>/tls/`, owned by `sublevels`, and run it once by hand
+   ([DEPLOY.md §4](DEPLOY.md)). The hub reloads the copy when it changes; nothing restarts.
+
+The keyprint (`SHA256/…`, shown at the hub API's `/stats`) changes at every renewal.
+
+## 3. Install
+
+```sh
+/opt/cvcpkg-cli/bin/cvcpkg install sublevels==X txwtf-cp312==Y \
+    libcvc==4.0.11+cvc.2 arisrvx==4.0.11+cvc.1 pycvc-cp312==4.0.11+cvc.1 \
+    --prefix /opt/sublevels --config release --link shared --no-fallback-to-source
+```
+
+- **Pin libcvc, arisrvx and pycvc together.** `sublevels` asks for `arisrvx >=4.0.2` with no libcvc
+  version, and an unpinned resolve can pick `libcvc-cuda`. Use the three pins `server/ci/install.sh`
+  uses.
+- **Never install into a running prefix.** cvcpkg replaces shared libraries in place, and the
+  running hub crashes (it segfaulted in libgrpc on thistledown). Stop the unit first.
+- **After every upgrade, delete the package's `__pycache__`** (`find /opt/sublevels/lib/python3.12/site-packages/sublevels -name __pycache__ -prune -exec rm -rf {} +`).
+  cvcpkg gives every installed file the same timestamp. A `.pyc` that root wrote under an older
+  version then still matches any same-size source, so Python runs the old code. thistledown
+  reported 0.2.1 after the 0.2.2 upgrade this way.
+- **Install as root with umask 022.** A restrictive umask (077) left the prefix unreadable to the
+  `sublevels` user, and the unit failed with 203/EXEC.
+
+## 4. The database: one PostgreSQL for the hub and TX.WTF
+
+One server per deployment, with schema `sublevels` for the hub and schema `txwtf` for TX.WTF (D17,
+[DATABASE.md](DATABASE.md)).
+
+1. **The server:** `cvcpkg install postgresql-server postgresql-client` into its own prefix, for
+   example `/opt/postgresql-18.4`. On Ubuntu 24.04 you need postgresql-server **18.4+cvc.4 or later**
+   (cvc.3 and older link Ubuntu 22.04's ICU 70 and won't start).
+2. **Credentials:** generate a password each for the superuser and the `sublevels` and `txwtf`
+   roles. Keep them in root-only env files (mode 0600), for example `/etc/hubs-db/sublevels.env`
+   holding `SUBLEVELS_DB_URL=postgresql://sublevels:…@127.0.0.1:5432/hubs` and
+   `SUBLEVELS_DB_SCHEMA=sublevels`. Never put them on a command line or in a repository.
+3. **A unit** running `postgres` as a `postgres` system user, on `127.0.0.1` only, sized for the VM,
+   with statement logging off (so `ALTER ROLE … PASSWORD` never reaches a log).
+4. **initdb, then the database:**
+   - `initdb` with scram-sha-256 and the builtin C.UTF-8 locale (this build has no ICU);
+   - database `hubs` owned by `sublevels`;
+   - schemas `sublevels` and `txwtf`, each owned by its role;
+   - `ALTER ROLE … IN DATABASE hubs SET search_path` to its own schema;
+   - `REVOKE ALL` from `PUBLIC` on `public` and on the database.
+
+   Send the SQL to `psql` on stdin, never as arguments. TX.WTF doesn't read `TXWTF_DB_SCHEMA`, so the
+   `txwtf` role's search_path is what puts its tables in `txwtf`.
+
+The hub's Alembic migrations run when it starts, and the hub imports any pre-D17 data files from
+its data directory once.
+
+## 5. TX.WTF, embedded
+
+TX.WTF runs inside the hub's process (`--txwtf embedded --txwtf-listen 127.0.0.1:8086`) and is
+the account root: sign-in, accounts and roles (IDENTITY.md).
+
+1. **Its secrets**, in a root-only env file read by the unit, for example `/etc/sublevels/<hub>-txwtf.env`:
+   - `TXWTF_ENV=production`;
+   - `TXWTF_API_DB_URL` and `TXWTF_DB_URL`: the `txwtf` role's URL with `postgresql+asyncpg://`. The
+     embedded app reads the first and the `txwtf` CLI the second; since #64 the hub copies one to
+     the other;
+   - `TXWTF_API_JWT_SECRET` and `TXWTF_JWT_SECRET`: one random secret;
+   - `TXWTF_LOCAL_DOMAIN=HOST`;
+   - `TXWTF_STORAGE_PATH` under the hub's state directory (the unit's file system is read-only
+     elsewhere).
+2. **Its schema**, once, as the service user, from a directory under its state directory:
+   - `txwtf init-db --skip-root-user` creates the tables, TX.WTF's system user and its `user` and
+     `root` (admin) groups, **and no accounts**;
+   - then, with `share/txwtf/alembic.ini`: `alembic stamp head`, then `alembic upgrade head`.
+3. **The unit:** a drop-in for `sublevels@<hub>` that adds `EnvironmentFile=` for this file and the
+   database file, `WorkingDirectory=` the TX.WTF directory, and `Requires=`/`After=` the PostgreSQL
+   unit.
+
+Restart the hub twice and check that TX.WTF's rows are still there. Its default database URL is
+in-memory SQLite, so a missing `TXWTF_API_DB_URL` loses every account at restart.
+
+## 6. The first admin
+
+**Register the operator's account first, before the site is announced.** TX.WTF makes the first
+account that signs up (user id 1, after its system user, id 0) its super-admin: `is_admin`, and a
+member of the `root` group. Registration is open by default, so whoever signs up first on a new site
+owns it.
+
+1. Open `https://HOST/app` and sign up.
+2. Check: `select id, username, is_admin from txwtf."user"` shows id 1 with `is_admin` true, and
+   `txwtf.groupassociation` has it in `root`.
+3. That account is the hub's `admin` when it signs in. The relay's authenticate hook (#62) asks
+   TX.WTF's `/user/` and gives site admins `admin` and `op`.
+   - Other groups map with `SUBLEVELS_TXWTF_ROLES=group=role,…`.
+   - More TX.WTF admins come from the first admin's TX.WTF admin pages, or `txwtf group add-user root <name>`.
+4. **For NMDC clients**, which can't use a TX.WTF password yet (identity I3), add hub accounts:
+   `sublevels accounts add NICK --role admin`, with the password from stdin, over TLS.
+5. **Optional:** TX.WTF's invite-only mode closes sign-up to people with an invite.
+
+## 7. The hub's settings and unit
+
+Follow [DEPLOY.md](DEPLOY.md) §2, §3 and §5: `sublevels unit` writes the template, and
+`/etc/sublevels/<hub>.env` holds the settings. For a public hub with everything above:
+
+- in `SUBLEVELS_SERVE_ARGS`:
+  - the relay on loopback (`--state-listen 127.0.0.1:7700`, `--media-listen 127.0.0.1:7701`,
+    `--ws-listen 127.0.0.1:7702`), with `--room <hub>`;
+  - `--nmdc 0.0.0.0:411 --nmdcs 0.0.0.0:4111 --http 127.0.0.1:8411`;
+  - `--txwtf embedded --txwtf-listen 127.0.0.1:8086`;
+  - `--hublist-mode` to be a hub list too;
+- `SUBLEVELS_DETECT_TLS=1`, so 411 takes TLS as well;
+- the hub's identity:
+  - `SUBLEVELS_HUB_NAME`, `SUBLEVELS_HUB_DESCRIPTION`;
+  - `SUBLEVELS_HUB_OWNER` (a contact address: it's the list entry's Email);
+  - `SUBLEVELS_HUB_COUNTRY` (when there's no GeoIP database);
+- the addresses: `SUBLEVELS_PUBLIC_ADDRESS=HOST:411`, `SUBLEVELS_NMDCS_ADDRESS=nmdcs://HOST:411`;
+- the hub's texts: `SUBLEVELS_MOTD_FILE`, `SUBLEVELS_RULES_FILE`;
+- `SUBLEVELS_HUBLISTS`, the push targets (§9), and `SUBLEVELS_HUBLIST_NAME`, `SUBLEVELS_HUBLIST_URL`
+  for its own list;
+- `SUBLEVELS_ADMIN_TOKEN_FILE`.
+
+`systemctl enable --now sublevels@<hub>`. The data directory is `/var/lib/sublevels/<hub>`.
+
+## 8. Apache and the browser app
+
+In the HTTPS vhost, in this order (the first match wins):
+
+```apache
+ProxyPreserveHost On
+RequestHeader set X-Forwarded-Proto "https"
+ProxyPass        /.well-known !
+ProxyPassMatch   "^/$" !
+ProxyPass        /index.html !
+ProxyPassMatch   "^/(app\.ari|admin\.ari|admin_app\.ari|app\.policy|ariadne\.config\.json|cvc-audio-worklet\.js|hub\.html|LICENSE|THIRD_PARTY_NOTICES\.md)$" !
+ProxyPassMatch   "^/arigl" !
+ProxyPass        /components/ !
+ProxyPass        /nicotina/ !
+ProxyPassMatch   "^/(hublist(-[a-z]{2})?\.xml(\.bz2)?)$" "http://127.0.0.1:8411/$1"
+ProxyPass        /relay-ws ws://127.0.0.1:7702/ upgrade=websocket
+ProxyPassReverse /relay-ws ws://127.0.0.1:7702/
+ProxyPass        / http://127.0.0.1:8086/ upgrade=websocket
+ProxyPassReverse / http://127.0.0.1:8086/
+```
+
+- **Modules:** `headers`, `proxy`, `proxy_http` and `proxy_wstunnel`.
+- **The rules:**
+  - the app's files come from DocumentRoot;
+  - the hub list comes from the hub (never its `/admin`);
+  - `/relay-ws` goes to the relay, and passes `Sec-WebSocket-Protocol` through, which carries the
+    sign-in token;
+  - everything else goes to TX.WTF.
+- **`ProxyPass` matches whole path segments.** `ProxyPass /arigl !` doesn't cover `/arigl.wasm`, so
+  prefixes like that need `ProxyPassMatch`.
+- **The app** ([client/README.md](../client/README.md)):
+
+  ```sh
+  cvcpkg install arigl-web --platform wasm --prefix W
+  client/web/build.sh OUT --nicotina NICOTINA/share/nicotina --arigl-web W/share/arigl-web \
+      --origin https://HOST --base / --room <hub>
+  ```
+
+  Serve OUT as the DocumentRoot. The page needs a browser with JSPI (current Chrome) and no
+  cross-origin isolation headers.
+
+## 9. Hub lists
+
+- **Push targets** in `SUBLEVELS_HUBLISTS`: `hublist.te-home.net`, `hublist.pwiam.com:2501`,
+  `reg.dchublist.org:2501`, and the network's own lists, for example `thistledown.sublevels.net`. The
+  hub pushes every 15 minutes, and `GET /admin/hublists` shows each result.
+- **A push alone doesn't list a new hub on te-home.net.** te-home's pinger never visited thistledown
+  after 66 pushes. Add the hub once with its form (`https://www.te-home.net/?do=hublist&action=add`),
+  then ask its operators (in `nmdcs://nemesis.te-home.net:411`) to put it in your network and show its
+  TLS address. dchublist.biz has the same kind of form. Both have a CAPTCHA, so a person submits them.
+- **Lists that need an account:** hublist.pwiam.com and dchublist.org.
+- **DCNF's list** takes a GitHub issue ("Submit a Hub"), and also merges te-home and dchublist.org.
+- **In hublist mode**, the site's own list lists the hub itself, at `dchub://` and at `nmdcs://` with
+  the keyprint.
+
+## 10. Mail for TX.WTF
+
+TX.WTF needs SMTP for verification and password resets. On the cluster this is the Mail-in-a-Box at
+mx.xs.atxcf.sx, delegated a subdomain so it serves that name's mail records. The parent zone's own
+mail is untouched.
+
+1. On MIAB, add a mailbox `noreply@HOST`, which registers the domain, and set a custom A record for
+   `HOST` to the hub's address. MIAB then serves A, MX, SPF, DKIM and DMARC for `HOST`. Check it with
+   `dig @ns1.mx.xs.atxcf.sx HOST A/MX` before delegating.
+2. In the parent zone, replace `HOST`'s A record with `NS ns1.mx.xs.atxcf.sx.` and `ns2…`. No glue
+   is needed: the nameservers are outside the zone.
+3. Point TX.WTF's email settings (its admin API, `PUT /email/settings`, as txwtf-fleet's
+   `setup-mailbox.sh` does) at MIAB: SMTP 587 with STARTTLS, sender `noreply@HOST`. Then send a test.
+
+## 11. Backups
+
+A daily systemd timer on the host sends a `pg_dump -Fc` of `hubs` (both schemas) and a tar of the
+hub's data and settings (without secrets) offsite. thistledown's version is in cy-pca/provisioning
+`backups/thistledown/` and `docs/BACKUPS.md`. Restore one dump into a scratch database before
+trusting it.
+
+## 12. Checks before telling anyone
+
+- From outside:
+  - `$Lock` on 411, plain and TLS;
+  - TLS on 4111;
+  - the certificate verifies;
+  - a real client (EiskaltDC++ from cvcpkg, `eiskaltdcpp-interop`) logs in, chats, sends a PM and
+    finds a file by search.
+- `https://HOST/`: the app loads its shell and sign-in. `/app` and `/health` answer.
+  `/hublist.xml.bz2` lists the hub. `wss://HOST/relay-ws` upgrades (101).
+- TX.WTF's `/user/` refuses a bogus token (401). That's the call the relay's hook makes.
+- The operator's account is admin (§6), and nothing else exists that you didn't create.
+
+## Upgrades
+
+1. Run the backup.
+2. Stop the hub.
+3. Install the new version with the pins (§3).
+4. Delete the package's `__pycache__`.
+5. `sublevels unit > /etc/systemd/system/sublevels@.service`, then `daemon-reload`.
+6. Start it, then check that `/healthz` shows the new version.
+
+Migrations run at start.
