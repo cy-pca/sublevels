@@ -156,12 +156,12 @@ class ConnLog:
                           t.c.region, t.c.city, t.c.client, t.c.version)
                 .join_from(agg, t, sa.and_(self._person_key() == agg.c.key,
                                            t.c.opened_at == agg.c.last_seen))
-                .order_by(agg.c.last_seen.desc()))
+                .order_by(agg.c.last_seen.desc(), t.c.id.desc()))
 
         async def go(conn):
             seen, out = set(), []
             for r in await conn.execute(last):
-                if r.key in seen:  # two connections at the same instant: one row
+                if r.key in seen:  # two connections at the same instant: the later row
                     continue
                 seen.add(r.key)
                 out.append(dict(r._mapping))
