@@ -278,7 +278,17 @@ by all three parts:
 - **One guest list for the host.** Today the registry keeps records for one run and its bans in
   memory, and the hub keeps its own bans (P6). The sublevels service keeps the lasting record: the
   connection log it already writes (D13), with the guest id on every row from every part, and one
-  ban and throttle list keyed by guest id, address and range. It applies the list:
+  ban and throttle list keyed by guest id, address and range. **Relay connections get rows too**
+  (2026-11-30, for the guest link):
+  - **Opened** when the authenticate hook admits the connection. The row has the principal, the
+    client id when the hook sees one, the transport, the address (behind the TLS proxy, the
+    forwarded one), and protocol `relay`.
+  - **Closed** at a close hook once libcvc has one (transfix/libcvc#1653). Until then a row closes
+    after the 120 s without calls that already ends a guest link, with the close reason `quiet`.
+  - **Signing in** (CLIENT_UI §1) sets the account on the open row, and signing out clears it.
+  - **A principal admitted again** opens a new row, and ends any link the old one held.
+
+  It applies the list:
   - on the relay, through the guest verdict (a banned id is refused, a throttled one gets lower
     call limits), and by restoring its bans into the registry at start (`host.clients.ban` from
     Python, L6);
