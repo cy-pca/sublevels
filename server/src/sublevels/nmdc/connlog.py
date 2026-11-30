@@ -150,7 +150,8 @@ class ConnLog:
                          sa.func.max(t.c.opened_at).label("last_seen"),
                          sa.func.count(sa.distinct(t.c.client_id)).label("client_ids"),
                          sa.func.count(sa.distinct(t.c.address)).label("addresses"))
-               .where(*where).group_by(key).order_by(sa.desc("last_seen"))
+               .where(*where).group_by(key)
+               .order_by(sa.desc("last_seen"), sa.func.max(t.c.id).desc())
                .limit(max(1, min(limit, 500))).subquery())
         last = (sa.select(agg, t.c.nick, t.c.account, t.c.client_id, t.c.address, t.c.country,
                           t.c.region, t.c.city, t.c.client, t.c.version)
@@ -204,7 +205,7 @@ class ConnLog:
                               sa.func.max(t.c.country).label("country"),
                               sa.func.max(t.c.client).label("client"))
                     .where(*where, col_.is_not(None)).group_by(col_)
-                    .order_by(sa.desc("last_seen")).limit(200))
+                    .order_by(sa.desc("last_seen"), sa.func.max(t.c.id).desc()).limit(200))
 
         async def go(conn):
             total = (await conn.execute(sa.select(sa.func.count()).select_from(t)
