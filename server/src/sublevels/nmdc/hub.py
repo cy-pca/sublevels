@@ -68,6 +68,13 @@ def _chat_line(m: dict) -> str:
     return f"[{when}] {m['nick']}: {m['text']}"
 
 
+def _in_net(address, net) -> bool:
+    try:
+        return ipaddress.ip_address(address) in net
+    except (ValueError, TypeError):
+        return False
+
+
 class Conn(Protocol):
     def write(self, data: bytes) -> None: ...
 
@@ -959,22 +966,60 @@ class Hub:
         rows = sorted(by.values(), key=lambda r: -(r["last_seen"] or 0))[:max(1, min(limit, 500))]
         return {"people": rows, "kept": self.connlog is not None}
 
-    async def person(self, key: str, limit: int = 100, offset: int = 0) -> dict:
-        """One person's history (ConnLog.person), with their live connections first."""
+    async def person(self, key: str, limit: int = 100, offset: int = 0, actor: str = "") -> dict:
+        """One person's history (ConnLog.person), with their live connections first. Opening one
+        is recorded in the operator log (P11 §6.6) as ``view_history``, by ``actor``."""
+        import ipaddress
+
         kind, _, value = key.partition(":")
-        field = {"account": "account", "id": "client_id", "ip": "address", "nick": "nick"}.get(kind)
+        field = {"account": "account", "id": "client_id", "ip": "address", "nick": "nick",
+                 "net": "address"}.get(kind)
         if field is None or not value:
-            raise ValueError(f"{key!r}: account:<name>, id:<client id>, ip:<address> or nick:<nick>")
-        fold = kind in ("account", "nick")
-        live = [r for r in self._live_rows()
-                if (str(r.get(field) or "").casefold() == value.casefold() if fold
-                    else r.get(field) == value)]
+            raise ValueError(f"{key!r}: account:<name>, id:<client id>, ip:<address>, "
+                             "net:<cidr> or nick:<nick>")
+        if kind == "net":
+            try:
+                net = ipaddress.ip_network(value, strict=False)
+            except ValueError:
+                raise ValueError(f"{value!r} is not a network (a.b.c.d/n)") from None
+            match = lambda r: _in_net(r.get("address"), net)  # noqa: E731
+        elif kind in ("account", "nick"):
+            match = lambda r: str(r.get(field) or "").casefold() == value.casefold()  # noqa: E731
+        else:
+            match = lambda r: r.get(field) == value  # noqa: E731
+        live = [r for r in self._live_rows() if match(r)]
+        self.oplog("view_history", actor or "admin", key, "")
         if self.connlog is not None:
             out = await self.connlog.person(key, limit, offset)
         else:
             out = {"key": key, "total": 0, "history": [], "machines": [], "addresses": [],
                    "nicks": [], "accounts": []}
         return {**out, "online": live, "kept": self.connlog is not None}
+
+    async def accounts_table(self) -> dict:
+        """The registered accounts (P11 §4, §6.4): each with its role, whether it is online and
+        with what, its logins, its client ids (machines), and its first and last login."""
+        accounts = getattr(self.accounts, "accounts", None)
+        if not isinstance(accounts, dict):
+            return {"accounts": [], "kept": self.connlog is not None}
+        seen = await self.connlog.accounts_seen() if self.connlog is not None else {}
+        online = {s.account.casefold(): s for s in self.users.values() if s.account}
+        rows = []
+        for key, a in sorted(accounts.items()):
+            st = seen.get(key, {})
+            u = online.get(key)
+            row = self.log_row(u) if u is not None else {}
+            rows.append({"nick": a["nick"], "role": a["role"], "location_exempt": a["location_exempt"],
+                         "online": u is not None, "logins": st.get("logins", 0),
+                         "client_ids": st.get("client_ids", 0),
+                         "first_seen": st.get("first_seen"), "last_seen": st.get("last_seen"),
+                         "address": row.get("address") or st.get("address"),
+                         "country": row.get("country") or st.get("country"),
+                         "client": row.get("client") or st.get("client"),
+                         "share": u.info.share if u is not None and u.info else None,
+                         "mode": u.mode if u is not None else "",
+                         "online_since": row.get("opened_at")})
+        return {"accounts": rows, "kept": self.connlog is not None}
 
     async def geo_stats(self, days: float = 7.0, top: int = 25) -> dict:
         """Where people connect from: online now (by country, region and city) and over the

@@ -7,6 +7,7 @@
     {
      "bytes": "521 B",
      "city": "",
+     "client_ids": "1",
      "country": "",
      "logins": "1",
      "people": "1",
@@ -15,21 +16,25 @@
     {
      "bytes": "522 B",
      "city": "London",
+     "client_ids": "1",
      "country": "GB",
      "logins": "1",
      "people": "1",
      "region": "England"
     }
    ],
+   "client_ids": "2",
    "countries": [
     {
      "bytes": "522 B",
+     "client_ids": "1",
      "country": "GB",
      "logins": "1",
      "people": "1"
     },
     {
      "bytes": "521 B",
+     "client_ids": "1",
      "country": "",
      "logins": "1",
      "people": "1"
@@ -40,6 +45,7 @@
    "regions": [
     {
      "bytes": "521 B",
+     "client_ids": "1",
      "country": "",
      "logins": "1",
      "people": "1",
@@ -47,6 +53,7 @@
     },
     {
      "bytes": "522 B",
+     "client_ids": "1",
      "country": "GB",
      "logins": "1",
      "people": "1",
@@ -93,6 +100,7 @@
   }
  },
  "people": {
+  "accounts": [],
   "kept": "true",
   "query": "",
   "rows": [

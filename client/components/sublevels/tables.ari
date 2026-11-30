@@ -162,11 +162,32 @@ units:
     type: table
     id: "{id}"
     rows: (state-get "{rows}")
-    columns: [country, region, city, logins, people, bytes]
+    columns: [country, region, city, logins, people, client ids, bytes]
     cells:
       - { text: "", bind: "{rows}.{i}.country" }
       - { text: "", bind: "{rows}.{i}.region" }
       - { text: "", bind: "{rows}.{i}.city" }
       - { text: "", bind: "{rows}.{i}.logins" }
       - { text: "", bind: "{rows}.{i}.people" }
+      - { text: "", bind: "{rows}.{i}.client_ids" }
       - { text: "", bind: "{rows}.{i}.bytes" }
+  sl_table_accounts:
+    args: { rows: admin_people.hub.accounts, id: accounts }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: [nick, role, online, country, address, client, share, mode, online since, logins, machines, first login, last login]
+    cells:
+      - { text: "", bind: "{rows}.{i}.nick" }
+      - { text: "", bind: "{rows}.{i}.role" }
+      - { text: "", bind: "{rows}.{i}.online" }
+      - { text: "", bind: "{rows}.{i}.country" }
+      - { text: "", bind: "{rows}.{i}.address" }
+      - { text: "", bind: "{rows}.{i}.client" }
+      - { text: "", bind: "{rows}.{i}.share" }
+      - { text: "", bind: "{rows}.{i}.mode" }
+      - { text: "", bind: "{rows}.{i}.online_since" }
+      - { text: "", bind: "{rows}.{i}.logins" }
+      - { text: "", bind: "{rows}.{i}.machines" }
+      - { text: "", bind: "{rows}.{i}.first_seen" }
+      - { text: "", bind: "{rows}.{i}.last_seen" }

@@ -146,7 +146,8 @@ def register(service: Service) -> list[str]:
         if service.hub is None:
             return {"ok": False, "error": "no hub"}
         try:
-            return {"ok": True, **await service.hub.person(str(key), int(limit), int(offset))}
+            return {"ok": True, **await service.hub.person(str(key), int(limit), int(offset),
+                                                           actor=_actor(ctx))}
         except ValueError as e:
             return {"ok": False, "error": str(e)}
 
@@ -168,7 +169,7 @@ def register(service: Service) -> list[str]:
         from .nmdc.console import person_tree
         try:
             return {"ok": True, "tree": await person_tree(service.hub, str(key), int(limit),
-                                                          int(offset))}
+                                                          int(offset), actor=_actor(ctx))}
         except ValueError as e:
             return {"ok": False, "error": str(e)}
 

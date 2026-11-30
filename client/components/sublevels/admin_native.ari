@@ -58,7 +58,9 @@ functions: |
     (if (= verb "people")
       (return (sl-native-part h "people" (str-concat "?limit=100&q=" (url-encode (if (is-null (nth a 0)) "" (nth a 0)))))))
     (if (= verb "person")
-      (return (sl-native-part h "person" (str-concat "/" (url-encode (nth a 0)) "?limit=100"))))
+      (return (sl-native-part h "person" (str-concat "/" (url-encode (nth a 0)) "?limit=100&by="
+                                                     (url-encode (if (= (sl-text (state-get "me.nick")) "")
+                                                                   "admin console" (sl-text (state-get "me.nick"))))))))
     (if (= verb "geo")
       (return (sl-native-part h "geo" (str-concat "?days=" (url-encode
                                                              (if (or (is-null (nth a 0)) (= (nth a 0) "")) "7" (sl-text (nth a 0))))))))

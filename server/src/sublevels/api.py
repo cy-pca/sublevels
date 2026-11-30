@@ -142,10 +142,11 @@ def create_app(service: Service) -> FastAPI:
         return await people_tree(_ops().hub, q, limit)
 
     @app.get("/admin/console/person/{key:path}", dependencies=[Depends(operator)])
-    async def admin_console_person(key: str, limit: int = 100, offset: int = 0) -> dict:
+    async def admin_console_person(key: str, limit: int = 100, offset: int = 0,
+                                   by: str = "admin console") -> dict:
         from .nmdc.console import person_tree
         try:
-            return await person_tree(_ops().hub, key, limit, offset)
+            return await person_tree(_ops().hub, key, limit, offset, actor=by)
         except ValueError as e:
             raise HTTPException(422, str(e))
 
@@ -279,13 +280,19 @@ def create_app(service: Service) -> FastAPI:
         return await _ops().hub.people(q, limit)
 
     @app.get("/admin/people/{key:path}", dependencies=[Depends(operator)])
-    async def admin_person(key: str, limit: int = 100, offset: int = 0) -> dict:
+    async def admin_person(key: str, limit: int = 100, offset: int = 0,
+                           by: str = "admin API") -> dict:
         """One person's logins, machines (client ids), addresses and nicks: key is
         account:<name>, id:<client id>, ip:<address> or nick:<nick>."""
         try:
-            return await _ops().hub.person(key, limit, offset)
+            return await _ops().hub.person(key, limit, offset, actor=by)
         except ValueError as e:
             raise HTTPException(422, str(e))
+
+    @app.get("/admin/accounts", dependencies=[Depends(operator)])
+    async def admin_accounts() -> dict:
+        """The registered accounts, with their logins, machines and last login (P11 §4)."""
+        return await _ops().hub.accounts_table()
 
     @app.get("/admin/geo", dependencies=[Depends(operator)])
     async def admin_geo(days: float = 7.0, top: int = 25) -> dict:

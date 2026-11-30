@@ -15,6 +15,7 @@ only.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 from typing import Any
 
@@ -174,12 +175,24 @@ class ConnLog:
         sa, t = self.sa, self.table
         kind, _, value = key.partition(":")
         col = {"account": t.c.account, "id": t.c.client_id, "ip": t.c.address}.get(kind)
-        if kind == "nick":
+        if kind == "net":  # an address range (P11 §6.4): the addresses the log has in it
+            try:
+                net = ipaddress.ip_network(value, strict=False)
+            except ValueError:
+                raise ValueError(f"{value!r} is not a network (a.b.c.d/n)") from None
+
+            async def addresses(conn):
+                return [r[0] for r in await conn.execute(
+                    sa.select(t.c.address).where(t.c.address.is_not(None)).distinct())]
+            inside = [a for a in await self.db.read(addresses) if _in(a, net)][:1000]
+            cond = t.c.address.in_(inside) if inside else sa.false()
+        elif kind == "nick":
             cond = sa.func.lower(t.c.nick) == value.lower()
         elif col is not None:
             cond = sa.func.lower(col) == value.lower() if kind == "account" else col == value
         else:
-            raise ValueError(f"{key!r}: account:<name>, id:<client id>, ip:<address> or nick:<nick>")
+            raise ValueError(f"{key!r}: account:<name>, id:<client id>, ip:<address>, "
+                             "net:<cidr> or nick:<nick>")
         where = [cond, self._not_pinger()]
         history = (sa.select(t).where(*where).order_by(t.c.opened_at.desc(), t.c.id.desc())
                    .limit(max(1, min(limit, 1000))).offset(max(0, offset)))
@@ -205,6 +218,25 @@ class ConnLog:
                                  if r.value]}
         return await self.db.read(go)
 
+    async def accounts_seen(self) -> dict[str, dict[str, Any]]:
+        """Per account (case-folded): logins, client ids (its machines), first and last login, and
+        its last connection's address, country and client (P11 §4, §6.4)."""
+        sa, t = self.sa, self.table
+        acct = sa.func.lower(t.c.account).label("acct")
+        agg = (sa.select(acct, sa.func.count().label("logins"),
+                         sa.func.count(sa.distinct(t.c.client_id)).label("client_ids"),
+                         sa.func.min(t.c.opened_at).label("first_seen"),
+                         sa.func.max(t.c.opened_at).label("last_seen"))
+               .where(t.c.account.is_not(None), t.c.account != "", self._not_pinger())
+               .group_by(acct).subquery())
+        last = (sa.select(agg, t.c.address, t.c.country, t.c.city, t.c.client, t.c.version)
+                .join_from(agg, t, sa.and_(sa.func.lower(t.c.account) == agg.c.acct,
+                                           t.c.opened_at == agg.c.last_seen)))
+
+        async def go(conn):
+            return {r.acct: dict(r._mapping) for r in await conn.execute(last)}
+        return await self.db.read(go)
+
     async def geo(self, since: float, until: float, top: int = 25) -> dict[str, Any]:
         """Where connections came from between ``since`` and ``until``: by country, region and city,
         each with its logins, its people (distinct accounts and guests) and its bytes."""
@@ -214,14 +246,17 @@ class ConnLog:
 
         def by(*cols):
             return (sa.select(*cols, sa.func.count().label("logins"), people.label("people"),
+                              sa.func.count(sa.distinct(t.c.client_id)).label("client_ids"),
                               sa.func.sum(sa.func.coalesce(t.c.bytes_in, 0)
                                           + sa.func.coalesce(t.c.bytes_out, 0)).label("bytes"))
                     .where(*where).group_by(*cols).order_by(sa.desc("logins"))
                     .limit(max(1, min(top, 500))))
 
         async def go(conn):
-            totals = (await conn.execute(sa.select(sa.func.count(), people).where(*where))).one()
+            totals = (await conn.execute(sa.select(
+                sa.func.count(), people, sa.func.count(sa.distinct(t.c.client_id))).where(*where))).one()
             return {"since": since, "until": until, "logins": totals[0], "people": totals[1],
+                    "client_ids": totals[2],
                     "countries": [dict(r._mapping) for r in await conn.execute(by(t.c.country))],
                     "regions": [dict(r._mapping) for r in await conn.execute(
                         by(t.c.country, t.c.region))],
@@ -237,3 +272,10 @@ class ConnLog:
 
 async def _rows(conn, q) -> list[dict]:
     return [dict(r._mapping) for r in await conn.execute(q)]
+
+
+def _in(address: str, net) -> bool:
+    try:
+        return ipaddress.ip_address(address) in net
+    except ValueError:
+        return False

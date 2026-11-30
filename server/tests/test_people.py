@@ -110,6 +110,16 @@ def test_a_persons_machines_addresses_and_history(seen):
     assert by_ip["total"] == 0 and [r["nick"] for r in by_ip["online"]] == ["nowhere"]
     with pytest.raises(ValueError):
         run(w.hub.person("host:example.org"))
+    # A range (P11 §6.4): both of dora's addresses, and the live one outside it isn't.
+    net = run(w.hub.person("net:81.2.69.0/24"))
+    assert net["total"] == 2 and {a["value"] for a in net["addresses"]} == {"81.2.69.1",
+                                                                            "81.2.69.2"}
+    assert run(w.hub.person("net:203.0.113.0/24"))["online"][0]["nick"] == "nowhere"
+    with pytest.raises(ValueError, match="network"):
+        run(w.hub.person("net:not-a-net"))
+    # Every history view is in the operator log (P11 §6.6).
+    views = [a for a in w.hub.actions if a["action"] == "view_history"]
+    assert views[-1]["target"] == "net:203.0.113.0/24" and views[0]["target"] == "account:DORA"
 
 
 def test_geo_now_and_over_time(seen):
@@ -120,11 +130,32 @@ def test_geo_now_and_over_time(seen):
                                       "users": 1}]
     h = g["history"]
     assert h["logins"] == 4 and h["people"] == 2  # the guest and dora; the pinger isn't counted
-    countries = {r["country"]: (r["logins"], r["people"]) for r in h["countries"]}
-    assert countries == {"GB": (2, 1), "DE": (2, 1)}
+    countries = {r["country"]: (r["logins"], r["people"], r["client_ids"]) for r in h["countries"]}
+    assert countries == {"GB": (2, 1, 2), "DE": (2, 1, 1)}  # dora: two machines; the guest: one
+    assert h["client_ids"] == 3
     assert {(r["country"], r["city"]) for r in h["cities"]} == {("GB", "London"), ("GB", "Leeds"),
                                                                ("DE", "Berlin")}
     assert run(w.hub.geo_stats(days=0))["history"]["logins"] == 0
+
+
+def test_the_registered_accounts_table(database):
+    from sublevels.nmdc.accounts import Accounts as Registered, hash_password
+
+    acc = Registered()
+    acc.put("Dora", hash_password("pw"), "user")
+    acc.put("Boss", hash_password("pw"), "admin")
+    w = World(HubConfig(password_requires_tls=False, location_policy="off"), accounts=acc,
+              db=database)
+    w.hub.geo = FakeGeo(PLACES)
+    w.hub.disconnect(account_login(w, "dora", "81.2.69.1"))
+    w.hub.disconnect(account_login(w, "dora", "81.2.69.2"))
+    account_login(w, "boss", "2.16.0.1")
+    w.hub.connlog.flush()
+    by = {r["nick"]: r for r in run(w.hub.accounts_table())["accounts"]}
+    assert by["Dora"]["logins"] == 2 and by["Dora"]["client_ids"] == 2 and not by["Dora"]["online"]
+    assert by["Dora"]["address"] == "81.2.69.2" and by["Dora"]["country"] == "GB"
+    assert by["Boss"]["online"] and by["Boss"]["role"] == "admin" and by["Boss"]["logins"] == 0
+    assert by["Boss"]["country"] == "DE"  # online now, not yet in the log
 
 
 def test_the_admin_api(seen):
