@@ -226,3 +226,44 @@ units:
       - { text: "", bind: "{rows}.{i}.people" }
       - { text: "", bind: "{rows}.{i}.client_ids" }
       - { text: "", bind: "{rows}.{i}.bytes" }
+  # P11 §6.2-§6.3 (admin_series.<h>): users by country over the window, and the log's tables.
+  sl_table_series_countries:
+    args: { rows: admin_series.hub.countries, id: series_countries }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: [country, peak, mean, last]
+    cells:
+      - { text: "", bind: "{rows}.{i}.country" }
+      - { text: "", bind: "{rows}.{i}.peak" }
+      - { text: "", bind: "{rows}.{i}.mean" }
+      - { text: "", bind: "{rows}.{i}.last" }
+  sl_table_per_day:
+    args: { rows: admin_series.hub.log.per_day, id: per_day }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: [day, logins]
+    cells:
+      - { text: "", bind: "{rows}.{i}.day" }
+      - { text: "", bind: "{rows}.{i}.logins" }
+  sl_table_client_mix:
+    args: { rows: admin_series.hub.log.clients, id: client_mix }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: [client, version, logins, share]
+    cells:
+      - { text: "", bind: "{rows}.{i}.client" }
+      - { text: "", bind: "{rows}.{i}.version" }
+      - { text: "", bind: "{rows}.{i}.logins" }
+      - { text: "", bind: "{rows}.{i}.share" }
+  sl_table_refusals:
+    args: { rows: admin_series.hub.log.refusals, id: refusals }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: [reason, count]
+    cells:
+      - { text: "", bind: "{rows}.{i}.reason" }
+      - { text: "", bind: "{rows}.{i}.count" }

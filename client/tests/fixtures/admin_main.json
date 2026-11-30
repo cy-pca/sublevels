@@ -20,15 +20,30 @@
  "connections": [
   {
    "account": "",
+   "address": "203.0.113.7",
+   "city": "",
+   "client": "",
+   "client_id": "c1c5589d6a1e808d",
+   "close_reason": "banned (#1 ip:203.0.113.7)",
+   "closed": "2027-01-15T08:00:00Z",
+   "country": "",
+   "nick": "",
+   "opened": "2027-01-15T08:00:00Z",
+   "protocol": "nmdc",
+   "tls": "false",
+   "version": ""
+  },
+  {
+   "account": "",
    "address": "10.0.0.5",
    "city": "",
    "client": "ncdc",
    "client_id": "d11c977c87387935",
    "close_reason": "closed by the client",
-   "closed": "2027-01-15T08:00:00Z",
+   "closed": "2027-01-15T07:50:00Z",
    "country": "",
    "nick": "erin",
-   "opened": "2027-01-15T08:00:00Z",
+   "opened": "2027-01-15T07:40:00Z",
    "protocol": "nmdc",
    "tls": "false",
    "version": "1.0"
@@ -40,10 +55,10 @@
    "client": "ncdc",
    "client_id": "0c6a759aa7938f77",
    "close_reason": "closed by the client",
-   "closed": "2027-01-15T08:00:00Z",
+   "closed": "2027-01-15T07:40:00Z",
    "country": "GB",
    "nick": "dave",
-   "opened": "2027-01-15T08:00:00Z",
+   "opened": "2027-01-15T07:10:00Z",
    "protocol": "nmdc",
    "tls": "false",
    "version": "1.0"
@@ -151,6 +166,13 @@
  ],
  "oplog": [
   {
+   "action": "refused_ban",
+   "actor": "hub",
+   "reason": "spamming",
+   "target": "203.0.113.7",
+   "time": "2027-01-15T08:00:00Z"
+  },
+  {
    "action": "topic",
    "actor": "joe",
    "reason": "the example topic",
@@ -219,7 +241,7 @@
   "zpipe": "on"
  },
  "stats": {
-  "bytes_out": "0,1710,712,885,1419",
+  "bytes_out": "0,1710,712,885,1491",
   "chat": "0,0,0,0,0",
   "live": {
    "addresses": [

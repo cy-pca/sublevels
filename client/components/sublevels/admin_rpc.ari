@@ -67,6 +67,8 @@ functions: |
     (if (= verb "person") (return (sl-rpc-part h "person" "sublevels.console_person" (list (nth a 0) 100))))
     (if (= verb "geo") (return (sl-rpc-part h "geo" "sublevels.console_geo"
                                             (list (if (or (is-null (nth a 0)) (= (nth a 0) "")) 7.0 (float (nth a 0)))))))
+    (if (= verb "series") (return (sl-rpc-part h "series" "sublevels.console_series"
+                                               (list (if (or (is-null (nth a 0)) (= (nth a 0) "")) "1h" (sl-text (nth a 0)))))))
     (sl-rpc-do verb h a)
     (if (or (= verb "set") (= verb "save_doc")) (sl-admin-rpc-load h) (sl-admin-rpc-refresh h)))
   ; The hub acts as the signed-in user (its TX.WTF username is the principal's name).

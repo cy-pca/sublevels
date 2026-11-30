@@ -54,6 +54,7 @@ _NICK_BANNED = set(" $|<>")
 _TTH = re.compile(r"TTH:[A-Z2-7]{39}")
 _PORT = re.compile(r"(\d{1,5})([A-Za-z]*)")
 # What a pinger may not do (P9 §2): dropped.
+_COUNTED = {"$MyINFO": "myinfo_in", "$MCTo:": "mcto"}
 _PINGER_DROPS = frozenset({"$To:", "$Search", "$SR", "$ConnectToMe", "$RevConnectToMe"})
 RECENT = 4096  # connections' rows kept in memory (Hub.recent)
 CHAT_KEEP = 100  # main-chat lines published for native clients (Hub.chat_log)
@@ -145,7 +146,7 @@ class Session:
                  "last_search", "sr_sent", "ctm_rate", "ctm_remote", "bytes_in", "bytes_out",
                  "close_reason", "login_timer", "fanout", "groups", "pinger", "pinger_timer",
                  "visit", "location", "account", "opened_wall", "role", "last_pm",
-                 "location_refusal")
+                 "location_refusal", "refusal")
 
     def __init__(self, sid: int, conn: Conn, ip: str, port: int, protocol: str, tls: bool,
                  now: float, limits):
@@ -199,6 +200,7 @@ class Session:
         self.role = "user"  # P6 §1: from its account
         self.last_pm: dict[str, tuple[float, str]] = {}  # target key -> (time, text): $Kick's reason
         self.opened_wall = time.time()
+        self.refusal = ""  # why the hub refused it, as counted (P11 §6.3)
         self.pinger = False  # a hub list's pinger (P9 §2): BotINFO in $Supports, or $BotINFO
         self.pinger_timer = None
         self.visit: dict | None = None  # its entry in Hub.visits
@@ -236,6 +238,7 @@ class Hub:
         self._call_later = call_later
         self.codepage = code_page(self.config.codepage)
         self.counters = Counters()
+        self.peak_users = 0  # since the hub started (P11 §6.2 users.peak)
         self.salt = self.config.identity_salt or self._stored_salt()
         self.sessions: dict[int, Session] = {}  # every connection
         self.claimed: dict[str, Session] = {}  # nick key -> the session past $ValidateNick
@@ -302,6 +305,7 @@ class Hub:
             return
         s.bytes_out += len(data)
         self.counters.add("bytes_out", len(data))
+        self.counters.add("messages_out", data.count(b"|"))
         s.conn.write(data)
 
     def send(self, s: Session, text: str) -> None:
@@ -356,6 +360,7 @@ class Hub:
             if u is not exclude and u.state != CLOSED:
                 u.conn.write(data)
         self.counters.add("bytes_out", len(data) * n)
+        self.counters.add("messages_out", data.count(b"|") * n)
         return n
 
     def broadcast(self, text: str, exclude: Session | None = None) -> int:
@@ -483,7 +488,7 @@ class Hub:
         if len(self.sessions) > self.config.max_users:
             self.bot_say(s, "This hub is full. Try again later.")
             self.send(s, "$HubIsFull|")
-            self.counters.refuse("full")
+            self._refused(s, "full")
             self.close(s, "full")
             return s
         why = self.policy.refuses(s.ip, s.location)
@@ -504,7 +509,7 @@ class Hub:
                          else "This hub takes TLS connections only (nmdcs://).")
             if where:
                 self.send(s, f"$ForceMove {where}|")
-            self.counters.refuse("tls_required")
+            self._refused(s, "tls_required")
             self.close(s, "plain connection to a TLS-only hub")
             return s
         s.lock = make_lock()
@@ -515,7 +520,7 @@ class Hub:
 
     def _login_timeout(self, s: Session) -> None:
         if s.state not in (ONLINE, CLOSED):
-            self.counters.refuse("login_timeout")
+            self._refused(s, "login_timeout")
             self.close(s, "login timeout")
 
     def close(self, s: Session, reason: str) -> None:
@@ -551,6 +556,7 @@ class Hub:
             self._regroup(s)  # state is CLOSED: out of every group, before the $Quit
         if was_online and self.users.get(s.key) is s:
             del self.users[s.key]
+            self.counters.add("logouts")
             self.broadcast(f"$Quit {s.nick}|")
             if self.bridge is not None:
                 self.bridge.offline(s)
@@ -575,7 +581,7 @@ class Hub:
                 s.received = [e for e in s.received if e[0] > cut]
             s.received.append((now, n))
             if sum(b for _, b in s.received) > self.limits.received_bytes:
-                self.counters.refuse("flood")
+                self._refused(s, "flood")
                 self.close(s, "received too much")
                 return False
         return True
@@ -592,11 +598,14 @@ class Hub:
             return
         if raw == b"|":
             return  # a keepalive (P1 §1)
+        self.counters.add("messages_in")
         text = self.codepage.decode(raw)
         first = text[0]
         if first == "$":
             sp = text.find(" ")
             name = text[:sp] if sp >= 0 else text[:-1]
+            if name in _COUNTED:  # P11 §6.2's proto.myinfo and proto.mcto, handled or not
+                self.counters.add(_COUNTED[name])
             handler = self._handlers.get(name)
             if s.pinger and name in _PINGER_DROPS:
                 self.counters.drop("pinger")
@@ -611,6 +620,11 @@ class Hub:
                 self._chat(s, text)
             return
         self._malformed(s, "malformed")
+
+    def _refused(self, s: Session, reason: str) -> None:
+        """Count a refusal, and keep its reason for the connection log (P11 §6.3)."""
+        s.refusal = s.refusal or reason
+        self.counters.refuse(reason)
 
     def _malformed(self, s: Session, reason: str) -> None:
         self.counters.drop(reason)
@@ -660,14 +674,14 @@ class Hub:
             why = ""  # the right password takes the nick over (§3); checked at $MyPass
         if why:
             self.send(s, f"$ValidateDenide {nick}|")
-            self.counters.refuse(f"nick_{why}")
+            self._refused(s, f"nick_{why}")
             self.close(s, f"nick refused ({why})")
             return
         registered = self.accounts.is_registered(nick)
         if not registered and not self.config.allow_guests and not s.pinger:
             s.nick = nick
             self.bot_say(s, "This hub is for registered users only.")
-            self.counters.refuse("guests_off")
+            self._refused(s, "guests_off")
             self.close(s, "guests off")
             return
         if s.location_refusal and not self.policy.exempts(self.accounts, nick):
@@ -686,13 +700,13 @@ class Hub:
                 where = f" at {self.nmdcs_url()}" if self.config.nmdcs_address else ""
                 self.bot_say(s, f"{nick} is registered. Log in over TLS (nmdcs://){where}: "
                                 "this hub does not take passwords in the clear.")
-                self.counters.refuse("password_needs_tls")
+                self._refused(s, "password_needs_tls")
                 self.close(s, "password over a plain connection")
                 return
             fails = self._bad_pass.get(s.identity)
             if fails is not None and not fails.room(self.clock()):
                 self.bot_say(s, "Too many wrong passwords. Try again later.")
-                self.counters.refuse("bad_password_rate")
+                self._refused(s, "bad_password_rate")
                 self.close(s, "password retries exhausted")
                 return
             s.state = PASS
@@ -708,7 +722,7 @@ class Hub:
                                                              self.limits.bad_password_window))
             w.hit(self.clock())
             self.send(s, "$BadPass|")
-            self.counters.refuse("bad_password")
+            self._refused(s, "bad_password")
             self.close(s, "wrong password")
             return
         old = self.claimed.get(s.key)
@@ -750,7 +764,7 @@ class Hub:
             if s.online:
                 self.counters.drop("myinfo_nick")
             else:
-                self.counters.refuse("myinfo_nick")
+                self._refused(s, "myinfo_nick")
                 self.close(s, "$MyINFO for another nick")
             return
         s.info = info
@@ -790,7 +804,7 @@ class Hub:
         s.info_due = self.clock() + self.limits.myinfo_interval
         self.counters.add("myinfo_updates")
         self._regroup(s)  # the mode may have changed (P2 §5)
-        self.group_send(ALL, s.info_bytes)
+        self.counters.add("myinfo_out", self.group_send(ALL, s.info_bytes))
         if self.bridge is not None:
             self.bridge.updated(s)
 
@@ -818,7 +832,8 @@ class Hub:
         self._send_user_list(s)
         # Everyone else (P2 §6).
         self.group_send(HELLO, self._enc(f"$Hello {s.nick}|"), s)
-        self.group_send(ALL, s.info_bytes, s)
+        self.counters.add("myinfo_out", self.group_send(ALL, s.info_bytes, s))
+        self.peak_users = max(self.peak_users, len(self.users))
         if s.is_op:
             self._send_oplist_all()
         self.group_send(OPS_USERIP, self._enc(f"$UserIP {s.nick} {s.ip}|"), s)
@@ -906,7 +921,9 @@ class Hub:
                 "version": mi.parse_tag(i.tag)[1].get("V", "") if i and i.tag else "",
                 "protocol": s.protocol, "tls": s.tls,
                 "bytes_in": s.bytes_in, "bytes_out": s.bytes_out, "pinger": s.pinger,
-                "close_reason": s.close_reason}
+                "close_reason": s.close_reason,
+                "online_at": round(s.opened_wall + s.online_at - s.connected_at, 3)
+                if s.online_at else None, "refusal": s.refusal or None}
 
     def addresses_of(self, client_id: str) -> list[str]:
         """The addresses ``client_id`` is or was seen at: live connections, then the recent ones
@@ -1079,6 +1096,32 @@ class Hub:
             key=lambda r: (-r["users"], r["address"]))[:top]
         out["clone_groups"] = sum(1 for n in clones.values() if len(n) > 1)
         return out
+
+    async def history(self, window: str = "1h") -> dict:
+        """P11 §6.2 and §6.3 over a console window (analytics.WINDOWS): the named series, the
+        users online by country (``users.country.<cc>``, the top 20 and ``other``), and from the
+        connection log, logins by day and hour, session lengths, the client mix and refusals."""
+        from .analytics import RESOLUTIONS
+        from .logstats import summarise
+
+        got = await self.analytics.series(window)
+        since, until = got["since"], got["until"]
+        if self.connlog is not None:
+            rows = await self.connlog.window_rows(since, until)
+        else:
+            rows = [r for r in self.recent if (r.get("closed_at") or until) >= since]
+        rows += [self.log_row(s) for s in self.sessions.values() if s.state != CLOSED]
+        if window == "all":  # from the first connection the log has
+            since = min((r["opened_at"] for r in rows if r.get("opened_at")), default=since)
+            since = max(since, until - 10 * 365 * 86400.0)
+        log = summarise(rows, since, until, RESOLUTIONS[got["resolution"]])
+        series = got["series"]
+        for cc, values in log.pop("countries").items():
+            series[f"users.country.{cc}"] = {"kind": "gauge",
+                                            "points": [list(p) for p in zip(log["times"], values)]}
+        log.pop("times")
+        return {**got, "since": since, "series": series, "log": log,
+                "kept": self.connlog is not None}
 
     async def accounts_table(self) -> dict:
         """The registered accounts (P11 §4, §6.4): each with its role, whether it is online and
@@ -1274,6 +1317,7 @@ class Hub:
                 parts.append(self._nicklist())
             parts.append(self.bot_info)
             parts.extend(u.info_bytes for u in self.users.values())
+            self.counters.add("myinfo_out", len(self.users))
         else:
             parts.append(self._nicklist())
         parts.append(self._enc(self._oplist()))
@@ -1441,7 +1485,7 @@ class Hub:
     def _refuse_location(self, s: Session, why: str) -> None:
         """D12: one line saying why, the close, and the operator log."""
         self.bot_say(s, why)
-        self.counters.refuse("location")
+        self._refused(s, "location")
         self.close(s, f"location policy ({s.location.country or 'unknown'})")
         self.oplog("refused_location", "hub", s.nick or s.ip, why, address=s.ip,
                    country=s.location.country)
@@ -1456,7 +1500,7 @@ class Hub:
             w = self._ban_hits[s.ip] = Window(3, 60.0)
         if w.allow(now):
             self.bot_say(s, f"You are banned {until_text(ban)} because: {ban.reason}")
-        self.counters.refuse("banned")
+        self._refused(s, "banned")
         self.close(s, f"banned (#{ban.id} {ban.target})")
         self.oplog("refused_ban", "hub", s.nick or s.ip, ban.reason, ban=ban.id, address=s.ip)
 

@@ -58,7 +58,7 @@ def test_the_console_tree():
     assert [u["nick"] for u in t["online"]] == ["alice", "bob", "carol", "joe"]
     assert t["online"][0]["country"] == "GB" and t["online"][3]["role"] == "admin"
     assert [b["end"] for b in t["bans"]] == ["2027-01-16T08:00:00Z", "permanent"]
-    assert t["oplog"][0]["action"] == "topic"  # newest first
+    assert [a["action"] for a in t["oplog"][:2]] == ["refused_ban", "topic"]  # newest first
     assert t["stats"]["users"] == "0,1,2,3,4"
-    assert {c["nick"] for c in t["connections"]} == {"dave", "erin"}
+    assert {c["nick"] for c in t["connections"]} == {"dave", "erin", ""}  # "": the banned try
     assert t["policy"]["mode"] == "off" and t["docs"]["motd"].startswith("Welcome")

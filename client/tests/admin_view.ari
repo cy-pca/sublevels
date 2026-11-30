@@ -21,7 +21,8 @@ on_tick: |
       (begin
         (sublevels-act "people" "hub" "")
         (sublevels-act "person" "hub" (state-get "admin_people.hub.rows.4.key"))
-        (sublevels-act "geo" "hub" "7"))))
+        (sublevels-act "geo" "hub" "7")
+        (sublevels-act "series" "hub" "1h"))))
 windows:
   - include: sl_admin
     args: { h: hub, title: "Admin" }

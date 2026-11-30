@@ -49,7 +49,7 @@ functions: |
                                "headers" (dict "Content-Type" "application/json")
                                "body" (json-encode body))))
     (if (sl-native-ok r what) (begin (sl-event "info" what "admin") #t) #f))
-  ; An on-demand view (people, person, geo): one GET of /admin/console/<part>, written beside.
+  ; An on-demand view (people, person, geo, series): one GET of /admin/console/<part>, written beside.
   (defun sl-native-part (h part query)
     (set r (http-get (sl-native-url h (str-concat "/admin/console/" part query))
                      (dict "auth" "sublevels-admin")))
@@ -64,6 +64,9 @@ functions: |
     (if (= verb "geo")
       (return (sl-native-part h "geo" (str-concat "?days=" (url-encode
                                                              (if (or (is-null (nth a 0)) (= (nth a 0) "")) "7" (sl-text (nth a 0))))))))
+    (if (= verb "series")
+      (return (sl-native-part h "series" (str-concat "?window=" (url-encode
+                                                               (if (or (is-null (nth a 0)) (= (nth a 0) "")) "1h" (sl-text (nth a 0))))))))
     (set me (sl-text (state-get "me.nick")))
     (set by (if (= me "") "admin console" me))
     (sl-native-do verb h a by)

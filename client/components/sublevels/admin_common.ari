@@ -4,7 +4,7 @@
 #                             table's selected row where it still exists
 #   (sl-admin-write-filled H TREE)  the same, and refills the editors (edit.<H>.*) from it: on a
 #                             load, and after the user's own saves, never on a periodic refresh
-#   (sl-admin-write-part H PART TREE)  an on-demand view (PART people, person or geo; the hub's
+#   (sl-admin-write-part H PART TREE)  an on-demand view (PART people, person, geo or series; the hub's
 #                             /admin/console/<PART> shape) as admin_<PART>.<H>, beside admin.<H>
 #                             so a console refresh leaves it be
 

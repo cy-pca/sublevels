@@ -60,7 +60,8 @@ def build(views: bool = False):
     {people, person, geo} as /admin/console/people, /person/account:joe and /geo give them)."""
     import time as _time
     real = _time.time
-    _time.time = lambda: FIXED
+    wall = [FIXED]
+    _time.time = lambda: wall[0]
     import asyncio
 
     from sublevels.db import Database
@@ -77,12 +78,16 @@ def build(views: bool = False):
                   accounts=Accounts(), db=db)
         w.hub.geo = Geo()
         w.hub.bans.wall = lambda: FIXED
-        clock = [FIXED - 600]
+        clock = [FIXED - 40]  # its samples end at the fixture's now
         w.hub.analytics.clock = lambda: clock[0]
         w.hub.analytics.tick()
-        for nick, ip in (("dave", "81.2.69.1"), ("erin", "10.0.0.5")):  # came and went
+        for nick, ip, at, stay in (("dave", "81.2.69.1", 3000, 1800),  # came and went
+                                   ("erin", "10.0.0.5", 1200, 600)):
+            wall[0] = FIXED - at
             s, _ = w.login(nick, ip=ip, client="ncdc")
+            wall[0] += stay
             w.hub.disconnect(s, "closed by the client")
+        wall[0] = FIXED
         for nick, ip, share in (("alice", "81.2.69.1", 5 << 30), ("bob", "2.16.0.1", 0),
                                 ("carol", "10.0.0.3", 1 << 30)):
             w.login(nick, ip=ip, share=share, client="EiskaltDC++")
@@ -95,6 +100,7 @@ def build(views: bool = False):
         w.send(s, myinfo("joe", share=1 << 20))
         w.send(s, "<joe> !ban ip:203.0.113.7 1d spamming|", "<joe> !ban net:198.51.100.0/24 perm abuse|",
                "<joe> !topic the example topic|")
+        w.connect("203.0.113.7")  # banned: refused (P11 §6.3)
         clock[0] += 10
         w.hub.analytics.tick()
         w.hub.connlog.flush()
@@ -107,10 +113,11 @@ def build(views: bool = False):
         tree["updated"] = "2027-01-15T08:00:00Z"
         if not views:
             return tree
-        from sublevels.nmdc.console import geo_tree, people_tree, person_tree
+        from sublevels.nmdc.console import geo_tree, people_tree, person_tree, series_tree
         extra = {"people": asyncio.run(people_tree(w.hub)),
                  "person": asyncio.run(person_tree(w.hub, "id:" + w.hub.identity_of("81.2.69.1"))),
-                 "geo": asyncio.run(geo_tree(w.hub, days=365 * 30))}
+                 "geo": asyncio.run(geo_tree(w.hub, days=365 * 30)),
+                 "series": asyncio.run(series_tree(w.hub, "1h"))}
         return tree, extra
     finally:
         _time.time = real

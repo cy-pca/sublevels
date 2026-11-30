@@ -225,3 +225,63 @@ async def geo_tree(hub, days: float = 7.0, top: int = 25) -> dict[str, Any]:
         if "asns" in h:
             out["history"]["asns"] = rows("asns", {"asn": "asn", "asn_org": "asn_org"})
     return out
+
+
+RANKS = 5  # the country chart's lines: the five countries with the most user-time
+
+
+def _duration(seconds) -> str:
+    s = int(round(float(seconds or 0)))
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m {s % 60:02d}s"
+    if s < 86400:
+        return f"{s // 3600}h {s % 3600 // 60:02d}m"
+    return f"{s // 86400}d {s % 86400 // 3600:02d}h"
+
+
+async def series_tree(hub, window: str = "1h") -> dict[str, Any]:
+    """admin_series.<h> (P11 §6.2, §6.3): the named series over a window, each as the comma-
+    separated values a chart binds, nested by name (``proto.in`` at ``series.proto.in``); the
+    users online by country, the top five also as ``country_rank.<i>``; and the connection
+    log's analytics."""
+    got = await hub.history(window)
+    series: dict[str, Any] = {}
+    for name, s in got["series"].items():
+        node = series
+        *parents, leaf = name.split(".")
+        for p in parents:
+            node = node.setdefault(p, {})
+        node[leaf] = ",".join(f"{v:.4g}" for _, v in s["points"])
+    ranked = [(cc, [v for _, v in s["points"]]) for name, s in got["series"].items()
+              if name.startswith("users.country.") and (cc := name[len("users.country."):])]
+    ranked.sort(key=lambda kv: (kv[0] == "other", -sum(kv[1])))
+    named = [("(unknown)" if cc == "?" else cc, vs) for cc, vs in ranked]
+    log = got["log"]
+    return {
+        "window": window, "resolution": got["resolution"], "since": iso(got["since"]),
+        "until": iso(got["until"]), "kept": text(got["kept"]), "series": series,
+        "countries": [{"country": cc, "peak": text(max(vs, default=0)),
+                       "mean": f"{sum(vs) / len(vs):.1f}" if vs else "0",
+                       "last": text(vs[-1] if vs else 0)} for cc, vs in named],
+        "country_rank": {str(i): ",".join(f"{v:g}" for v in vs)
+                         for i, (_, vs) in enumerate(ranked[:RANKS])},
+        "country_names": ", ".join(f"{i + 1}: {cc}" for i, (cc, _) in enumerate(named[:RANKS])),
+        "log": {
+            "logins": text(log["logins"]),
+            "per_day": [{"day": r["day"], "logins": text(r["logins"])}
+                        for r in log["logins_per_day"]],
+            "per_hour": ",".join(str(r["logins"]) for r in log["logins_per_hour"]),
+            "busiest_hour": text(max(log["logins_per_hour"], key=lambda r: r["logins"])["hour"])
+            if log["logins"] else "",
+            "sessions": {"count": text(log["sessions"]["count"]),
+                         "median": _duration(log["sessions"]["median"]),
+                         "p90": _duration(log["sessions"]["p90"])},
+            "clients": [{"client": r["client"] or "(none)", "version": r["version"],
+                         "logins": text(r["logins"]), "share": f"{100 * r['share']:.1f}%"}
+                        for r in log["clients"]],
+            "refusals": [{"reason": r["reason"], "count": text(r["count"])}
+                         for r in log["refusals"]],
+        },
+    }

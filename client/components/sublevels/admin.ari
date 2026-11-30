@@ -235,18 +235,83 @@ units:
           - type: group
             tab: Analytics
             children:
-              - chart: Users, the last hour
+              # P11 §6.2: the named series over a window; §6.3: the connection log's analytics.
+              - type: group
+                layout: { kind: horizontal }
+                children:
+                  - button: Last hour
+                    on: (sublevels-act "series" "{h}" "1h")
+                  - button: Day
+                    on: (sublevels-act "series" "{h}" "1d")
+                  - button: Week
+                    on: (sublevels-act "series" "{h}" "1w")
+                  - button: Month
+                    on: (sublevels-act "series" "{h}" "1m")
+                  - button: All
+                    on: (sublevels-act "series" "{h}" "all")
+              - text: "Window"
+                bind: '(string.join (list (state-get "admin_series.{h}.window") "at" (state-get "admin_series.{h}.resolution") "from" (state-get "admin_series.{h}.since")) " ")'
+              - { text: "Logins in the window", bind: "admin_series.{h}.log.logins" }
+              - { text: "Session length, median", bind: "admin_series.{h}.log.sessions.median" }
+              - { text: "Session length, 90th percentile", bind: "admin_series.{h}.log.sessions.p90" }
+              - { text: "Busiest hour (UTC)", bind: "admin_series.{h}.log.busiest_hour" }
+              - chart: Users online and peak
                 id: "{id}_users"
-                series: [{bind: "admin.{h}.stats.users", label: users}]
+                series: [{bind: "admin_series.{h}.series.users.online", label: "online"}, {bind: "admin_series.{h}.series.users.peak", label: "peak"}]
                 height: 120
-              - chart: Chat and searches, every 10 s
-                id: "{id}_traffic"
-                series: [{bind: "admin.{h}.stats.chat", label: chat}, {bind: "admin.{h}.stats.search", label: searches}]
+              - chart: Users by country (the five with the most)
+                id: "{id}_countries"
+                series: [{bind: "admin_series.{h}.country_rank.0", label: "1st"}, {bind: "admin_series.{h}.country_rank.1", label: "2nd"}, {bind: "admin_series.{h}.country_rank.2", label: "3rd"}, {bind: "admin_series.{h}.country_rank.3", label: "4th"}, {bind: "admin_series.{h}.country_rank.4", label: "5th"}]
                 height: 120
-              - chart: Bytes out, every 10 s
+              - { text: "Countries charted", bind: "admin_series.{h}.country_names" }
+              - chart: Messages a second, in and out
+                id: "{id}_proto"
+                series: [{bind: "admin_series.{h}.series.proto.in", label: "in"}, {bind: "admin_series.{h}.series.proto.out", label: "out"}]
+                height: 120
+              - chart: Chat, private messages and searches a second
+                id: "{id}_chat"
+                series: [{bind: "admin_series.{h}.series.proto.chat", label: "chat"}, {bind: "admin_series.{h}.series.proto.pm", label: "PMs"}, {bind: "admin_series.{h}.series.proto.search", label: "searches"}, {bind: "admin_series.{h}.series.proto.mcto", label: "MCTo"}]
+                height: 120
+              - chart: Searches a second, active and passive
+                id: "{id}_search"
+                series: [{bind: "admin_series.{h}.series.search.active", label: "active"}, {bind: "admin_series.{h}.series.search.passive", label: "passive"}, {bind: "admin_series.{h}.series.proto.sr", label: "results"}]
+                height: 120
+              - chart: Connection requests and MyINFO a second
+                id: "{id}_ctm"
+                series: [{bind: "admin_series.{h}.series.proto.ctm", label: "connect requests"}, {bind: "admin_series.{h}.series.myinfo.in", label: "MyINFO in"}, {bind: "admin_series.{h}.series.myinfo.out", label: "MyINFO out"}]
+                height: 120
+              - chart: Logins and logouts a second
+                id: "{id}_logins"
+                series: [{bind: "admin_series.{h}.series.logins", label: "logins"}, {bind: "admin_series.{h}.series.logouts", label: "logouts"}]
+                height: 120
+              - chart: Blocked a second, by flood control and by bans
+                id: "{id}_blocked"
+                series: [{bind: "admin_series.{h}.series.blocked.flood", label: "flood"}, {bind: "admin_series.{h}.series.blocked.ban", label: "bans"}]
+                height: 120
+              - chart: Bytes a second, in and out
                 id: "{id}_bytes"
-                series: [{bind: "admin.{h}.stats.bytes_out", label: bytes out}]
+                series: [{bind: "admin_series.{h}.series.bytes.in", label: "in"}, {bind: "admin_series.{h}.series.bytes.out", label: "out"}]
                 height: 120
+              - chart: Total share
+                id: "{id}_share"
+                series: [{bind: "admin_series.{h}.series.share.total", label: "share"}]
+                height: 120
+              - chart: Logins by hour of the day (UTC)
+                id: "{id}_hours"
+                series: [{bind: "admin_series.{h}.log.per_hour", label: logins}]
+                height: 120
+              - text: "Users online by country"
+              - include: sl_table_series_countries
+                args: { rows: "admin_series.{h}.countries", id: "{id}_series_countries" }
+              - text: "Logins by day"
+              - include: sl_table_per_day
+                args: { rows: "admin_series.{h}.log.per_day", id: "{id}_per_day" }
+              - text: "Clients"
+              - include: sl_table_client_mix
+                args: { rows: "admin_series.{h}.log.clients", id: "{id}_client_mix" }
+              - text: "Refusals by reason"
+              - include: sl_table_refusals
+                args: { rows: "admin_series.{h}.log.refusals", id: "{id}_refusals" }
           # -- the users online ---------------------------------------------------------------
           - type: group
             tab: Users online
