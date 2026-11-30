@@ -171,6 +171,13 @@ if has "$work/linked.txt" "Signed in to TX.WTF as: hubadmin" && has "$work/linke
    && has "$work/linked.txt" "Name: App Test Hub" && grep -q "links: .* is now hubadmin" "$work/hub.log"; then
   pass "a guest that signs in is linked to its account, and the admin console mounts"
 else fail "a guest's link to its account"; cat "$work/linked.txt"; grep "links:" "$work/hub.log"; fi
+# nicotina's sign-in events (COMPONENTS.md §3.11) drive the link: each kind (tests/app_events.ari).
+sed "s#@TXWTF@#$txwtf#" "$here/app_events.ari" >"$work/app_events.ari"
+if "$ari" test --net-policy "$work/real.policy" --credential-env txwtf=TXWTF_TOKEN \
+     --relay "grpc://127.0.0.1:$st" --relay-room standup --component-path "$client" \
+     "$work/app_events.ari" >"$work/events-test.log" 2>&1; then
+  pass "sign-in events: signed_in and switched link, signed_out and expired unlink, restored only when unlinked"
+else fail "sign-in events"; cat "$work/events-test.log"; fi
 PATH="$prefix/bin:$PATH" bash "$client/bin/sublevels-client" app --txwtf "$txwtf" \
   --relay "grpc://127.0.0.1:$st" --room standup --nicotina "$nicotina/share/nicotina" \
   --credential-store "$work/launcher-store" --snapshot 600 >"$work/launcher.txt" 2>&1 || true

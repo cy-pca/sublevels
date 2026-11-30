@@ -1,0 +1,64 @@
+# nicotina's sign-in events driving the guest link (components/sublevels/me.ari; nicotina
+# COMPONENTS.md §3.11). client/tests/app.sh runs a copy with @TXWTF@ replaced by the hub's TX.WTF,
+# against a real hub, joined as a guest, with the host holding a TX.WTF session as credential txwtf.
+# Each test writes an event as nicotina's session would (sessions.site.event: kind, then seq) and
+# lets the app react; every test starts unlinked.
+meta: { name: sublevels app events test, min_libcvc: 4.0.11 }
+requires: [room-call]
+import: [cvc://components/sublevels/me.ari]
+relay: { room: standup }
+state:
+  sessions: { site: { site: "@TXWTF@", cred: txwtf } }
+root:
+  - text: events
+functions: |
+  (defun ev (kind)
+    (set n (sl-me-text (state-get "sessions.site.event.seq")))
+    (set n (+ 1 (int (if (= n "") "0" n))))
+    (state-set "sessions.site.event.kind" kind)
+    (state-set "sessions.site.event.seq" (str n))
+    (sl-me-on-event))
+  (defun fresh ()
+    (sl-me-unlink)
+    (state-set "me.want_link" "")
+    (state-set "me.link_count" "0"))
+tests:
+  signed_in_links: |
+    (fresh)
+    (assert (= (ev "signed_in") "signed_in"))
+    (assert (sl-me-link-step) (sl-me-text (state-get "me.link_error")))
+    (assert (sl-me-linked?) "linked")
+  signed_out_unlinks: |
+    (fresh)
+    (ev "signed_in")
+    (sl-me-link-step)
+    (assert (= (ev "signed_out") "signed_out"))
+    (assert (not (sl-me-linked?)) "unlinked")
+  expired_unlinks: |
+    (fresh)
+    (ev "signed_in")
+    (sl-me-link-step)
+    (assert (= (ev "expired") "expired"))
+    (assert (not (sl-me-linked?)) "unlinked")
+  switched_relinks: |
+    (fresh)
+    (ev "signed_in")
+    (sl-me-link-step)
+    (assert (= (ev "switched") "switched"))
+    (assert (= (state-get "me.want_link") "1") "a link pending for the new account")
+    (state-set "me.next_link" "0")
+    (assert (sl-me-link-step) (sl-me-text (state-get "me.link_error")))
+    (assert (sl-me-linked?) "linked again")
+    (assert (= (state-get "me.link_count") "2"))
+  restored_links_only_when_unlinked: |
+    (fresh)
+    (assert (= (ev "restored") "restored"))
+    (assert (= (state-get "me.want_link") "1") "no link held: one is begun")
+    (assert (sl-me-link-step) (sl-me-text (state-get "me.link_error")))
+    (ev "restored")
+    (assert (= (state-get "me.want_link") "") "linked already: no link_begin")
+    (assert (= (state-get "me.link_count") "1"))
+  the_same_seq_is_one_event: |
+    (fresh)
+    (ev "signed_in")
+    (assert (= (sl-me-on-event) "") "seen already")

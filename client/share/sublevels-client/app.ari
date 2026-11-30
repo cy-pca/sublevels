@@ -65,6 +65,9 @@ init: |
   (state-set "me.linked" "")
   (state-set "me.link_error" "")
   (state-set "me.next_link" "0")
+  (state-set "me.want_link" "")
+  (state-set "me.event_seq" "")
+  (state-set "me.link_count" "0")
   (state-set "sessions.site.cmd" "resume")
   (if (!= (state-get "args.fake_roles") "") (state-set "me.roles" (state-get "args.fake_roles")))
   (if (!= (state-get "args.conference") "")
@@ -95,17 +98,12 @@ on_tick: |
             (begin (state-set "apps.admin.args.link" (sl-me-text (state-get "me.link_secret")))
                    (state-set "apps.admin.uri" "admin_app.ari")
                    (state-set "apps.admin.catalog" "1")))))))
-  ; Signed in to TX.WTF while joined as a guest: link this connection to the account (links.py,
-  ; an interim until libcvc re-authenticates a joined relay connection). Signed out: unlink.
-  (if (and (= (state-get "relay.status") "joined") (= (state-get "sessions.site.state") "in")
-           (!= (state-get "me.linked") "1") (> (time-now) (float (state-get "me.next_link"))))
-    (begin
-      (state-set "me.next_link" (str (+ (time-now) 10.0)))
-      (if (sl-me-link (state-get "sessions.site.site") (state-get "sessions.site.cred"))
-        (begin (state-set "me.linked" "1") (state-set "me.next_whoami" "0"))
-        #f)))
-  (if (and (= (state-get "me.linked") "1") (!= (state-get "sessions.site.state") "in"))
-    (begin (sl-me-unlink) (state-set "me.name" "") (state-set "me.next_whoami" "0")))
+  ; nicotina's sign-in events (COMPONENTS.md §3.11) drive the link of this guest connection to the
+  ; account (links.py, an interim until libcvc re-authenticates a joined relay connection): a
+  ; sign-in or a switch links, a sign-out or an expired session unlinks, a restored session links
+  ; when the hub holds none. A pending link is retried every 10 s.
+  (if (!= (sl-me-on-event) "") (state-set "me.next_whoami" "0") #f)
+  (sl-me-link-step)
 
 windows:
   - load: nicotina/components/session.ari

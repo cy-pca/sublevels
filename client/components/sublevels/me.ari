@@ -10,6 +10,12 @@
 #   (sl-me-link SITE CRED)  link this guest connection to the account signed in at SITE, whose
 #                         session the host holds as credential CRED (server/src/sublevels/links.py)
 #   (sl-me-unlink)        sign-out: a guest again
+#   (sl-me-on-event)      react to nicotina's sign-in event (sessions.site.event, COMPONENTS.md
+#                         §3.11), once per event.seq: signed_in and switched link (switched
+#                         unlinks the old account first), signed_out and expired unlink, restored
+#                         links only when the hub holds no link for this connection; returns the
+#                         kind it acted on, or ""
+#   (sl-me-link-step)     carry out a pending link (me.want_link), retried every 10 s; #t once linked
 #   (sl-me-key)           the last argument a linked connection's calls carry, (dict "__link"
 #                         <secret>), or #f: the secret the link answered with (me.link_secret),
 #                         which only this app holds (a principal used again by another
@@ -64,6 +70,35 @@ functions: |
       (begin (state-set "me.link_error" (str-concat "link: " (sl-me-text (get-attr h "status"))
                                                     " " (sl-me-text (get-attr h "body"))))
              #f)))
+  (defun sl-me-linked? ()
+    (set who (try (if (sl-me-key) (room-call "sublevels.whoami" (sl-me-key)) (room-call "sublevels.whoami"))
+               (catch (e) #f)))
+    (and who (get-attr who "linked")))
+  (defun sl-me-on-event ()
+    (set seq (sl-me-text (state-get "sessions.site.event.seq")))
+    (if (or (= seq "") (= seq (sl-me-text (state-get "me.event_seq")))) (return ""))
+    (state-set "me.event_seq" seq)
+    (set kind (sl-me-text (state-get "sessions.site.event.kind")))
+    (if (= kind "switched") (sl-me-unlink) #f)
+    (if (or (= kind "signed_in") (= kind "switched")) (state-set "me.want_link" "1") #f)
+    (if (or (= kind "signed_out") (= kind "expired"))
+      (begin (state-set "me.want_link" "") (sl-me-unlink) (state-set "me.name" "")) #f)
+    (if (= kind "restored")
+      (state-set "me.want_link" (if (sl-me-linked?) "" "1")) #f)
+    (state-set "me.next_link" "0")
+    kind)
+  (defun sl-me-link-step ()
+    (if (or (!= (sl-me-text (state-get "me.want_link")) "1")
+            (!= (sl-me-text (state-get "relay.status")) "joined")
+            (< (time-now) (float (if (= (sl-me-text (state-get "me.next_link")) "") "0" (state-get "me.next_link")))))
+      (return #f))
+    (state-set "me.next_link" (str (+ (time-now) 10.0)))
+    (if (not (sl-me-link (state-get "sessions.site.site") (state-get "sessions.site.cred"))) (return #f))
+    (state-set "me.want_link" "")
+    (state-set "me.linked" "1")
+    (state-set "me.link_count" (str (+ 1 (int (if (= (sl-me-text (state-get "me.link_count")) "") "0" (state-get "me.link_count"))))))
+    (state-set "me.next_whoami" "0")
+    #t)
   (defun sl-me-unlink ()
     (try (room-call "sublevels.unlink") (catch (e) #f))
     (state-set "me.linked" "")
