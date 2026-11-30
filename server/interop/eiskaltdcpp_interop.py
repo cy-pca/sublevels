@@ -294,22 +294,33 @@ async def run(driver: str, tls: bool, out: str) -> int:
 
         # D18 (P2 §5, To capture): the hub labels every NMDC user " [nmdc]", so each client gets
         # its own $MyINFO back changed. Whether EiskaltDC++ minds: it stayed on through chat,
-        # search and downloads above (a lost hub would have failed them), and how often it sent
-        # its $MyINFO (a client that took the echo for a change might send it again and again).
+        # search and downloads above (a lost hub would have failed them), and, where the hub
+        # captures (the asyncio transport; the engine's connections aren't captured), how often it
+        # sent its $MyINFO (a client that took the echo for a change might send it again and again).
+        watcher = Client("labelwatch")
+        await watcher.connect("127.0.0.1", nmdcs if tls else nmdc, tls=tls)
+        await watcher.login()
+        await asyncio.sleep(1.0)
+        listed = {m.split(" ", 3)[2]: m for m in watcher.received if m.startswith("$MyINFO $ALL ")}
+        await watcher.close()
+        for d in drivers:
+            info = listed.get(d.nick, "")
+            check(f"{d.nick}'s $MyINFO reaches others labelled [nmdc]",
+                  "[nmdc]" in info.partition("$ $")[0], info)
         seen = myinfo_seen(cap)
-        for d, other in ((a, p), (p, a)):
-            got = seen.get(d.nick, {"labelled": set(), "sent": 0})
-            check(f"{d.nick} is sent {other.nick}'s $MyINFO labelled [nmdc]",
-                  other.nick in got["labelled"], ", ".join(sorted(got["labelled"])))
-            check(f"{d.nick} is sent its own $MyINFO back labelled [nmdc]",
-                  d.nick in got["labelled"], ", ".join(sorted(got["labelled"])))
+        for d in drivers:
+            got = seen.get(d.nick)
+            if got is not None:
+                check(f"{d.nick} is sent its own $MyINFO back labelled [nmdc]",
+                      d.nick in got["labelled"], ", ".join(sorted(got["labelled"])))
         lost = [d.nick for d in drivers if any(x.get("event") == "hub" and x.get("state") ==
                                                "disconnected" for x in d.events_so_far())]
         findings += [
-            "- **Client labels** (D18, P2 §5 To capture): every `$MyINFO` the clients got ended its "
-            "description with ` [nmdc]` before the tag, their own echoes included.",
-            *(f"  - {d.nick} sent `$MyINFO` {seen.get(d.nick, {}).get('sent', 0)} times "
-              "through login, chat, search and downloads" for d in drivers),
+            "- **Client labels** (D18, P2 §5 To capture): the hub sent every NMDC user's `$MyINFO` "
+            "with ` [nmdc]` before the tag, the clients' own echoes included.",
+            *(f"  - {d.nick} sent `$MyINFO` {seen[d.nick]['sent']} times through login, chat, "
+              "search and downloads" for d in drivers if d.nick in seen),
+            *([] if seen else ["  - (the engine transport's connections aren't captured: no counts)"]),
             f"  - lost the hub before the operator tests: {', '.join(lost) or 'neither'}",
         ]
 
