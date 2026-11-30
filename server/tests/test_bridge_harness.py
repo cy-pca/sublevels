@@ -107,3 +107,39 @@ def test_a_signed_in_native_client_speaks_in_main_chat(room, harness, server):
     finally:
         server.host._authenticate = old
         hub.disconnect(s)
+
+
+def test_one_main_chat_across_nmdc_the_app_and_the_room(room, harness, server):
+    """D18 (EVERY_CLIENT §2, P3 §5): a line from NMDC, from the app (sublevels.say) or from the
+    room's chat reaches every side once, and is never echoed back to its own side."""
+    from sublevels.identity import Authenticator
+    from sublevels.rpc import SAY
+
+    hub = room
+    s, conn = nmdc_login(hub, "zed")
+
+    async def fetch(url, token):
+        return 200, {"id": 7, "username": "webby", "enabled": True, "is_admin": False}
+
+    old = server.host._authenticate
+    server.host.authenticate(Authenticator("http://t", fetch=fetch))
+    try:
+        ann = harness.connect(name="ann")
+        web = harness.connect("a.b.c", transport="ws")
+        hub.message(s, CP.encode("<zed> from nmdc|"))
+        ann.chat_post("from the room")
+        assert web.call(SAY, "from the app")["ok"]
+        nmdc = conn.take()
+        room_lines = [m["text"] for m in ann.chat_messages()]
+        hub.publish()
+        chat = web.get_tree(f"{hub.tree_path}.chat")
+        logged = [m["text"] for _, m in sorted(chat["m"].items(), key=lambda kv: int(kv[0]))]
+        for text, nmdc_line in (("from nmdc", "<zed> from nmdc|"),
+                                ("from the room", "<ann> from the room|"),
+                                ("from the app", "<webby> from the app|")):
+            assert nmdc.count(nmdc_line) == 1, (text, nmdc)  # NMDC users, the sender included
+            assert room_lines.count(text) == 1, (text, room_lines)  # the room, never posted back
+            assert logged.count(text) == 1, (text, logged)  # the app's view of the hub's chat
+    finally:
+        server.host._authenticate = old
+        hub.disconnect(s)
