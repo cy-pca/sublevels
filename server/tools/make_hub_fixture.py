@@ -1,0 +1,90 @@
+"""Write client/tests/fixtures/hub_main.json: what a sublevels hub publishes under
+sublevels.hubs.<hub> (Hub.publish) for a hub with a few users, an op, chat, a topic and its
+documents, made with the hub's own code. client/tests/hub_view.ari loads it in place of a relay's
+mirror; server/tests/test_hub_view.py checks it still has publish()'s shape.
+
+    python tools/make_hub_fixture.py [OUT]
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "src"))
+sys.path.insert(0, os.path.join(HERE, "..", "tests"))
+
+from nmdc_fakes import World, myinfo  # noqa: E402
+from sublevels.nmdc import HubConfig  # noqa: E402
+from sublevels.nmdc.geo import Location  # noqa: E402
+
+FIXED = 1_800_000_000.0  # 2027-01-15T08:00:00Z
+
+
+class Tree:
+    def __init__(self):
+        self.values = {}
+
+    def set_tree(self, key, value):
+        self.values[key] = value
+
+
+class Geo:
+    enabled = True
+    asn = None
+    table = {"81.2.69.1": Location("GB", "England", "London"), "2.16.0.1": Location("DE")}
+
+    def lookup(self, ip):
+        return self.table.get(ip, Location("", "", ""))
+
+    def status(self):
+        return {"enabled": True, "attribution": "GeoLite2 data by MaxMind"}
+
+
+class Accounts:
+    def is_registered(self, nick):
+        return nick == "mod"
+
+    def check(self, nick, password):
+        return True
+
+    def role(self, nick):
+        return "op" if nick == "mod" else "user"
+
+    def is_operator(self, nick):
+        return nick == "mod"
+
+
+def build() -> dict:
+    real = time.time
+    time.time = lambda: FIXED
+    try:
+        tree = Tree()
+        w = World(HubConfig(name="Example Hub", topic="the example topic", password_requires_tls=False,
+                            motd=("Welcome to the example hub.", "Be kind."),
+                            rules=("1. No spam.", "2. Share something.")),
+                  tree=tree, accounts=Accounts())
+        w.hub.geo = Geo()
+        for nick, ip, share in (("alice", "81.2.69.1", 5 << 30), ("bob", "2.16.0.1", 0)):
+            w.login(nick, ip=ip, share=share, client="EiskaltDC++")
+        s, conn = w.connect("10.0.0.9")
+        w.send(s, "$Supports NoHello|", f"$Key {w.key_for(conn)}|", "$ValidateNick mod|",
+               "$MyPass pw|", myinfo("mod", share=1 << 20))
+        a = next(u for u in w.hub.users.values() if u.nick == "alice")
+        w.send(a, "<alice> hello everyone|")
+        w.hub.publish()
+        return tree.values[w.hub.tree_path]
+    finally:
+        time.time = real
+
+
+if __name__ == "__main__":
+    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
+        HERE, "..", "..", "client", "tests", "fixtures", "hub_main.json")
+    with open(out, "w") as f:
+        json.dump(build(), f, indent=1, sort_keys=True)
+        f.write("\n")
+    print(out)

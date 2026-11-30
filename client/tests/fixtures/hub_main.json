@@ -1,0 +1,114 @@
+{
+ "bot": "sublevels",
+ "chat": {
+  "first": 1,
+  "head": 2,
+  "lines": "[08:00] alice: hello everyone",
+  "m": {
+   "1": {
+    "kind": "chat",
+    "nick": "alice",
+    "seq": 1,
+    "text": "hello everyone",
+    "time": 1800000000.0
+   }
+  }
+ },
+ "documents": {
+  "motd": {
+   "text": "Welcome to the example hub.\nBe kind.",
+   "updated": 0
+  },
+  "rules": {
+   "text": "1. No spam.\n2. Share something.",
+   "updated": 0
+  }
+ },
+ "geo_attribution": "GeoLite2 data by MaxMind",
+ "name": "Example Hub",
+ "nmdcs": {
+  "address": "",
+  "keyprint": ""
+ },
+ "room": "standup",
+ "share_total": "5.0 GiB",
+ "topic": "the example topic",
+ "users": {
+  "count": 3,
+  "list": {
+   "u1": {
+    "client": "EiskaltDC++",
+    "country": "GB",
+    "description": "",
+    "mode": "A",
+    "nick": "alice",
+    "op": false,
+    "protocol": "nmdc",
+    "share": 5368709120
+   },
+   "u2": {
+    "client": "EiskaltDC++",
+    "country": "DE",
+    "description": "",
+    "mode": "A",
+    "nick": "bob",
+    "op": false,
+    "protocol": "nmdc",
+    "share": 0
+   },
+   "u3": {
+    "client": "test",
+    "country": "",
+    "description": "",
+    "mode": "A",
+    "nick": "mod",
+    "op": true,
+    "protocol": "nmdc",
+    "share": 1048576
+   }
+  },
+  "names": "@mod\nalice\nbob",
+  "rows": [
+   {
+    "client": "",
+    "country": "",
+    "description": "the hub",
+    "mode": "",
+    "nick": "sublevels",
+    "op": "bot",
+    "share": "0 B",
+    "tls": ""
+   },
+   {
+    "client": "test",
+    "country": "",
+    "description": "",
+    "mode": "A",
+    "nick": "mod",
+    "op": "op",
+    "share": "1.0 MiB",
+    "tls": ""
+   },
+   {
+    "client": "EiskaltDC++",
+    "country": "GB",
+    "description": "",
+    "mode": "A",
+    "nick": "alice",
+    "op": "",
+    "share": "5.0 GiB",
+    "tls": ""
+   },
+   {
+    "client": "EiskaltDC++",
+    "country": "DE",
+    "description": "",
+    "mode": "A",
+    "nick": "bob",
+    "op": "",
+    "share": "0 B",
+    "tls": ""
+   }
+  ]
+ }
+}
