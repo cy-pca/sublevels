@@ -38,7 +38,8 @@ load into their public-hubs window.
 - **What it reads:**
   - `$Lock`'s `Pk` (the software, when `$HubINFO` gives none);
   - `$HubName`, `$HubTopic`, and `$HubINFO` (max users, min share, min slots, max hubs, hub type,
-    owner) [NMDC] §4.5.7;
+    owner, and when present, category and encoding) [NMDC] §4.5.7 [OBS-VH];
+  - `$SetIcon` and `$SetLogo`, when the hub sends them (P9 §2), as the entry's `Icon` and `Logo`;
   - the user list: the count and the total share from the `$MyINFO`s, leaving out nicks in
     `$BotList`. The operators come from `$OpList`.
 - **TLS.** For a hub with an NMDCS address it also logs in over TLS, and records the certificate's
@@ -96,6 +97,10 @@ load into their public-hubs window.
   </Hublist>
   ```
 
+- **Logo, icon and network.** `Logo` and `Icon` are the URLs a hub sent with `$SetLogo` and
+  `$SetIcon` (P9 §2), and `Network` is its `$HubINFO` category. te-home.net's list carries all
+  three, and shows the logo on the hub's page [OBS-TEHOME]. The instance's own hub, and the
+  cluster's, take them from their settings.
 - **Attributes.** EiskaltDC++ reads Name, Address, Description, Users, Country, Shared, Minshare,
   Minslots, Maxhubs, Maxusers, Reliability and Rating [OBS-EI]. go-dcpp's list type also has
   Encoding, Software, Website, Email, Operators, Bots, Status, Failover, Network, Icon, Logo,

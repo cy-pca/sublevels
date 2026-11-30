@@ -1,7 +1,7 @@
 # P9. Hub lists, the hub's side: registration and pingers
 
 Sources: [NMDC] §4.4.39 (the hub-to-list key), §4.5.6 (`$BotINFO`), §4.5.7 (`$HubINFO`); [OBS-VH]
-(Verlihub's registration); [OBS-GODCPP] (go-dcpp's registration client and server); [PWIAM];
+(Verlihub's registration, and its `$SetIcon`/`$SetLogo`/`$HubINFO` answer to pingers); [OBS-GODCPP] (go-dcpp's registration client and server); [PWIAM];
 [D-15].
 
 A hub reaches public hub lists in two ways (roadmap D15). It pushes its entry to lists that run a
@@ -57,11 +57,23 @@ users and share, then leaves.
 - **How the hub tells.** A connection is a pinger if it lists `BotINFO` in `$Supports`, or sends
   `$BotINFO <description>|` [NMDC] §4.5.6. The description usually names the list.
 - **The hub's answer.** The hub lists `HubINFO` in its own `$Supports` (P2 §2). It answers
-  `$BotINFO` with:
+  `$BotINFO` with up to three messages, in one write and in this order [OBS-VH]:
 
   ```
-  $HubINFO <name>$<address:port>$<description>$<max users>$<min share>$<min slots>$<max hubs>$<hub type>$<owner>|
+  $SetIcon <icon URL>|
+  $SetLogo <logo URL>|
+  $HubINFO <name>$<address:port>$<description>$<max users>$<min share>$<min slots>$<max hubs>$<hub type>$<owner>$<category>$<encoding>|
   ```
+
+  - **`$SetIcon` and `$SetLogo`** give the URLs of the hub's small icon (a favicon) and its logo.
+    Lists show them on the hub's page: te-home.net's list carries them as its `Icon` and `Logo`
+    attributes (P10 §4). Each is sent only when it is set (`hub_icon_url`, `hub_logo_url`). The
+    URLs are https, and point at images the operator hosts.
+  - **`$HubINFO`'s last two fields** go beyond [NMDC] §4.5.7's nine, as Verlihub sends them
+    [OBS-VH]:
+    - `<category>`: the hub's network or category (`hub_category`). te-home.net shows it as
+      `Network`, for example `SubLevels`;
+    - `<encoding>`: the hub's code page (P1 §2), for example `CP1252`.
 
   - `<hub type>` is `sublevels <version>`.
   - `<owner>` is the operator's contact (a hub setting, empty by default). [NMDC] §4.5.7 says lists
@@ -89,6 +101,9 @@ for the protocol (NMDC or ADC), TLS (NMDCS or ADCS), a bare host, and a port. Fo
 hub needs only §2. The admin document shows them as `pinger` targets, with their last visit.
 
 ## To capture
+
+- Whether lists other than te-home.net read `$SetIcon`, `$SetLogo` and the two extra `$HubINFO`
+  fields, and whether any list rejects a `$HubINFO` with eleven fields.
 
 - How the pingers of te-home.net, pwiam, dchublist.biz, dchublists.com and adchub.com log in: their
   `$Supports`, nick, whether they send `$BotINFO`, and whether they read `$HubINFO`.

@@ -30,6 +30,7 @@ Every file lists the sources it was written from, by these tags.
 | [CAP-airdcpp-2.14.0] | Black-box captures of the AirDC++ web client 2.14.0 (portable build, driven through its documented HTTP API), from the same runs and from #38 and #42 |
 | [CAP-eiskaltdcpp-2.6.2] | Black-box runs of EiskaltDC++ 2.6.2 through its JSON-lines interop driver (`eiskaltdcpp-interop`, transfix/eiskaltdcpp-py#17), against the hub: cy-pca/sublevels#33, #38 |
 | [CAP-…] | Further captures, named by client and version |
+| [OBS-TEHOME] | te-home.net's public XML hub list (`?do=hublist&get=hublist.xml`), read 2026-11-30: its columns, including Secure, Network, Logo and Icon, and its entries for wintermute and paladin |
 | [OBS-VHPY] | The spec writer's reading of Joe's Verlihub fork with Python (transfix/verlihub `verlihub-py-release`, 2026-11-30): its Hub API, dashboard and geo enrichment, stated as behaviour only |
 | [OBS-EI-QT] | The spec writer's reading of EiskaltDC++'s Qt 6 client (transfix/eiskaltdcpp master: its forms and view models, 2026-11-28), stated in `client/` as layout and behaviour only |
 | [OBS-GODCPP] | go-dcpp v0.26.0 (BSD-3-Clause): `hublist/autoreg` (the port-2501 registration client and server) and `hublist` (the XML list types), read by the spec writer for behaviour only |
