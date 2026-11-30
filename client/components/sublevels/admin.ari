@@ -130,6 +130,24 @@ units:
               - button: Register now
                 visible_when: (= (state-get "admin.{h}.role") "admin")
                 on: (sublevels-act "register_lists" "{h}")
+              # What lists show on the hub's page (P9 §2): $SetIcon, $SetLogo, $HubINFO's category.
+              - separator
+              - { text: "Logo", bind: "admin.{h}.settings.hub_logo_url" }
+              - { text: "Icon", bind: "admin.{h}.settings.hub_icon_url" }
+              - { text: "Category (Network)", bind: "admin.{h}.settings.hub_category" }
+              - { text: "Encoding", bind: "admin.{h}.settings.encoding" }
+              - type: group
+                visible_when: (= (state-get "admin.{h}.role") "admin")
+                children:
+                  - { input_text: "Logo URL (https://)", bind: "edit.{h}.hub_logo_url" }
+                  - button: Save logo
+                    on: (sublevels-act "set" "{h}" "hub_logo_url" (state-get "edit.{h}.hub_logo_url"))
+                  - { input_text: "Icon URL (https://)", bind: "edit.{h}.hub_icon_url" }
+                  - button: Save icon
+                    on: (sublevels-act "set" "{h}" "hub_icon_url" (state-get "edit.{h}.hub_icon_url"))
+                  - { input_text: "Category", bind: "edit.{h}.hub_category" }
+                  - button: Save category
+                    on: (sublevels-act "set" "{h}" "hub_category" (state-get "edit.{h}.hub_category"))
           # -- the location policy (D12) ------------------------------------------------------
           - type: group
             tab: Location policy

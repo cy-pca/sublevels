@@ -72,6 +72,8 @@ def build(views: bool = False):
         w = World(HubConfig(name="Example Hub", topic="the example topic", identity_salt="fixture",
                             description="a hub for the console's fixture",
                             public_address="hub.example.org", password_requires_tls=False,
+                            hub_logo_url="https://hub.example.org/logo.png",
+                            hub_category="Example Network",
                             hublists=("hublist.example.org", "pinger.example.org;method=pinger"),
                             motd=("Welcome to the example hub.", "Be kind."),
                             rules=("1. No spam.", "2. Share something.")),

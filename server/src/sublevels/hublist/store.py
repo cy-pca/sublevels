@@ -24,7 +24,7 @@ _ADDR = re.compile(r"(?:(dchub|nmdcs)://)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?:
 
 FIELDS = ("name", "description", "users", "share", "min_share", "min_slots", "max_hubs",
           "max_users", "software", "owner", "operators", "bots", "country", "encoding", "kp",
-          "topic", "errcode")
+          "topic", "errcode", "icon", "logo", "network")
 
 
 def normalise(address: str) -> str:

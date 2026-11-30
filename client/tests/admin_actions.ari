@@ -55,12 +55,18 @@ tests:
     (sublevels-act "save_doc" "hub" "motd" "line one\nline two")
     (assert (= (state-get "admin.hub.docs.motd") "line one\nline two"))
     (assert (= (state-get "admin.hub.oplog.0.action") "edit_motd"))
-  lists_and_pages: |
+  # A test runs as one action, with one action's step budget: each of these is one press.
+  registers_lists: |
     (ready)
     (sublevels-act "register_lists" "hub")
     (assert (= (state-get "admin.hub.hublists.0.outcome") "sent"))
+  pages_forward: |
+    (ready)
     (sublevels-act "page" "hub" "50")
     (assert (= (state-get "admin.hub.connections_page.offset") "50"))
+  pages_back_no_further_than_the_first: |
+    (ready)
+    (state-set "adapters.hub.offset" "50")
     (sublevels-act "page" "hub" "-100")
     (assert (= (state-get "admin.hub.connections_page.offset") "0") "never below the first page")
   unknown_hub_and_verb: |

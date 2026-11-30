@@ -77,7 +77,7 @@ class HublistConfig:
 class Hublist:
     def __init__(self, cfg: HublistConfig, *, db=None, geo=None, clock=time.time,
                  rand=random.random, pinger_fn=None, tree=None, own: str | list[str] = "",
-                 fetch_fn=None, own_kp=None, own_country: str = ""):
+                 fetch_fn=None, own_kp=None, own_country: str = "", own_listing=None):
         """``db``: the hub's database (``sublevels.db.Database``); without one, the entries last
         for the run."""
         self.cfg, self.geo, self.clock, self.rand = cfg, geo, clock, rand
@@ -95,6 +95,9 @@ class Hublist:
         self.own = [own] if isinstance(own, str) and own else list(own or [])
         self.own_kp = own_kp or (lambda: "")
         self.own_country = own_country
+        # Its icon, logo and network (P10 §4: the instance's own hub takes them from its settings):
+        # a callable, since an admin may change them while it runs.
+        self.own_listing = own_listing or (lambda: {})
         self.mirror_results: dict[str, dict] = {}
         self.inflight: set[str] = set()
         self.sem = asyncio.Semaphore(CONCURRENCY)
@@ -178,10 +181,13 @@ class Hublist:
         self.refresh_own()
 
     def refresh_own(self) -> bool:
-        """The own entries' ``KP`` (their ``nmdcs://`` one: the hub's keyprint now) and country
-        (``SUBLEVELS_HUB_COUNTRY`` where geolocation gave none). True when one changed."""
+        """The own entries' ``KP`` (their ``nmdcs://`` one: the hub's keyprint now), country
+        (``SUBLEVELS_HUB_COUNTRY`` where geolocation gave none), and icon, logo and network (the
+        hub's settings). True when one changed."""
         changed = False
         kp = self.own_kp() or ""
+        listing = {k: v or "" for k, v in self.own_listing().items() if k in ("icon", "logo",
+                                                                            "network")}
         for own in self.own:
             try:
                 address = normalise(own)
@@ -195,6 +201,7 @@ class Hublist:
                 fields["kp"] = kp
             if self.own_country and not e.get("country"):
                 fields["country"] = self.own_country
+            fields.update({k: v for k, v in listing.items() if (e.get(k) or "") != v})
             if fields:
                 self.store.register(address, e.get("source") or "self", fields)
                 changed = True
@@ -225,6 +232,8 @@ class Hublist:
                              "description": r.get("description") or "",
                              "users": int(r.get("users") or 0), "share": int(r.get("share") or 0),
                              "country": r.get("country") or "", "kp": r.get("kp") or "",
+                             "network": r.get("network") or "", "logo": r.get("logo") or "",
+                             "icon": r.get("icon") or "",
                              "reliability": round(rel, 1) if rel is not None else -1}
         from .. import NAMESPACE
         self.tree.set_tree(f"{NAMESPACE}.hublist", {"name": self.cfg.name, "url": self.cfg.url,

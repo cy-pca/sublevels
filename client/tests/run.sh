@@ -34,7 +34,7 @@ fi
 checks=(
   "Hub|Name: Example Hub|Transport: auto|New topic: [the example topic]"
   "Documents|Welcome to the example hub.|1. No spam."
-  "Hub lists|hublist.example.org:2501|push|sent|pinger.example.org:2501"
+  "Hub lists|hublist.example.org:2501|push|sent|pinger.example.org:2501|Logo: https://hub.example.org/logo.png|Category (Network): Example Network|Encoding: CP1252|Save logo"
   "Location policy|Policy: off|Set the policy|GeoLite2 loaded: true"
   "Bans|ip:203.0.113.7|net:198.51.100.0/24|permanent|spamming"
   "Logs|Operator log|topic|dave|erin|closed by the client"

@@ -17,6 +17,28 @@ DEFAULT_RULES = ("1. Be civil.",
 DEFAULT_HUBLISTS = ("hublist.te-home.net", "hublist.pwiam.com")
 
 
+
+_URL_BAD = re.compile(r"[\s$|<>\"'\x00-\x1f\x7f]")
+
+
+def check_image_url(url: str, what: str = "the URL") -> str:
+    """A hub icon or logo URL (P9 §2): https, and nothing NMDC would split a message on."""
+    url = url.strip()
+    if not url:
+        return ""
+    if not url.lower().startswith("https://") or len(url) > 512 or _URL_BAD.search(url):
+        raise ValueError(f"{what} {url!r}: an https:// URL of at most 512 characters, with no "
+                         "spaces, $, |, < or >")
+    return url
+
+
+def check_category(category: str) -> str:
+    """A hub's category ($HubINFO's tenth field, a list's Network): 1-64 characters, no $ or |."""
+    category = category.strip()
+    if len(category) > 64 or re.search(r"[$|<>\x00-\x1f\x7f]", category):
+        raise ValueError(f"hub category {category!r}: at most 64 characters, no $, |, < or >")
+    return category
+
 @dataclass(frozen=True)
 class HubConfig:
     hub_id: str = "main"  # its node under sublevels.hubs
@@ -78,6 +100,12 @@ class HubConfig:
     public_address: str = ""
     description: str = ""  # for lists and $HubINFO; "" uses the topic
     owner: str = ""  # $HubINFO's owner: the operator's contact
+    # What hub lists show on the hub's page (P9 §2, P10 §4): the URLs of its small icon and its
+    # logo (https, images the operator hosts; sent as $SetIcon and $SetLogo to a pinger), and its
+    # network or category ($HubINFO's tenth field; te-home.net's "Network"). "" sends nothing.
+    hub_icon_url: str = ""
+    hub_logo_url: str = ""
+    hub_category: str = ""
     # What the hub asks of users, as lists and $HubINFO advertise it. Enforcing them is the share
     # and slot rules' (D9, later); pingers will be exempt from them (P9 §2).
     min_share: int = 0  # bytes
@@ -147,6 +175,8 @@ class HubConfig:
                 "SUBLEVELS_NMDC_TRANSPORT": "transport",
                 "SUBLEVELS_PUBLIC_ADDRESS": "public_address",
                 "SUBLEVELS_HUB_DESCRIPTION": "description", "SUBLEVELS_HUB_OWNER": "owner",
+                "SUBLEVELS_HUB_ICON_URL": "hub_icon_url", "SUBLEVELS_HUB_LOGO_URL": "hub_logo_url",
+                "SUBLEVELS_HUB_CATEGORY": "hub_category",
                 "SUBLEVELS_DATA_DIR": "data_dir", "SUBLEVELS_GEOIP_DB": "geoip_db",
                 "SUBLEVELS_GEOIP_ASN_DB": "geoip_asn_db",
                 "SUBLEVELS_LOCATION_POLICY": "location_policy",
@@ -163,6 +193,11 @@ class HubConfig:
             if not re.fullmatch(r"[A-Za-z]{2}", cc):
                 raise ValueError(f"SUBLEVELS_HUB_COUNTRY {cc!r}: a two-letter ISO country code")
             kw["country"] = cc.upper()
+        for name in ("hub_icon_url", "hub_logo_url"):
+            if kw.get(name):
+                kw[name] = check_image_url(kw[name], name)
+        if kw.get("hub_category"):
+            kw["hub_category"] = check_category(kw["hub_category"])
         if kw.get("connlog", "off") != "off":
             raise ValueError("SUBLEVELS_CONNLOG takes only 'off' now: the connection log is in "
                              "the hub's database (SUBLEVELS_DB_URL); `sublevels db import` brings "

@@ -58,6 +58,8 @@ functions: |
             "policy_mode" (get-attr p "mode") "policy_countries" (get-attr p "countries")
             "policy_unknown" (get-attr p "unknown") "policy_exempt" (get-attr p "exempt")
             "policy_exempt_accounts" (get-attr p "exempt_accounts")
+            "hub_logo_url" (get-attr st "hub_logo_url") "hub_icon_url" (get-attr st "hub_icon_url")
+            "hub_category" (get-attr st "hub_category")
             "ban_target" "" "ban_duration" "1h" "reason" "" "redirect_to" ""))
     #t)
   ; The selected row's FIELD in admin.<h>.<TABLE>, "" when none is selected.

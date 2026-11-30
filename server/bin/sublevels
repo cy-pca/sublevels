@@ -93,6 +93,11 @@ Hub lists (P9):
                            registers with no hub list, and its $HubINFO gives no address
   --hub-country CC         the hub's country (ISO alpha-2) for its own hub-list entries, where
                            geolocation has none (SUBLEVELS_HUB_COUNTRY)
+  --hub-logo-url URL       the hub's logo (https://), sent to pingers as $SetLogo: lists such as
+                           te-home.net show it on the hub's page (SUBLEVELS_HUB_LOGO_URL)
+  --hub-icon-url URL       its small icon (https://), sent as $SetIcon (SUBLEVELS_HUB_ICON_URL)
+  --hub-category NAME      its network or category, $HubINFO's tenth field: a list's Network
+                           (SUBLEVELS_HUB_CATEGORY)
   --hublists LIST|off      the targets, comma-separated: host[:port][;key=standard|legacy]
                            [;method=push|pinger] (default hublist.te-home.net,hublist.pwiam.com)
   --hublist-mode           also be a hub list (P10, D16): take registrations on
@@ -179,6 +184,9 @@ while [[ $# -gt 0 ]]; do
     --public-address) need "$@"; envs+=("SUBLEVELS_PUBLIC_ADDRESS=$2"); shift 2 ;;
     --hublists) need "$@"; envs+=("SUBLEVELS_HUBLISTS=$2"); shift 2 ;;
     --hub-country) need "$@"; envs+=("SUBLEVELS_HUB_COUNTRY=$2"); shift 2 ;;
+    --hub-logo-url) need "$@"; envs+=("SUBLEVELS_HUB_LOGO_URL=$2"); shift 2 ;;
+    --hub-icon-url) need "$@"; envs+=("SUBLEVELS_HUB_ICON_URL=$2"); shift 2 ;;
+    --hub-category) need "$@"; envs+=("SUBLEVELS_HUB_CATEGORY=$2"); shift 2 ;;
     --hublist-mode) envs+=("SUBLEVELS_HUBLIST=on"); shift ;;
     --http) need "$@"; envs+=("SUBLEVELS_HTTP_LISTEN=$2"); shift 2 ;;
     --admin-token-file) need "$@"; envs+=("SUBLEVELS_ADMIN_TOKEN_FILE=$2"); shift 2 ;;

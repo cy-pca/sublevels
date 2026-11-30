@@ -211,7 +211,10 @@
   "bot_nick": "sublevels",
   "description": "a hub for the console's fixture",
   "encoding": "CP1252",
+  "hub_category": "Example Network",
+  "hub_icon_url": "",
   "hub_id": "main",
+  "hub_logo_url": "https://hub.example.org/logo.png",
   "kick_notice_all": "false",
   "limits": {
    "chat_lines": "5",
@@ -229,7 +232,7 @@
   "name": "Example Hub",
   "name_warning": "",
   "public_address": "hub.example.org",
-  "settable": "allow_guests, bot_description, bot_nick, description, kick_notice_all, location_countries, location_exempt, location_exempt_accounts, location_policy, location_unknown, name, topic",
+  "settable": "allow_guests, bot_description, bot_nick, description, hub_category, hub_icon_url, hub_logo_url, kick_notice_all, location_countries, location_exempt, location_exempt_accounts, location_policy, location_unknown, name, topic",
   "tls": {
    "keyprint": "",
    "nmdcs_address": "",

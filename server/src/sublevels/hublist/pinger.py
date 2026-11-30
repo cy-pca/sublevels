@@ -4,7 +4,8 @@ It sends ``$Supports NoGetINFO NoHello BotINFO BotList HubTopic`` (P10 §2 lists
 ``BotList`` is how a hub says which nicks are bots, which the count leaves out, and ``HubTopic``
 gets the topic as ``$HubTopic`` rather than folded into the hub name), the nick ``sublevels-pinger`` (a setting) and a
 ``$MyINFO`` with no share, then ``$BotINFO <list name> <list URL>|`` once it is in. It reads
-``$Lock``'s ``Pk``, ``$HubName``, ``$HubTopic``, ``$HubINFO``, the users' ``$MyINFO``s (their count
+``$Lock``'s ``Pk``, ``$HubName``, ``$HubTopic``, ``$HubINFO`` (with a category and encoding when it
+has eleven fields), ``$SetIcon`` and ``$SetLogo`` (P9 §2), the users' ``$MyINFO``s (their count
 and total share, leaving out nicks in ``$BotList``) and ``$OpList``, then disconnects. It never
 chats or searches. For an ``nmdcs://`` address it logs in over TLS and records the certificate's
 keyprint. ``$HubIsFull`` counts as reachable but full (``ErrCode`` 226).
@@ -59,7 +60,7 @@ async def _ping(address, nick, list_name, list_url, codepage, timeout) -> dict:
     except (OSError, ssl.SSLError) as e:
         raise PingError(f"connect: {e}") from None
     out: dict = {"peer": (writer.get_extra_info("peername") or ("", 0))[0], "encoding":
-                 codepage.upper()}
+                 codepage.upper(), "icon": "", "logo": "", "network": ""}  # "": the hub sent none
     if ctx is not None:
         der = writer.get_extra_info("ssl_object").getpeercert(binary_form=True)
         out["kp"] = keyprint_of(der) if der else ""
@@ -131,6 +132,10 @@ async def _ping(address, nick, list_name, list_url, codepage, timeout) -> dict:
                 elif m.startswith("$HubINFO "):
                     _hub_info(m[len("$HubINFO "):], out)
                     last_info = loop.time()
+                elif m.startswith(("$SetIcon ", "$SetLogo ")):
+                    url = m.split(" ", 1)[1].strip()
+                    if url.lower().startswith("https://") and len(url) <= 512 and " " not in url:
+                        out["icon" if m.startswith("$SetIcon") else "logo"] = url
     finally:
         writer.close()
     if not online:
@@ -150,9 +155,10 @@ async def _ping(address, nick, list_name, list_url, codepage, timeout) -> dict:
 
 
 def _hub_info(text: str, out: dict) -> None:
-    """``name$address:port$description$max users$min share$min slots$max hubs$type$owner``."""
+    """``name$address:port$description$max users$min share$min slots$max hubs$type$owner``, and
+    from a hub that sends eleven fields, ``$category$encoding`` (P9 §2)."""
     f = [unescape(x) for x in text.split("$")]
-    f += [""] * (9 - len(f))
+    f += [""] * (11 - len(f))
     if f[0]:
         out["name"] = f[0]
     if f[2]:
@@ -165,3 +171,7 @@ def _hub_info(text: str, out: dict) -> None:
         out["software"] = f[7]
     if f[8]:
         out["owner"] = f[8]
+    if f[9]:
+        out["network"] = f[9][:64]
+    if f[10]:
+        out["encoding"] = f[10][:32].upper()

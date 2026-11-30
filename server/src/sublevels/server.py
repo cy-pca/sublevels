@@ -106,7 +106,10 @@ def build(host: Any = None, config: HubConfig | None = None) -> Server:
         plain, tls = hub.listed_address(), hub.listed_tls_address()
         own = [a for a in ([] if hub.config.tls_required else [plain]) + [tls] if a]
         service.hublist = Hublist(hcfg, db=db, geo=hub.geo.lookup, tree=host, own=own,
-                                  own_kp=lambda: hub.keyprint, own_country=hub.config.country)
+                                  own_kp=lambda: hub.keyprint, own_country=hub.config.country,
+                                  own_listing=lambda: {"icon": hub.config.hub_icon_url,
+                                                       "logo": hub.config.hub_logo_url,
+                                                       "network": hub.config.hub_category})
         hub.hublist = service.hublist  # its +hublist
     service.admin_token = admin_token()
     return Server(host, service, api.create_app(service), hub, rpc.register(service), db)
