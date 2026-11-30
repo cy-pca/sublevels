@@ -25,6 +25,28 @@ sublevels help
 `sublevels` runs the conference relay, the NMDC/NMDCS hub, its HTTP API and (by default) TX.WTF
 in one arisrvx process. See [server/README.md](server/README.md).
 
+## Setting up a server
+
+[docs/SERVER_SETUP.md](docs/SERVER_SETUP.md) brings up a public site from start to finish, as it
+was done for thistledown.sublevels.net:
+
+1. **The host:** a VM with a public name, ports 411, 4111, 2501, 80 and 443, a `sublevels` user,
+   and the cvcpkg CLI.
+2. **The certificate:** Let's Encrypt through Apache, and a deploy hook that gives the hub its copy.
+3. **Install:** `sublevels` and `txwtf-cp312` from cvcpkg, with libcvc pinned. Never install into a
+   running hub's prefix, and clear `__pycache__` after an upgrade.
+4. **The database:** one PostgreSQL for the hub and TX.WTF, with a schema and role each (D17,
+   [docs/DATABASE.md](docs/DATABASE.md)).
+5. **TX.WTF, embedded:** its secrets in a root-only file, then `txwtf init-db --skip-root-user` and
+   its Alembic migrations.
+6. **The first admin:** register the operator's account at `https://HOST/app` **before announcing
+   the site**. TX.WTF makes the first account its super-admin, and that account is the hub's `admin`
+   when it signs in. For NMDC logins, `sublevels accounts add NICK --role admin`.
+7. **The hub's unit and settings** ([docs/DEPLOY.md](docs/DEPLOY.md)).
+8. **Apache:** the browser app at `/`, the hub list, the relay's WebSocket at `/relay-ws`, and
+   TX.WTF for everything else.
+9. **Then:** hub lists, mail for TX.WTF, backups, and checks from outside with a real client.
+
 ## Layout
 
 | Path | What |
@@ -33,7 +55,7 @@ in one arisrvx process. See [server/README.md](server/README.md).
 | [`server/`](server/README.md) | The `sublevels` Python package, its arisrvx launcher and server document, and their tests |
 | `client/` | The client, as Ariadne documents: C1, the admin console (client/README.md) |
 | `recipes/` | cvcpkg recipes, published under the cy-pca organisation |
-| `docs/` | [Roadmap](docs/ROADMAP.md) and design notes |
+| `docs/` | [Roadmap](docs/ROADMAP.md), [server setup](docs/SERVER_SETUP.md), [deployment](docs/DEPLOY.md) and design notes |
 
 ## License
 
