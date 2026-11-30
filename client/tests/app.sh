@@ -241,6 +241,37 @@ if "$ari" test --net-policy "$work/real.policy" --credential-env txwtf=TXWTF_TOK
      "$work/app_events.ari" >"$work/events-test.log" 2>&1; then
   pass "sign-in events: signed_in and switched link, signed_out and expired unlink, restored only when unlinked"
 else fail "sign-in events"; cat "$work/events-test.log"; fi
+# D18 §4: TX.WTF DMs in the app, nicotina's dm component under Messages' one badged list (CU-D6).
+# Two signed-in app hosts exchange a DM: dmone sends, dmtwo reads it and answers, dmone reads the
+# answer. Neither is an admin (an admin's console would cover the window in a snapshot). The
+# conversation is started through TX.WTF's API, as a profile's Message does.
+account() {  # account NAME: register NAME with this run's password; prints its token and id
+  local pw="Aa1#$(head -c 12 /dev/urandom | base64 | tr -dc A-Za-z0-9)"   # never echoed
+  curl -fsS -o /dev/null -X POST "$txwtf/user/register" -H 'Content-Type: application/json' \
+    -d "$(printf '{"username":"%s","password":"%s","verify_password":"%s","name":"%s","email":"%s@example.org"}' "$1" "$pw" "$pw" "$1" "$1")" \
+    || return 1
+  curl -fsS -X POST "$txwtf/user/login" -H 'Content-Type: application/json' \
+    -d "$(printf '{"username":"%s","password":"%s"}' "$1" "$pw")" | "$py" -c "import sys, json
+r = json.load(sys.stdin)
+print(r['token'], r['user']['id'])"
+}
+read -r DM1_TOKEN _ < <(account dmone)
+read -r DM2_TOKEN dm2_id < <(account dmtwo)
+export DM1_TOKEN DM2_TOKEN
+conv=$(curl -fsS -X POST "$txwtf/social/dm/conversations?other_user_id=$dm2_id" \
+  -H "Authorization: Bearer $DM1_TOKEN" | "$py" -c "import sys, json; print(json.load(sys.stdin)['id'])")
+dmhost() {  # dmhost OUT TOKEN_VAR TEST_DM: a signed-in app host that opens conversation $conv
+  (cd "$stage" && "$ari" snapshot --net-policy "$work/real.policy" --credential-env "txwtf=$2" \
+     --relay "grpc://127.0.0.1:$st" --relay-room standup --frames 2400 --width 220 --height 80 \
+     app.ari --instance "$txwtf" --test_dm "$3" >"$1" 2>&1) || true
+}
+dmhost "$work/dm-a.txt" DM1_TOKEN "$conv|hello from dmone"
+dmhost "$work/dm-b.txt" DM2_TOKEN "$conv|hello back from dmtwo"
+dmhost "$work/dm-a2.txt" DM1_TOKEN "$conv"
+if has "$work/dm-b.txt" "TX.WTF DM" && has "$work/dm-b.txt" "hello from dmone" \
+   && has "$work/dm-a2.txt" "hello back from dmtwo"; then
+  pass "two signed-in app hosts exchange a TX.WTF DM, listed with its source's badge (D18 §4)"
+else fail "a TX.WTF DM between two app hosts"; cat "$work/dm-a.txt" "$work/dm-b.txt" "$work/dm-a2.txt"; fi
 PATH="$prefix/bin:$PATH" bash "$client/bin/sublevels-client" app --txwtf "$txwtf" \
   --relay "grpc://127.0.0.1:$st" --room standup --nicotina "$nicotina/share/nicotina" \
   --credential-store "$work/launcher-store" --snapshot 600 >"$work/launcher.txt" 2>&1 || true
@@ -248,6 +279,6 @@ if has "$work/launcher.txt" "Hub connection: joined" && has "$work/launcher.txt"
    && ! grep -qF "could not be resolved" "$work/launcher.txt" && ! grep -qF "unknown unit" "$work/launcher.txt"; then
   pass "sublevels-client app from this checkout: a guest, every import resolved"
 else fail "sublevels-client app"; cat "$work/launcher.txt"; fi
-if grep -qF "$TXWTF_TOKEN" "$out" "$work/hub.log"; then fail "the session token was printed"; else
+if grep -qF -e "$TXWTF_TOKEN" -e "$DM1_TOKEN" -e "$DM2_TOKEN" "$out" "$work/hub.log" "$work"/dm-*.txt; then fail "a session token was printed"; else
   pass "the session token appears in no output"; fi
 exit "$failed"

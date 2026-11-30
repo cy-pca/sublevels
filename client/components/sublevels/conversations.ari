@@ -1,0 +1,70 @@
+# conversations.ari: one list of private conversations, each with a badge for its source (CLIENT_UI
+# §4.3, CU-D6; STATE.md "conversations"; D18 §4).
+#
+# Sources today: TX.WTF DMs, from nicotina's dm component (components/dm.ari, N5c), which the app
+# mounts for a signed-in user with its `dm` state at dms.site and its `ui` at ui.site_dm. This
+# component indexes that component's conversations (dms.site.rows) and opens one in it (ui.goto
+# "dm:ID", then ui.cmd "goto"); the dm component shows the conversation, sends, and does the E2EE.
+# NMDC private messages and conference DMs are room DMs, which a relay-joined document can't read
+# in libcvc 4.0.11 (transfix/libcvc#1655): they join this list then, with their own badges. Two
+# sources for one person are never merged automatically (CU-D6).
+#
+# Units:
+#   sl_conversations   the list (a table: badge, conversation, last message, Open)
+# Functions:
+#   (sl-conv-step)     index the dm component's conversations (at most once a second):
+#                      conversations.rows
+#   (sl-conv-open I)   open row I in its source's view
+
+meta: { name: sublevels conversations, min_libcvc: 4.0.11 }
+
+functions: |
+  (defun sl-conv-text (v) (if (is-null v) "" (if (is-string v) v (str v))))
+  (defun sl-conv-step ()
+    ; at most once a second: a row's unread mark changes with no change in their number
+    (set due (sl-conv-text (state-get "conversations.next")))
+    (if (and (!= due "") (< (time-now) (float due))) (return #f))
+    (state-set "conversations.next" (str (+ (time-now) 1.0)))
+    ; a list node's text is its length
+    (set n (try (int (sl-conv-text (state-get "dms.site.rows"))) (catch (e) 0)))
+    (set rows (list))
+    (for i (range 0 n)
+      (set r (str-concat "dms.site.rows." i))
+      (append rows (dict "key" (str-concat "txwtf:" (sl-conv-text (state-get (str-concat r ".id"))))
+                         "source" "txwtf" "badge" "TX.WTF DM"
+                         "id" (sl-conv-text (state-get (str-concat r ".id")))
+                         "title" (sl-conv-text (state-get (str-concat r ".label")))
+                         "at" (string.trim (sl-conv-text (state-get (str-concat r ".at")))))))
+    (state-set-tree "conversations.rows" rows)
+    (state-set "conversations.count" (str n))
+    #t)
+  (defun sl-conv-open (i)
+    (set base (str-concat "conversations.rows." i))
+    (if (= (sl-conv-text (state-get (str-concat base ".source"))) "txwtf")
+      (begin
+        (state-set "ui.site_dm.goto" (str-concat "dm:" (sl-conv-text (state-get (str-concat base ".id")))))
+        (state-set "ui.site_dm.cmd" "goto"))
+      #f))
+
+units:
+  sl_conversations:
+    type: group
+    id: conversations_view
+    children:
+      - type: group
+        layout: { kind: horizontal }
+        children:
+          - text: "Conversations"
+          - button: Refresh
+            on: (state-set "ui.site_dm.cmd" "dms")
+      - type: table
+        id: conversations_table
+        rows: (state-get "conversations.rows")
+        columns: [{label: ""}, source, conversation, last]
+        cells:
+          - button: Open
+            on: (sl-conv-open "{i}")
+          - { text: "", bind: "conversations.rows.{i}.badge" }
+          - { text: "", bind: "conversations.rows.{i}.title" }
+          - { text: "", bind: "conversations.rows.{i}.at" }
+      - text: "Private messages with NMDC users and conference DMs join this list once the app can read room DMs (libcvc#1655)."
