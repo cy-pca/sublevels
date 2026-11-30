@@ -26,7 +26,39 @@ with txwtf, sublevels-client should build on that"):
 - nicotina depends on nothing from sublevels, and stays a TX.WTF client with no Direct Connect
   code and no DC host features (raw sockets, share folders, `--net-allow` for hub ports).
 
-A user of the sublevels app sees one app, signed in once with TX.WTF. A hub user who has a TX.WTF account links to their
+A user of the sublevels app sees one app. **Signing in is optional** (Joe, 2026-11-30):
+- a guest joins the hub, chats, sends private messages and changes nick without any TX.WTF
+  credential;
+- the guest is named by default after its client id (`guest-<4 hex>`, as libcvc's client registry
+  names one), and keeps that name, or the one it chose, across visits;
+- signing in once with TX.WTF upgrades the same session to an account, which is needed for admin;
+- a missing credential is never an error. The app shows a Sign in action instead.
+
+**How the upgrade works for now** (libcvc 4.0.11). A relay join's principal is fixed when it is
+admitted, so the app always joins as a guest, and signing in links the account to that connection:
+1. **Joining and renaming.** The app joins with no credential. A rename goes through
+   `sublevels.nick` (P2 §3's rules: no registered nick), then `server.set {username, unique}`.
+2. **Starting the link.** After nicotina's sign-in, the app room-calls `sublevels.link_begin`. The
+   hub answers with a nonce: at least 128 random bits, used once, expiring after 60 s, and bound
+   to this connection and client id.
+3. **The link.** The app POSTs `{TX.WTF}/sublevels/link {nonce}` with `auth: txwtf.<host>`. The host
+   sends the bearer, and the document never sees it. The hub's embedded TX.WTF verifies the
+   session and links the connection to the account. A nonce that was already used or has expired,
+   or whose connection has gone, is refused. The route is rate-limited.
+4. **What a link changes.** Staff and admin calls check the linked principal in the hub, in one
+   check that fails closed, never trusting what the document sends. Sign-out, session expiry and
+   disconnect unlink. A link sets the account on the connection's D13 row, and is in the operator
+   log for op and admin accounts.
+
+This needs TX.WTF embedded in the hub, as on thistledown. Without it, admin uses a credential launch
+(`--sign-in`). Two libcvc features would replace the interim:
+- re-authenticating a guest join once a credential holds a token;
+- document storage that lasts across runs.
+
+The client's own settings (nick, open views, layout, chat preferences) persist per device, in the
+browser's storage on the web and in the host's settings natively. Tokens never do: they stay
+host-held. Until libcvc keeps documents across runs, the hub keeps a guest's settings per client id
+(in D17's database) and the app reads them back when it joins. A hub user who has a TX.WTF account links to their
 nicotina profile, and a hub's main chat can be bridged to a conference room (#17).
 
 nicotina's rules apply here too:
