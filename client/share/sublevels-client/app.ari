@@ -9,7 +9,10 @@
 #     op or an admin (sublevels.whoami; an op sees the settings read-only); the hub refuses
 #     everyone else's calls itself;
 #   - a conference application (cyprty's, once it is componentized), mounted when --conference
-#     names one.
+#     names one;
+#   - for a signed-in user, Messages: one list of conversations with a badge for each one's source
+#     (components/sublevels/conversations.ari, CU-D6), and nicotina's dm component for TX.WTF DMs
+#     (components/dm.ari, end-to-end encrypted where the host keeps keys), D18 §4.
 #
 # Guests are first-class (Joe, 2026-11-30): run with `--relay URL --relay-room ROOM` and no
 # credential, and the app joins as a guest at once. The relay names it `guest-<hex>` (kept per client
@@ -34,6 +37,7 @@ import:
   - components/sublevels/hub.ari
   - components/sublevels/me.ari
   - components/sublevels/hublists.ari
+  - components/sublevels/conversations.ari
 
 relay: { room: standup, subscribe: [sublevels] }
 
@@ -41,6 +45,7 @@ args:
   instance: { type: string, required: true, help: "the hub's TX.WTF, https://host" }
   conference: { type: string, default: "", help: "a conference application's document, mounted beside" }
   fake_roles: { type: string, default: "", help: "tests only: these roles, with no hub to ask (the admin console mounts for admin)" }
+  test_dm: { type: string, default: "", help: "tests only: ID or ID|TEXT: open TX.WTF conversation ID in Messages once signed in, and send TEXT there" }
 
 functions: |
   ; Ops and admins get the admin console (P11 §6.6: an op sees it all, the settings read-only).
@@ -70,6 +75,12 @@ init: |
   (state-set "me.want_link" "")
   (state-set "me.event_seq" "")
   (state-set "me.link_count" "0")
+  (state-set "ui.messages_open" "")
+  (state-set "ui.site_dm.screen" "")
+  (state-set "ui.site_dm.cmd" "")
+  (state-set "ui.site_dm.goto" "")
+  (state-set "dms.site.head" "")
+  (state-set "me.test_dm" "")
   (state-set "sessions.site.cmd" "resume")
   (if (!= (state-get "args.fake_roles") "") (state-set "me.roles" (state-get "args.fake_roles")))
   (if (!= (state-get "args.conference") "")
@@ -110,6 +121,27 @@ on_tick: |
   ; This device's favorite hubs, once the relay has told the app its client id (hublists.ari).
   (if (and (!= (sl-me-text (state-get "me.client_id")) "") (is-null (state-get "favorites.loaded")))
     (sl-fav-load) #f)
+  ; Messages (D18 §4): the conversations' index, while signed in.
+  (if (= (state-get "sessions.site.state") "in") (sl-conv-step) #f)
+  ; tests only (args.test_dm, ID or ID|TEXT): open conversation ID once the dm component has listed
+  ; the conversations, then send TEXT in it, as its Send would.
+  (if (and (!= (state-get "args.test_dm") "") (= (state-get "sessions.site.state") "in"))
+    (begin
+      (set want (string.split (state-get "args.test_dm") "|"))
+      (set step (sl-me-text (state-get "me.test_dm")))
+      (state-set "ui.messages_open" "1")
+      (if (and (= step "") (= (state-get "ui.site_dm.screen") "dms"))
+        (begin (state-set "ui.site_dm.goto" (str-concat "dm:" (nth want 0)))
+               (state-set "ui.site_dm.cmd" "goto")
+               (state-set "me.test_dm" "open")) #f)
+      (if (and (= step "open") (= (state-get "ui.site_dm.screen") "dm") (= (state-get "ui.site_dm.cmd") "")
+               (!= (state-get "ui.site_dm.busy") "1"))
+        (if (and (> (length want) 1) (!= (nth want 1) ""))
+          (begin (state-set "dms.site.send" (nth want 1))
+                 (state-set "ui.site_dm.cmd" "dm-send")
+                 (state-set "me.test_dm" "sent"))
+          (state-set "me.test_dm" "shown")) #f))
+    #f)
 
 windows:
   - load: nicotina/components/session.ari
@@ -138,6 +170,9 @@ windows:
           - button: Sign in
             visible_when: (!= (state-get "sessions.site.state") "in")
             on: (state-set "ui.signin_open" (if (= (state-get "ui.signin_open") "1") "" "1"))
+          - button: Messages
+            visible_when: (= (state-get "sessions.site.state") "in")
+            on: (state-set "ui.messages_open" (if (= (state-get "ui.messages_open") "1") "" "1"))
       - { text: "", bind: me.name_error }
       - { text: "", bind: me.link_error }
       - { text: "Your roles on the hub", bind: me.roles, visible_when: (!= (state-get "me.roles") "") }
@@ -154,6 +189,28 @@ windows:
     children:
       - include: sl_public_hubs
         args: { id: public }
+  # D18 §4: one list of conversations with their sources' badges (CU-D6); a TX.WTF one opens in
+  # nicotina's dm component below it. A mount runs only while it is shown (libcvc 4.0.11), so the
+  # component is shown whenever it has work: before its list is loaded, while a command is pending
+  # (Open and Refresh set one), and while a conversation is open. With its own list loaded it is
+  # hidden, and the badged list above is the one list.
+  - window: Messages
+    id: messages
+    pos: [0, 36]
+    size: [700, 480]
+    visible_when: (and (= (state-get "sessions.site.state") "in") (= (state-get "ui.messages_open") "1"))
+    children:
+      - include: sl_conversations
+      - type: group
+        visible_when: (or (!= (state-get "ui.site_dm.screen") "dms") (!= (state-get "ui.site_dm.cmd") ""))
+        children:
+          - load: nicotina/components/dm.ari
+            as: site_dm
+            link:
+              session: {to: sessions.site, mode: rw}
+              args: {to: sites.site, mode: ro}
+              ui: {to: ui.site_dm, mode: rw}
+              dm: {to: dms.site, mode: rw}
   - window: Sign in
     id: signin
     pos: [0, 24]
