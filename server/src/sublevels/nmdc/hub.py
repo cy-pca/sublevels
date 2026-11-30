@@ -281,6 +281,7 @@ class Hub:
         self._ban_hits: dict[str, Window] = {}  # address -> refused-by-ban attempts
         self._native_chat: dict[str, Window] = {}  # principal id -> sublevels.say lines
         self.native_names: dict[str, str] = {}  # a guest principal id -> the name it chats as
+        self.reserved = None  # reserved.ReservedNames: TX.WTF's usernames, no guest's (P2 §3)
         self.app_speakers: dict[str, str] = {}  # casefolded name -> name, of the app's speakers
         if hasattr(self.accounts, "on_change"):
             self.accounts.on_change = self.refresh_roles
@@ -611,6 +612,7 @@ class Hub:
         if raw == b"|":
             return  # a keepalive (P1 §1)
         self.counters.add("messages_in")
+        self._raw = raw  # the bytes as sent, for $Key (binary, whatever the code page)
         text = self.codepage.decode(raw)
         first = text[0]
         if first == "$":
@@ -651,7 +653,11 @@ class Hub:
             s.pinger = True  # P9 §2
 
     def _key(self, s: Session, text: str) -> None:
-        received = self._enc(text[len("$Key "):-1])
+        # The key's bytes as the client sent them: a code page's round trip changes them in a
+        # utf-8 hub, where they aren't UTF-8 (P1 §2, §5).
+        raw = getattr(self, "_raw", b"")
+        received = raw[len(b"$Key "):-1] if raw.startswith(b"$Key ") else self._enc(
+            text[len("$Key "):-1])
         if not key_matches(s.lock, received):
             self.counters.add("key_mismatch")
             if self.config.strict_key:
@@ -690,6 +696,16 @@ class Hub:
             self.close(s, f"nick refused ({why})")
             return
         registered = self.accounts.is_registered(nick)
+        if not registered and not s.pinger and self.reserved is not None \
+                and self.reserved.holds(nick):
+            # P2 §3: a TX.WTF account's username, which no guest may take. Until hub passwords
+            # (§4), one bot line and $ValidateDenide.
+            from ..reserved import refusal
+            self.bot_say(s, refusal(nick))
+            self.send(s, f"$ValidateDenide {nick}|")
+            self._refused(s, "nick_account")
+            self.close(s, "nick of a registered account")
+            return
         if not registered and not self.config.allow_guests and not s.pinger:
             s.nick = nick
             self.bot_say(s, "This hub is for registered users only.")
@@ -1881,6 +1897,9 @@ class Hub:
             why = "taken by a user online"
         elif not why and self.accounts.is_registered(wanted):
             why = "registered: sign in to use it"
+        elif not why and self.reserved is not None and self.reserved.holds(wanted):
+            from ..reserved import refusal
+            return "", refusal(wanted)  # P2 §3: a TX.WTF account's username
         if why:
             return "", f"{wanted!r} can't be used ({why})"
         if len(self.native_names) > 4096 and pid not in self.native_names:
