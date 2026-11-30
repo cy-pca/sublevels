@@ -81,6 +81,16 @@ hub     the user list (§6), $HubTopic, the message of the day (§7)
   - **App renames** are refused with the same text as the call's error.
   - **A signed-in app user linked to an account** is shown under that account's username, which only
     they may use.
+    - **Interim, with libcvc 4.0.11** (D18, cy-pca/sublevels#97). Registry records carry no
+      principal, and a call's context doesn't say which connection made it. So the hub can't tie a
+      relay entry to the account that linked it.
+    - **What the hub does until then:**
+      - a linked user keeps their relay name in the NMDC user list, and the account name appears
+        only where the hub knows the caller (their chat lines);
+      - a relay entry holding an account's name is hidden from NMDC, and logged;
+      - `sublevels.nick` also refuses the relay name of a listed conference client.
+    - **What closes the gap:** transfix/libcvc#1657 (`ctx.client`, a username verdict hook, and
+      program-side rename and kick).
   - **The list of usernames** is read from TX.WTF without blocking the hub (D17): cached, refreshed
     at least every 5 minutes and when the hub's embedded TX.WTF creates or renames an account.
   - **A failed refresh** keeps the last list. With no list at all, logins go ahead unchecked, and
