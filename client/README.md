@@ -83,6 +83,16 @@ What libcvc 4.0.11's shell allows, and so how it is laid out:
   `/admin/settings`, `/admin/documents/<name>`, `/admin/hublists/register`), then refreshes.
 - **Results.** Each result or error goes to `events` (a ring of 64), and the last one is shown
   under the Refresh button.
+- **People and places.** Two more tabs read the connection log on demand:
+  - **People:** everyone seen, online or not. A person is an account once they log in, or a
+    guest's client id (its client hash). For each, their logins, their machines (an account's
+    client ids) and their addresses.
+  - **Geography:** users online by country and city, and the logins, people and bytes of the last
+    N days by country, region and city.
+
+  The hub shapes them (`GET /admin/console/{people,person,geo}`, or the room-calls
+  `sublevels.console_*` for ops and admins), and they're written beside `admin.<h>` as
+  `admin_people.<h>`, `admin_person.<h>` and `admin_geo.<h>`.
 - **Roles.** The admin API's token is an admin's, so the console shows its edits. An op's view (P6
   §6's room-call functions, once sublevels has the authenticate hook, S5) shows the server's
   settings read-only.

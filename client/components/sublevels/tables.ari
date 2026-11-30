@@ -86,3 +86,87 @@ units:
       - { text: "", bind: "{rows}.{i}.client" }
       - { text: "", bind: "{rows}.{i}.protocol" }
       - { text: "", bind: "{rows}.{i}.close_reason" }
+  # -- people and places (admin_people, admin_person, admin_geo; on demand) ------------------------
+  sl_table_people:
+    args: { rows: admin_people.hub.rows, id: people }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: [{label: "pick"}, nick, kind, online, account, client id, address, country, city, client, logins, machines, addresses, last seen, first seen]
+    cells:
+      - button: ">"
+        on: (state-set "{rows}.current" "{i}")
+        selected: (= (state-get "{rows}.current") "{i}")
+      - { text: "", bind: "{rows}.{i}.nick" }
+      - { text: "", bind: "{rows}.{i}.kind" }
+      - { text: "", bind: "{rows}.{i}.online" }
+      - { text: "", bind: "{rows}.{i}.account" }
+      - { text: "", bind: "{rows}.{i}.client_id" }
+      - { text: "", bind: "{rows}.{i}.address" }
+      - { text: "", bind: "{rows}.{i}.country" }
+      - { text: "", bind: "{rows}.{i}.city" }
+      - { text: "", bind: "{rows}.{i}.client" }
+      - { text: "", bind: "{rows}.{i}.logins" }
+      - { text: "", bind: "{rows}.{i}.machines" }
+      - { text: "", bind: "{rows}.{i}.addresses" }
+      - { text: "", bind: "{rows}.{i}.last_seen" }
+      - { text: "", bind: "{rows}.{i}.first_seen" }
+  sl_table_logins:
+    args: { rows: admin_person.hub.history, id: logins }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: [opened, closed, nick, account, client id, address, country, city, client, version, protocol, why it closed]
+    cells:
+      - { text: "", bind: "{rows}.{i}.opened" }
+      - { text: "", bind: "{rows}.{i}.closed" }
+      - { text: "", bind: "{rows}.{i}.nick" }
+      - { text: "", bind: "{rows}.{i}.account" }
+      - { text: "", bind: "{rows}.{i}.client_id" }
+      - { text: "", bind: "{rows}.{i}.address" }
+      - { text: "", bind: "{rows}.{i}.country" }
+      - { text: "", bind: "{rows}.{i}.city" }
+      - { text: "", bind: "{rows}.{i}.client" }
+      - { text: "", bind: "{rows}.{i}.version" }
+      - { text: "", bind: "{rows}.{i}.protocol" }
+      - { text: "", bind: "{rows}.{i}.close_reason" }
+  sl_table_seen:
+    args: { rows: admin_person.hub.machines, id: seen, what: client id }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: [{label: "pick"}, "{what}", logins, first seen, last seen, country, client]
+    cells:
+      - button: ">"
+        on: (state-set "{rows}.current" "{i}")
+        selected: (= (state-get "{rows}.current") "{i}")
+      - { text: "", bind: "{rows}.{i}.value" }
+      - { text: "", bind: "{rows}.{i}.logins" }
+      - { text: "", bind: "{rows}.{i}.first_seen" }
+      - { text: "", bind: "{rows}.{i}.last_seen" }
+      - { text: "", bind: "{rows}.{i}.country" }
+      - { text: "", bind: "{rows}.{i}.client" }
+  sl_table_geo_now:
+    args: { rows: admin_geo.hub.online.countries, id: geo_now }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: [country, region, city, users]
+    cells:
+      - { text: "", bind: "{rows}.{i}.country" }
+      - { text: "", bind: "{rows}.{i}.region" }
+      - { text: "", bind: "{rows}.{i}.city" }
+      - { text: "", bind: "{rows}.{i}.users" }
+  sl_table_geo:
+    args: { rows: admin_geo.hub.history.countries, id: geo }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: [country, region, city, logins, people, bytes]
+    cells:
+      - { text: "", bind: "{rows}.{i}.country" }
+      - { text: "", bind: "{rows}.{i}.region" }
+      - { text: "", bind: "{rows}.{i}.city" }
+      - { text: "", bind: "{rows}.{i}.logins" }
+      - { text: "", bind: "{rows}.{i}.people" }
+      - { text: "", bind: "{rows}.{i}.bytes" }

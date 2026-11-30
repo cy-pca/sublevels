@@ -53,7 +53,9 @@ class Geo:
                                "from https://www.maxmind.com."}
 
 
-def build() -> dict:
+def build(views: bool = False):
+    """GET /admin/console's tree; with ``views``, (tree, the on-demand views' fixture:
+    {people, person, geo} as /admin/console/people, /person/account:joe and /geo give them)."""
     import time as _time
     real = _time.time
     _time.time = lambda: FIXED
@@ -64,7 +66,7 @@ def build() -> dict:
     db = Database("sqlite+aiosqlite://").start()  # the hub's database, in memory
     db.prepare()
     try:
-        w = World(HubConfig(name="Example Hub", topic="the example topic",
+        w = World(HubConfig(name="Example Hub", topic="the example topic", identity_salt="fixture",
                             description="a hub for the console's fixture",
                             public_address="hub.example.org", password_requires_tls=False,
                             hublists=("hublist.example.org", "pinger.example.org;method=pinger"),
@@ -101,7 +103,13 @@ def build() -> dict:
             {"target": "hublist.example.org:2501", "at": FIXED - 60, "outcome": "sent"})
         tree = asyncio.run(service.admin_console())
         tree["updated"] = "2027-01-15T08:00:00Z"
-        return tree
+        if not views:
+            return tree
+        from sublevels.nmdc.console import geo_tree, people_tree, person_tree
+        extra = {"people": asyncio.run(people_tree(w.hub)),
+                 "person": asyncio.run(person_tree(w.hub, "id:" + w.hub.identity_of("81.2.69.1"))),
+                 "geo": asyncio.run(geo_tree(w.hub, days=365 * 30))}
+        return tree, extra
     finally:
         _time.time = real
         db.close()
@@ -110,7 +118,9 @@ def build() -> dict:
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
         HERE, "..", "..", "client", "tests", "fixtures", "admin_main.json")
-    with open(out, "w") as f:
-        json.dump(build(), f, indent=1, sort_keys=True)
-        f.write("\n")
-    print(out)
+    tree, extra = build(views=True)
+    for path, data in ((out, tree), (os.path.join(os.path.dirname(out), "admin_people.json"), extra)):
+        with open(path, "w") as f:
+            json.dump(data, f, indent=1, sort_keys=True)
+            f.write("\n")
+        print(path)

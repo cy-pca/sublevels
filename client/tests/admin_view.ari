@@ -9,12 +9,19 @@ args:
   role: { type: string, default: admin, help: "admin or op" }
 data:
   fixture: { uri: fixtures/admin_main.json, as: text }
+  views: { uri: fixtures/admin_people.json, as: text }
 on_tick: |
   (if (is-null (state-get "adapters.hub"))
     (if (sl-admin-fake-load "hub" "fixture")
       (begin
         (state-set "view.hub.admin_tab" (state-get "args.tab"))
         (state-set "admin.hub.role" (state-get "args.role")))))
+  (if (and (= (state-get "adapters.hub") "fake") (is-null (state-get "fake.hub.views")))
+    (if (sl-admin-fake-views "hub" "views")
+      (begin
+        (sublevels-act "people" "hub" "")
+        (sublevels-act "person" "hub" (state-get "admin_people.hub.rows.4.key"))
+        (sublevels-act "geo" "hub" "7"))))
 windows:
   - include: sl_admin
     args: { h: hub, title: "Admin" }

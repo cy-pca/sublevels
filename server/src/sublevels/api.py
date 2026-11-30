@@ -136,6 +136,24 @@ def create_app(service: Service) -> FastAPI:
             connections_offset=max(0, connections_offset),
             connections_limit=max(1, min(connections_limit, 500)))
 
+    @app.get("/admin/console/people", dependencies=[Depends(operator)])
+    async def admin_console_people(q: str = "", limit: int = 50) -> dict:
+        from .nmdc.console import people_tree
+        return await people_tree(_ops().hub, q, limit)
+
+    @app.get("/admin/console/person/{key:path}", dependencies=[Depends(operator)])
+    async def admin_console_person(key: str, limit: int = 100, offset: int = 0) -> dict:
+        from .nmdc.console import person_tree
+        try:
+            return await person_tree(_ops().hub, key, limit, offset)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+
+    @app.get("/admin/console/geo", dependencies=[Depends(operator)])
+    async def admin_console_geo(days: float = 7.0, top: int = 25) -> dict:
+        from .nmdc.console import geo_tree
+        return await geo_tree(_ops().hub, days, top)
+
     @app.get("/admin/settings", dependencies=[Depends(operator)])
     def admin_settings() -> dict:
         # The admin API's token is an admin's (P6 §1); the console shows its edits to that role.
@@ -254,6 +272,25 @@ def create_app(service: Service) -> FastAPI:
         got = await h.ping_one(e)
         h.lists.built_at = -1e18  # an operator's ping shows in the next list, not in 5 minutes
         return got or {"busy": True}
+
+    @app.get("/admin/people", dependencies=[Depends(operator)])
+    async def admin_people(q: str = "", limit: int = 50) -> dict:
+        """Everyone seen, online or not: accounts, and guests by client id (D13)."""
+        return await _ops().hub.people(q, limit)
+
+    @app.get("/admin/people/{key:path}", dependencies=[Depends(operator)])
+    async def admin_person(key: str, limit: int = 100, offset: int = 0) -> dict:
+        """One person's logins, machines (client ids), addresses and nicks: key is
+        account:<name>, id:<client id>, ip:<address> or nick:<nick>."""
+        try:
+            return await _ops().hub.person(key, limit, offset)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+
+    @app.get("/admin/geo", dependencies=[Depends(operator)])
+    async def admin_geo(days: float = 7.0, top: int = 25) -> dict:
+        """Where users connect from: now, and over the last `days`."""
+        return await _ops().hub.geo_stats(days, top)
 
     @app.get("/admin/connections/related", dependencies=[Depends(operator)])
     async def admin_related(client_id: str) -> dict:

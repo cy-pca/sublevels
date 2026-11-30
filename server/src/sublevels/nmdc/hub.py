@@ -924,6 +924,82 @@ class Hub:
         return {"live": live, "stored": stored, "kept": self.connlog is not None,
                 "attribution": self.geo.status()["attribution"]}
 
+    # -- people, their history, and where they come from (D13, IDENTITY.md 3.8) ------------------
+
+    @staticmethod
+    def person_key(row: dict) -> str:
+        """``account:<name>`` once logged in, else ``id:<client id>`` (a guest's client hash)."""
+        return f"account:{row['account']}" if row.get("account") else f"id:{row.get('client_id') or ''}"
+
+    def _live_rows(self) -> list[dict]:
+        return [self.log_row(s) for s in self.sessions.values()
+                if s.state != CLOSED and not s.pinger]
+
+    async def people(self, text: str = "", limit: int = 50) -> dict:
+        """Everyone seen, online now or not, newest first (ConnLog.people), with ``online``. A
+        live connection is logged when it closes, so the live ones are merged in."""
+        stored = await self.connlog.people(text, limit) if self.connlog is not None else []
+        by = {r["key"]: {**r, "online": False} for r in stored}
+        t = text.lower()
+        for row in self._live_rows():
+            if t and not any(t in str(row.get(k) or "").lower()
+                             for k in ("nick", "account", "client_id", "address")):
+                continue
+            key = self.person_key(row)
+            old = by.get(key)
+            live = {k: row.get(k) for k in ("nick", "account", "client_id", "address", "country",
+                                            "region", "city", "client", "version")}
+            if old is None:
+                by[key] = {"key": key, "logins": 1, "first_seen": row["opened_at"],
+                           "last_seen": row["opened_at"], "client_ids": 1, "addresses": 1,
+                           **live, "online": True}
+            else:
+                old.update(live, online=True, logins=old["logins"] + 1,
+                           last_seen=max(old["last_seen"] or 0, row["opened_at"]))
+        rows = sorted(by.values(), key=lambda r: -(r["last_seen"] or 0))[:max(1, min(limit, 500))]
+        return {"people": rows, "kept": self.connlog is not None}
+
+    async def person(self, key: str, limit: int = 100, offset: int = 0) -> dict:
+        """One person's history (ConnLog.person), with their live connections first."""
+        kind, _, value = key.partition(":")
+        field = {"account": "account", "id": "client_id", "ip": "address", "nick": "nick"}.get(kind)
+        if field is None or not value:
+            raise ValueError(f"{key!r}: account:<name>, id:<client id>, ip:<address> or nick:<nick>")
+        fold = kind in ("account", "nick")
+        live = [r for r in self._live_rows()
+                if (str(r.get(field) or "").casefold() == value.casefold() if fold
+                    else r.get(field) == value)]
+        if self.connlog is not None:
+            out = await self.connlog.person(key, limit, offset)
+        else:
+            out = {"key": key, "total": 0, "history": [], "machines": [], "addresses": [],
+                   "nicks": [], "accounts": []}
+        return {**out, "online": live, "kept": self.connlog is not None}
+
+    async def geo_stats(self, days: float = 7.0, top: int = 25) -> dict:
+        """Where people connect from: online now (by country, region and city) and over the
+        last ``days`` (ConnLog.geo: logins, people and bytes by country, region and city)."""
+        now = time.time()
+        live: dict[str, dict] = {}
+        for u in self.users.values():
+            loc = u.location
+            for level, k in (("countries", (loc.country,)), ("regions", (loc.country, loc.region)),
+                             ("cities", (loc.country, loc.region, loc.city))):
+                d = live.setdefault(level, {})
+                d[k] = d.get(k, 0) + 1
+        def rows(level, names):
+            return [dict(zip(names, k), users=n) for k, n in sorted(
+                live.get(level, {}).items(), key=lambda kv: -kv[1])[:top]]
+        out = {"online": {"users": len(self.users),
+                          "countries": rows("countries", ("country",)),
+                          "regions": rows("regions", ("country", "region")),
+                          "cities": rows("cities", ("country", "region", "city"))},
+               "kept": self.connlog is not None,
+               "attribution": self.geo.status()["attribution"]}
+        if self.connlog is not None:
+            out["history"] = await self.connlog.geo(now - max(0.0, days) * 86400.0, now, top)
+        return out
+
     # -- the database (D17) -----------------------------------------------------------------------
 
     async def _snapshot(self, conn) -> dict:

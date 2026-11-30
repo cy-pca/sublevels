@@ -40,6 +40,8 @@ checks=(
   "Logs|Operator log|topic|dave|erin|closed by the client"
   "Analytics|Users, the last hour|Bytes out"
   "Users online|alice|81.2.69.1|GB|joe|admin|Selected: nobody"
+  "People|Find (a nick|alice|guest|online|account|Machines (client ids)|Logins, newest first"
+  "Geography|Online now: 4|London|GB|Logins in the period|By city"
 )
 for backend in ftxui tvision; do
   for c in "${checks[@]}"; do
