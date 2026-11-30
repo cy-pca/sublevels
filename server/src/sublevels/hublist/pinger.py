@@ -17,7 +17,7 @@ import base64
 import hashlib
 import ssl
 
-from ..nmdc.codec import CodePage, lock_to_key, unescape
+from ..nmdc.codec import code_page, lock_to_key, unescape
 
 ERR_FULL = 226
 SETTLE = 1.5  # seconds of quiet after the user list and $HubINFO before it leaves
@@ -47,7 +47,7 @@ async def ping(address: str, *, nick: str = "sublevels-pinger", list_name: str =
 
 
 async def _ping(address, nick, list_name, list_url, codepage, timeout) -> dict:
-    cp = CodePage(codepage)
+    cp = code_page(codepage)
     scheme, host, port = _split_addr(address)
     ctx = None
     if scheme == "nmdcs":
@@ -135,6 +135,11 @@ async def _ping(address, nick, list_name, list_url, codepage, timeout) -> dict:
         writer.close()
     if not online:
         raise PingError("no $Hello")
+    # The name is $HubName less a trailing " - <topic>" matching $HubTopic (P10 §2): hubs send
+    # "<name> - <topic>" to every client (P2 §7).
+    name, topic = out.get("name") or "", out.get("topic") or ""
+    if topic and name.endswith(f" - {topic}") and len(name) > len(topic) + 3:
+        out["name"] = name[:-len(topic) - 3]
     people = {n: s for n, s in users.items() if n not in bots}
     out["users"] = len(people)
     out["share"] = sum(people.values())

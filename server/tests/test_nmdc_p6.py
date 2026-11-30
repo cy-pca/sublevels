@@ -51,7 +51,9 @@ def lines(conn):
 
 
 def bot(conn):
-    return [m[len("<sublevels> "):-1] for m in conn.take() if m.startswith("<sublevels> ")]
+    """The bot's lines: a message of several is one, its lines joined by \\r\\n (P3 §4)."""
+    return [line for m in conn.take() if m.startswith("<sublevels> ")
+            for line in m[len("<sublevels> "):-1].split("\r\n") if line]
 
 
 def test_roles_oplist_and_menus():
@@ -238,7 +240,7 @@ def test_help_by_role_topic_and_documents():
     w.send(o, "<op> !topic nope|")
     assert bot(co) == ["Only an admin may do that."]
     w.send(b, "<boss> !topic New $topic|")
-    assert ca.take() == ["$HubTopic New &#36;topic|"]
+    assert ca.take() == ["$HubName sublevels - New &#36;topic|", "$HubTopic New &#36;topic|"]
     assert cc.take() == ["$HubName sublevels - New &#36;topic|"]
     assert w.hub.topic == "New $topic"
     w.send(b, "<boss> !motd set Line one\\nLine two|")

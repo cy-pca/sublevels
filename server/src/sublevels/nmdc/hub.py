@@ -26,7 +26,7 @@ from typing import Any, Callable, Protocol
 
 from .. import NAMESPACE, __version__
 from . import myinfo as mi
-from .codec import CodePage, escape, key_matches, make_lock, unescape
+from .codec import code_page, escape, key_matches, make_lock, unescape
 from .config import HubConfig
 from .counters import Counters
 from .analytics import Analytics
@@ -234,7 +234,7 @@ class Hub:
         self.accounts = accounts or NoAccounts()
         self.clock = clock
         self._call_later = call_later
-        self.codepage = CodePage(self.config.codepage)
+        self.codepage = code_page(self.config.codepage)
         self.counters = Counters()
         self.salt = self.config.identity_salt or self._stored_salt()
         self.sessions: dict[int, Session] = {}  # every connection
@@ -278,6 +278,10 @@ class Hub:
         # recent visits, newest last, for the admin API.
         self.pingers: dict[int, Session] = {}
         self.visits: deque[dict] = deque(maxlen=200)
+        self._bot_changed()
+
+    def _bot_changed(self) -> None:
+        """The bot's key and $MyINFO, from config.bot_nick and config.bot_description (P3 §4)."""
         bot = self.config.bot_nick
         self.bot_key = nick_key(bot)
         self.bot_info = self._enc(f"$MyINFO $ALL {bot} {escape(self.config.bot_description)}$ $"
@@ -357,16 +361,34 @@ class Hub:
     def broadcast(self, text: str, exclude: Session | None = None) -> int:
         return self.group_send(ALL, self._enc(text), exclude)
 
+
+    def bot_text(self, lines: list[str]) -> str:
+        """``lines`` as the bot says them: one line as ``<bot> text``; several as one message,
+        ``<bot> \\r\\n<line 1>\\r\\n…\\r\\n<last>\\r\\n``, the bot's nick once (P2 §7, P3 §4), as
+        Verlihub sends its MOTD. Without the ``|``."""
+        bot = self.config.bot_nick
+        if len(lines) == 1:
+            return f"<{bot}> {escape(lines[0])}"
+        return f"<{bot}> \r\n" + "".join(escape(line) + "\r\n" for line in lines)
+
     def bot_line(self, text: str) -> str:
-        return f"<{self.config.bot_nick}> {escape(text)}|"
+        return self.bot_text([text]) + "|"
 
     def bot_say(self, s: Session, text: str) -> None:
         """A main-chat line from the bot that only ``s`` receives (P3 §4)."""
-        self.send(s, self.bot_line(text))
+        self.bot_say_lines(s, [text])
+
+    def bot_say_lines(self, s: Session, lines: list[str]) -> None:
+        """Bot text of one or more lines, as one main-chat message to ``s`` (P3 §4)."""
+        if lines:
+            self.send(s, self.bot_text(lines) + "|")
 
     def bot_pm(self, s: Session, text: str) -> None:
-        bot = self.config.bot_nick
-        self.send(s, f"$To: {s.nick} From: {bot} $<{bot}> {escape(text)}|")
+        self.bot_pm_lines(s, [text])
+
+    def bot_pm_lines(self, s: Session, lines: list[str]) -> None:
+        if lines:
+            self.send(s, f"$To: {s.nick} From: {self.config.bot_nick} ${self.bot_text(lines)}|")
 
     def _stored_salt(self) -> str:
         """The server's salt for client ids: kept in the data directory, so ids (and the
@@ -487,7 +509,7 @@ class Hub:
             return s
         s.lock = make_lock()
         self._write(s, b"$Lock " + s.lock + f" Pk=sublevels{__version__}|".encode())
-        self.send(s, f"$HubName {escape(self.config.name)}|")
+        self.send(s, self.hub_name_line())
         s.login_timer = self.call_later(self.limits.login_timeout, lambda: self._login_timeout(s))
         return s
 
@@ -800,12 +822,11 @@ class Hub:
         if s.is_op:
             self._send_oplist_all()
         self.group_send(OPS_USERIP, self._enc(f"$UserIP {s.nick} {s.ip}|"), s)
-        # Hub text (P2 §7).
-        if self.topic:
-            self.send(s, self._topic_line(s))
-        for line in self.documents.lines("motd"):
-            self.bot_say(s, line)
-        self.bot_say(s, "Type +rules to read the rules, +help for the hub's commands.")
+        # Hub text (P2 §7): the name with its topic, the topic for HubTopic clients, and the
+        # message of the day as one bot message, the rules pointer its last line.
+        self.send(s, self._topic_line(s))
+        self.bot_say_lines(s, self.documents.lines("motd")
+                           + ["Type +rules to read the rules, +help for the hub's commands."])
         if "UserCommand" in s.supports:  # P6 §5
             for line in self.ops.menus(s.role):
                 self.send(s, line)
@@ -825,8 +846,7 @@ class Hub:
             s.login_timer = None
         self._pinger_start(s)
         self._send_user_list(s)
-        if self.topic and "HubTopic" in s.supports:
-            self.send(s, f"$HubTopic {escape(self.topic)}|")
+        self.send(s, self._topic_line(s))
 
     def _pinger_start(self, s: Session) -> None:
         self.pingers[s.id] = s
@@ -1140,6 +1160,14 @@ class Hub:
         self.bans.load(snap["bans"])
         self.documents.load(snap["documents"])
         self.topic = self.documents.topic(self.config.topic)
+        nick = self.documents.setting("bot_nick", self.config.bot_nick)
+        description = self.documents.setting("bot_description", self.config.bot_description)
+        if (nick, description) != (self.config.bot_nick, self.config.bot_description):
+            try:  # what an admin set wins over the configured bot (P3 §4)
+                self.set_bot(nick, description, store=False)
+            except ValueError as e:
+                log.warning("the stored bot nick %r can't be used (%s): keeping %r", nick, e,
+                            self.config.bot_nick)
         if "accounts" in snap:
             self.accounts.load(snap["accounts"])
         self.recent.clear()
@@ -1161,6 +1189,7 @@ class Hub:
     SETTABLE = {
         "name": str, "topic": str, "description": str,
         "allow_guests": "bool", "kick_notice_all": "bool",
+        "bot_nick": "bot", "bot_description": "bot",
         "location_policy": str, "location_countries": "list", "location_unknown": str,
         "location_exempt": "list", "location_exempt_accounts": "list",
     }
@@ -1171,6 +1200,10 @@ class Hub:
         p = self.policy
         return {
             "name": c.name, "topic": self.topic, "description": self.listed_description(),
+            "name_warning": "the name holds ' - ': EiskaltDC++ and hub lists show only what comes "
+                            "before it" if " - " in c.name else "",
+            "bot_nick": c.bot_nick, "bot_description": c.bot_description,
+            "encoding": c.codepage.upper(),
             "hub_id": c.hub_id, "transport": c.transport, "max_users": c.max_users,
             "min_share": c.min_share, "min_slots": c.min_slots, "max_hubs": c.max_hubs,
             "allow_guests": c.allow_guests, "kick_notice_all": c.kick_notice_all,
@@ -1203,6 +1236,8 @@ class Hub:
             v = tuple(str(x).strip() for x in items if str(x).strip())
         else:
             v = str(value)
+        if kind == "bot":
+            return self.set_bot(**{key[len("bot_"):]: str(value)}, by=by)
         if key == "topic":
             self.set_topic(v)
         else:
@@ -1440,18 +1475,75 @@ class Hub:
                      f" ({reason})" if reason else "")
         return entry
 
+    def hub_name_line(self) -> str:
+        """``$HubName <name> - <topic>|`` (P2 §7), to every client: EiskaltDC++ splits the name at
+        the first `` - ``, and without one keeps only the first word as the name. With no topic,
+        the description stands in; with neither, the name alone."""
+        extra = self.topic or self.config.description
+        name = escape(self.config.name)
+        return f"$HubName {name} - {escape(extra)}|" if extra else f"$HubName {name}|"
+
     def _topic_line(self, s: Session) -> str:
-        if "HubTopic" in s.supports:
-            return f"$HubTopic {escape(self.topic)}|"
-        return f"$HubName {escape(self.config.name)} - {escape(self.topic)}|"
+        """The hub's name and topic for ``s``: ``$HubName``, and ``$HubTopic`` too for a client that
+        listed ``HubTopic`` (P2 §7)."""
+        if "HubTopic" in s.supports and self.topic:
+            return self.hub_name_line() + f"$HubTopic {escape(self.topic)}|"
+        return self.hub_name_line()
 
     def set_topic(self, text: str) -> None:
         """An admin's !topic: kept, and sent to everyone (P6 §3)."""
         self.topic = text
         self.documents.set_topic(text)
         for u in self.users.values():
-            self.send(u, self._topic_line(u) if text else f"$HubName {escape(self.config.name)}|")
+            self.send(u, self._topic_line(u))
         self._dirty()
+
+    # -- the hub bot (P3 §4) ------------------------------------------------------------------------
+
+    def set_bot(self, nick: str | None = None, description: str | None = None, *,
+                by: str = "", store: bool = True) -> dict:
+        """An admin's change to the bot's nick or description (P3 §4, P6 §3): checked as a nick
+        (P2 §3: valid, not online, not registered), kept in the database, and sent live: on a
+        rename everyone gets ``$Quit <old>``, the bot's new ``$MyINFO``, ``$OpList`` and, for
+        BotList clients, ``$BotList``; a new description, the new ``$MyINFO``."""
+        old = self.config.bot_nick
+        changes = {}
+        if nick is not None and nick.strip() != old:
+            nick = nick.strip()
+            if nick_key(nick) != self.bot_key:  # not a change of case only
+                why = self.nick_problem(nick)
+                if not why and self.accounts.is_registered(nick):
+                    why = "registered"
+                if not why and nick_key(nick) in {nick_key(u.nick) for u in self.users.values()}:
+                    why = "taken"
+                if why:
+                    raise ValueError(f"{nick!r} can't be the bot's nick ({why})")
+            changes["bot_nick"] = nick
+        if description is not None and description != self.config.bot_description:
+            description = description.replace("\r", " ").replace("\n", " ").strip()
+            if len(description) > 256:
+                raise ValueError("the bot's description is at most 256 characters")
+            changes["bot_description"] = description
+        if not changes:
+            return self.settings()
+        self.config = self.config.with_(**changes)
+        self._bot_changed()
+        if "bot_nick" in changes:
+            self.broadcast(f"$Quit {old}|")
+            self.group_send(ALL, self.bot_info)
+            self._send_oplist_all()
+            botlist = self._enc(f"$BotList {self.config.bot_nick}$$|")
+            for u in self.users.values():
+                if "BotList" in u.supports:
+                    self._write(u, botlist)
+        else:
+            self.group_send(ALL, self.bot_info)
+        for key, value in changes.items():
+            if store:
+                self.documents.set_setting(key, value, by)
+                self.oplog("set", by or "admin", key, value)
+        self._dirty()
+        return self.settings()
 
     def _op_command(self, s: Session, text: str, silent: bool) -> None:
         """``$Kick <victim>|`` and ``$Close <victim>|`` (P6 §2)."""

@@ -43,6 +43,8 @@ HELP = [
     ("admin", "!topic <text>", "set the topic"),
     ("admin", "!motd set <text>", "replace the message of the day (\\n for a new line)"),
     ("admin", "!rules set <text>", "replace the rules (\\n for a new line)"),
+    ("admin", "!bot nick <nick>", "rename the hub bot"),
+    ("admin", "!bot description <text>", "change the hub bot's description"),
 ]
 
 
@@ -305,15 +307,14 @@ class Operators:
 
     def command(self, s, body: str, private: bool) -> None:
         hub = self.hub
-        say = hub.bot_pm if private else hub.bot_say
+        say = hub.bot_pm_lines if private else hub.bot_say_lines
         word, _, rest = body.partition(" ")
         cmd = word[1:].lower()
         rest = unescape(rest).strip()
-        try:
-            for line in self._run(s, word[0], cmd, rest):
-                say(s, line)
+        try:  # an answer of several lines is one message (P3 §4)
+            say(s, self._run(s, word[0], cmd, rest))
         except OpError as e:
-            say(s, str(e))
+            say(s, [str(e)])
 
     def _run(self, s, sigil: str, cmd: str, rest: str) -> list[str]:
         hub, role, me = self.hub, s.role, s.nick
@@ -393,6 +394,17 @@ class Operators:
             if cmd == "topic":
                 self.topic(me, role, rest)
                 return ["Topic set."]
+            if cmd == "bot":
+                need(role, "admin")
+                sub, _, text = rest.partition(" ")
+                if sub not in ("nick", "description") or (sub == "nick" and not text.strip()):
+                    return ["Usage: !bot nick <nick> | !bot description <text>"]
+                try:
+                    hub.set_bot(**{sub: text}, by=me)
+                except ValueError as e:
+                    return [str(e)]
+                return [f"The bot is {hub.config.bot_nick}" + (
+                    f", described {hub.config.bot_description!r}." if sub == "description" else ".")]
             if cmd in ("motd", "rules"):
                 sub, _, text = rest.partition(" ")
                 if sub != "set":

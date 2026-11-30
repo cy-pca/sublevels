@@ -138,6 +138,7 @@ class HubConfig:
         kw = {}
         text = {"SUBLEVELS_HUB_NAME": "name", "SUBLEVELS_HUB_TOPIC": "topic",
                 "SUBLEVELS_BOT_NICK": "bot_nick", "SUBLEVELS_CODEPAGE": "codepage",
+                "SUBLEVELS_BOT_DESCRIPTION": "bot_description",
                 "SUBLEVELS_NMDC_LISTEN": "nmdc_listen", "SUBLEVELS_NMDCS_LISTEN": "nmdcs_listen",
                 "SUBLEVELS_TLS_CERT": "tls_cert", "SUBLEVELS_TLS_KEY": "tls_key",
                 "SUBLEVELS_NMDCS_ADDRESS": "nmdcs_address",

@@ -55,7 +55,13 @@ The NMDC hub:
   --detect-tls [MS]        take TLS on the plain NMDC port too, told by the client's first byte
                            within MS (300) milliseconds (P7 §1); needs the native engine (libcvc
                            4.0.10+) and --tls-cert/--tls-key, and adds that wait to plain logins
-  --hub-name NAME          the hub's name (default sublevels)
+  --hub-name NAME          the hub's name (default sublevels). Clients and lists take what comes
+                           before " - " as the name, so a name shouldn't hold one
+  --codepage NAME          the hub's code page: cp1252 (default) or utf-8, as the legacy sublevels
+                           hubs are (P1 §2) (SUBLEVELS_CODEPAGE)
+  --bot-nick NICK          the hub bot's nick (default sublevels); an admin's !bot nick wins
+                           (SUBLEVELS_BOT_NICK)
+  --bot-description TEXT   the hub bot's description (default "the hub") (SUBLEVELS_BOT_DESCRIPTION)
   --topic TEXT             the hub's topic
   --no-guests              only registered nicks may log in (IDENTITY.md 3.9; pingers still may)
   --data-dir DIR           where the hub keeps what outlives a restart, in sublevels.sqlite3 when
@@ -157,6 +163,9 @@ while [[ $# -gt 0 ]]; do
       if [[ "${2:-}" =~ ^[0-9]+$ ]]; then envs+=("SUBLEVELS_DETECT_TLS_MS=$2"); shift; fi
       shift ;;
     --hub-name) need "$@"; envs+=("SUBLEVELS_HUB_NAME=$2"); shift 2 ;;
+    --codepage) need "$@"; envs+=("SUBLEVELS_CODEPAGE=$2"); shift 2 ;;
+    --bot-nick) need "$@"; envs+=("SUBLEVELS_BOT_NICK=$2"); shift 2 ;;
+    --bot-description) need "$@"; envs+=("SUBLEVELS_BOT_DESCRIPTION=$2"); shift 2 ;;
     --topic) need "$@"; envs+=("SUBLEVELS_HUB_TOPIC=$2"); shift 2 ;;
     --data-dir) need "$@"; envs+=("SUBLEVELS_DATA_DIR=$2"); shift 2 ;;
     --db) need "$@"; envs+=("SUBLEVELS_DB_URL=$2"); shift 2 ;;

@@ -33,7 +33,7 @@ def test_on_compresses_the_user_list_for_zpipe0_clients():
     d = zlib.decompressobj()
     plain = d.decompress(rest)
     assert myinfo("alice", share=1234).encode() in plain and b"$OpList " in plain
-    assert d.eof and d.unused_data.startswith(b"<sublevels> ")  # plain messages again after it
+    assert d.eof and d.unused_data.startswith(b"$HubName ")  # plain messages again after it
     assert w.hub.counters.snapshot()["totals"]["zpipe_blocks"] == 1
 
 

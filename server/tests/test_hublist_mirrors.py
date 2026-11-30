@@ -117,8 +117,9 @@ def test_own_hub_listed_published_and_plus_hublist(tmp_path):
     conn.take()
     w.send(s, "<alice> +hublist|")
     out = [m for m in conn.take() if m.startswith("<sublevels> ")]
-    assert out[0] == "<sublevels> ours: 2 hub(s), most users first|"
-    assert out[1] == "<sublevels> big  dchub://big.example:411  90 users  DE|"
+    lines = out[0][len("<sublevels> "):-1].split("\r\n")  # one message (P3 §4)
+    assert len(out) == 1 and lines[1] == "ours: 2 hub(s), most users first"
+    assert lines[2] == "big  dchub://big.example:411  90 users  DE"
     w.send(s, "<alice> +hublist nothing-matches|")
     assert conn.take()[-1] == "<sublevels> No listed hubs match 'nothing-matches'.|"
     w.send(s, "<alice> +help|")
