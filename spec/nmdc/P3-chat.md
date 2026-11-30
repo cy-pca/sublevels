@@ -81,6 +81,29 @@ built (P2 §2).
 - **The bridge to a conference room** (M2) carries main chat both ways. Room users who are not hub
   users appear in NMDC chat with a prefix that marks them as bridged, so their nicks cannot be
   confused with hub users'. The prefix is decided with the bridge.
+- **Private messages between app users and NMDC users** (2026-11-30, C2) go as **libcvc room DMs**,
+  addressed to the participant's pid. App users include guests and linked accounts on the relay.
+  - **NMDC to app:** an NMDC `$To: <nick> From: <sender> $<<sender>> text|` to an app user's nick
+    becomes a room DM from the bridge to that nick's current pid, carrying the NMDC sender's nick.
+  - **App to NMDC:** the app sends a room DM to the bridge naming the NMDC nick, and the hub writes
+    the `$To:` from the app user's nick.
+  - **No one there:** a nick with no current pid gets §2's "not online" answer.
+  - **Why room DMs:** they are libcvc's existing private, per-connection path, so nothing new is
+    trusted. The hub publishes no message text in shared state, and keeps no history. A pid
+    belongs to one connection, so a later connection that reuses a guest's principal (see the
+    guest link, docs/CLIENT_UI.md §1) never receives earlier messages.
+  - **History** lives only in the app, per device (STATE `conversations`).
+  - **Not chosen:** state scoped per principal, which would be readable by a reused principal and
+    needs a new scope mechanism, and polling, which is slow.
+  - **Blocked in libcvc 4.0.11.** A `relay:` document has no room or chat verbs in any host (`ari`,
+    `arigl` terminal and window, arigl-web). This waits for transfix/libcvc#1655, or for a pid on
+    CallContext (transfix/libcvc#1653), which would allow a delivery scoped to one connection.
+  - **Until then:**
+    - an NMDC private message to an app user's nick gets a bot answer saying that user is on the
+      sublevels app and can't receive private messages yet, not "not online", because they are
+      online;
+    - the app's conversations area says private messages aren't available in this client yet;
+    - main chat works both ways as before.
 
 ## Captured in M1
 
