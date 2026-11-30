@@ -138,7 +138,22 @@ hub     the user list (§6), $HubTopic, the message of the day (§7)
   fireball, 0x10 TLS, 0x20 TLS upload, 0x40 IPv4, 0x80 IPv6. The hub only reads it.
 - **Kept verbatim.** The hub keeps the exact bytes of the user's latest `$MyINFO` and sends those
   bytes to others, so nothing a client wrote is changed by passing through the hub. The one
-  exception is hub policy that rewrites a field (none in M1).
+  exception is hub policy that rewrites a field.
+- **The client label** (D18, docs/EVERY_CLIENT.md §1) is such a rewrite. The setting
+  `client_labels` is on by default.
+  - **On:** every participant's description, as others receive it, ends with ` [<label>]`, placed
+    before the tag. The label is `nmdc`, `sublevels`, `cyprty`, `nicotina` or `ariadne`.
+  - **NMDC users:** the hub appends ` [nmdc]` to the description in the `$MyINFO` it sends to
+    others, and leaves every other byte as written. It keeps the original for the byte-identical
+    check.
+  - **Relay and room users:** the hub writes their `$MyINFO` itself, with the label and a tag
+    `<<label> V:<version>,M:<mode>,H:1/0/0,S:0>`, so DC clients' client column shows the client
+    too. The label comes from what the client declares when it joins (the app's `sublevels.hello`,
+    or the relay's client metadata where libcvc provides it). It is `cyprty` for a room participant
+    that declares nothing, and `ariadne` for any other relay connection.
+  - **Order with D13's country:** `[CC]` goes first, then the description, then the label:
+    `[GB] hello [cyprty]<cyprty V:…>`.
+  - **A label is informational.** The hub trusts nothing by it.
 - **Updates.** An online user sends `$MyINFO` again on any change. The hub broadcasts it to all
   online users, unless it is byte-identical to the previous one. A user may update at most once
   every 10 s by default; within that, the hub keeps only the newest and sends it when the interval
