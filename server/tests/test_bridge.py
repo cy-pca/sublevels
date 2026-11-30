@@ -87,9 +87,9 @@ def test_a_listed_room_user_speaks_under_its_listed_name():
     from sublevels.participants import Participant
     w, host, b = bridged()
     s, c = w.login("alice")
-    w.hub.set_participants([Participant("ada", "p9", "cyprty", account="ada")])
+    w.hub.set_participants([Participant("ada", "p9", "cyprty")])
     c.take()
-    host.hooks["chat"](Msg("p9", "guest-77aa", "hello"))  # the relay's name; listed as ada
+    host.hooks["chat"](Msg("p9", "ada-old", "hello"))  # a post's name from before a rename
     assert c.take() == ["<ada> hello|"]
 
 

@@ -290,10 +290,7 @@ class Hub:
         self.participant_bytes: dict[str, bytes] = {}
         self.participant_pids: dict[str, "Participant"] = {}  # the same, by participant id
         self.declared: dict[str, tuple[str, str]] = {}
-        # sublevels.hello with a registry client id: client id -> {label, version, account,
-        # principal}; and the impostors already logged, (client id, folded name).
-        self.claims: dict[str, dict] = {}
-        self._impostors: set[tuple[str, str]] = set()
+        self._impostors: set[tuple[str, str]] = set()  # logged: (client id, folded name)
         if hasattr(self.accounts, "on_change"):
             self.accounts.on_change = self.refresh_roles
         # Fan-out groups (see _regroup): every member, and the members on the hub's own loop,
@@ -1943,6 +1940,10 @@ class Hub:
         elif not why and self.reserved is not None and self.reserved.holds(wanted):
             from ..reserved import refusal
             return "", refusal(wanted)  # P2 §3: a TX.WTF account's username
+        elif not why and k in self.participants and self.participants[k].label == "cyprty":
+            # a conference client's relay name: it never takes a name at the hub, so whoever asks
+            # for it here is someone else (D18)
+            why = "taken by a user online"
         if why:
             return "", f"{wanted!r} can't be used ({why})"
         if len(self.native_names) > 4096 and pid not in self.native_names:
@@ -2030,29 +2031,18 @@ class Hub:
         if changed:
             self._dirty()
 
-    def declare(self, principal: dict, label: str, version: str = "", name: str = "",
-                client_id: str = "") -> dict:
-        """sublevels.hello: which client a relay connection is (P2 §5), for its label. With its
-        registry ``client_id`` (server.whoami's, which no other client is sent), kept by that, with
-        its principal: a signed-in or linked one is then listed under its account's username
-        (P2 §3). Else kept by its name: an account's, a guest's chosen one, or (a guest still under
-        the relay's guest-<hex>) ``name``. A label is informational: nothing is granted by it."""
+    def declare(self, principal: dict, label: str, version: str = "") -> dict:
+        """sublevels.hello: which client a relay connection is (P2 §5), for its label. Kept by the
+        caller's own name, as the hub knows it from its principal: an account's username, or the
+        name a guest took with sublevels.nick (the app takes its relay name so at once). Never a
+        name or a registry entry the caller gives: libcvc 4.0.11 can't say which entry is the
+        caller's (transfix/libcvc#1657). A label is informational: nothing is granted by it."""
         label = declared_label(label)
         if not label:
             return {"ok": False, "error": "a label is one of sublevels, nicotina, cyprty, ariadne"}
         pid = str(principal.get("id") or "")
-        client_id = str(client_id or "")
-        if client_id:
-            if not (client_id.isalnum() and len(client_id) <= 64):
-                return {"ok": False, "error": "not a client id"}
-            account = str(principal.get("name") or "") if pid.startswith("txwtf:") else ""
-            if client_id not in self.claims and len(self.claims) >= 4096:
-                self.claims.pop(next(iter(self.claims)))
-            self.claims[client_id] = {"label": label, "version": clean_version(version),
-                                      "account": account, "principal": pid}
-            return {"ok": True, "label": label, "name": account or str(name or "").strip()}
         who = (str(principal.get("name") or "") if pid.startswith("txwtf:")
-               else self.native_names.get(pid) or str(name or "").strip())
+               else self.native_names.get(pid, ""))
         if not who:
             return {"ok": False, "error": "no name to label"}
         key = who.casefold()
@@ -2062,8 +2052,9 @@ class Hub:
         k = nick_key(nick_safe(who))
         p = self.participants.get(k)
         if p is not None and (p.label, p.version) != self.declared[key]:
-            self.set_participants([q if q is not p else Participant(
-                p.name, p.pid, label, self.declared[key][1]) for q in self.participants.values()])
+            from dataclasses import replace
+            self.set_participants([q if q is not p else replace(
+                p, label=label, version=self.declared[key][1]) for q in self.participants.values()])
         return {"ok": True, "label": label, "name": who}
 
     def name_owned(self, name: str) -> bool:
@@ -2071,32 +2062,24 @@ class Hub:
         return bool(name) and (self.accounts.is_registered(name) or (
             self.reserved is not None and self.reserved.holds(name)))
 
-    def refuse_impostors(self, impostors: list[Participant], disconnect=None) -> None:
-        """Relay clients holding an account's name that aren't that account (participants.split):
-        kept out of NMDC (the caller lists them nowhere), logged once each, and closed when the
-        hub knows their principal (their hello's). transfix/libcvc#1657 would refuse the name."""
+    def refuse_impostors(self, impostors: list[Participant]) -> None:
+        """Relay clients holding an account's name (participants.split): kept out of NMDC (the
+        caller lists them nowhere) and logged once each. libcvc 4.0.11 gives a program no way to
+        rename or close a registry entry, nor its principal; transfix/libcvc#1657 asks for them,
+        and for a verdict that refuses the name in the first place."""
+        from ..reserved import fold
         for p in impostors:
-            from ..reserved import fold
             key = (p.client_id, fold(p.username))
             if key in self._impostors:
                 continue
             if len(self._impostors) >= 4096:
                 self._impostors.clear()
             self._impostors.add(key)
-            closed = False
-            if p.principal and disconnect is not None:
-                try:
-                    disconnect(p.principal)
-                    closed = True
-                except Exception as e:  # noqa: BLE001 - the relay's; logged below
-                    log.warning("participants: closing %s failed: %s", p.principal, e)
             self.counters.drop("participant_impostor")
-            self.oplog("refused_name", "hub", p.username,
-                       "an account's name on the relay" + (", closed" if closed else ""),
-                       client_id=p.client_id, pid=p.pid, label=p.label,
-                       account=p.account or None)
+            self.oplog("refused_name", "hub", p.username, "an account's name on the relay",
+                       client_id=p.client_id, pid=p.pid, label=p.label)
             log.warning("participants: %s (%s) holds an account's name on the relay; kept out of "
-                        "NMDC%s", p.username, p.client_id, ", closed" if closed else "")
+                        "NMDC", p.username, p.client_id)
 
     def _pm_participant(self, s: Session, p: Participant, body: str) -> None:
         """An NMDC user's private message to a relay client: a conference client's is a room DM

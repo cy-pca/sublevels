@@ -19,12 +19,13 @@ Each one's label (P2 §5) is, in order:
 
 A label says which client someone uses. It proves nothing, and the hub trusts nothing by it.
 
-**Names** (P2 §3, P3 §5). A client that says hello with its registry client id (``server.whoami``
-gives it; the relay sends no client the registry, so another can't name it) is known by its
-principal: a signed-in or linked one is shown under its account's username, whatever the relay
-calls it. libcvc 4.0.11 has no verdict on ``server.set username`` (transfix/libcvc#1657), so a
-client may take an account's name on the relay: :func:`split` keeps such an impostor out of NMDC,
-and the hub logs it and closes it when it knows its principal.
+**Names** (P2 §3, P3 §5). Each is listed under its relay username. libcvc 4.0.11 tells a program
+neither which registry entry a caller is (``ctx.client`` is later) nor who holds an entry, so the
+hub can't tie a principal to an entry: a linked connection keeps its relay name here (the hub's
+own surfaces keyed by the caller, its chat lines, use the account's), and a hello can't name an
+entry it isn't sure is the caller's. libcvc 4.0.11 has no verdict on ``server.set username``
+either (transfix/libcvc#1657), so a client may take an account's name on the relay: :func:`split`
+keeps it out of NMDC, and the hub logs it.
 """
 
 from __future__ import annotations
@@ -57,8 +58,6 @@ class Participant:
     version: str = ""
     client_id: str = ""  # the relay registry's
     username: str = ""  # the relay's name for it
-    account: str = ""  # the TX.WTF account its hello's principal is (signed in or linked)
-    principal: str = ""  # its hello's principal id ("" when it said none)
 
 
 def nick_safe(name: str) -> str:
@@ -109,12 +108,9 @@ def _seq(name: str) -> int:
     return int(name[1:]) if name[1:].isdigit() else -1
 
 
-def read(tree, room: str | None, declared: dict[str, tuple[str, str]],
-         claims: dict[str, dict] | None = None) -> list[Participant]:
+def read(tree, room: str | None, declared: dict[str, tuple[str, str]]) -> list[Participant]:
     """The relay's clients with a connection open, newest connection each, as participants.
-    ``declared``: casefolded name -> (label, version), from a ``sublevels.hello`` without a client
-    id; ``claims``: client id -> {label, version, account, principal}, from one with."""
-    claims = claims or {}
+    ``declared``: casefolded name -> (label, version), from ``sublevels.hello``."""
     r = _Reader(tree)
     out: dict[str, Participant] = {}
     for cid in r.children(ROOT):
@@ -131,31 +127,28 @@ def read(tree, room: str | None, declared: dict[str, tuple[str, str]],
             pid = r.get(f"{c}.pid")
             if not pid or r.get(f"{c}.transport") not in TRANSPORTS:
                 continue
-            claim = claims.get(cid) or {}
-            label, version = (claim["label"], claim["version"]) if claim else \
-                declared.get(name.casefold(), ("", ""))
+            label, version = declared.get(name.casefold(), ("", ""))
             if not label:
                 label = declared_label(r.get(f"{base}.kind"))
                 version = r.get(f"{c}.version")
             if not label and room and CONFERENCE & set(
                     r.children(f"conf.rooms.{room}.participants.{pid}")):
                 label = "cyprty"
-            account = str(claim.get("account") or "")
-            shown = nick_safe(account or name)
+            shown = nick_safe(name)
             out[shown.casefold()] = Participant(shown, pid, label or "ariadne",
-                                                clean_version(version), cid, name, account,
-                                                str(claim.get("principal") or ""))
+                                                clean_version(version), cid, name)
             break
     return list(out.values())
 
 
 def split(got: list[Participant], owned) -> tuple[list[Participant], list[Participant]]:
     """``got`` as (listed, impostors): an impostor holds, on the relay, a name ``owned(name)``
-    says is an account's, without being that account (P2 §3)."""
-    from .reserved import fold
+    says is an account's (P2 §3). The relay names an account's own connection guest-<hex> (the app
+    never asks it for the account's name), and the hub can't tell an owner's entry from another's
+    (transfix/libcvc#1657), so any such entry is one."""
     listed, impostors = [], []
     for p in got:
-        if owned(p.username) and fold(p.username) != fold(p.account):
+        if owned(p.username):
             impostors.append(p)
         else:
             listed.append(p)
@@ -175,7 +168,7 @@ class Sync:
 
     def step(self) -> None:
         try:
-            got = read(self.tree, self.room, self.hub.declared, self.hub.claims)
+            got = read(self.tree, self.room, self.hub.declared)
         except Exception as e:  # noqa: BLE001 - the registry is the relay's; keep the last list
             if not self.failed:
                 log.warning("participants: reading the relay's registry failed: %s", e)
@@ -185,7 +178,7 @@ class Sync:
         listed, impostors = split(got, self.hub.name_owned)
         self.hub.set_participants(listed)
         if impostors:
-            self.hub.refuse_impostors(impostors, getattr(self.tree, "disconnect", None))
+            self.hub.refuse_impostors(impostors)
 
     def start(self) -> None:
         def tick():

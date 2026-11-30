@@ -84,6 +84,11 @@ def test_a_signed_in_native_client_speaks_in_main_chat(room, harness, server):
         assert guest.call(NICK, "guest-1a2b") == {"ok": True, "name": "guest-1a2b"}
         assert guest.call(WHOAMI)["name"] == "guest-1a2b"
         assert guest.call(SAY, "me too", "guest-1a2b") == {"ok": True, "as": "guest-1a2b"}
+        # D18: a hello is kept by the caller's own name; one naming another connection (its name,
+        # its client id) moves nothing (libcvc 4.0.11 can't bind a caller to a registry entry).
+        from sublevels.rpc import HELLO
+        assert web.call(HELLO, "nicotina", "1", "guest-1a2b", "c0123456789abcdef")["name"] == "webby"
+        assert "guest-1a2b" not in hub.declared and hub.declared["webby"] == ("nicotina", "1")
         assert conn.take()[-1] == "<guest-1a2b> me too|"
         # P3 §5: the app can't read room DMs yet (transfix/libcvc#1655), so a PM to an app user
         # says so, not "not online"; and an unknown room name still gets "not in the room".
