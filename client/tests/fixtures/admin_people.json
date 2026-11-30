@@ -7,7 +7,7 @@
     {
      "asn": "64500",
      "asn_org": "Example Net",
-     "bytes": "522 B",
+     "bytes": "565 B",
      "client_ids": "1",
      "logins": "1",
      "people": "1"
@@ -15,7 +15,7 @@
    ],
    "cities": [
     {
-     "bytes": "521 B",
+     "bytes": "564 B",
      "city": "",
      "client_ids": "1",
      "country": "",
@@ -24,7 +24,7 @@
      "region": ""
     },
     {
-     "bytes": "522 B",
+     "bytes": "565 B",
      "city": "London",
      "client_ids": "1",
      "country": "GB",
@@ -36,14 +36,14 @@
    "client_ids": "2",
    "countries": [
     {
-     "bytes": "522 B",
+     "bytes": "565 B",
      "client_ids": "1",
      "country": "GB",
      "logins": "1",
      "people": "1"
     },
     {
-     "bytes": "521 B",
+     "bytes": "564 B",
      "client_ids": "1",
      "country": "",
      "logins": "1",
@@ -54,7 +54,7 @@
    "people": "2",
    "regions": [
     {
-     "bytes": "521 B",
+     "bytes": "564 B",
      "client_ids": "1",
      "country": "",
      "logins": "1",
@@ -62,7 +62,7 @@
      "region": ""
     },
     {
-     "bytes": "522 B",
+     "bytes": "565 B",
      "client_ids": "1",
      "country": "GB",
      "logins": "1",

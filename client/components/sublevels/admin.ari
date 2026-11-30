@@ -56,8 +56,12 @@ units:
             tab: Hub
             children:
               - { text: "Name", bind: "admin.{h}.settings.name" }
+              - { text: "", bind: "admin.{h}.settings.name_warning" }
               - { text: "Topic", bind: "admin.{h}.settings.topic" }
               - { text: "Description", bind: "admin.{h}.settings.description" }
+              - { text: "Bot", bind: "admin.{h}.settings.bot_nick" }
+              - { text: "Bot description", bind: "admin.{h}.settings.bot_description" }
+              - { text: "Encoding", bind: "admin.{h}.settings.encoding" }
               - type: group
                 visible_when: (= (state-get "admin.{h}.role") "admin")
                 children:
@@ -71,6 +75,12 @@ units:
                   - { input_text: "New description", bind: "edit.{h}.description" }
                   - button: Save description
                     on: (sublevels-act "set" "{h}" "description" (state-get "edit.{h}.description"))
+                  - { input_text: "Bot nick", bind: "edit.{h}.bot_nick" }
+                  - button: Rename the bot
+                    on: (sublevels-act "set" "{h}" "bot_nick" (state-get "edit.{h}.bot_nick"))
+                  - { input_text: "Bot description", bind: "edit.{h}.bot_description" }
+                  - button: Save bot description
+                    on: (sublevels-act "set" "{h}" "bot_description" (state-get "edit.{h}.bot_description"))
               - separator
               - { text: "Transport", bind: "admin.{h}.settings.transport" }
               - { text: "Max users", bind: "admin.{h}.settings.max_users" }

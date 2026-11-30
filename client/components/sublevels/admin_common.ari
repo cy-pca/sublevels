@@ -53,6 +53,7 @@ functions: |
     (state-set-tree (str-concat "edit." h)
       (dict "name" (get-attr st "name") "topic" (get-attr st "topic")
             "description" (get-attr st "description")
+            "bot_nick" (get-attr st "bot_nick") "bot_description" (get-attr st "bot_description")
             "motd" (get-attr d "motd") "rules" (get-attr d "rules")
             "policy_mode" (get-attr p "mode") "policy_countries" (get-attr p "countries")
             "policy_unknown" (get-attr p "unknown") "policy_exempt" (get-attr p "exempt")

@@ -20,7 +20,9 @@ class Tree:
 
 
 def bot_lines(conn):
-    return [m[len("<sublevels> "):-1] for m in conn.take() if m.startswith("<sublevels> ")]
+    """The bot's lines, each message's (one line, or several joined by \\r\\n: P3 §4)."""
+    return [line for m in conn.take() if m.startswith("<sublevels> ")
+            for line in m[len("<sublevels> "):-1].split("\r\n") if line]
 
 
 def test_configured_text_until_edited():
@@ -41,7 +43,7 @@ def test_an_edit_reaches_login_commands_and_the_tree():
     assert bot_lines(conn)[:2] == ["New &#36;motd &#124;here", "line two"]
     w.send(s, "$To: sublevels From: alice $<alice> +motd|")
     assert [m for m in conn.take() if "line two" in m] == [
-        "$To: alice From: sublevels $<sublevels> line two|"]
+        "$To: alice From: sublevels $<sublevels> \r\nNew &#36;motd &#124;here\r\nline two\r\n|"]
     w.clock.advance(2)  # the publish timer
     docs = tree.values["sublevels.hubs.main"]["documents"]
     assert docs["motd"]["text"] == "New $motd |here\nline two" and docs["rules"]["text"] == "No spam."

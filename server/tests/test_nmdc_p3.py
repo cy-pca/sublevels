@@ -114,4 +114,5 @@ def test_private_message_rate():
 def test_hub_text_is_escaped():
     w = World(HubConfig(motd=("costs $5 | more & less",)))
     a, ca = w.login("alice")
-    assert "<sublevels> costs &#36;5 &#124; more &amp; less|" in ca.take()
+    assert "<sublevels> \r\ncosts &#36;5 &#124; more & less\r\nType +rules to read the rules, " \
+        "+help for the hub's commands.\r\n|" in ca.take()

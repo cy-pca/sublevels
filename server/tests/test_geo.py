@@ -217,4 +217,4 @@ def test_help_shows_the_attribution():
     s, conn = w.login("alice")
     conn.take()
     w.send(s, "<alice> +help|")
-    assert conn.take()[-1] == f"<sublevels> {ATTRIBUTION}|"
+    assert conn.take()[-1].endswith(f"\r\n{ATTRIBUTION}\r\n|")  # the last line of +help's one message

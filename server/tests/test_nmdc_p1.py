@@ -34,8 +34,24 @@ def test_other_single_byte_code_pages_and_no_multibyte():
         CodePage("utf-8")
 
 
+def test_utf8_hubs():
+    """P1 §2: a utf-8 hub writes UTF-8, and reads UTF-8, or Windows-1252 when it isn't valid."""
+    from sublevels.nmdc.codec import UTF8CodePage, code_page
+
+    cp = code_page("utf-8")
+    assert isinstance(cp, UTF8CodePage) and isinstance(code_page("cp1252"), CodePage)
+    assert cp.encode("°") == b"\xc2\xb0" and cp.decode(b"\xc2\xb0 ok") == "° ok"
+    assert cp.decode(b"caf\xe9") == "café"  # not UTF-8: read as Windows-1252
+    assert cp.encode("<a> \u4e2d|") == "<a> \u4e2d|".encode("utf-8")
+
+
 def test_escape_and_unescape():
-    assert escape("a$b|c&d") == "a&#36;b&#124;c&amp;d"
+    # & only where it would begin an escape (P1 §3, as Verlihub)
+    assert escape("a$b|c&d") == "a&#36;b&#124;c&d"
+    assert escape("https://te-home.net/?do=hublist&id=paladin") == \
+        "https://te-home.net/?do=hublist&id=paladin"
+    assert escape("&#36; &#124; &amp;") == "&amp;#36; &amp;#124; &amp;amp;"
+    assert unescape(escape("&#36; &#124; &amp; & x")) == "&#36; &#124; &amp; & x"
     assert unescape("a&#36;b&#124;c&amp;d") == "a$b|c&d"
     assert unescape("/%DCN036%/ /%DCN124%/") == "$ |"
     assert unescape("&lt;kept&gt; /%DCN005%/") == "&lt;kept&gt; /%DCN005%/"  # nothing else

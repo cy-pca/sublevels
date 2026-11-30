@@ -31,9 +31,10 @@ def test_full_login_sequence():
     assert out[2] == "$OpList sublevels$$|"
     assert out[3] == "$BotList sublevels$$|"
     assert out[4] == "$UserIP alice 10.0.0.1|"
-    assert out[5] == "$HubTopic testing|"
-    assert out[6].startswith("<sublevels> ")  # the message of the day
-    assert "+rules" in out[-1]
+    assert out[5] == "$HubName sublevels - testing|"  # to every client (P2 §7)
+    assert out[6] == "$HubTopic testing|"  # and to HubTopic clients
+    assert out[7].startswith("<sublevels> \r\n")  # the message of the day, one message
+    assert out[7].endswith("+help for the hub's commands.\r\n|") and out[7] == out[-1]
 
 
 def test_others_see_hello_and_myinfo():

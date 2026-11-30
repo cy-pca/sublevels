@@ -185,7 +185,10 @@
  "role": "admin",
  "settings": {
   "allow_guests": "true",
+  "bot_description": "the hub",
+  "bot_nick": "sublevels",
   "description": "a hub for the console's fixture",
+  "encoding": "CP1252",
   "hub_id": "main",
   "kick_notice_all": "false",
   "limits": {
@@ -202,8 +205,9 @@
   "min_share": "0",
   "min_slots": "0",
   "name": "Example Hub",
+  "name_warning": "",
   "public_address": "hub.example.org",
-  "settable": "allow_guests, description, kick_notice_all, location_countries, location_exempt, location_exempt_accounts, location_policy, location_unknown, name, topic",
+  "settable": "allow_guests, bot_description, bot_nick, description, kick_notice_all, location_countries, location_exempt, location_exempt_accounts, location_policy, location_unknown, name, topic",
   "tls": {
    "keyprint": "",
    "nmdcs_address": "",
@@ -215,7 +219,7 @@
   "zpipe": "on"
  },
  "stats": {
-  "bytes_out": "0,1581,669,842,1294",
+  "bytes_out": "0,1710,712,885,1419",
   "chat": "0,0,0,0,0",
   "live": {
    "addresses": [

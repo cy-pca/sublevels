@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import codecs
+import re
 import secrets
 import string
 
@@ -20,6 +21,8 @@ class CodePage:
 
     def __init__(self, name: str = "cp1252"):
         self.name = codecs.lookup(name).name
+        if self.name == "utf-8":  # P1 §2's UTF-8 hubs: UTF8CodePage
+            raise ValueError("utf-8 is not a single-byte code page: use code_page()")
         table = []
         for b in range(256):
             try:
@@ -46,14 +49,45 @@ class CodePage:
         return text.translate(self._encode).encode("latin-1", errors="replace")
 
 
+class UTF8CodePage:
+    """P1 §2's UTF-8 hubs, as the sublevels network's legacy hubs are: the hub writes UTF-8, and
+    reads each message as UTF-8, or as Windows-1252 when it isn't valid UTF-8 (a client left on
+    its system code page still reads sensibly). Decoding never fails. ``|`` and ``$`` are ASCII,
+    and no UTF-8 sequence holds those bytes, so framing is unchanged."""
+
+    name = "utf-8"
+
+    def __init__(self):
+        self._fallback = CodePage("cp1252")
+
+    def decode(self, data: bytes) -> str:
+        try:
+            return data.decode("utf-8")
+        except UnicodeDecodeError:
+            return self._fallback.decode(data)
+
+    def encode(self, text: str) -> bytes:
+        return text.encode("utf-8", errors="replace")
+
+
+def code_page(name: str = "cp1252"):
+    """The hub's code page (P1 §2): ``utf-8``, or a single-byte one."""
+    return UTF8CodePage() if codecs.lookup(name).name == "utf-8" else CodePage(name)
+
+
 # -- escaping (P1 §3) ------------------------------------------------------------------------------
 
 DCN_BYTES = (0, 5, 36, 96, 124, 126)
 
 
+_AMP_ESCAPE = re.compile(r"&(?=#36;|#124;|amp;)")
+
+
 def escape(text: str) -> str:
-    """Display text the hub writes: ``&`` as ``&amp;``, ``$`` as ``&#36;``, ``|`` as ``&#124;``."""
-    return text.replace("&", "&amp;").replace("$", "&#36;").replace("|", "&#124;")
+    """Display text the hub writes (P1 §3): ``$`` as ``&#36;``, ``|`` as ``&#124;``, and ``&`` as
+    ``&amp;`` only where it begins ``#36;``, ``#124;`` or ``amp;``, which would otherwise read as an
+    escape. Any other ``&`` goes as it is, as Verlihub sends it (a URL's ``?a=1&b=2``)."""
+    return _AMP_ESCAPE.sub("&amp;", text).replace("$", "&#36;").replace("|", "&#124;")
 
 
 def unescape(text: str) -> str:

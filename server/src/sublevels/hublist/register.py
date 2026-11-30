@@ -15,7 +15,7 @@ import re
 from collections import Counter
 
 from .. import __version__
-from ..nmdc.codec import CodePage, dcn_unescape, legacy_magic, lock_to_key, make_lock, unescape
+from ..nmdc.codec import code_page, dcn_unescape, legacy_magic, lock_to_key, make_lock, unescape
 from ..nmdc.limits import Window
 from .store import normalise
 
@@ -53,7 +53,7 @@ class RegistrationServer:
 
         self.store = store
         self.check_key = check_key
-        self.codepage = CodePage(codepage)
+        self.codepage = code_page(codepage)
         self.clock = clock or time.monotonic
         self.on_registered = on_registered  # fn(entry): e.g. ping it soon
         self.counts: Counter = Counter()
