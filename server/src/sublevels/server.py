@@ -111,6 +111,15 @@ def build(host: Any = None, config: HubConfig | None = None) -> Server:
                                                        "logo": hub.config.hub_logo_url,
                                                        "network": hub.config.hub_category})
         hub.hublist = service.hublist  # its +hublist
+    from .hublist.public import PublicLists, parse_sources
+
+    own = None
+    if service.hublist is not None:  # this server's own list, among the client's Public hubs
+        own = (service.hublist.cfg.name or "sublevels", lambda: service.hublist.listed(limit=2000))
+    service.public_lists = PublicLists(
+        lambda: parse_sources(hub.config.public_lists), own=own,
+        here=lambda: {a for a in (hub.listed_address(), hub.listed_tls_address()) if a},
+        allow_private=hub.config.public_lists_allow_private)
     service.admin_token = admin_token()
     return Server(host, service, api.create_app(service), hub, rpc.register(service), db)
 

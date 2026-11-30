@@ -114,6 +114,12 @@ class HubConfig:
     minshare_prefix: bool = True  # "[MINSHARE:<n>MB] " before a pushed description (P9 §1)
     # Targets: "host[:port][;key=standard|legacy][;method=push|pinger]" (see hublists.Target).
     hublists: tuple[str, ...] = DEFAULT_HUBLISTS
+    # The hub lists the client's Public hubs view may show (LAYOUT §9): "name=url" entries the
+    # hub fetches itself (hublist/public.py). Only these: a client names one, never a URL.
+    public_lists: tuple[str, ...] = ()
+    # Let a public list be at a loopback, private or link-local address (hublist/public.py). For
+    # a deploy that lists its own LAN's hubs only; never settable while the hub runs.
+    public_lists_allow_private: bool = False
     hublist_interval: float = 900.0  # seconds between pushes to each target
     hublist_jitter: float = 120.0  # up to this much random delay on each
     pinger_time: float = 60.0  # a pinger is closed this long after it logs in (P9 §2)
@@ -226,6 +232,11 @@ class HubConfig:
                           "SUBLEVELS_LOCATION_EXEMPT_ACCOUNTS": "location_exempt_accounts"}.items():
             if env.get(var):
                 kw[name] = tuple(v.strip() for v in env[var].split(",") if v.strip())
+        if env.get("SUBLEVELS_PUBLIC_LISTS"):
+            from ..hublist.public import parse_sources
+            v = tuple(t.strip() for t in env["SUBLEVELS_PUBLIC_LISTS"].split(",") if t.strip())
+            parse_sources(v)  # ValueError: refused at start
+            kw["public_lists"] = v
         if env.get("SUBLEVELS_HUBLISTS"):
             v = env["SUBLEVELS_HUBLISTS"].strip()
             kw["hublists"] = () if v == "off" else tuple(t.strip() for t in v.split(",")
@@ -249,6 +260,7 @@ class HubConfig:
         for var, name in {"SUBLEVELS_STRICT_KEY": "strict_key",
                           "SUBLEVELS_TLS_REQUIRED": "tls_required",
                           "SUBLEVELS_COUNTRY_PREFIX": "country_prefix",
+                          "SUBLEVELS_PUBLIC_LISTS_ALLOW_PRIVATE": "public_lists_allow_private",
                           "SUBLEVELS_KICK_NOTICE_ALL": "kick_notice_all",
                           "SUBLEVELS_PASSWORD_REQUIRES_TLS": "password_requires_tls",
                           "SUBLEVELS_ALLOW_GUESTS": "allow_guests",

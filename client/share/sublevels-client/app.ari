@@ -33,6 +33,7 @@ requires: [room-call, net, net.auth, json-parse, state-set-tree]
 import:
   - components/sublevels/hub.ari
   - components/sublevels/me.ari
+  - components/sublevels/hublists.ari
 
 relay: { room: standup, subscribe: [sublevels] }
 
@@ -61,6 +62,7 @@ init: |
   (state-set "me.name_error" "")
   (state-set "edit.name" "")
   (state-set "ui.signin_open" "")
+  (state-set "ui.public_open" "")
   (state-set "me.next_whoami" "0")
   (state-set "me.linked" "")
   (state-set "me.link_error" "")
@@ -104,6 +106,9 @@ on_tick: |
   ; when the hub holds none. A pending link is retried every 10 s.
   (if (!= (sl-me-on-event) "") (state-set "me.next_whoami" "0") #f)
   (sl-me-link-step)
+  ; This device's favorite hubs, once the relay has told the app its client id (hublists.ari).
+  (if (and (!= (sl-me-text (state-get "me.client_id")) "") (is-null (state-get "favorites.loaded")))
+    (sl-fav-load) #f)
 
 windows:
   - load: nicotina/components/session.ari
@@ -127,6 +132,8 @@ windows:
           - { input_text: "New name", bind: edit.name }
           - button: Change name
             on: (sl-me-rename (state-get "edit.name"))
+          - button: Public hubs
+            on: (begin (state-set "ui.public_open" (if (= (state-get "ui.public_open") "1") "" "1")) (sl-lists-load))
           - button: Sign in
             visible_when: (!= (state-get "sessions.site.state") "in")
             on: (state-set "ui.signin_open" (if (= (state-get "ui.signin_open") "1") "" "1"))
@@ -139,6 +146,13 @@ windows:
       - separator
       - include: sl_hub_view     # the relay's hub, `main` (a unit's args are fixed at load)
         args: { hub: "main", id: hub, root: sublevels.hubs.main }
+  - window: Public hubs
+    id: public
+    pos: [0, 30]
+    visible_when: (= (state-get "ui.public_open") "1")
+    children:
+      - include: sl_public_hubs
+        args: { id: public }
   - window: Sign in
     id: signin
     pos: [0, 24]
