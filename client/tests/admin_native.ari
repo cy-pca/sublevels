@@ -22,12 +22,22 @@ tests:
     (sl-admin-native-connect "hub" (state-get "hub_url"))
     (sublevels-act "save_doc" "hub" "rules" "1. Be kind.\n2. Share.")
     (assert (= (state-get "admin.hub.docs.rules") "1. Be kind.\n2. Share."))
-  bans_and_unbans: |
+  # A test runs as one action, with one action's step budget, so each of these is what one press
+  # of the console's buttons does after it has loaded: ban, then unban.
+  bans: |
     (sl-admin-native-connect "hub" (state-get "hub_url"))
     (sublevels-act "ban" "hub" "ip:192.0.2.55" "1h" "console test")
     (assert (= (state-get "admin.hub.bans.0.target") "ip:192.0.2.55") (state-get "events_last"))
-    (sublevels-act "unban" "hub" "ip:192.0.2.55")
-    (assert (= (int (state-get "admin.hub.bans")) 0) (state-get "events_last"))
+  unbans: |
+    (state-set "adapters.hub" "native")
+    (state-set "adapters.hub.url" (state-get "hub_url"))
+    (sl-native-send "hub" "POST" "/admin/bans"
+                    (dict "target" "ip:192.0.2.56" "duration" "1h" "reason" "console test" "by" "test")
+                    "banned")
+    (sl-admin-native-refresh "hub")
+    (assert (!= (sl-admin-ban-id "hub" "ip:192.0.2.56") "") (state-get "events_last"))
+    (sublevels-act "unban" "hub" "ip:192.0.2.56")
+    (assert (= (sl-admin-ban-id "hub" "ip:192.0.2.56") "") (state-get "events_last"))
   refuses_an_unsound_policy: |
     (sl-admin-native-connect "hub" (state-get "hub_url"))
     (sublevels-act "set" "hub" "location_policy" "deny")
