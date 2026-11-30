@@ -138,6 +138,7 @@ class HubConfig:
     location_exempt_roles: tuple[str, ...] = ("op", "admin")
     location_exempt_accounts: tuple[str, ...] = ()
     country_prefix: bool = False  # "[CC] " before descriptions in $MyINFO (D13, P2 §5)
+    client_labels: bool = True  # " [nmdc]", " [sublevels]", ... ending descriptions (D18, P2 §5)
     # The database (D17, sublevels.db): a URL; "" is <data_dir>/sublevels.sqlite3 when there is a
     # data directory, and none (everything for the run, in memory) when there is not. db_schema is
     # sublevels' schema on PostgreSQL; db_upgrade "auto" migrates it at startup, "off" only checks.
@@ -261,6 +262,7 @@ class HubConfig:
                           "SUBLEVELS_TLS_REQUIRED": "tls_required",
                           "SUBLEVELS_COUNTRY_PREFIX": "country_prefix",
                           "SUBLEVELS_PUBLIC_LISTS_ALLOW_PRIVATE": "public_lists_allow_private",
+                          "SUBLEVELS_CLIENT_LABELS": "client_labels",
                           "SUBLEVELS_KICK_NOTICE_ALL": "kick_notice_all",
                           "SUBLEVELS_PASSWORD_REQUIRES_TLS": "password_requires_tls",
                           "SUBLEVELS_ALLOW_GUESTS": "allow_guests",

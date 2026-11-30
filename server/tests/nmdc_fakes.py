@@ -114,3 +114,14 @@ def myinfo(nick, *, mode="A", share=1000, description="", client="test", flag="\
     """A $MyINFO as a client writes it; mode None leaves the tag out."""
     tag = f"<{client} V:1.0,M:{mode},H:1/0/0,S:3>" if mode else ""
     return f"$MyINFO $ALL {nick} {description}{tag}$ $LAN(T3){flag}${email}${share}$|"
+
+
+def labelled(text, label="nmdc"):
+    """A $MyINFO as others get it from a hub that labels clients (D18, P2 §5, on by default):
+    " [label]" at the description's end, before the tag."""
+    from sublevels.participants import with_label
+    head, _, rest = text.partition(" ")
+    _, _, rest = rest.partition(" ")
+    nick, _, rest = rest.partition(" ")
+    description, dollar, tail = rest.partition("$")
+    return f"{head} $ALL {nick} {with_label(description, label)}{dollar}{tail}"

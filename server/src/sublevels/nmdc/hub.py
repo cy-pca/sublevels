@@ -35,6 +35,7 @@ from .documents import Documents
 from .geo import UNKNOWN, GeoDB, LocationPolicy
 from .limits import Bucket, Rate, Window
 from .operators import OpError, Operators
+from ..participants import Participant, clean_version, declared_label, nick_safe, with_label
 
 log = logging.getLogger("sublevels.nmdc")
 
@@ -283,6 +284,11 @@ class Hub:
         self.native_names: dict[str, str] = {}  # a guest principal id -> the name it chats as
         self.reserved = None  # reserved.ReservedNames: TX.WTF's usernames, no guest's (P2 §3)
         self.app_speakers: dict[str, str] = {}  # casefolded name -> name, of the app's speakers
+        # D18: the relay's clients, listed to NMDC as users of the hub's writing (participants.py),
+        # by nick key; and what each name declared with sublevels.hello: (label, version).
+        self.participants: dict[str, "Participant"] = {}
+        self.participant_bytes: dict[str, bytes] = {}
+        self.declared: dict[str, tuple[str, str]] = {}
         if hasattr(self.accounts, "on_change"):
             self.accounts.on_change = self.refresh_roles
         # Fan-out groups (see _regroup): every member, and the members on the hub's own loop,
@@ -666,8 +672,10 @@ class Hub:
         if s.state == LOCK:
             s.state = NICK
 
-    def nick_problem(self, nick: str) -> str:
-        """Why ``nick`` cannot be used now ("" when it can)."""
+    def nick_problem(self, nick: str, relay: bool = True) -> str:
+        """Why ``nick`` cannot be used now ("" when it can). ``relay``: a relay client's name is
+        taken too (D18); not for a relay client's own rename, which the relay's registry keeps
+        unique among its clients (and the client may be the one holding it)."""
         if not 1 <= len(nick) <= 64:
             return "length"
         if any(c in _NICK_BANNED for c in nick) or _CONTROL.search(nick):
@@ -679,7 +687,7 @@ class Hub:
             return "reserved"
         if self.bridge is not None and self.bridge.reserves(k):
             return "reserved"  # room users' names (P3 §5)
-        if k in self.claimed:
+        if k in self.claimed or (relay and k in self.participants):
             return "taken"
         return ""
 
@@ -818,13 +826,23 @@ class Hub:
 
     def _info_out(self, s: Session) -> str:
         """The $MyINFO others get: the user's, with "[CC] " before the description when the hub
-        shows countries (D13, a rewrite P2 §5 allows)."""
+        shows countries (D13), and " [nmdc]" at its end, before the tag, when it labels clients
+        (D18); rewrites P2 §5 allows. Every other byte is as the user wrote it."""
         text = s.info_text
-        if self.config.country_prefix and s.location.known:
-            head = f"$MyINFO $ALL {s.nick} "
-            if text.startswith(head):
-                text = f"{head}[{s.location.country}] {text[len(head):]}"
-        return text
+        country = self.config.country_prefix and s.location.known
+        head = f"$MyINFO $ALL {s.nick} "
+        if not (country or self.config.client_labels) or not text.startswith(head):
+            return text
+        rest = text[len(head):]
+        end = rest.find("$")
+        if end < 0:
+            return text
+        description = rest[:end]
+        if country:
+            description = f"[{s.location.country}] {description}"
+        if self.config.client_labels:
+            description = with_label(description, "nmdc")
+        return head + description + rest[end:]
 
     def _send_info(self, s: Session) -> None:
         s.info_sent = s.info_text
@@ -1314,6 +1332,7 @@ class Hub:
             "hub_id": c.hub_id, "transport": c.transport, "max_users": c.max_users,
             "min_share": c.min_share, "min_slots": c.min_slots, "max_hubs": c.max_hubs,
             "allow_guests": c.allow_guests, "kick_notice_all": c.kick_notice_all,
+            "client_labels": c.client_labels,
             "zpipe": c.zpipe, "public_address": c.public_address,
             "public_lists": list(c.public_lists),
             "hub_icon_url": c.hub_icon_url, "hub_logo_url": c.hub_logo_url,
@@ -1394,7 +1413,8 @@ class Hub:
                 parts.append(self._nicklist())
             parts.append(self.bot_info)
             parts.extend(u.info_bytes for u in self.users.values())
-            self.counters.add("myinfo_out", len(self.users))
+            parts.extend(self.participant_bytes.values())
+            self.counters.add("myinfo_out", len(self.users) + len(self.participant_bytes))
         else:
             parts.append(self._nicklist())
         parts.append(self._enc(self._oplist()))
@@ -1422,7 +1442,8 @@ class Hub:
         return b"$ZOn|" + z  # "on" (or "zon")
 
     def _nicklist(self) -> bytes:
-        nicks = [self.config.bot_nick] + [u.nick for u in self.users.values()]
+        nicks = ([self.config.bot_nick] + [u.nick for u in self.users.values()]
+                 + [p.name for p in self.participants.values()])
         return self._enc("$NickList " + "".join(f"{n}$$" for n in nicks) + "|")
 
     def _get_info(self, s: Session, text: str) -> None:
@@ -1434,6 +1455,8 @@ class Hub:
         u = self.users.get(k)
         if u is not None:
             self._write(s, u.info_bytes)
+        elif k in self.participant_bytes:
+            self._write(s, self.participant_bytes[k])
 
     # -- chat (P3) ---------------------------------------------------------------------------------
 
@@ -1496,6 +1519,9 @@ class Hub:
                            f"{self.limits.pm_text_max} bytes.")
             return
         u = self.users.get(k)
+        if u is None and k in self.participants:
+            self._pm_participant(s, self.participants[k], body)
+            return
         if u is None and self.bridge is not None and self.bridge.pm(s, target, body):
             return
         if u is None:
@@ -1897,7 +1923,7 @@ class Hub:
             have = self.native_names.get(pid)
             return (have, "") if have else ("", "choose a name first")
         k = nick_key(wanted)
-        why = self.nick_problem(wanted) if len(wanted) <= 32 else "length"
+        why = self.nick_problem(wanted, relay=False) if len(wanted) <= 32 else "length"
         if why == "taken" or k in {nick_key(u.nick) for u in self.users.values()}:
             why = "taken by a user online"
         elif not why and self.accounts.is_registered(wanted):
@@ -1950,6 +1976,85 @@ class Hub:
         self.counters.add("native_chat")
         return {"ok": True, "as": name}
 
+    # -- everyone on the relay, in the NMDC user list (D18, participants.py) ------------------------
+
+    def _participant_info(self, p: Participant) -> str:
+        """A relay client's $MyINFO, written by the hub (P2 §5): the label as its description's
+        end and as its tag's client, passive, no share."""
+        tag = f"<{p.label} V:{p.version or '0'},M:P,H:1/0/0,S:0>"
+        description = f"[{p.label}]{tag}" if self.config.client_labels else tag
+        return f"$MyINFO $ALL {p.name} {description}$ $Ariadne\x01$$0$|"
+
+    def set_participants(self, got: list[Participant]) -> None:
+        """The relay's clients now (participants.Sync): each new one gets $Hello and its $MyINFO
+        to NMDC users, a changed one its new $MyINFO, and one gone (or renamed) $Quit. An online
+        NMDC user's nick wins over a relay client of the same name."""
+        new: dict[str, Participant] = {}
+        for p in got:
+            k = nick_key(p.name)
+            if k != self.bot_key and k not in self.users and k not in new:
+                new[k] = p
+        changed = False
+        for k in list(self.participants):
+            old = self.participants[k]
+            if k not in new or new[k].name != old.name:
+                del self.participants[k]
+                self.participant_bytes.pop(k, None)
+                self.broadcast(f"$Quit {old.name}|")
+                changed = True
+        for k, p in new.items():
+            old = self.participants.get(k)
+            if old == p:
+                continue
+            data = self._enc(self._participant_info(p))
+            self.participants[k] = p
+            self.participant_bytes[k] = data
+            if old is None:
+                self.group_send(HELLO, self._enc(f"$Hello {p.name}|"))
+                self.counters.add("participants_in")
+            self.counters.add("myinfo_out", self.group_send(ALL, data))
+            changed = True
+        if changed:
+            self._dirty()
+
+    def declare(self, principal: dict, label: str, version: str = "", name: str = "") -> dict:
+        """sublevels.hello: which client a relay connection is (P2 §5), for its label. Kept by its
+        name: an account's, a guest's chosen one, or (a guest still under the relay's
+        guest-<hex>) ``name``. A label is informational: nothing is granted by it."""
+        label = declared_label(label)
+        if not label:
+            return {"ok": False, "error": "a label is one of sublevels, nicotina, cyprty, ariadne"}
+        pid = str(principal.get("id") or "")
+        who = (str(principal.get("name") or "") if pid.startswith("txwtf:")
+               else self.native_names.get(pid) or str(name or "").strip())
+        if not who:
+            return {"ok": False, "error": "no name to label"}
+        key = who.casefold()
+        if key not in self.declared and len(self.declared) >= 4096:
+            self.declared.pop(next(iter(self.declared)))
+        self.declared[key] = (label, clean_version(version))
+        k = nick_key(nick_safe(who))
+        p = self.participants.get(k)
+        if p is not None and (p.label, p.version) != self.declared[key]:
+            self.set_participants([q if q is not p else Participant(
+                p.name, p.pid, label, self.declared[key][1]) for q in self.participants.values()])
+        return {"ok": True, "label": label, "name": who}
+
+    def _pm_participant(self, s: Session, p: Participant, body: str) -> None:
+        """An NMDC user's private message to a relay client: a conference client's is a room DM
+        through the bridge (P3 §5); the app and other documents can't read room DMs until
+        transfix/libcvc#1655, so the bot says so."""
+        if not s.pm_rate.allow(self.clock()):
+            self.counters.drop("pm_rate")
+            self.bot_pm(s, "Message not sent: you are sending too fast.")
+            return
+        if p.label == "cyprty" and self.bridge is not None:
+            self.bridge.dm_to(s, p.pid, p.name, body)
+            return
+        where = {"sublevels": "the sublevels app", "nicotina": "nicotina"}.get(p.label, "the relay")
+        self.counters.drop("pm_participant")
+        self.bot_pm(s, f"{p.name} is on {where} and can't receive private messages yet.")
+
     def _dirty(self) -> None:
         if self.tree is None or self._publish_timer is not None:
             return
@@ -1983,6 +2088,9 @@ class Hub:
                          "client": i.client if i else "", "mode": u.mode,
                          "country": u.location.country, "tls": "TLS" if u.tls else "",
                          "op": "op" if u.is_op else ""})
+        for p in sorted(self.participants.values(), key=lambda p: p.name.casefold()):
+            rows.append({"nick": p.name, "share": "0 B", "description": f"[{p.label}]",
+                         "client": p.label, "mode": "P", "country": "", "tls": "", "op": ""})
         share_total = sum((u.info.share if u.info else 0) for u in self.users.values())
         self.tree.set_tree(self.tree_path, {
             "name": self.config.name, "topic": self.topic, "bot": self.config.bot_nick,
@@ -1991,10 +2099,12 @@ class Hub:
             "documents": self.documents.as_tree(),
             "geo_attribution": self.geo.status()["attribution"] or "",
             "share_total": _size(share_total),
-            "users": {"count": len(self.users), "list": users, "rows": rows,
+            "users": {"count": len(self.users) + len(self.participants), "list": users,
+                      "rows": rows,
                       # for a view that only binds (a program walking the list costs steps)
-                      "names": "\n".join(("@" if u.is_op else "") + u.nick for u in sorted(
-                          self.users.values(), key=lambda u: (not u.is_op, u.nick.casefold())))},
+                      "names": "\n".join([("@" if u.is_op else "") + u.nick for u in sorted(
+                          self.users.values(), key=lambda u: (not u.is_op, u.nick.casefold()))]
+                          + sorted((p.name for p in self.participants.values()), key=str.casefold))},
             "chat": {"head": self.chat_seq + 1,
                      "first": self.chat_log[0]["seq"] if self.chat_log else self.chat_seq + 1,
                      "m": {str(m["seq"]): m for m in self.chat_log},

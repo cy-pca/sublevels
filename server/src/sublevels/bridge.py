@@ -143,6 +143,16 @@ class RoomBridge:
             self.hub.bot_pm(s, f"Message to {target} not sent: {e}")
         return True
 
+    def dm_to(self, s, pid: str, target: str, body: str) -> None:
+        """An NMDC user's private message to a conference client listed in NMDC (D18), by its
+        participant id: a room DM from the user's bridged self."""
+        try:
+            self.host.room_chat_post(self.room, unescape(body)[:2000], sender_id=user_id(s.nick),
+                                     name=s.nick, via=VIA, to=pid)
+            self.hub.counters.add("bridge_dm_to_room")
+        except ValueError as e:
+            self.hub.bot_pm(s, f"Message to {target} not sent: {e}")
+
     # -- the room's side ---------------------------------------------------------------------------
 
     def heard(self, msg) -> None:

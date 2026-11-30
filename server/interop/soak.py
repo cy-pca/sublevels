@@ -127,7 +127,8 @@ class SoakClient(asyncio.Protocol):
         if self.state == "hello" and b"$Hello " + self.nick + b"|" in self.buf:
             self.transport.write(b"$Version 1,0091|$GetNickList|" + self.mine)
             self.state = "info"
-        if self.state == "info" and self.mine in self.buf:
+        # Our own $MyINFO back, by its nick: the hub labels it (" [nmdc]", D18).
+        if self.state == "info" and b"$MyINFO $ALL " + self.nick + b" " in self.buf:
             self.state = "online"
             self.tail = self.buf[-160:]
             self.buf = b""

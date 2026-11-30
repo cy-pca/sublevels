@@ -177,6 +177,35 @@ if "$ari" test --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" -
      --component-path "$client" "$here/app_guest.ari" >"$work/guest-test.log" 2>&1; then
   pass "a guest renames under the hub's rules (not an online user's nick) and chats"
 else fail "a guest renames and chats"; cat "$work/guest-test.log"; fi
+# D18 (P2 §5): the app's guest is in NMDC's user list, labelled [sublevels] (its sublevels.hello),
+# and NMDC users are labelled [nmdc].
+"$ari" test --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" --relay-room standup \
+  --component-path "$client" "$here/app_label.ari" >"$work/label-test.log" 2>&1 &
+lpid=$!
+sleep 7
+(cd "$server" && "$py" - "$nm" <<'EOF' >"$work/labels.log" 2>&1) || true
+import asyncio, sys
+sys.path.insert(0, "tools")
+from nmdc_client import Client
+async def go():
+    c = Client("labelcheck")
+    await c.connect("127.0.0.1", int(sys.argv[1]))
+    await c.login()
+    try:
+        while True:
+            await c.read(2)
+    except asyncio.TimeoutError:
+        pass
+    for m in c.received:
+        if m.startswith("$MyINFO "):
+            print(m)
+asyncio.run(go())
+EOF
+wait "$lpid" || true
+if grep -q '^\$MyINFO \$ALL [^ ]* \[sublevels\]<sublevels V:' "$work/labels.log" \
+   && grep -q '^\$MyINFO \$ALL ncuser .*\[nmdc\]' "$work/labels.log"; then
+  pass "NMDC lists the app's guest as a user labelled [sublevels], and NMDC users [nmdc] (D18)"
+else fail "client labels in NMDC's user list"; cat "$work/labels.log" "$work/label-test.log"; fi
 guest "$work/guest2.txt"
 if has "$work/guest2.txt" "You are: visitor42" && has "$work/guest2.txt" "[standup]visitor42: hello as a guest"; then
   pass "a second run keeps the guest's name, and its line is in the hub's chat"

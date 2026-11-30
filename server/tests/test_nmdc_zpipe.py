@@ -2,7 +2,7 @@
 
 import zlib
 
-from nmdc_fakes import World, myinfo
+from nmdc_fakes import World, labelled, myinfo
 from sublevels.nmdc import HubConfig
 
 
@@ -32,7 +32,7 @@ def test_on_compresses_the_user_list_for_zpipe0_clients():
     assert rest, "no $ZOn|"
     d = zlib.decompressobj()
     plain = d.decompress(rest)
-    assert myinfo("alice", share=1234).encode() in plain and b"$OpList " in plain
+    assert labelled(myinfo("alice", share=1234)).encode() in plain and b"$OpList " in plain
     assert d.eof and d.unused_data.startswith(b"$HubName ")  # plain messages again after it
     assert w.hub.counters.snapshot()["totals"]["zpipe_blocks"] == 1
 

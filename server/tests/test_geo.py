@@ -5,7 +5,7 @@ import os
 import pytest
 
 import mmdb_writer
-from nmdc_fakes import World, myinfo
+from nmdc_fakes import World, labelled, myinfo
 from sublevels.nmdc import HubConfig
 from sublevels.nmdc.geo import ATTRIBUTION, UNKNOWN, GeoDB, Location, LocationPolicy, lookup
 
@@ -116,12 +116,12 @@ def test_country_prefix_in_myinfo():
     a, ca = w.login("alice", ip="10.0.0.1")
     ca.take()
     b, cb = w.login("bob", ip="81.2.69.1", description="hi")
-    assert ca.take() == [myinfo("bob", description="[GB] hi")]
+    assert ca.take() == [labelled(myinfo("bob", description="[GB] hi"))]
     w.clock.advance(120)
     w.send(b, myinfo("bob", description="hi again"))
-    assert ca.take() == [myinfo("bob", description="[GB] hi again")]
+    assert ca.take() == [labelled(myinfo("bob", description="[GB] hi again"))]
     c, cc = w.login("carol", ip="10.0.0.2")  # unknown: no prefix
-    assert ca.take() == [myinfo("carol")]
+    assert ca.take() == [labelled(myinfo("carol"))]
     assert w.hub.stats()["countries"] == {"?": 2, "GB": 1}
 
 
@@ -130,7 +130,7 @@ def test_no_prefix_unless_enabled():
     a, ca = w.login("alice")
     ca.take()
     w.login("bob", ip="81.2.69.1")
-    assert ca.take() == [myinfo("bob")]
+    assert ca.take() == [labelled(myinfo("bob"))]
 
 
 def test_connection_log(database):

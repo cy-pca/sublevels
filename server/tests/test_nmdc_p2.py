@@ -1,6 +1,6 @@
 """P2: login, nicks, passwords, $MyINFO and the user list."""
 
-from nmdc_fakes import ALL, World, myinfo
+from nmdc_fakes import ALL, World, labelled, myinfo
 from sublevels import __version__
 from sublevels.nmdc import HubConfig
 from sublevels.nmdc.myinfo import parse
@@ -27,7 +27,7 @@ def test_full_login_sequence():
     assert s.state == "online"
     out = conn.take()
     assert out[0].startswith("$MyINFO $ALL sublevels ")  # the bot first
-    assert out[1] == myinfo("alice")  # the newcomer's own, verbatim
+    assert out[1] == labelled(myinfo("alice"))  # the newcomer's own, labelled (D18)
     assert out[2] == "$OpList sublevels$$|"
     assert out[3] == "$BotList sublevels$$|"
     assert out[4] == "$UserIP alice 10.0.0.1|"
@@ -44,8 +44,8 @@ def test_others_see_hello_and_myinfo():
     ca.take()
     cb.take()
     c, cc = w.login("carol")
-    assert ca.take() == ["$Hello carol|", myinfo("carol")]
-    assert cb.take() == [myinfo("carol")]
+    assert ca.take() == ["$Hello carol|", labelled(myinfo("carol"))]
+    assert cb.take() == [labelled(myinfo("carol"))]
 
 
 def test_nicklist_for_clients_without_nohello():
@@ -56,7 +56,7 @@ def test_nicklist_for_clients_without_nohello():
     assert "$NickList sublevels$$alice$$bob$$|" in out
     assert not any(m.startswith("$MyINFO $ALL alice") for m in out)
     w.send(s, "$GetINFO alice bob|")
-    assert conn.take() == [myinfo("alice")]
+    assert conn.take() == [labelled(myinfo("alice"))]
     w.send(s, "$GetINFO sublevels bob|")
     assert conn.take()[0].startswith("$MyINFO $ALL sublevels ")
 
@@ -67,7 +67,7 @@ def test_nogetinfo_without_nohello_gets_list_and_infos():
     s, conn = w.login("bob", supports="NoGetINFO")
     out = conn.take()
     assert "$NickList sublevels$$alice$$bob$$|" in out
-    assert myinfo("alice") in out
+    assert labelled(myinfo("alice")) in out
 
 
 def test_topic_in_hub_name_without_hubtopic():
@@ -154,10 +154,10 @@ def test_myinfo_updates_rate_and_identical():
     w.send(a, myinfo("alice", share=3000))  # the newest replaces it
     assert cb.take() == []
     w.clock.advance(10)
-    assert cb.take() == [myinfo("alice", share=3000)]
+    assert cb.take() == [labelled(myinfo("alice", share=3000))]
     w.clock.advance(11)
     w.send(a, myinfo("alice", share=4000))  # past the interval: at once
-    assert cb.take() == [myinfo("alice", share=4000)]
+    assert cb.take() == [labelled(myinfo("alice", share=4000))]
 
 
 def test_myinfo_parse():
