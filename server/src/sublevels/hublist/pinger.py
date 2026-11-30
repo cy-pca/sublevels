@@ -103,7 +103,8 @@ async def _ping(address, nick, list_name, list_url, codepage, timeout) -> dict:
                     continue
                 m = cp.decode(raw)
                 if m.startswith("$HubName "):
-                    out["name"] = unescape(m[len("$HubName "):])
+                    # the first: sent with $Lock, the name alone from sublevels (P2 §7) and Verlihub
+                    out.setdefault("name", unescape(m[len("$HubName "):]))
                 elif m.startswith("$HubTopic "):
                     out["topic"] = unescape(m[len("$HubTopic "):])
                 elif m == "$HubIsFull":
@@ -140,8 +141,8 @@ async def _ping(address, nick, list_name, list_url, codepage, timeout) -> dict:
         writer.close()
     if not online:
         raise PingError("no $Hello")
-    # The name is $HubName less a trailing " - <topic>" matching $HubTopic (P10 §2): hubs send
-    # "<name> - <topic>" to every client (P2 §7).
+    # The name is the first $HubName, less a trailing " - <topic>" matching $HubTopic (P10 §2), for
+    # a hub that sends "<name> - <topic>" from the start.
     name, topic = out.get("name") or "", out.get("topic") or ""
     if topic and name.endswith(f" - {topic}") and len(name) > len(topic) + 3:
         out["name"] = name[:-len(topic) - 3]

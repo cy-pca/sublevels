@@ -4,7 +4,7 @@ text as one message, a configurable bot (P3 §4, P6 §3), and a utf-8 hub (P1 §
 
 import pytest
 
-from nmdc_fakes import World
+from nmdc_fakes import World, myinfo
 from sublevels.nmdc import HubConfig
 from test_nmdc_p6 import bot, login, world
 
@@ -13,8 +13,13 @@ def test_hubname_has_the_topic_or_the_description():
     w = World(HubConfig(name="sublevels cybernetic imperium // thistledown", topic="",
                         description="a hub for testing"))
     s, conn = w.connect()
-    # with $Lock, as after login: EiskaltDC++ takes what is before " - " as the name
-    assert conn.take()[1] == "$HubName sublevels cybernetic imperium // thistledown - a hub for testing|"
+    # with $Lock, the name alone, as Verlihub sends it: hub lists' pingers (te-home's) take this
+    # one as the name (P2 §7, #101)
+    assert conn.take()[1] == "$HubName sublevels cybernetic imperium // thistledown|"
+    # after login, " - " and the description: EiskaltDC++ takes what is before " - " as the name
+    w.send(s, "$Supports NoHello|", f"$Key {w.key_for(conn)}|", "$ValidateNick alice|",
+           "$Version 1,0091|", "$GetNickList|", myinfo("alice"))
+    assert "$HubName sublevels cybernetic imperium // thistledown - a hub for testing|" in conn.take()
     w.hub.set_topic("now with a topic")
     assert w.hub.hub_name_line() == \
         "$HubName sublevels cybernetic imperium // thistledown - now with a topic|"
