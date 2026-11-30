@@ -95,7 +95,8 @@ export TXWTF_DB_URL="sqlite+aiosqlite:///$tx/txwtf.sqlite3" TXWTF_STORAGE_PATH="
 TXWTF_API_JWT_SECRET=$(head -c 32 /dev/urandom | base64 | tr -dc A-Za-z0-9)   # this run's only
 export TXWTF_API_JWT_SECRET
 (cd "$tx" && "$py" -m txwtf init-db --skip-root-user >"$work/initdb.log" 2>&1)
-(cd "$server" && env SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
+# exec: $! is the hub itself, so the cleanup stops it (a subshell's kill would leave it running)
+(cd "$server" && exec env SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
    SUBLEVELS_NMDCS_LISTEN=off SUBLEVELS_DATA_DIR="$work/data" SUBLEVELS_HUBLISTS=off \
    SUBLEVELS_HUB_NAME="App Test Hub" SUBLEVELS_TXWTF=embedded SUBLEVELS_TXWTF_LISTEN=127.0.0.1:$tp \
    "$ARISRVX" --python main.py --doc share/sublevels/server.ari --state-listen 127.0.0.1:$st \
@@ -135,7 +136,7 @@ if grep -q "REFUSED" "$work/reserved.log" && grep -q "nick of a registered accou
   pass "an NMDC guest can't take a TX.WTF account's username (HubAdmin for hubadmin)"
 else fail "a TX.WTF account's username on NMDC"; cat "$work/reserved.log"; grep -i "reserved" "$work/hub.log"; fi
 # An NMDC user, to say something the app's chat must show.
-(cd "$server" && "$py" - "$nm" <<'EOF' >"$work/nmdc.log" 2>&1) &
+(cd "$server" && exec "$py" - "$nm" <<'EOF' >"$work/nmdc.log" 2>&1) &
 import asyncio, sys
 sys.path.insert(0, "tools")
 from nmdc_client import Client
@@ -213,7 +214,7 @@ if has "$work/guest2.txt" "You are: visitor42" && has "$work/guest2.txt" "visito
 else fail "a second run: the guest's name and line"; cat "$work/guest2.txt"; fi
 # While the next run is linked, an NMDC client keeps the user list: the linked guest connection is
 # listed under its account's name (P2 §3, D18), not the relay's guest-<hex>.
-(cd "$server" && "$py" - "$nm" "$work/linked.stop" <<'EOF' >"$work/linked-nmdc.log" 2>&1) &
+(cd "$server" && exec "$py" - "$nm" "$work/linked.stop" <<'EOF' >"$work/linked-nmdc.log" 2>&1) &
 import asyncio, os, sys
 sys.path.insert(0, "tools")
 from nmdc_client import Client

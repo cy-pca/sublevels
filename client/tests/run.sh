@@ -130,7 +130,8 @@ ss=[socket.socket() for _ in range(5)]
 print(*[s.getsockname()[1] for s in ss])")
   token=$(head -c 24 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 32)  # this run's only
   server=$(cd "$client/../server" && pwd)
-  (cd "$server" && env SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
+  # exec: $! is the hub itself, so the kill below stops it
+  (cd "$server" && exec env SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
      SUBLEVELS_NMDCS_LISTEN=off SUBLEVELS_ADMIN_TOKEN="$token" SUBLEVELS_DATA_DIR="$work/data" \
      SUBLEVELS_TXWTF=off SUBLEVELS_HUBLISTS=off "$ARISRVX" --python main.py \
      --doc share/sublevels/server.ari --state-listen 127.0.0.1:$st --media-listen 127.0.0.1:$me \
