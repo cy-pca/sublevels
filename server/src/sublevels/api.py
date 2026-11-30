@@ -161,6 +161,14 @@ def create_app(service: Service) -> FastAPI:
         from .nmdc.console import geo_tree
         return await geo_tree(_ops().hub, days, top)
 
+    @app.get("/admin/console/series", dependencies=[Depends(operator)])
+    async def admin_console_series(window: str = "1h") -> dict:
+        from .nmdc.console import series_tree
+        try:
+            return await series_tree(_ops().hub, window)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+
     @app.get("/admin/settings", dependencies=[Depends(operator)])
     def admin_settings() -> dict:
         # The admin API's token is an admin's (P6 §1); the console shows its edits to that role.
@@ -309,6 +317,15 @@ def create_app(service: Service) -> FastAPI:
     async def admin_geo(days: float = 7.0, top: int = 25) -> dict:
         """Where users connect from: now, and over the last `days`."""
         return await _ops().hub.geo_stats(days, top)
+
+    @app.get("/admin/series", dependencies=[Depends(operator)])
+    async def admin_series(window: str = "1h") -> dict:
+        """P11 §6.2-§6.3 over a window (1h, 1d, 1w, 1m or all): the named series, users by
+        country, and the connection log's logins, sessions, clients and refusals."""
+        try:
+            return await _ops().hub.history(window)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
 
     @app.get("/admin/connections/related", dependencies=[Depends(operator)])
     async def admin_related(client_id: str) -> dict:

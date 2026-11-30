@@ -45,7 +45,35 @@ COUNTERS = {  # series name -> the hub counters it sums (totals, or "refusals")
     "bytes_in": ("bytes_in",),
     "bytes_out": ("bytes_out",),
     "pinger_visits": ("pinger_visits",),
+    # P11 §6.2's names, where no series above is the same
+    "proto.in": ("messages_in",),
+    "proto.out": ("messages_out",),
+    "proto.myinfo": ("myinfo_in",),
+    "proto.sr": ("sr",),
+    "proto.mcto": ("mcto",),
+    "search.active": ("search_active",),
+    "search.passive": ("search_passive",),
+    "logouts": ("logouts",),
+    "myinfo.out": ("myinfo_out",),
+    "blocked.ban": ("refusal.banned",),
 }
+# Flood control's blocks (P11 §6.2 blocked.flood): the messages dropped for their rate, and the
+# connections closed for sending too much.
+FLOOD_DROPS = ("chat_rate", "pm_rate", "search_rate", "ctm_rate", "native_chat_rate")
+COUNTERS["blocked.flood"] = tuple(f"drop.{d}" for d in FLOOD_DROPS) + ("refusal.flood",)
+PEAKS = {"users.peak"}  # gauges whose minute and hour keep the largest value, not the mean
+
+# P11 §6.2's series, by name: each one the series above that it is.
+ALIASES = {"users.online": "users", "share.total": "share", "proto.chat": "chat", "proto.pm": "pm",
+           "proto.search": "search", "proto.ctm": "connect_requests", "myinfo.in": "proto.myinfo",
+           "bytes.in": "bytes_in", "bytes.out": "bytes_out"}
+NAMED = ("users.online", "users.peak", "share.total", "proto.in", "proto.out", "proto.chat",
+         "proto.pm", "proto.search", "proto.myinfo", "proto.ctm", "proto.sr", "proto.mcto",
+         "blocked.flood", "blocked.ban", "search.active", "search.passive", "logins", "logouts",
+         "myinfo.in", "myinfo.out", "bytes.in", "bytes.out")
+# The console's windows (P11 §6.2): how far back, and at which resolution.
+WINDOWS = {"1h": (3600.0, "10s"), "1d": (86400.0, "1m"), "1w": (7 * 86400.0, "1h"),
+           "1m": (30 * 86400.0, "1h"), "all": (None, "1h")}
 
 
 def is_counter(metric: str) -> bool:
@@ -96,14 +124,15 @@ class Analytics:
         snap = h.counters.snapshot()
         totals = dict(snap["totals"])
         refusals = dict(snap["refusals"])
-        flat = {**totals, **{f"refusal.{k}": v for k, v in refusals.items()}}
+        flat = {**totals, **{f"refusal.{k}": v for k, v in refusals.items()},
+                **{f"drop.{k}": v for k, v in snap["drops"].items() if k in FLOOD_DROPS}}
         flat["refusals"] = sum(refusals.values())
         flat["op_actions"] = sum(v for k, v in totals.items() if k.startswith("op_"))
         prev, self.last_totals = self.last_totals, flat
         out: dict[str, float] = {
             "users": st["users"], "pingers": st["pingers"], "bans": st["bans"],
             "share": st["share"], "tls_connections": st["tls_connections"],
-            "logging_in": st["logging_in"],
+            "logging_in": st["logging_in"], "users.peak": h.peak_users,
         }
         for proto in ("nmdc", "nmdcs"):
             out[f"connections.{proto}"] = st["connections"].get(proto, 0)
@@ -143,7 +172,8 @@ class Analytics:
             cur[1][m].append(v)
 
     def _close(self, res: str, start: float, sums: dict[str, list[float]]) -> None:
-        values = {m: (sum(vs) if is_counter(m) else sum(vs) / len(vs)) for m, vs in sums.items()}
+        values = {m: (sum(vs) if is_counter(m) else max(vs) if m in PEAKS else sum(vs) / len(vs))
+                  for m, vs in sums.items()}
         if res in self.rings:
             self.rings[res].add(start, values)
         self._store(res, start, values)
@@ -217,3 +247,28 @@ class Analytics:
 
     def metrics(self) -> list[str]:
         return self.rings["10s"].metrics()
+
+    async def series(self, window: str = "1h", names=NAMED) -> dict:
+        """P11 §6.2's named series over a console window (``WINDOWS``), each counter as a rate a
+        second. Without a database the rings answer: this run's, at 1 min past the last hour."""
+        if window not in WINDOWS:
+            raise ValueError(f"window {window!r}: one of {', '.join(WINDOWS)}")
+        span, res = WINDOWS[window]
+        until = self.clock()
+        since = 0.0 if span is None else until - span
+        cl = self.hub.connlog
+        if cl is None and res not in self.rings:
+            res = "1m"
+        metrics = {n: ALIASES.get(n, n) for n in names}
+        if cl is None:
+            got = {m: self.rings[res].query(m, since, until) for m in set(metrics.values())}
+        else:
+            got = await cl.query_samples_many(self.hub.config.hub_id, res, sorted(set(metrics.values())),
+                                              since, until)
+        step = RESOLUTIONS[res]
+        out = {}
+        for name, m in metrics.items():
+            counter = is_counter(m)
+            out[name] = {"kind": "rate" if counter else "gauge",
+                         "points": [[t, v / step if counter else v] for t, v in got.get(m, [])]}
+        return {"window": window, "resolution": res, "since": since, "until": until, "series": out}

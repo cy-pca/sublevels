@@ -53,3 +53,6 @@ tests:
     (assert (= (state-get "admin_person.hub.key") "ip:192.0.2.1")
             (str-concat "person=" (str (state-get "admin_person.hub.key")) " " (str (state-get "events_last"))))
     (assert (= (state-get "admin_person.hub.total") "0"))
+    (sublevels-act "series" "hub" "1w")
+    (assert (= (state-get "admin_series.hub.resolution") "1h")
+            (str-concat "week=" (str (state-get "admin_series.hub.resolution")) " " (str (state-get "events_last"))))

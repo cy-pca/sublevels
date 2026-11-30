@@ -56,6 +56,8 @@ class Connection(Model, table=True):
     bytes_out: Optional[int] = Field(default=None, sa_type=sa.BigInteger)
     pinger: Optional[bool] = None
     close_reason: Optional[str] = Field(default=None, max_length=128)
+    online_at: Optional[float] = Field(default=None, sa_type=Time)  # logged in (P11 §6.3)
+    refusal: Optional[str] = Field(default=None, max_length=32)  # why it was refused, if it was
 
 
 class OperatorAction(Model, table=True):

@@ -10,6 +10,8 @@ init: |
   (state-set "adapters.hub" "rpc")
   (state-set "next_refresh" (str (time-now)))
 on_tick: |
+  (if (and (= (state-get "adapters.hub.state") "online") (is-null (state-get "admin_series.hub.window")))
+    (sublevels-act "series" "hub" "1h"))  ; the Analytics tab's first window, on a tick of its own
   (if (> (time-now) (float (state-get "next_refresh")))
     (begin
       (set ok (if (= (state-get "adapters.hub.state") "online") (sl-admin-rpc-refresh "hub")

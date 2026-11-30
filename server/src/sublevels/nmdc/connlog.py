@@ -25,7 +25,7 @@ log = logging.getLogger("sublevels.connlog")
 
 COLUMNS = ("hub", "opened_at", "closed_at", "nick", "account", "client_id", "address", "port",
            "country", "region", "city", "asn", "asn_org", "client", "version", "protocol", "tls",
-           "bytes_in", "bytes_out", "pinger", "close_reason")
+           "bytes_in", "bytes_out", "pinger", "close_reason", "online_at", "refusal")
 ACTION_COLUMNS = ("at", "hub", "action", "actor", "target", "reason", "duration", "extra")
 
 
@@ -86,6 +86,34 @@ class ConnLog:
         async def go(conn):
             return [(r[0], r[1]) for r in await conn.execute(q)]
         return await self.db.read(go)
+
+    async def query_samples_many(self, hub: str, res: str, metrics: list[str], since: float,
+                                 until: float) -> dict[str, list[tuple[float, float]]]:
+        """:meth:`query_samples` for several metrics in one read."""
+        sa, t = self.sa, self.samples
+        q = (sa.select(t.c.metric, t.c.t, t.c.value)
+             .where(t.c.hub == hub, t.c.res == res, t.c.metric.in_(metrics), t.c.t >= since,
+                    t.c.t <= until).order_by(t.c.t))
+
+        async def go(conn):
+            out: dict[str, list] = {}
+            for r in await conn.execute(q):
+                out.setdefault(r[0], []).append((r[1], r[2]))
+            return out
+        return await self.db.read(go)
+
+    async def window_rows(self, since: float, until: float) -> list[dict[str, Any]]:
+        """The connections open at any time between ``since`` and ``until``, pingers left out,
+        newest first, at most logstats.MAX_ROWS: what logstats.summarise reads (P11 §6.3)."""
+        from .logstats import MAX_ROWS
+
+        sa, t = self.sa, self.table
+        q = (sa.select(t.c.opened_at, t.c.online_at, t.c.closed_at, t.c.country, t.c.client,
+                       t.c.version, t.c.refusal)
+             .where(t.c.opened_at <= until, sa.or_(t.c.closed_at.is_(None), t.c.closed_at >= since),
+                    self._not_pinger())
+             .order_by(t.c.opened_at.desc()).limit(MAX_ROWS))
+        return await self.db.read(lambda conn: _rows(conn, q))
 
     async def query_actions(self, *, actor: str = "", target: str = "", action: str = "",
                             limit: int = 100) -> list[dict[str, Any]]:

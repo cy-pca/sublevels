@@ -24,7 +24,8 @@ OPERATOR = ("sublevels.kick", "sublevels.redirect", "sublevels.ban", "sublevels.
 CONSOLE = ("sublevels.console", "sublevels.set", "sublevels.save_doc", "sublevels.register_lists")
 # Who has been here, and from where (D13), for ops as well as admins (Joe, 2026-11-30).
 PEOPLE = ("sublevels.people", "sublevels.person", "sublevels.geo", "sublevels.console_people",
-          "sublevels.console_person", "sublevels.console_geo")
+          "sublevels.console_person", "sublevels.console_geo", "sublevels.series",
+          "sublevels.console_series")
 
 
 def available() -> bool:
@@ -177,6 +178,23 @@ def register(service: Service) -> list[str]:
     async def console_geo(ctx, days=7, top=25):
         from .nmdc.console import geo_tree
         return {"ok": True, "tree": await geo_tree(service.hub, float(days), int(top))}
+
+    @staff("sublevels.series")
+    async def series(ctx, window="1h"):
+        if service.hub is None:
+            return {"ok": False, "error": "no hub"}
+        try:
+            return {"ok": True, **await service.hub.history(str(window))}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
+    @staff("sublevels.console_series")
+    async def console_series(ctx, window="1h"):
+        from .nmdc.console import series_tree
+        try:
+            return {"ok": True, "tree": await series_tree(service.hub, str(window))}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
 
     @op("sublevels.register_lists")
     async def register_lists(ctx):
