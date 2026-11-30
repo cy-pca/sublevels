@@ -1,5 +1,7 @@
 """P9 §2: hub-list pingers, and $HubINFO."""
 
+import itertools
+
 import pytest
 
 from nmdc_fakes import World, labelled, myinfo
@@ -134,3 +136,34 @@ def test_the_listing_settings():
     with pytest.raises(ValueError):
         w.hub.set_setting("hub_icon_url", "ftp://x/icon.ico")
     assert w.hub.set_setting("hub_logo_url", "")["hub_logo_url"] == ""  # cleared: none is sent
+
+
+@pytest.mark.parametrize("order", list(itertools.permutations(("supports", "nick", "key"))))
+def test_a_pinger_burst_in_any_order_gets_hello_then_hubinfo(order):
+    """P2 §1, P9 §2 (#103): te-home's pinger sends its login in one burst, $ValidateNick before
+    $Key; any order reaches $Hello, and its $BotINFO gets $HubINFO."""
+    w = world()
+    s, conn = w.connect()
+    conn.take()
+    msgs = {"supports": f"$Supports {PINGER}|", "nick": "$ValidateNick TEPinger_x1|",
+            "key": f"$Key {w.key_for(conn)}|"}
+    w.send(s, *(msgs[o] for o in order))
+    assert "$Hello TEPinger_x1|" in conn.take() and s.pinger
+    w.send(s, "$Version 1,0091|", "$GetNickList|", myinfo("TEPinger_x1", share=0),
+           "$BotINFO te-home.net pinger|")
+    assert any(m.startswith("$HubINFO Test Hub$") for m in conn.take())
+    assert s.online and not w.hub.users and list(w.hub.pingers) == [s.id]
+
+
+def test_a_botinfo_before_login_is_answered_after_hello():
+    w = world()
+    s, conn = w.connect()
+    conn.take()
+    w.send(s, f"$Supports {PINGER}|", "$BotINFO te-home.net pinger|", "$ValidateNick TEPinger_x2|",
+           f"$Key {w.key_for(conn)}|")
+    out = conn.take()
+    hello = out.index("$Hello TEPinger_x2|")
+    assert any(m.startswith("$HubINFO Test Hub$") for m in out[hello + 1:])
+    assert not any(m.startswith("$HubINFO") for m in out[:hello])
+    w.send(s, "$Version 1,0091|", myinfo("TEPinger_x2", share=0))
+    assert w.hub.visits[-1]["botinfo"] == "te-home.net pinger"

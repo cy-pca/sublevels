@@ -97,12 +97,32 @@ def test_taken_nick_case_insensitive():
     assert w.hub.counters.refusals["nick_taken"] == 1
 
 
-def test_validate_nick_before_key_is_ignored():
+def test_validate_nick_before_key_is_taken_and_the_key_checked_after():
+    """P2 §1 (#103): the order isn't enforced (te-home's pinger sends $ValidateNick first)."""
     w = World()
     s, conn = w.connect()
     conn.take()
-    w.send(s, "$ValidateNick alice|")
-    assert conn.take() == [] and s.state == "lock"
+    w.send(s, "$Supports NoHello|", "$ValidateNick alice|", f"$Key {w.key_for(conn)}|",
+           "$Version 1,0091|", "$GetNickList|", myinfo("alice"))
+    assert "$Hello alice|" in conn.take() and s.online
+    assert "key_mismatch" not in w.hub.counters.snapshot()["totals"]
+    s2, c2 = w.connect()
+    c2.take()
+    w.send(s2, "$ValidateNick bob|", "$Key wrong|")
+    assert "$Hello bob|" in c2.take()
+    assert w.hub.counters.snapshot()["totals"]["key_mismatch"] == 1
+
+
+def test_no_key_at_all_is_counted_and_a_strict_hub_closes_it():
+    w = World()
+    s, conn = w.connect()
+    conn.take()
+    w.send(s, "$ValidateNick alice|", "$Version 1,0091|", myinfo("alice"))
+    assert s.online and w.hub.counters.snapshot()["totals"]["key_mismatch"] == 1
+    strict = World(HubConfig(strict_key=True))
+    s, conn = strict.connect()
+    strict.send(s, "$ValidateNick alice|")
+    assert s.state == "closed" and s.close_reason == "$ValidateNick before $Key"
 
 
 def test_myinfo_for_another_nick_closes_during_login():
