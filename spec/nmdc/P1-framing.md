@@ -42,6 +42,15 @@ Sources: [NMDC] §4.1, §4.1.3, §4.4.38, §4.4.39, §4.5.9; [D-8]; [OBS-VH] (lo
   escapes.
 - **What is opaque.** The hub forwards some messages unchanged (P2 `$MyINFO`, P5, P4 `$SR`).
   These stay as the bytes the client sent; the hub decodes them only to read the fields it checks.
+- **UTF-8 hubs.** A hub's code page may instead be `utf-8`. The sublevels network's legacy hubs are
+  effectively UTF-8: paladin's Verlihub passes its MOTD through as UTF-8 bytes (`°` as `c2 b0`), and
+  its users' clients decode the hub as UTF-8 [CAP-verlihub-paladin]. In `utf-8` mode:
+  - the hub writes everything as UTF-8;
+  - it reads each message as UTF-8, and a message that isn't valid UTF-8 is decoded as Windows-1252
+    instead, so a client left on its system code page still reads sensibly.
+
+  Hubs migrated from the legacy network use `utf-8`. The default for a new hub stays Windows-1252
+  [D-8].
 - **Nicks** are compared as decoded Unicode text, case-insensitively, for uniqueness and
   reservation (P2 §3). On the wire they are written as the user sent them.
 
@@ -57,7 +66,10 @@ Text that must carry `$` or `|` uses one of two escape schemes [NMDC] §4.1.3.
 - **The HTML scheme:** `&#36;` for `$`, `&#124;` for `|` and `&amp;` for `&`. DC++ and the clients
   derived from it use it for display text (chat, private messages, descriptions).
 - **What the hub sends.** In text the hub writes itself, or translates from a native user, it
-  writes `$` as `&#36;`, `|` as `&#124;` and `&` as `&amp;`.
+  writes `$` as `&#36;` and `|` as `&#124;`. It writes `&` as `&amp;` only where the `&` begins
+  `#36;`, `#124;` or `amp;`, which would otherwise read as an escape. Any other `&` is sent as it
+  is, as Verlihub sends it, for example in a URL's query (`?do=hublist&id=paladin`)
+  [CAP-verlihub-paladin].
 - **What the hub reads.** When the hub decodes display text for a native client or for its own
   use, it replaces `&#36;`, `&#124;` and `&amp;` with the characters, and `/%DCN036%/` and
   `/%DCN124%/` likewise. It does not unescape anything else. Text it forwards to NMDC clients is

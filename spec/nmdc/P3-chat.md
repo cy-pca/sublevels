@@ -46,6 +46,8 @@ built (P2 §2).
 
 - The hub speaks through a bot user, by default named `sublevels`. The bot is in the user list
   (P2 §6), in `$BotList`, and in `$OpList` so that clients treat its messages as trusted.
+- **Multi-line text** (the MOTD, the rules, `+help`, a command's answer) is one message with its
+  lines joined by `\r\n`, never one message per line (P2 §7).
 - **To one user** the hub uses a private message from the bot, or a main-chat line that only that
   user receives (`<sublevels> text|` written to their connection alone). Replies to commands and
   refusals during login use main-chat lines, because a client may not open private-message

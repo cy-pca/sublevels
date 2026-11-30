@@ -157,8 +157,17 @@ delay other connections' traffic.
 
 - **`$HubName <name>|`** and, for `HubTopic` clients, **`$HubTopic <topic>|`**. Without
   `HubTopic`, the topic is shown in the hub name as `<name> - <topic>`, as hubs commonly do.
-- **The message of the day** is sent as chat lines from the hub bot (P3 §4), followed by a line
-  that says how to read the rules (`+rules`) [D-9]. Both documents are kept by the hub and shown to
+- **The message of the day** is sent as **one** main-chat message from the hub bot (P3 §4), as
+  Verlihub sends it [CAP-verlihub-paladin]:
+
+  ```
+  <bot> \r\n<line 1>\r\n<line 2>\r\n…\r\n<last line>\r\n|
+  ```
+
+  The bot's nick appears once, a line break follows it, so the text starts on its own line, and the
+  lines are joined with `\r\n`. Clients show it as one block, with no nick on each line. The
+  pointer to the rules (`+rules`) is one more line at the end of that message, not a message of
+  its own [D-9]. Both documents are kept by the hub and shown to
   native clients as documents.
 
 ## 8. Native users in the NMDC view
