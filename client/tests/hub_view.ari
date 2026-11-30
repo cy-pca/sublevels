@@ -1,0 +1,20 @@
+# The hub view (components/sublevels/hub.ari, C2) over client/tests/fixtures/hub_main.json, what a
+# sublevels hub publishes under sublevels.hubs.<hub> (server/tools/make_hub_fixture.py), written
+# where a relay's mirror would put it. For `ari snapshot` (FTXUI and tvision), one tab at a time:
+#   ari snapshot --component-path client --frames 6 client/tests/hub_view.ari --tab Users
+# (client/tests/run.sh runs every tab in each backend and checks what each shows.)
+meta: { name: sublevels hub view test, min_libcvc: 4.0.11 }
+requires: [json-parse, state-set-tree]
+import: [cvc://components/sublevels/hub.ari]
+args:
+  tab: { type: string, default: Chat, help: "the tab to show" }
+data:
+  hub: { uri: fixtures/hub_main.json, as: text }
+on_tick: |
+  (if (and (is-null (state-get "sublevels.hubs.main.name")) (= (data-status "hub") "ready"))
+    (begin
+      (state-set-tree "sublevels.hubs.main" (json-parse (state-get "data.hub.text")))
+      (state-set "view.main.tab" (state-get "args.tab"))))
+windows:
+  - include: sl_hub_window
+    args: { hub: main, id: hub, title: "Example Hub" }

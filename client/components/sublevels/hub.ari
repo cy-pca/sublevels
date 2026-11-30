@@ -9,7 +9,9 @@
 #       - include: sl_hub_view
 #         args: { hub: main, id: hub }
 # Units:
-#   sl_hub_view    the header, the chat with its input, and the users beside it (a group)
+#   sl_hub_view    the header (users, share, the TLS address and keyprint), and tabs: the chat with
+#                  its input and the users beside it, the user table, the MOTD and the rules
+#   sl_hub_users_table  the users online as a table (args rows, id)
 #   sl_hub_window  the same in a window (args hub, id, title)
 # Functions:
 #   (sl-hub-say HUB TEXT)   post TEXT to the hub's main chat; a refusal is shown under the input
@@ -43,32 +45,80 @@ units:
       - { text: "Hub", bind: "sublevels.hubs.{hub}.name" }
       - { text: "Topic", bind: "sublevels.hubs.{hub}.topic" }
       - { text: "Users online", bind: "sublevels.hubs.{hub}.users.count" }
+      - { text: "Shared", bind: "sublevels.hubs.{hub}.share_total" }
+      - text: "Secure address"
+        bind: "sublevels.hubs.{hub}.nmdcs.address"
+        visible_when: (and (not (is-null (state-get "sublevels.hubs.{hub}.nmdcs.address"))) (!= (state-get "sublevels.hubs.{hub}.nmdcs.address") ""))
+      - text: "Keyprint"
+        bind: "sublevels.hubs.{hub}.nmdcs.keyprint"
+        visible_when: (and (not (is-null (state-get "sublevels.hubs.{hub}.nmdcs.keyprint"))) (!= (state-get "sublevels.hubs.{hub}.nmdcs.keyprint") ""))
       - separator
-      - type: group
-        # The chat takes three quarters of the spare width and the users the rest: with natural
-        # widths (no col_widths) a narrow first frame can leave the chat a sliver.
-        layout: { kind: horizontal, col_widths: ["75%", "25%"] }
+      # C2 (CLIENT_UI §4.2): the chat with the users beside it, the full user list, and the hub's
+      # documents (D9), each a tab.
+      - type: tabs
+        id: "{id}_tabs"
+        bind: "view.{hub}.tab"
         children:
           - type: group
-            id: "{id}_chat"
+            tab: Chat
+            # The chat takes three quarters of the spare width and the users the rest: with
+            # natural widths (no col_widths) a narrow first frame can leave the chat a sliver.
+            layout: { kind: horizontal, col_widths: ["75%", "25%"] }
             children:
-              - text_view: "Chat"
-                bind: "sublevels.hubs.{hub}.chat.lines"
-                height: 240
-                follow: true
-              - message_input: "Say"
-                bind: "view.{hub}.draft"
-                max_lines: 3
-                max_length: 1024
-                on: (sl-hub-say "{hub}" (get-attr event "text"))
-              - text: ""
-                bind: "view.{hub}.say_error"
+              - type: group
+                id: "{id}_chat"
+                children:
+                  - text_view: "Chat"
+                    bind: "sublevels.hubs.{hub}.chat.lines"
+                    height: 240
+                    follow: true
+                  - message_input: "Say"
+                    bind: "view.{hub}.draft"
+                    max_lines: 3
+                    max_length: 1024
+                    on: (sl-hub-say "{hub}" (get-attr event "text"))
+                  - text: ""
+                    bind: "view.{hub}.say_error"
+              - type: group
+                id: "{id}_users"
+                children:
+                  - text_view: "Users"
+                    bind: "sublevels.hubs.{hub}.users.names"
+                    height: 260
           - type: group
-            id: "{id}_users"
+            tab: Users
             children:
-              - text_view: "Users"
-                bind: "sublevels.hubs.{hub}.users.names"
-                height: 260
+              - include: sl_hub_users_table
+                args: { rows: "sublevels.hubs.{hub}.users.rows", id: "{id}_user_table" }
+          - type: group
+            tab: Message of the day
+            children:
+              - text_view: "Message of the day"
+                bind: "sublevels.hubs.{hub}.documents.motd.text"
+                height: 300
+          - type: group
+            tab: Rules
+            children:
+              - text_view: "Rules"
+                bind: "sublevels.hubs.{hub}.documents.rules.text"
+                height: 300
+  # The users online (STATE.md "Hubs"), ops first and the bot leading, as the hub publishes them
+  # (sublevels.hubs.<h>.users.rows, every field text).
+  sl_hub_users_table:
+    args: { rows: sublevels.hubs.main.users.rows, id: hub_users }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: [nick, share, description, client, mode, country, TLS, " "]
+    cells:
+      - { text: "", bind: "{rows}.{i}.nick" }
+      - { text: "", bind: "{rows}.{i}.share" }
+      - { text: "", bind: "{rows}.{i}.description" }
+      - { text: "", bind: "{rows}.{i}.client" }
+      - { text: "", bind: "{rows}.{i}.mode" }
+      - { text: "", bind: "{rows}.{i}.country" }
+      - { text: "", bind: "{rows}.{i}.tls" }
+      - { text: "", bind: "{rows}.{i}.op" }
   sl_hub_window:
     args: { hub: main, id: hub, title: Hub }
     window: "{title}"

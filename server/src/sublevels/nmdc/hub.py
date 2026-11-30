@@ -60,6 +60,16 @@ RECENT = 4096  # connections' rows kept in memory (Hub.recent)
 CHAT_KEEP = 100  # main-chat lines published for native clients (Hub.chat_log)
 
 
+def _size(n: int) -> str:
+    """A share as a user list shows it: ``0 B``, ``512.0 KiB``, ``1.5 GiB``."""
+    n = float(n or 0)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if n < 1024 or unit == "TiB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return ""
+
+
 def _chat_line(m: dict) -> str:
     """A published chat line as a view shows it: ``[HH:MM] nick: text`` (UTC), or ``* nick text``
     for /me."""
@@ -1926,13 +1936,27 @@ class Hub:
                                  "client": i.client if i else "", "mode": u.mode,
                                  "share": i.share if i else 0, "protocol": u.protocol,
                                  "op": u.is_op, "country": u.location.country}
+        # The same, as the rows a user table binds (C2, STATE.md "Hubs"): ops first, then by nick,
+        # every field text, the share as a size. The bot leads, as the user list shows it.
+        rows = [{"nick": self.config.bot_nick, "share": "0 B", "description":
+                 self.config.bot_description, "client": "", "mode": "", "country": "",
+                 "tls": "", "op": "bot"}]
+        for u in sorted(self.users.values(), key=lambda u: (not u.is_op, u.nick.casefold())):
+            i = u.info
+            rows.append({"nick": u.nick, "share": _size(i.share if i else 0),
+                         "description": i.description if i else "",
+                         "client": i.client if i else "", "mode": u.mode,
+                         "country": u.location.country, "tls": "TLS" if u.tls else "",
+                         "op": "op" if u.is_op else ""})
+        share_total = sum((u.info.share if u.info else 0) for u in self.users.values())
         self.tree.set_tree(self.tree_path, {
             "name": self.config.name, "topic": self.topic, "bot": self.config.bot_nick,
             "nmdcs": {"address": self.nmdcs_url(), "keyprint": self.keyprint},
             "room": self.config.room,
             "documents": self.documents.as_tree(),
             "geo_attribution": self.geo.status()["attribution"] or "",
-            "users": {"count": len(self.users), "list": users,
+            "share_total": _size(share_total),
+            "users": {"count": len(self.users), "list": users, "rows": rows,
                       # for a view that only binds (a program walking the list costs steps)
                       "names": "\n".join(("@" if u.is_op else "") + u.nick for u in sorted(
                           self.users.values(), key=lambda u: (not u.is_op, u.nick.casefold())))},

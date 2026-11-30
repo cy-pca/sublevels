@@ -58,6 +58,28 @@ for backend in ftxui tvision; do
     else fail "$backend: $tab: missing ${missing[*]}"; cat "$out"; fi
   done
 done
+# The hub view (C2): every tab, in both terminal backends, over what a hub publishes.
+hub_checks=(
+  "Chat|Hub: Example Hub|Topic: the example topic|Users online: 3|Shared: 5.0 GiB|alice: hello everyone|@mod"
+  "Users|nick|5.0 GiB|EiskaltDC++|GB|DE|bot|op"
+  "Message of the day|Welcome to the example hub.|Be kind."
+  "Rules|1. No spam.|2. Share something."
+)
+for backend in ftxui tvision; do
+  for c in "${hub_checks[@]}"; do
+    IFS='|' read -r tab want <<<"${c%%|*}|${c#*|}"
+    out=$work/hub-$backend-${tab// /_}.txt
+    "$ari" snapshot --backend "$backend" --component-path "$client" --frames 8 \
+      --width 140 --height 30 "$here/hub_view.ari" --tab "$tab" >"$out" 2>&1
+    missing=()
+    IFS='|' read -ra wants <<<"$want"
+    for w in "${wants[@]}"; do grep -qF -- "$w" "$out" || missing+=("$w"); done
+    if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
+    if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: hub view, $tab"
+    else fail "$backend: hub view, $tab: missing ${missing[*]}"; cat "$out"; fi
+  done
+done
+
 # The op's view: the same console, read-only where the server owns the setting.
 "$ari" snapshot --net --component-path "$client" --frames 8 --width 140 --height 44 \
   "$here/admin_view.ari" --tab Hub --role op >"$work/op.txt" 2>&1
