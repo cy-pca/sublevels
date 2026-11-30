@@ -140,6 +140,42 @@ Actions (role-gated, as P6 §6): `kick h u reason`, `redirect h u address reason
 `ban h target duration reason`, `unban h target`, `set h key value`, `save_doc h which text`,
 `register_lists h`.
 
+**People and geography** (P11 §6.3-§6.5; built in cy-pca/sublevels#68). These sit beside
+`admin.<h>`, so refreshing the console's subtree leaves them alone. Every field is text, and times are
+ISO 8601. A person is `account:<name>` once logged in, otherwise `id:<client id>` (a guest is its
+client id). An account's machines are its client ids. Operators and admins both see addresses.
+
+| Path | Holds |
+|---|---|
+| `admin_people.<h>.{query, kept}` and `.rows` | a people search: `key, kind (account or guest), online, nick, account, client_id, address, country, city, client, logins, machines, addresses, first_seen, last_seen` |
+| `admin_person.<h>.{key, total, offset}` | one person, and the page of their history shown |
+| `admin_person.<h>.online` (rows) | that person's live connections |
+| `admin_person.<h>.history` (rows) | `opened, closed, nick, account, client_id, address, country, city, client, version, protocol, close_reason` |
+| `admin_person.<h>.{machines, addresses, nicks, accounts}` (rows) | `value, logins, first_seen, last_seen, country, client` |
+| `admin_geo.<h>.{days, attribution}` | the window in days, and the GeoLite2 attribution line |
+| `admin_geo.<h>.online.{users, countries, cities}` | now: users, `countries` rows (`country, users`), `cities` rows (`country, region, city, users`) |
+| `admin_geo.<h>.online.asns` (rows) | `asn, asn_org, users`. Absent without the ASN database (P11 §6.5) |
+| `admin_geo.<h>.history.{logins, people, countries, regions, cities}` | over the window: totals, and rows of `country, region, city, logins, people, bytes` |
+| `admin_geo.<h>.history.asns` (rows) | `asn, asn_org, logins, people, client_ids, bytes`. Absent without the ASN database, or with no ASN rows in the log |
+
+**Live snapshots** (P11 §6.1; built in #69), every field text:
+
+| Path | Holds |
+|---|---|
+| `admin.<h>.stats.live.totals` | `users, max_users, ops, bots, share, average_share, name, uptime` |
+| `admin.<h>.stats.live.share` | `total, mean, median, max, max_nick, min, zero` |
+| `admin.<h>.stats.live.modes` | `active, passive, socks5, unknown, relay` |
+| `admin.<h>.stats.live.{country_count, clone_groups, asn}` | counts, and `asn` = `on` or `off` (whether the ASN database is installed) |
+| `admin.<h>.stats.live.{countries, regions, cities, asns}` (rows) | `key, users, share`; an unknown key is `(unknown)`; `asns` is absent without the ASN database |
+| `admin.<h>.stats.live.addresses` (rows) | `address, users, nicks, clone` (`clone` or empty) |
+
+The hub serves the public part (totals, share, countries, country_count) at `GET /stats/live`, and
+the full set to operators at `GET /admin/stats/live`. The ASN database is set with
+`--geoip-asn-db` / `SUBLEVELS_GEOIP_ASN_DB`.
+
+Actions: `people h TEXT` (search), `person h KEY` (`account:`, `id:`, `ip:` or `nick:`),
+`geo h DAYS`.
+
 ## The fake adapter
 
 `client/tests/fixtures/*.json` hold trees in this shape, and the fake adapter writes them, then
