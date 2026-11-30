@@ -238,8 +238,17 @@ def test_an_op_acts_over_room_call_under_p6s_rules(server, harness):
                for b in op.call("sublevels.bans", "")["bans"])
     assert op.call("sublevels.unban", "ip:198.51.100.77")["ok"]  # its own ban
     assert op.call("sublevels.info", "nobody-here")["ok"]
+    # op_max_ban (a day by default) holds on this path too: two days is refused.
+    two_days = op.call("sublevels.ban", "ip:198.51.100.78", "2d", "too long")
+    assert two_days["ok"] is False and "at most" in two_days["error"]
+    # P11 §6.6: the console and analytics are an op's to read; the settings stay an admin's.
+    assert op.call("sublevels.analytics", "users", "10s")["ok"]
+    tree = op.call("sublevels.console")["tree"]
+    assert tree["role"] == "op" and "settings" in tree
     from pycvc.ariadne.testing import CallError
 
-    with pytest.raises(CallError) as e:  # the console and analytics stay an admin's
-        op.call("sublevels.analytics", "users", "10s")
-    assert e.value.code == "forbidden"
+    for name, args in (("sublevels.set", ("topic", "x")), ("sublevels.save_doc", ("motd", "x")),
+                       ("sublevels.register_lists", ())):
+        with pytest.raises(CallError) as e:
+            op.call(name, *args)
+        assert e.value.code == "forbidden", name

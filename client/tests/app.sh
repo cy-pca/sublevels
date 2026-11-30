@@ -67,13 +67,20 @@ for backend in ftxui tvision; do
   if has "$admin" "Signed in to TX.WTF as: ada" && has "$admin" "Hub admin" && ! grep -qF "Create an account" "$admin"; then
     pass "signed in as an admin ($backend): the session, and the admin console mounted"
   else fail "signed in as an admin ($backend)"; cat "$admin"; fi
+  op=$work/op-$backend.txt
+  (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
+     --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
+     app.ari --instance "$stub" --fake_roles "op" >"$op" 2>&1) || true
+  if has "$op" "Signed in to TX.WTF as: ada" && has "$op" "Hub admin"; then
+    pass "signed in as an op ($backend): the admin console mounted (P11 §6.6)"
+  else fail "signed in as an op ($backend)"; cat "$op"; fi
   user=$work/user-$backend.txt
   (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
      --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
-     app.ari --instance "$stub" --fake_roles "op" >"$user" 2>&1) || true
+     app.ari --instance "$stub" --fake_roles "user" >"$user" 2>&1) || true
   if has "$user" "Signed in to TX.WTF as: ada" && ! grep -qF "Hub admin" "$user"; then
-    pass "signed in, not an admin ($backend): no admin console"
-  else fail "signed in, not an admin ($backend)"; cat "$user"; fi
+    pass "signed in, neither op nor admin ($backend): no admin console"
+  else fail "signed in, neither op nor admin ($backend)"; cat "$user"; fi
 done
 
 # --- 2. a real hub with TX.WTF embedded -------------------------------------------------------------

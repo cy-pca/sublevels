@@ -22,12 +22,12 @@ NICK = "sublevels.nick"
 LINK = ("sublevels.link_begin", "sublevels.unlink")
 # A guest's settings, kept per client id until libcvc keeps a document's (guest_settings.py).
 GUEST = ("sublevels.guest_settings", "sublevels.guest_settings_set")
-# Native operators' functions (P6 §6): kick, redirect, ban, unban, bans and info for ops and
-# admins, under P6's rules for each role (an op may not ban for good, nor lift another's ban), and
-# analytics for admins.
+# Native operators' functions (P6 §6), for ops and admins, under P6's rules for each role (an op
+# may not ban for good or past op_max_ban, nor lift another's ban); analytics too (P11 §6.6).
 OPERATOR = ("sublevels.kick", "sublevels.redirect", "sublevels.ban", "sublevels.unban",
             "sublevels.bans", "sublevels.info", "sublevels.analytics")
-# The admin console's (C1) own reads and edits, likewise for admins.
+# The admin console's (C1) own read, for ops and admins (P11 §6.6: an op sees it all, and the
+# settings read-only), and its edits, for admins.
 CONSOLE = ("sublevels.console", "sublevels.set", "sublevels.save_doc", "sublevels.register_lists")
 # Who has been here, and from where (D13), for ops as well as admins (Joe, 2026-11-30).
 PEOPLE = ("sublevels.people", "sublevels.person", "sublevels.geo", "sublevels.console_people",
@@ -230,19 +230,22 @@ def register(service: Service) -> list[str]:
     def info(ctx, target):
         return service.operator_call(ctx.principal, "info", target)
 
-    @op("sublevels.analytics")
+    @staff("sublevels.analytics")
     def analytics(ctx, metric="", resolution="10s", since=""):
         return service.operator_call(ctx.principal, "analytics", metric, resolution, since)
 
     # The admin console (C1) over room-call, for a client signed in with TX.WTF (no admin token):
     # the same tree and edits as GET /admin/console and the admin API.
 
-    @op("sublevels.console")
+    @staff("sublevels.console")
     async def console(ctx, offset=0, limit=50):
         if service.hub is None:
             return {"ok": False, "error": "no hub"}
-        return {"ok": True, "tree": await service.admin_console(
-            connections_offset=max(0, int(offset)), connections_limit=max(1, min(int(limit), 500)))}
+        tree = await service.admin_console(
+            connections_offset=max(0, int(offset)), connections_limit=max(1, min(int(limit), 500)))
+        # The console shows the settings editable to an admin only (STATE.md "Admin").
+        tree["role"] = "admin" if "admin" in (ctx.principal.get("roles") or ()) else "op"
+        return {"ok": True, "tree": tree}
 
     @op("sublevels.set")
     def set_(ctx, key, value):
