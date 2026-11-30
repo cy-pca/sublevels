@@ -29,7 +29,7 @@ Every file lists the sources it was written from, by these tags.
 | [CAP-ncdc-1.23.1] | Black-box captures of ncdc 1.23.1 (Ubuntu package) against the hub, from M1's interop and transfer runs, 2026-11-16 (cy-pca/sublevels#8, #10) |
 | [CAP-airdcpp-2.14.0] | Black-box captures of the AirDC++ web client 2.14.0 (portable build, driven through its documented HTTP API), from the same runs and from #38 and #42 |
 | [CAP-eiskaltdcpp-2.6.2] | Black-box runs of EiskaltDC++ 2.6.2 through its JSON-lines interop driver (`eiskaltdcpp-interop`, transfix/eiskaltdcpp-py#17), against the hub: cy-pca/sublevels#33, #38 |
-| [CAP-verlihub-paladin] | A guest login to paladin.sublevels.net (Verlihub 1.7.0.0, Joe's fork), captured as raw bytes 2026-11-30: its MOTD's framing and bytes, and its `&` in hub text |
+| [CAP-verlihub-paladin] | A guest login to paladin.sublevels.net (Verlihub 1.7.0.0, Joe's fork), captured as raw bytes 2026-11-30: its MOTD's framing and bytes, its `&` in hub text, and its `$HubName <name> - <topic>` after login |
 | [CAP-…] | Further captures, named by client and version |
 | [OBS-TEHOME] | te-home.net's public XML hub list (`?do=hublist&get=hublist.xml`), read 2026-11-30: its columns, including Secure, Network, Logo and Icon, and its entries for wintermute and paladin |
 | [OBS-VHPY] | The spec writer's reading of Joe's Verlihub fork with Python (transfix/verlihub `verlihub-py-release`, 2026-11-30): its Hub API, dashboard and geo enrichment, stated as behaviour only |

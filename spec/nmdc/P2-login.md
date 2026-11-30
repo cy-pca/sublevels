@@ -155,8 +155,16 @@ delay other connections' traffic.
 
 ## 7. Hub text after login
 
-- **`$HubName <name>|`** and, for `HubTopic` clients, **`$HubTopic <topic>|`**. Without
-  `HubTopic`, the topic is shown in the hub name as `<name> - <topic>`, as hubs commonly do.
+- **`$HubName <name> - <topic>|`** to every client, and to `HubTopic` clients also
+  **`$HubTopic <topic>|`**. With no topic set, the hub's description takes its place. Verlihub
+  does the same, sending both after login [CAP-verlihub-paladin].
+  - **Why the ` - ` is always there:** EiskaltDC++ splits `$HubName` at the first ` - `, the part
+    before it being the hub's name. When there is no ` - `, it takes only the **first word** as the
+    name and the rest as the description. thistledown's `$HubName sublevels cybernetic imperium //
+    thistledown` showed in its hub list as "sublevels" [OBS-EI] (Joe, 2026-11-30).
+  - **The `$HubName` sent with `$Lock`** (§1, step 1) has the same form.
+  - **A hub name containing ` - `** is shown cut short by those clients. The admin console warns
+    when an admin sets one.
 - **The message of the day** is sent as **one** main-chat message from the hub bot (P3 §4), as
   Verlihub sends it [CAP-verlihub-paladin]:
 
