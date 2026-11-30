@@ -61,6 +61,10 @@ Actions:
 | `conversations` (rows: `key, source, peer, title, unread, last_time`) | every conversation. `source`: `nmdc`, `txwtf` or `conference` |
 | `conversations.<c>` | the messages, paged as chat is, plus `{peer, hub, e2ee}` (`e2ee` only for `txwtf`) |
 
+An NMDC conversation with a hub's user arrives over room DMs (P3 §5). The adapter shows it as
+source `nmdc`, with the NMDC nick that the bridge carries as `peer`, and no `[room]` prefix. The
+app keeps the messages itself; the hub keeps none.
+
 Actions: `pm h u text` (NMDC), and `dm c text`, which routes by the conversation's source. TX.WTF
 DMs are written by nicotina's DM component, which the sublevels app mounts. This tree only indexes
 them.
