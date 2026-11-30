@@ -117,6 +117,9 @@ class HubConfig:
     # The hub lists the client's Public hubs view may show (LAYOUT §9): "name=url" entries the
     # hub fetches itself (hublist/public.py). Only these: a client names one, never a URL.
     public_lists: tuple[str, ...] = ()
+    # Let a public list be at a loopback, private or link-local address (hublist/public.py). For
+    # a deploy that lists its own LAN's hubs only; never settable while the hub runs.
+    public_lists_allow_private: bool = False
     hublist_interval: float = 900.0  # seconds between pushes to each target
     hublist_jitter: float = 120.0  # up to this much random delay on each
     pinger_time: float = 60.0  # a pinger is closed this long after it logs in (P9 §2)
@@ -257,6 +260,7 @@ class HubConfig:
         for var, name in {"SUBLEVELS_STRICT_KEY": "strict_key",
                           "SUBLEVELS_TLS_REQUIRED": "tls_required",
                           "SUBLEVELS_COUNTRY_PREFIX": "country_prefix",
+                          "SUBLEVELS_PUBLIC_LISTS_ALLOW_PRIVATE": "public_lists_allow_private",
                           "SUBLEVELS_KICK_NOTICE_ALL": "kick_notice_all",
                           "SUBLEVELS_PASSWORD_REQUIRES_TLS": "password_requires_tls",
                           "SUBLEVELS_ALLOW_GUESTS": "allow_guests",

@@ -4,8 +4,16 @@ hub is configured with, fetched by the hub and served by name.
 A browser can't fetch another site's hub list (CORS), so the hub does, but **only the lists it is
 configured with** (``public_lists``: ``name=url`` entries, set at deploy time or by an admin) and,
 in hublist mode, its own. A client names a list; it never sends a URL, so it can't make the hub
-fetch anything else (no SSRF). Each list is fetched at most every ``EVERY`` seconds and cached,
-with the same limits as a mirror's (hublist/mirror.py: 8 MiB down, 32 MiB of XML, no DTD).
+fetch anything else (no SSRF). Each list is fetched at most every ``EVERY`` seconds and cached.
+
+Even a configured URL is fetched with care (:func:`fetch_checked`), since an admin account can be
+stolen and the hub must not become a way into its own network: the host is resolved by the hub,
+and an address that is loopback, private, link-local, multicast, reserved or unspecified
+(127/8, ::1, 10/8, 172.16/12, 192.168/16, 169.254/16 with the cloud metadata address, fc00::/7,
+fe80::/10, ...) is refused unless the deploy sets ``public_lists_allow_private``; the connection is
+made to the address checked, so a second DNS answer can't change it; redirects are not followed;
+at most ``MAX_DOWNLOAD`` bytes are read and ``MAX_XML`` decompressed (a bz2 bomb is refused); and at
+most ``MAX_HUBS`` hubs are kept from one list.
 
 ``sublevels.public_lists`` and ``sublevels.public_hubs`` (room-call) and ``GET /hublists`` and
 ``GET /hublists/<name>.json`` serve them, as rows a table binds: every field text.
@@ -14,8 +22,13 @@ with the same limits as a mirror's (hublist/mirror.py: 8 MiB down, 32 MiB of XML
 from __future__ import annotations
 
 import asyncio
+import bz2
+import http.client
+import ipaddress
 import logging
 import re
+import socket
+import ssl
 import time
 from typing import Callable
 from urllib.parse import urlsplit
@@ -26,6 +39,10 @@ log = logging.getLogger("sublevels.hublist")
 
 EVERY = 900.0  # seconds a fetched list is kept
 MAX_ROWS = 2000  # the most rows served for one list
+MAX_HUBS = 5000  # the most hubs kept from one list
+MAX_DOWNLOAD = 2 << 20  # bytes read from a list's URL
+MAX_XML = 20 << 20  # bytes of XML once decompressed
+TIMEOUT = 20.0
 _NAME = re.compile(r"[A-Za-z0-9_.-]{1,32}")
 
 
@@ -43,6 +60,61 @@ def parse_sources(entries) -> dict[str, str]:
             raise ValueError(f"public list {name!r}: an http(s) URL, not {url!r}")
         out[name] = url
     return out
+
+
+def _blocked(ip: str) -> bool:
+    a = ipaddress.ip_address(ip.split("%")[0])
+    if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped is not None:
+        a = a.ipv4_mapped
+    return (a.is_private or a.is_loopback or a.is_link_local or a.is_multicast or a.is_reserved
+            or a.is_unspecified or not a.is_global)
+
+
+def fetch_checked(url: str, *, allow_private: bool = False, timeout: float = TIMEOUT) -> bytes:
+    """A configured list's XML (decompressed when bz2), fetched as the module docstring says.
+    Raises mirror.MirrorError."""
+    parts = urlsplit(url)
+    host, https = parts.hostname or "", parts.scheme == "https"
+    port = parts.port or (443 if https else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as e:
+        raise mirror.MirrorError(f"{url}: {e}") from None
+    ips = [i[4][0] for i in infos]
+    if not ips:
+        raise mirror.MirrorError(f"{url}: no address")
+    if not allow_private and any(_blocked(ip) for ip in ips):
+        raise mirror.MirrorError(f"{url}: {host} is a local or private address, which a public "
+                                 "list may not be (public_lists_allow_private)")
+    ip = ips[0]
+    try:
+        sock = socket.create_connection((ip, port), timeout=timeout)
+        if https:
+            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+        conn = http.client.HTTPConnection(host, port, timeout=timeout)
+        conn.sock = sock  # the address checked above, never a second lookup
+        path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+        conn.request("GET", path, headers={"Host": parts.netloc, "User-Agent": "sublevels-hublist"})
+        r = conn.getresponse()
+        if 300 <= r.status < 400:
+            raise mirror.MirrorError(f"{url}: HTTP {r.status}, a redirect, which isn't followed")
+        if r.status != 200:
+            raise mirror.MirrorError(f"{url}: HTTP {r.status}")
+        data = r.read(MAX_DOWNLOAD + 1)
+        conn.close()
+    except (OSError, http.client.HTTPException, ssl.SSLError) as e:
+        raise mirror.MirrorError(f"{url}: {e}") from None
+    if len(data) > MAX_DOWNLOAD:
+        raise mirror.MirrorError(f"{url}: larger than {MAX_DOWNLOAD} bytes")
+    if parts.path.endswith(".bz2") or data[:3] == b"BZh":
+        d = bz2.BZ2Decompressor()
+        try:
+            data = d.decompress(data, max_length=MAX_XML + 1)
+        except (OSError, ValueError) as e:
+            raise mirror.MirrorError(f"{url}: not bz2 ({e})") from None
+        if len(data) > MAX_XML or not d.eof:
+            raise mirror.MirrorError(f"{url}: more than {MAX_XML} bytes of XML")
+    return data
 
 
 def _size(n) -> str:
@@ -78,14 +150,14 @@ def row(h: dict, source: str, here: set[str]) -> dict:
 class PublicLists:
     def __init__(self, sources: Callable[[], dict[str, str]], *, own=None,
                  here: Callable[[], set[str]] = lambda: set(), fetch_fn=None,
-                 clock=time.time, every: float = EVERY):
+                 clock=time.time, every: float = EVERY, allow_private: bool = False):
         """``sources()``: the configured lists ({name: url}, parse_sources); ``own``: (name,
         rows()) of this instance's own hublist, in hublist mode; ``here()``: this hub's own listed
         addresses."""
         self.sources = sources
         self.own = own
         self.here = here
-        self.fetch_fn = fetch_fn or mirror.fetch
+        self.fetch_fn = fetch_fn or (lambda url: fetch_checked(url, allow_private=allow_private))
         self.clock = clock
         self.every = every
         self.cache: dict[str, dict] = {}  # name -> {url, fetched, state, error, hubs}
@@ -138,7 +210,7 @@ class PublicLists:
                 return c
             try:
                 xml = await asyncio.to_thread(self.fetch_fn, url)
-                got = mirror.parse(xml)
+                got = mirror.parse(xml)[:MAX_HUBS]
                 c = {"url": url, "fetched": self.clock(), "state": "ok", "error": "",
                      "hubs": sorted((row(h, name, here) for h in got),
                                     key=lambda r: -int(r["users"]))}

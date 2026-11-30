@@ -132,3 +132,97 @@ def test_over_room_call(server, harness):
         assert refused["ok"] is False and "no list" in refused["error"]
     finally:
         service.public_lists = old
+
+
+class Served:
+    """A list served on 127.0.0.1: XML, a bz2 bomb, or a redirect."""
+
+    def __init__(self, body: bytes, status: int = 200, location: str = ""):
+        import http.server
+        import threading
+
+        outer = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(status)
+                if location:
+                    self.send_header("Location", location)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.srv.server_address[1]}/hublist.xml"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        outer.port = self.srv.server_address[1]
+
+    def close(self):
+        self.srv.shutdown()
+
+
+def test_a_list_at_a_local_address_is_refused_unless_allowed():
+    from sublevels.hublist.mirror import MirrorError
+    from sublevels.hublist.public import fetch_checked
+
+    s = Served(xml(("dchub://a.example:411", "Alpha", "", 1, "")))
+    try:
+        with pytest.raises(MirrorError, match="local or private"):
+            fetch_checked(s.url)
+        for host in ("10.1.2.3", "169.254.169.254", "192.168.0.1", "[::1]", "[fe80::1]"):
+            with pytest.raises(MirrorError, match="local or private"):
+                fetch_checked(f"http://{host}/l.xml", timeout=1)
+        assert b"Alpha" in fetch_checked(s.url, allow_private=True)  # the deploy allowed it
+        pl = PublicLists(lambda: {"lan": s.url})  # the default fetch: checked, not allowed
+        got = run(pl.hubs("lan"))
+        assert got["state"] == "error" and "local or private" in got["error"]
+    finally:
+        s.close()
+
+
+def test_redirects_are_not_followed():
+    from sublevels.hublist.mirror import MirrorError
+    from sublevels.hublist.public import fetch_checked
+
+    s = Served(b"", status=302, location="http://169.254.169.254/latest/meta-data/")
+    try:
+        with pytest.raises(MirrorError, match="redirect"):
+            fetch_checked(s.url, allow_private=True)
+    finally:
+        s.close()
+
+
+def test_a_bz2_bomb_and_a_large_download_are_refused():
+    import bz2
+
+    from sublevels.hublist.mirror import MirrorError
+    from sublevels.hublist.public import MAX_DOWNLOAD, MAX_XML, fetch_checked
+
+    bomb = bz2.compress(b"<" * (MAX_XML + 1024 * 1024))  # tiny on the wire, too big decompressed
+    assert len(bomb) < MAX_DOWNLOAD
+    s = Served(bomb)
+    big = Served(b"x" * (MAX_DOWNLOAD + 1))
+    try:
+        with pytest.raises(MirrorError, match="more than"):
+            fetch_checked(s.url, allow_private=True)
+        with pytest.raises(MirrorError, match="larger than"):
+            fetch_checked(big.url, allow_private=True)
+    finally:
+        s.close()
+        big.close()
+
+
+def test_one_list_keeps_at_most_max_hubs():
+    from sublevels.hublist import public
+
+    many = xml(*[(f"dchub://h{i}.example:411", f"H{i}", "", i, "") for i in range(30)])
+    old = public.MAX_HUBS
+    public.MAX_HUBS = 10
+    try:
+        got = run(PublicLists(lambda: {"te": TE}, fetch_fn=lambda u: many).hubs("te"))
+        assert got["count"] == "10"
+    finally:
+        public.MAX_HUBS = old
