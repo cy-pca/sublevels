@@ -214,6 +214,20 @@ Splits that resize already exist (§5.8's row-split panes), and so do `tabs:`, `
 
 Every step ships `ari snapshot` tests in FTXUI and tvision, plus `arigl`, with the fake adapter.
 
+**Reacting to nicotina's sign-in** (Joe, 2026-11-30):
+- **Today** the app links a guest's connection to its account (§1) by watching nicotina's
+  `sessions.site.state` go to `in`, and unlinks when it leaves.
+- **Next, nicotina N6:** nicotina documents sign-in events as the contract for outer apps,
+  `sessions.<key>.event = {kind, user, host, seq}`, with kind `signed_in`, `restored`, `switched`,
+  `signed_out` or `expired`. The app moves to that, links on `signed_in` and `switched` only, and
+  unlinks on `signed_out` and `expired`.
+- **Open, not planned:** an outer app replacing the sign-in component's own behaviour, by passing an
+  action name as a mount argument (`on_signed_in: "sublevels.link"`). Two things decide whether it
+  is needed:
+  - whether N6's events already cover every case;
+  - whether libcvc's application shell can run an action named in a mount argument. That is
+    unverified, and would be a libcvc ask.
+
 ## 7. Decisions (Joe, 2026-11-26)
 
 All taken as proposed.
