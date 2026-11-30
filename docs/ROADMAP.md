@@ -203,7 +203,7 @@ runners only.
   to think about whether it is necessary"). The question: should an outer app replace nicotina's
   sign-in component's own behaviour by passing an action name as a mount argument?
   - **Today and next:** the app follows nicotina's sign-in by watching state, and moves to nicotina
-    N6's documented sign-in events next (CLIENT_UI §6).
-  - **What decides it:** whether N6 covers every case, and whether libcvc's application shell can
+    N5b's documented sign-in events next (CLIENT_UI §6).
+  - **What decides it:** whether N5b covers every case, and whether libcvc's application shell can
     run an action named in a mount argument (unverified; a libcvc ask if not).
   - Decided before the app's account features grow past the guest link.
