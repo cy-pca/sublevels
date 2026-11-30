@@ -15,6 +15,7 @@ from .service import Service
 log = logging.getLogger("sublevels.rpc")
 
 PING = "sublevels.ping"
+WHOAMI = "sublevels.whoami"
 # Native operators' functions (P6 §6), each for callers with the admin role.
 OPERATOR = ("sublevels.kick", "sublevels.redirect", "sublevels.ban", "sublevels.unban",
             "sublevels.bans", "sublevels.info", "sublevels.analytics")
@@ -41,6 +42,15 @@ def register(service: Service) -> list[str]:
     @export(name=PING, clients=True, timeout=5)
     def ping(ctx):
         return service.ping(str(ctx.principal.get("id") or ""))
+
+    @export(name=WHOAMI, clients=True, timeout=5)
+    def whoami(ctx):
+        """Who this connection is, as the relay admitted it: for a client to show what its user
+        may do (the admin console for admins). The session's hash is not said."""
+        p = ctx.principal or {}
+        return {"id": str(p.get("id") or ""), "name": str(p.get("name") or ""),
+                "account": str(p.get("account") or ""),
+                "roles": [str(r) for r in p.get("roles") or ()]}
 
     def op(name):
         def wrap(fn):
@@ -75,4 +85,4 @@ def register(service: Service) -> list[str]:
     def analytics(ctx, metric="", resolution="10s", since=""):
         return service.operator_call(ctx.principal, "analytics", metric, resolution, since)
 
-    return [PING, *OPERATOR]
+    return [PING, WHOAMI, *OPERATOR]
