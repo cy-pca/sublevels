@@ -3,13 +3,18 @@
 # with nicotina's components (client/web/stage.sh) from NICOTINA, a cy-pca/nicotina checkout (its
 # share/nicotina, and its tests/stub_txwtf.py for a TX.WTF that keeps a session).
 #
-#   1. Signed out (no TX.WTF session): nicotina's sign-in form, and the relay waiting for the
-#      credential. Then signed in (the stub's session), as an admin and not: the admin console is
-#      mounted for an admin only. ari snapshot, FTXUI and tvision.
+#   1. With --relay-credential (the --sign-in launch), signed out (no TX.WTF session): nicotina's
+#      sign-in form, and the relay waiting for the credential. Then signed in (the stub's session),
+#      as an admin and not: the admin console is mounted for an admin only. ari snapshot, FTXUI and
+#      tvision.
 #   2. With ARISRVX set and txwtf installed in PREFIX: a real hub under arisrvx with TX.WTF embedded
 #      (the deploy's shape). A TX.WTF admin signs in; the relay admits the app with that session
 #      (docs/IDENTITY.md §3); the hub says it is an admin, the admin console mounts and reads the
 #      hub over room-call; an NMDC user's line shows in the app's chat. No admin token anywhere.
+#      Then a guest (Joe, 2026-11-30: guests are first-class), with no sign-in and no credential:
+#      joined at once as guest-<hex>, with Sign in offered; it renames under the hub's rules and
+#      chats (tests/app_guest.ari); a second run keeps its name; and bin/sublevels-client app runs
+#      it from this checkout with every import resolved.
 set -euo pipefail
 
 [[ $# -eq 2 ]] || { echo "usage: $0 PREFIX NICOTINA" >&2; exit 2; }
@@ -59,14 +64,14 @@ for backend in ftxui tvision; do
   (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
      --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
      app.ari --instance "$stub" --fake_roles "admin, op" >"$admin" 2>&1) || true
-  if has "$admin" "TX.WTF: in ada" && has "$admin" "Hub admin" && ! grep -qF "Create an account" "$admin"; then
+  if has "$admin" "Signed in to TX.WTF as: ada" && has "$admin" "Hub admin" && ! grep -qF "Create an account" "$admin"; then
     pass "signed in as an admin ($backend): the session, and the admin console mounted"
   else fail "signed in as an admin ($backend)"; cat "$admin"; fi
   user=$work/user-$backend.txt
   (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
      --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
      app.ari --instance "$stub" --fake_roles "op" >"$user" 2>&1) || true
-  if has "$user" "TX.WTF: in ada" && ! grep -qF "Hub admin" "$user"; then
+  if has "$user" "Signed in to TX.WTF as: ada" && ! grep -qF "Hub admin" "$user"; then
     pass "signed in, not an admin ($backend): no admin console"
   else fail "signed in, not an admin ($backend)"; cat "$user"; fi
 done
@@ -113,7 +118,7 @@ async def go():
     await c.login()
     await asyncio.sleep(2)
     c.send("<ncuser> hello from an NMDC client|")
-    await asyncio.sleep(60)
+    await asyncio.sleep(240)
 asyncio.run(go())
 EOF
 pids+=($!)
@@ -129,6 +134,32 @@ if has "$out" "relay: joined" && has "$out" "You are: admin" && has "$out" "Hub:
 else fail "the real hub: the admin console"; cat "$out"; tail -20 "$work/hub.log"; fi
 grep -q "identity: .* is hubadmin (admin, op)" "$work/hub.log" \
   && pass "the hub's hook made the app's connection hubadmin (admin, op)" || fail "the hook's verdict"
+# --- a guest: no sign-in, no credential ------------------------------------------------------------
+guest() {  # guest OUT: the app as a guest of the hub
+  (cd "$stage" && "$ari" snapshot --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" \
+     --relay-room standup --frames 600 --width 200 --height 50 app.ari --instance "$txwtf" >"$1" 2>&1) || true
+}
+guest "$work/guest.txt"
+if has "$work/guest.txt" "Hub connection: joined" && has "$work/guest.txt" "You are: guest-" \
+   && has "$work/guest.txt" "[ Sign in ]" && has "$work/guest.txt" "ncuser" \
+   && ! grep -qF "waiting for credential" "$work/guest.txt" && ! grep -qF "Create an account" "$work/guest.txt"; then
+  pass "a guest: joined at once as guest-<hex>, the chat and users, Sign in offered, no credential waited for"
+else fail "a guest"; cat "$work/guest.txt"; fi
+if "$ari" test --relay "grpc://127.0.0.1:$st" --relay-room standup --component-path "$client" \
+     "$here/app_guest.ari" >"$work/guest-test.log" 2>&1; then
+  pass "a guest renames under the hub's rules (not an online user's nick) and chats"
+else fail "a guest renames and chats"; cat "$work/guest-test.log"; fi
+guest "$work/guest2.txt"
+if has "$work/guest2.txt" "You are: visitor42" && has "$work/guest2.txt" "[standup]visitor42: hello as a guest"; then
+  pass "a second run keeps the guest's name, and its line is in the hub's chat"
+else fail "a second run: the guest's name and line"; cat "$work/guest2.txt"; fi
+PATH="$prefix/bin:$PATH" bash "$client/bin/sublevels-client" app --txwtf "$txwtf" \
+  --relay "grpc://127.0.0.1:$st" --room standup --nicotina "$nicotina/share/nicotina" \
+  --credential-store "$work/launcher-store" --snapshot 600 >"$work/launcher.txt" 2>&1 || true
+if has "$work/launcher.txt" "Hub connection: joined" && has "$work/launcher.txt" "You are: visitor42" \
+   && ! grep -qF "could not be resolved" "$work/launcher.txt" && ! grep -qF "unknown unit" "$work/launcher.txt"; then
+  pass "sublevels-client app from this checkout: a guest, every import resolved"
+else fail "sublevels-client app"; cat "$work/launcher.txt"; fi
 if grep -qF "$TXWTF_TOKEN" "$out" "$work/hub.log"; then fail "the session token was printed"; else
   pass "the session token appears in no output"; fi
 exit "$failed"

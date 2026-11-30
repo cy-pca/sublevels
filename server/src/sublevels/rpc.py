@@ -17,6 +17,7 @@ log = logging.getLogger("sublevels.rpc")
 PING = "sublevels.ping"
 WHOAMI = "sublevels.whoami"
 SAY = "sublevels.say"
+NICK = "sublevels.nick"
 # Native operators' functions (P6 §6), each for callers with the admin role.
 OPERATOR = ("sublevels.kick", "sublevels.redirect", "sublevels.ban", "sublevels.unban",
             "sublevels.bans", "sublevels.info", "sublevels.analytics")
@@ -68,16 +69,31 @@ def register(service: Service) -> list[str]:
         """Who this connection is, as the relay admitted it: for a client to show what its user
         may do (the admin console for admins). The session's hash is not said."""
         p = ctx.principal or {}
-        return {"id": str(p.get("id") or ""), "name": str(p.get("name") or ""),
-                "account": str(p.get("account") or ""),
-                "roles": [str(r) for r in p.get("roles") or ()]}
+        pid = str(p.get("id") or "")
+        name = str(p.get("name") or "")
+        if service.hub is not None and not pid.startswith("txwtf:"):
+            name = service.hub.native_names.get(pid, "")
+        return {"id": pid, "name": name, "account": str(p.get("account") or ""),
+                "roles": [str(r) for r in p.get("roles") or ()],
+                "guest": not pid.startswith("txwtf:"),
+                "guests": bool(service.hub is not None and service.hub.config.allow_guests)}
 
     @export(name=SAY, clients=True, timeout=5)
-    def say(ctx, text):
-        """The hub's main chat, from a native client signed in with TX.WTF (a minimal C2)."""
+    def say(ctx, text, name=""):
+        """The hub's main chat, from a native client: an account, or a guest under the name it
+        chose (a minimal C2)."""
         if service.hub is None:
             return {"ok": False, "error": "no hub"}
-        return service.hub.say_native(ctx.principal or {}, str(text))
+        return service.hub.say_native(ctx.principal or {}, str(text), str(name or ""))
+
+    @export(name=NICK, clients=True, timeout=5)
+    def nick(ctx, name):
+        """A guest's name in the hub's chat (P2 §3-4): checked, then kept for this connection's
+        principal. The client then asks the relay for the same name (server.set)."""
+        if service.hub is None:
+            return {"ok": False, "error": "no hub"}
+        got, why = service.hub.native_name(ctx.principal or {}, str(name or ""))
+        return {"ok": False, "error": why} if why else {"ok": True, "name": got}
 
     def op(name):
         def wrap(fn):
@@ -182,4 +198,4 @@ def register(service: Service) -> list[str]:
     async def register_lists(ctx):
         return {"ok": True, **(await service.register_hublists())}
 
-    return [PING, WHOAMI, SAY, *OPERATOR, *CONSOLE, *PEOPLE]
+    return [PING, WHOAMI, SAY, NICK, *OPERATOR, *CONSOLE, *PEOPLE]

@@ -10,12 +10,17 @@
 #   - a conference application (cyprty's, once it is componentized), mounted when --conference
 #     names one.
 #
-# The relay join carries the sign-in: run it with `--relay URL --relay-room ROOM
-# --relay-credential txwtf.<TX.WTF host>`, the credential nicotina keeps the session token under,
-# bound by policy lines to TX.WTF's origin and the relay's. The relay's authenticate hook checks the
-# token with TX.WTF and gives the connection the user's roles (docs/IDENTITY.md §3). Until the user
-# signs in, the relay waits; nothing is ever shared. bin/sublevels-client `app` and the web page's
-# config pass all this (client/README.md).
+# Guests are first-class (Joe, 2026-11-30): run with `--relay URL --relay-room ROOM` and no
+# credential, and the app joins as a guest at once. The relay names it `guest-<hex>` (kept per client
+# id, so a returning client keeps its name); it chats under that name and may change it (the hub
+# checks it: sublevels.nick, then the relay's server.set). Signing in to TX.WTF is optional.
+#
+# With `--relay-credential txwtf.<TX.WTF host>` as well (the credential nicotina keeps the session
+# under, bound by policy lines to TX.WTF's origin and the relay's), the join carries the sign-in
+# instead: it waits for one, and the relay's authenticate hook gives the connection the account and
+# its roles (docs/IDENTITY.md §3), which the admin console needs. libcvc 4.0.11 can't move a joined
+# guest to a credential, so for now that is a choice made at launch (bin/sublevels-client app
+# --sign-in, client/web/build.sh --credential). The token is never in the document.
 #
 # Files beside it: components/sublevels/ (this repo's client/components/sublevels) and nicotina/
 # (nicotina's share/nicotina), as client/web/stage.sh lays them out.
@@ -26,6 +31,7 @@ requires: [room-call, net, net.auth, json-parse, state-set-tree]
 
 import:
   - components/sublevels/hub.ari
+  - components/sublevels/me.ari
 
 relay: { room: standup, subscribe: [sublevels] }
 
@@ -40,6 +46,7 @@ functions: |
     (for r roles (if (= r "admin") (set yes #t) #f))
     yes)
 
+
 # nicotina's holes have their targets before its components write through them, then the session
 # resumes a kept sign-in, if the host keeps one (COMPONENTS.md 3.1).
 init: |
@@ -48,6 +55,10 @@ init: |
   (state-set "nav.site.open" "")
   (state-set "ui.site_signin.screen" "")
   (state-set "me.roles" "")
+  (state-set "me.name" "")
+  (state-set "me.name_error" "")
+  (state-set "edit.name" "")
+  (state-set "ui.signin_open" "")
   (state-set "me.next_whoami" "0")
   (state-set "sessions.site.cmd" "resume")
   (if (!= (state-get "args.fake_roles") "") (state-set "me.roles" (state-get "args.fake_roles")))
@@ -69,7 +80,9 @@ on_tick: |
       (state-set "me.next_whoami" (str (+ (time-now) (if who 30.0 3.0))))
       (if who
         (begin
-          (state-set "me.name" (str (get-attr who "name")))
+          (if (get-attr who "guest")
+            (if (= (state-get "me.name") "") (sl-me-name) #f)
+            (state-set "me.name" (sl-me-text (get-attr who "name"))))
           (state-set "me.roles" (string.join (get-attr who "roles") ", "))
           (if (and (sl-app-admin? (get-attr who "roles")) (is-null (state-get "apps.admin.uri")))
             (begin (state-set "apps.admin.uri" "admin_app.ari")
@@ -86,17 +99,31 @@ windows:
     pos: [0, 1]
     size: [900, 620]
     children:
-      - text: "TX.WTF"
-        bind: '(string.join (list (state-get "sessions.site.state") (state-get "sessions.site.me.username")) " ")'
+      - text: "Signed in to TX.WTF as"
+        visible_when: (= (state-get "sessions.site.state") "in")
+        bind: sessions.site.me.username
       - { text: "Hub connection", bind: relay.status }
-      - { text: "Your roles on the hub", bind: me.roles }
+      - { text: "You are", bind: me.name }
+      - type: group
+        layout: { kind: horizontal }
+        children:
+          - { input_text: "New name", bind: edit.name }
+          - button: Change name
+            on: (sl-me-rename (state-get "edit.name"))
+          - button: Sign in
+            visible_when: (!= (state-get "sessions.site.state") "in")
+            on: (state-set "ui.signin_open" (if (= (state-get "ui.signin_open") "1") "" "1"))
+      - { text: "", bind: me.name_error }
+      - { text: "Your roles on the hub", bind: me.roles, visible_when: (!= (state-get "me.roles") "") }
       - separator
       - include: sl_hub_view     # the relay's hub, `main` (a unit's args are fixed at load)
         args: { hub: "main", id: hub }
   - window: Sign in
     id: signin
     pos: [0, 24]
-    visible_when: (!= (state-get "sessions.site.state") "in")
+    # On Sign in, or when the relay join waits for a sign-in (--relay-credential). A reactive
+    # expression calls builtins only.
+    visible_when: (and (!= (state-get "sessions.site.state") "in") (or (= (state-get "ui.signin_open") "1") (string.starts-with (if (is-null (state-get "relay.status")) "" (state-get "relay.status")) "waiting for credential")))
     children:
       - load: nicotina/components/signin.ari
         as: site_signin

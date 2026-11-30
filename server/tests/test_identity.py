@@ -129,8 +129,9 @@ def test_whoami_and_the_admin_calls_over_room_call(hooked):
     from sublevels.rpc import WHOAMI
 
     admin = hooked.connect(JWT, transport="ws")
-    assert admin.call(WHOAMI) == {"id": "txwtf:1", "name": "joe", "account": "1",
-                                  "roles": ["admin", "op"]}
+    got = admin.call(WHOAMI)
+    assert {k: got[k] for k in ("id", "name", "account", "roles", "guest")} == {
+        "id": "txwtf:1", "name": "joe", "account": "1", "roles": ["admin", "op"], "guest": False}
     assert admin.call("sublevels.bans", "")["ok"]  # an admin's room-call, no shared token
     user = hooked.connect(OTHER, transport="ws")
     assert user.call(WHOAMI)["roles"] == []
@@ -139,6 +140,7 @@ def test_whoami_and_the_admin_calls_over_room_call(hooked):
     assert e.value.code == "forbidden"
     guest = hooked.connect("", transport="ws")
     assert guest.call(WHOAMI)["id"].startswith("guest:") and guest.call(WHOAMI)["roles"] == []
+    assert guest.call(WHOAMI)["guest"] is True
     with pytest.raises(Refused):
         hooked.connect("eyJ.not.this", transport="ws")
 

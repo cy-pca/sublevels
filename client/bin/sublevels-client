@@ -10,13 +10,15 @@
 #         origin only: the document never holds it, and no other origin can be sent it.
 #
 #   sublevels-client app --txwtf URL --relay URL [--room NAME] --nicotina DIR [--window]
-#                        [--conference DOC] [--credential-store S] [-- host flags...]
+#                        [--sign-in] [--conference DOC] [--credential-store S] [--snapshot FRAMES]
+#                        [-- host flags...]
 #
-# app     the sublevels app (share/sublevels-client/app.ari): sign in to the hub's TX.WTF at URL
-#         (nicotina's sign-in), then the hub's chat and users, and for admins its admin console, all
-#         through the relay at --relay (grpc://host:port, grpcs://, or ws://), which admits the app
-#         with that sign-in (docs/IDENTITY.md §3). No token is shared: the host keeps the session
-#         as nicotina's credential, bound to TX.WTF's origin and the relay's. --nicotina is
+# app     the sublevels app (share/sublevels-client/app.ari): the hub's chat and users through the
+#         relay at --relay (grpc://host:port, grpcs://, or ws://), joined at once as a guest who
+#         picks a name; signing in to the hub's TX.WTF at URL (nicotina's sign-in) is optional.
+#         --sign-in makes the relay join present that sign-in instead (it waits for one), which
+#         the admin console needs (docs/IDENTITY.md §3). No token is shared: the host keeps the
+#         session as nicotina's credential, bound to TX.WTF's origin and the relay's. --nicotina is
 #         nicotina's share/nicotina (a checkout's, until its nicotina-components package ships).
 #         --credential-store keeps the sign-in across runs (default: sublevels, in the user's
 #         config dir).
@@ -42,7 +44,7 @@ else
 fi
 docs=$root/share/sublevels-client
 
-usage() { sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 app=${1:-}
 [[ -n "$app" ]] || { usage; exit 2; }
@@ -52,7 +54,7 @@ case "$app" in
   admin) ;;
   web) exec bash "$webdir/build.sh" "$@" ;;
   app)
-    txwtf="" relay="" room=standup nicotina="" window="" conference="" store=sublevels extra=()
+    txwtf="" relay="" room=standup nicotina="" window="" conference="" store=sublevels signin="" snapshot="" extra=()
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --txwtf) txwtf=${2:?--txwtf needs a URL}; shift 2 ;;
@@ -60,6 +62,8 @@ case "$app" in
         --room) room=${2:?}; shift 2 ;;
         --nicotina) nicotina=${2:?}; shift 2 ;;
         --window) window=1; shift ;;
+        --sign-in) signin=1; shift ;;
+        --snapshot) snapshot=${2:?}; shift 2 ;;  # tests: ari snapshot after FRAMES frames
         --conference) conference=${2:?}; shift 2 ;;
         --credential-store) store=${2:?}; shift 2 ;;
         --) shift; extra+=("$@"); break ;;
@@ -75,7 +79,9 @@ case "$app" in
     hostpart=${txwtf#*://}
     cred=txwtf.$hostpart; [[ "$hostpart" == *:* ]] && cred=txwtf
     work=$(mktemp -d)  # the app's tree (links, no secret) and its policy; removed on exit
-    for f in "$docs"/*.ari; do ln -s "$f" "$work/"; done
+    # The documents are copied, not linked: a host resolves a document's imports beside its real
+    # path, and they must find the components and nicotina linked here.
+    for f in "$docs"/*.ari; do cp "$f" "$work/"; done
     ln -s "$components/components" "$work/components"
     ln -s "$(cd "$nicotina" && pwd)" "$work/nicotina"
     printf 'allow %s
@@ -85,10 +91,12 @@ credential %s %s
 ' "$txwtf" "$relay_origin" \
       "$cred" "$txwtf" "$cred" "$relay_origin" >"$work/policy"
     host=(ari run); [[ -n "$window" ]] && host=(arigl run)
+    [[ -n "$snapshot" ]] && host=(ari snapshot --frames "$snapshot" --width 200 --height 50)
     args=(--instance "$txwtf"); [[ -n "$conference" ]] && args+=(--conference "$conference")
+    join=(--relay "$relay" --relay-room "$room"); [[ -n "$signin" ]] && join+=(--relay-credential "$cred")
     rc=0
-    (cd "$work" && "${host[@]}" --net-policy policy --credential-store "$store" --relay "$relay" \
-       --relay-room "$room" --relay-credential "$cred" "${extra[@]}" app.ari "${args[@]}") || rc=$?
+    (cd "$work" && "${host[@]}" --net-policy policy --credential-store "$store" "${join[@]}" \
+       "${extra[@]}" app.ari "${args[@]}") || rc=$?
     rm -rf "$work"
     exit $rc ;;
   help|-h|--help) usage; exit 0 ;;

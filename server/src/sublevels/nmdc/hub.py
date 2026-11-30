@@ -267,6 +267,7 @@ class Hub:
         self.actions: deque[dict] = deque(maxlen=1000)  # the operator log, newest last (P6 §7)
         self._ban_hits: dict[str, Window] = {}  # address -> refused-by-ban attempts
         self._native_chat: dict[str, Window] = {}  # principal id -> sublevels.say lines
+        self.native_names: dict[str, str] = {}  # a guest principal id -> the name it chats as
         if hasattr(self.accounts, "on_change"):
             self.accounts.on_change = self.refresh_roles
         # Fan-out groups (see _regroup): every member, and the members on the hub's own loop,
@@ -1758,14 +1759,46 @@ class Hub:
                               "text": text, "kind": kind})
         self._dirty()
 
-    def say_native(self, principal: dict, text: str) -> dict:
+    def native_name(self, principal: dict, wanted: str = "") -> tuple[str, str]:
+        """The name a native client chats as, and why it can't have ``wanted`` ("" when it can).
+        An account is its username. A guest (allow_guests) names itself: the relay's
+        ``guest-<hex>`` to start with, then any name an NMDC nick could be (P2 §3) that isn't a
+        registered account's (P2 §4) or an online NMDC user's. Two active guests can't share one:
+        the relay's registry keeps names unique (the client takes it there too, server.set). The
+        hub can't tell a guest's new connection from another guest's (a guest's principal is its
+        connection's until IDENTITY.md L1), so it doesn't try."""
+        pid = str(principal.get("id") or "")
+        if pid.startswith("txwtf:"):
+            return str(principal.get("name") or pid), ""
+        if not self.config.allow_guests:
+            return "", "this hub is for registered users only: sign in to chat"
+        wanted = wanted.strip()
+        if not wanted:
+            have = self.native_names.get(pid)
+            return (have, "") if have else ("", "choose a name first")
+        k = nick_key(wanted)
+        why = self.nick_problem(wanted) if len(wanted) <= 32 else "length"
+        if why == "taken" or k in {nick_key(u.nick) for u in self.users.values()}:
+            why = "taken by a user online"
+        elif not why and self.accounts.is_registered(wanted):
+            why = "registered: sign in to use it"
+        if why:
+            return "", f"{wanted!r} can't be used ({why})"
+        if len(self.native_names) > 4096 and pid not in self.native_names:
+            self.native_names.pop(next(iter(self.native_names)))
+        self.native_names[pid] = wanted
+        return wanted, ""
+
+    def say_native(self, principal: dict, text: str, name: str = "") -> dict:
         """A native client's main-chat line (sublevels.say): through the room bridge, as the
         conference room's users speak in NMDC (``[room]name``, a prefix no NMDC nick may take),
-        from a signed-in principal only, under the hub's chat limits."""
+        under the hub's chat limits. An account speaks as its username; a guest as the name it
+        chose (``name``, checked by native_name), when the hub takes guests."""
         if self.bridge is None:
             return {"ok": False, "error": "this hub has no room bridge to speak through"}
-        if not str(principal.get("id") or "").startswith("txwtf:"):
-            return {"ok": False, "error": "sign in to chat"}
+        who, why = self.native_name(principal, name)
+        if why:
+            return {"ok": False, "error": why}
         text = text.replace("\r", " ").replace("\n", " ").strip()
         if not text:
             return {"ok": False, "error": "nothing to say"}
@@ -1780,7 +1813,7 @@ class Hub:
         if not rate.allow(self.clock()):
             self.counters.drop("native_chat_rate")
             return {"ok": False, "error": "you are sending too fast"}
-        name = self.bridge.say(str(principal.get("name") or key), text)
+        name = self.bridge.say(who, text)
         self.counters.add("native_chat")
         return {"ok": True, "as": name}
 

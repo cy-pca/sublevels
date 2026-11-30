@@ -1,0 +1,45 @@
+# me.ari: who this client is in the hub's chat (Joe, 2026-11-30: guests are first-class). A guest
+# joins the relay with no sign-in, and the relay names it guest-<first 4 hex of its client id>
+# (ARISRV_IDENTITY §2.3; a returning client id keeps its last name). The hub holds the name it chats
+# as (sublevels.nick: P2 §3's nick rules, and never an account's or an online user's nick), and the
+# relay's registry holds the same name (server.set), so a reload or a new run keeps it.
+#
+#   (sl-me-name)          ask the relay for this client's name and claim it at the hub: me.name
+#   (sl-me-rename NAME)   take NAME: me.name, or why not in me.name_error
+#   (sl-me-text V)        V as text ("" for nil)
+
+meta: { name: sublevels me, min_libcvc: 4.0.11 }
+
+requires: [room-call]
+
+functions: |
+  (defun sl-me-text (v) (if (is-null v) "" (if (is-string v) v (json-encode v))))
+  ; The name this client chats as: the relay's for it (guest-<hex>, or its last), held at the hub.
+  (defun sl-me-name ()
+    (set me (try (room-call "server.whoami") (catch (e) #f)))
+    (if (not me) (return #f))
+    (set want (sl-me-text (get-attr me "username")))
+    (set r (try (room-call "sublevels.nick" want) (catch (e) #f)))
+    (if (and r (get-attr r "ok")) (state-set "me.name" (get-attr r "name"))
+      (state-set "me.name_error" (if r (sl-me-text (get-attr r "error")) "the hub did not answer")))
+    #t)
+  ; A guest's new name: the hub's rules first (sublevels.nick), then the relay's (server.set,
+  ; which refuses a name another active client has). A refusal there takes the old name back.
+  (defun sl-me-rename (name)
+    (state-set "me.name_error" "")
+    (if (= name "") (return #f))
+    (set old (sl-me-text (state-get "me.name")))
+    (set r (try (room-call "sublevels.nick" name)
+             (catch (e) (dict "ok" #f "error" (sl-me-text (get-attr e "message"))))))
+    (if (not (get-attr r "ok"))
+      (begin (state-set "me.name_error" (sl-me-text (get-attr r "error"))) (return #f)))
+    (set why (try (begin (room-call "server.set" (dict "username" (get-attr r "name"))) "")
+               (catch (e) (sl-me-text (get-attr e "message")))))
+    (if (!= why "")
+      (begin
+        (if (!= old "") (try (room-call "sublevels.nick" old) (catch (e) #f)) #f)
+        (state-set "me.name_error" (str-concat name ": " why))
+        (return #f)))
+    (state-set "me.name" (get-attr r "name"))
+    (state-set "edit.name" "")
+    #t)
