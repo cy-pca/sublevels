@@ -126,6 +126,12 @@ class RoomBridge:
             return False
         pid = self.peers.get(k)
         if pid is None:
+            if self.hub.is_app_user(target[len(self.prefix):]):
+                # P3 §5: the app can't read room DMs until libcvc gives a relay-joined document
+                # its chat verbs (transfix/libcvc#1655), so say so, rather than "not online".
+                self.hub.bot_pm(s, f"{target} is on the sublevels app and can't receive private "
+                                   "messages yet.")
+                return True
             self.hub.bot_pm(s, f"{target} is not in the room now (reply only to someone who wrote "
                                "to you).")
             return True
