@@ -1521,10 +1521,12 @@ class Hub:
                            f"{self.limits.pm_text_max} bytes.")
             return
         u = self.users.get(k)
+        # A room user who wrote by room DM (the bridge knows its pid) can read one back, whatever
+        # its label; then a listed relay client (Hub._pm_participant).
+        if u is None and self.bridge is not None and self.bridge.pm(s, target, body):
+            return
         if u is None and k in self.participants:
             self._pm_participant(s, self.participants[k], body)
-            return
-        if u is None and self.bridge is not None and self.bridge.pm(s, target, body):
             return
         if u is None and self.is_app_user(target):
             # P3 §5: the app can't read room DMs until libcvc gives a relay-joined document its
