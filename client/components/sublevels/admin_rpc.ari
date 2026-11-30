@@ -17,12 +17,17 @@ import: [core.ari, admin_common.ari]
 
 functions: |
   ; room-call with ARGS (a list of up to three), so each verb below can pass its own.
-  (defun sl-rpc-call (name args)
+  ; A linked guest connection's calls carry its link secret last (rpc.link: admin_app.ari).
+  (defun sl-rpc-call (name a)
+    (set key (state-get "rpc.link"))
+    (set args (slice a 0 (length a)))
+    (if (or (is-null key) (= key "")) #f (append args (dict "__link" key)))
     (set n (length args))
     (if (= n 0) (room-call name)
       (if (= n 1) (room-call name (nth args 0))
         (if (= n 2) (room-call name (nth args 0) (nth args 1))
-          (room-call name (nth args 0) (nth args 1) (nth args 2))))))
+          (if (= n 3) (room-call name (nth args 0) (nth args 1) (nth args 2))
+            (room-call name (nth args 0) (nth args 1) (nth args 2) (nth args 3)))))))
   ; A call's answer, or #f with the error in events (forbidden, unavailable, ...).
   (defun sl-rpc (what name args)
     (try (sl-rpc-call name args)

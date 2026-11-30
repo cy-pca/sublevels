@@ -42,10 +42,11 @@ def test_a_nonce_links_once_and_only_within_a_minute():
     lk, now, _, log = links()
     n = lk.begin(GUEST)
     assert len(n) >= 32  # 192 bits, url-safe
-    assert run(lk.link(n, "tok-joe", "203.0.113.5"))["name"] == "joe"
+    got = run(lk.link(n, "tok-joe", "203.0.113.5"))
+    assert got["name"] == "joe" and len(got["link_secret"]) >= 32
     with pytest.raises(LinkError, match="used"):
         run(lk.link(n, "tok-joe", "203.0.113.5"))  # reuse
-    assert run(lk.acting({"id": GUEST}))["roles"] == ["admin", "op"]
+    assert run(lk.acting({"id": GUEST}, got["link_secret"]))["roles"] == ["admin", "op"]
     assert log[-1][:3] == ("link", "joe", GUEST)  # an admin's link is in the operator log
     n2 = lk.begin("guest:ws:127.0.0.1:40002")
     now[0] += NONCE_TTL + 1
@@ -85,19 +86,36 @@ def test_rate_limited_per_address_and_per_account():
         run(lk.link(lk.begin("guest:ws:10.0.1.1:1"), "tok-ana", "198.51.100.99"))
 
 
+def test_a_reused_principal_inherits_no_link():
+    """The spec writer's review: behind the proxy a guest's principal is 127.0.0.1:<port>, and a
+    port comes back. A new connection on it gets no link: not without the link's secret, not
+    once the relay admits it again, and not after a quiet gap."""
+    lk, now, _, _ = links()
+    secret = run(lk.link(lk.begin(GUEST), "tok-joe", "203.0.113.5"))["link_secret"]
+    assert run(lk.acting({"id": GUEST}, secret))["name"] == "joe"
+    assert run(lk.acting({"id": GUEST, "roles": []})) == {"id": GUEST, "roles": []}  # no secret
+    assert run(lk.acting({"id": GUEST, "roles": []}, "x" * len(secret)))["roles"] == []  # wrong
+    lk.forget(GUEST)  # the authenticate hook admitted GUEST again
+    assert run(lk.acting({"id": GUEST, "roles": []}, secret))["roles"] == []
+    secret = run(lk.link(lk.begin(GUEST), "tok-joe", "203.0.113.5"))["link_secret"]
+    now[0] += IDLE + 1  # quiet, then a call on the same principal: a new connection, perhaps
+    assert run(lk.acting({"id": GUEST, "roles": []}, secret))["roles"] == []
+    assert GUEST not in lk.links
+
+
 def test_unlinked_on_sign_out_session_end_and_disconnect():
     lk, now, sessions, log = links()
     run(lk.link(lk.begin(GUEST), "tok-joe", "203.0.113.5"))
     assert lk.unlink(GUEST) and run(lk.acting({"id": GUEST, "roles": []}))["roles"] == []
     assert log[-1][0] == "unlink"
     # The session ends at TX.WTF: the next check after RECHECK unlinks, failing closed.
-    run(lk.link(lk.begin(GUEST), "tok-joe", "203.0.113.5"))
+    secret = run(lk.link(lk.begin(GUEST), "tok-joe", "203.0.113.5"))["link_secret"]
     asked = sessions.asked
     now[0] += RECHECK / 2
-    assert run(lk.acting({"id": GUEST}))["name"] == "joe" and sessions.asked == asked  # cached
+    assert run(lk.acting({"id": GUEST}, secret))["name"] == "joe" and sessions.asked == asked
     del sessions.valid["tok-joe"]
-    now[0] += RECHECK
-    assert run(lk.acting({"id": GUEST, "roles": []})) == {"id": GUEST, "roles": []}
+    now[0] += RECHECK / 2 + 1
+    assert run(lk.acting({"id": GUEST, "roles": []}, secret)) == {"id": GUEST, "roles": []}
     assert GUEST not in lk.links
     # The connection goes quiet: the sweep unlinks it.
     sessions.valid["tok-joe"] = JOE
@@ -122,13 +140,25 @@ def test_over_room_call_a_guest_is_refused_then_linked_then_signed_out(server, h
                 guest.call(name)
             assert e.value.code == "forbidden", name
         nonce = guest.call(LINK[0])["nonce"]
-        run(service.links.link(nonce, "tok-joe", "203.0.113.5"))  # what /sublevels/link does
-        me = guest.call(WHOAMI)
+        got = run(service.links.link(nonce, "tok-joe", "203.0.113.5"))  # /sublevels/link's work
+        key = {"__link": got["link_secret"]}
+        me = guest.call(WHOAMI, key)
         assert me["name"] == "joe" and me["roles"] == ["admin", "op"] and me["linked"]
-        assert guest.call("sublevels.bans", "")["ok"]  # an admin's function, as joe
+        assert guest.call(WHOAMI, **key)["linked"]  # a lone dict argument arrives as kwargs
+        assert guest.call("sublevels.bans", "", key)["ok"]  # an admin's function, as joe
+        with pytest.raises(CallError) as e:  # the same connection's call without the secret
+            guest.call("sublevels.bans", "")
+        assert e.value.code == "forbidden"
+        # The principal admitted again (a reused port behind the proxy): no link, even with the key.
+        service.links.forget(guest.call(WHOAMI)["id"])
+        with pytest.raises(CallError) as e:
+            guest.call("sublevels.bans", "", key)
+        assert e.value.code == "forbidden"
+        got = run(service.links.link(guest.call(LINK[0])["nonce"], "tok-joe", "203.0.113.5"))
+        key = {"__link": got["link_secret"]}
         assert guest.call(LINK[1]) == {"ok": True, "unlinked": True}  # sign-out
         with pytest.raises(CallError) as e:
-            guest.call("sublevels.bans", "")
+            guest.call("sublevels.bans", "", key)
         assert e.value.code == "forbidden"
         assert guest.call(WHOAMI)["guest"] is True
     finally:
@@ -148,7 +178,11 @@ def test_the_http_route():
     assert c.post("/sublevels/link", json={"nonce": nonce}).status_code == 403  # no session
     nonce = service.links.begin(GUEST)
     r = c.post("/sublevels/link", json={"nonce": nonce}, headers={"Authorization": "Bearer tok-joe"})
-    assert r.status_code == 200 and r.json() == {"ok": True, "name": "joe", "roles": ["admin", "op"]}
+    body = r.json()
+    assert r.status_code == 200 and body["name"] == "joe" and len(body["link_secret"]) >= 32
+    # The bearer is read from the Authorization header only: a cookie links nothing.
+    c.cookies.set("token", "tok-joe")
+    assert c.post("/sublevels/link", json={"nonce": service.links.begin(GUEST)}).status_code == 403
     r = c.post("/sublevels/link", json={"nonce": nonce}, headers={"Authorization": "Bearer tok-joe"})
     assert r.status_code == 403 and "used" in r.json()["detail"]
 

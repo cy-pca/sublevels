@@ -46,14 +46,41 @@ def _actor(ctx) -> str:
     return str(p.get("name") or p.get("id") or "native operator")
 
 
+LINK_ARG = "__link"  # a call's last argument {"__link": <secret>}: the app's link secret (links.py)
+
+
+def take_link(args: tuple, kwargs: dict) -> tuple[tuple, str | None]:
+    """A call's arguments without its link secret, and the secret. The secret's dict arrives as
+    the last argument, or as the keyword arguments when it is the call's only argument (a lone dict
+    argument is the function's keyword arguments, ARIADNE §9.8.1). ``kwargs`` loses it in place."""
+    if LINK_ARG in kwargs:
+        return args, str(kwargs.pop(LINK_ARG))
+    if args and isinstance(args[-1], dict) and set(args[-1]) == {LINK_ARG}:
+        return args[:-1], str(args[-1][LINK_ARG])
+    return args, None
+
+
+def with_link(fn):
+    """Strip the link secret off ``fn``'s arguments, onto ``ctx.link_secret``."""
+    import functools
+    import inspect
+
+    @functools.wraps(fn)
+    async def run(ctx, *args, **kwargs):
+        args, ctx.link_secret = take_link(args, kwargs)
+        got = fn(ctx, *args, **kwargs)
+        return await got if inspect.isawaitable(got) else got
+    return run
+
+
 async def acting(service, ctx) -> dict:
-    """Who a call's connection acts as: the account it is linked to (links.py), else its own
-    principal. Every staff and admin function asks this, and only this (rpc.register's gate):
-    never anything the document sends."""
+    """Who a call's connection acts as: the account it is linked to (links.py), when the call
+    carries the link's secret, else its own principal. Every staff and admin function asks this,
+    and only this (rpc.register's gate)."""
     links = getattr(service, "links", None)
     if links is None:
         return dict(ctx.principal or {})
-    return await links.acting(ctx.principal or {})
+    return await links.acting(ctx.principal or {}, getattr(ctx, "link_secret", None))
 
 
 def _guard(fn) -> dict:
@@ -79,6 +106,7 @@ def register(service: Service) -> list[str]:
         return service.ping(str(ctx.principal.get("id") or ""))
 
     @export(name=WHOAMI, clients=True, timeout=5)
+    @with_link
     async def whoami(ctx):
         """Who this connection is: as the relay admitted it, or the account it is linked to
         (links.py): for a client to show what its user may do (the admin console for admins).
@@ -95,6 +123,7 @@ def register(service: Service) -> list[str]:
                 "guests": bool(service.hub is not None and service.hub.config.allow_guests)}
 
     @export(name=SAY, clients=True, timeout=5)
+    @with_link
     async def say(ctx, text, name=""):
         """The hub's main chat, from a native client: an account (signed in, or linked), or a
         guest under the name it chose (a minimal C2)."""
@@ -103,6 +132,7 @@ def register(service: Service) -> list[str]:
         return service.hub.say_native(await acting(service, ctx), str(text), str(name or ""))
 
     @export(name=NICK, clients=True, timeout=5)
+    @with_link
     async def nick(ctx, name):
         """A guest's name in the hub's chat (P2 §3-4): checked, then kept for this connection's
         principal. The client then asks the relay for the same name (server.set)."""
@@ -155,6 +185,7 @@ def register(service: Service) -> list[str]:
 
         def wrap(fn):
             async def run(ctx, *args, **kwargs):
+                args, ctx.link_secret = take_link(args, kwargs)
                 p = await acting(service, ctx)
                 if not set(p.get("roles") or ()) & set(roles):
                     raise CallError("forbidden", f"{name} is for {' and '.join(roles)} only")

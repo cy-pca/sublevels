@@ -155,12 +155,12 @@ if has "$work/guest2.txt" "You are: visitor42" && has "$work/guest2.txt" "[stand
 else fail "a second run: the guest's name and line"; cat "$work/guest2.txt"; fi
 # Joined as a guest, then signed in (the host holds hubadmin's session): the app links its guest
 # connection to the account (links.py), and the hub then treats it as hubadmin, so the admin
-# console mounts with no --relay-credential.
+# console mounts with no --relay-credential and reads the hub (its calls carry the link secret).
 (cd "$stage" && "$ari" snapshot --net-policy "$work/real.policy" --credential-env txwtf=TXWTF_TOKEN \
    --relay "grpc://127.0.0.1:$st" --relay-room standup --frames 2400 --width 220 --height 60 \
    app.ari --instance "$txwtf" >"$work/linked.txt" 2>&1) || true
 if has "$work/linked.txt" "Signed in to TX.WTF as: hubadmin" && has "$work/linked.txt" "Hub admin" \
-   && has "$work/linked.txt" "Hub: App Test Hub" && grep -q "links: .* is now hubadmin" "$work/hub.log"; then
+   && has "$work/linked.txt" "Name: App Test Hub" && grep -q "links: .* is now hubadmin" "$work/hub.log"; then
   pass "a guest that signs in is linked to its account, and the admin console mounts"
 else fail "a guest's link to its account"; cat "$work/linked.txt"; grep "links:" "$work/hub.log"; fi
 PATH="$prefix/bin:$PATH" bash "$client/bin/sublevels-client" app --txwtf "$txwtf" \

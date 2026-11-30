@@ -79,7 +79,8 @@ on_tick: |
   (if (and (= (state-get "args.fake_roles") "") (= (state-get "relay.status") "joined")
            (> (time-now) (float (state-get "me.next_whoami"))))
     (begin
-      (set who (try (room-call "sublevels.whoami") (catch (e) #f)))
+      (set who (try (if (sl-me-key) (room-call "sublevels.whoami" (sl-me-key)) (room-call "sublevels.whoami"))
+                 (catch (e) #f)))
       (state-set "me.next_whoami" (str (+ (time-now) (if who 30.0 3.0))))
       (if who
         (begin
@@ -89,7 +90,8 @@ on_tick: |
             (state-set "me.name" (sl-me-text (get-attr who "name"))))
           (state-set "me.roles" (string.join (get-attr who "roles") ", "))
           (if (and (sl-app-admin? (get-attr who "roles")) (is-null (state-get "apps.admin.uri")))
-            (begin (state-set "apps.admin.uri" "admin_app.ari")
+            (begin (state-set "apps.admin.args.link" (sl-me-text (state-get "me.link_secret")))
+                   (state-set "apps.admin.uri" "admin_app.ari")
                    (state-set "apps.admin.catalog" "1")))))))
   ; Signed in to TX.WTF while joined as a guest: link this connection to the account (links.py,
   ; an interim until libcvc re-authenticates a joined relay connection). Signed out: unlink.

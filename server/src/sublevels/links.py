@@ -18,6 +18,15 @@ staff and admin function asks (rpc.py), and it fails closed. A link ends on sign
 (``sublevels.unlink``), when TX.WTF no longer knows the session (checked again at least every
 ``RECHECK`` seconds, on the next call that needs it), and when the connection goes.
 
+**A principal used again** (the spec writer's review, 2026-11-30): behind the site's proxy a
+guest's principal is ``guest:ws:127.0.0.1:<ephemeral port>``, and a port comes back. So:
+
+- a principal the relay admits again (the authenticate hook, :meth:`Links.forget`), or one heard
+  from after more than ``IDLE`` seconds of quiet, loses any link it held; and
+- the link answers the linking request with a secret (192 bits), which only that app holds. It
+  sends it with every call (a last argument ``{"__link": secret}``, rpc.py), and a linked
+  principal's call without it, or with a wrong one, acts as the guest.
+
 **The connection's going.** pycvc 4.0.11 tells the program nothing when a relay connection
 closes, and a guest's principal is its connection's (``guest:<transport>:<peer>``: a new
 connection is a new principal, so a link can't pass to another connection). The app calls
@@ -25,6 +34,7 @@ connection is a new principal, so a link can't pass to another connection). The 
 not seen for ``IDLE`` seconds is taken as gone, and its link and nonces with it.
 """
 
+import hmac
 import logging
 import secrets
 import time
@@ -81,6 +91,13 @@ class Links:
             self._sweep()
         return nonce
 
+    def forget(self, pid: str) -> None:
+        """The relay admitted ``pid`` again: a new connection, which inherits nothing."""
+        self.unlink(pid, "admitted again")
+        self.seen.pop(pid, None)
+        for n in [n for n, (p, _) in self.nonces.items() if p == pid]:
+            del self.nonces[n]
+
     def unlink(self, pid: str, why: str = "signed out") -> bool:
         link = self.links.pop(pid, None)
         if link is not None:
@@ -114,27 +131,33 @@ class Links:
         a = self._by_account.setdefault(acct, Window(*PER_ACCOUNT))
         if not a.allow(now):
             raise LinkError("too many link attempts for this account: wait a minute")
-        self.links[pid] = {"principal": dict(principal), "token": token, "checked": now}
+        secret = secrets.token_urlsafe(24)
+        self.links[pid] = {"principal": dict(principal), "token": token, "checked": now,
+                           "secret": secret}
         if len(self.links) > MAX:
             self._sweep()
         log.info("links: %s is now %s (%s)", pid, principal.get("name"),
                  ", ".join(principal.get("roles") or ()) or "no roles")
         self._record("link", principal, pid, "")
-        return dict(principal)
+        return {**principal, "link_secret": secret}
 
     # -- what the hub's functions ask --------------------------------------------------------------
 
-    async def acting(self, principal: dict | None) -> dict:
-        """Who a call's connection is: its own principal, or the account it is linked to, its
-        session checked again at least every RECHECK seconds. Fails closed: anything unsure is
-        the connection's own (a guest's) principal."""
+    async def acting(self, principal: dict | None, secret: str | None = None) -> dict:
+        """Who a call's connection is: its own principal, or the account it is linked to, when the
+        call carries the link's ``secret``, its session checked again at least every RECHECK
+        seconds. Fails closed: anything unsure is the connection's own (a guest's) principal."""
         p = dict(principal or {})
         pid = str(p.get("id") or "")
+        now = self.clock()
+        if pid in self.links and now - self.seen.get(pid, -1e18) > IDLE:
+            self.unlink(pid, "quiet too long: another connection, perhaps")  # before touch()
         self.touch(pid)
         link = self.links.get(pid)
         if link is None:
             return p
-        now = self.clock()
+        if not secret or not hmac.compare_digest(str(secret), link["secret"]):
+            return p  # not the linking app's call
         if now - link["checked"] >= RECHECK:
             try:
                 fresh = await self.check_session(link["token"])
@@ -199,4 +222,5 @@ def install(app, service) -> None:
             p = await links.link(nonce, token, client_address(request))
         except LinkError as e:
             raise HTTPException(403, str(e))
-        return {"ok": True, "name": p.get("name"), "roles": list(p.get("roles") or ())}
+        return {"ok": True, "name": p.get("name"), "roles": list(p.get("roles") or ()),
+                "link_secret": p["link_secret"]}  # to the linking app only (rpc.LINK_ARG)

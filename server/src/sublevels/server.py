@@ -134,6 +134,7 @@ def authenticate(server: Server, plan) -> None:
     # A guest connection that signs in links to the account (links.py, an interim).
     server.service.links = Links(lambda token: auth.session(token, "a link"),
                                  oplog=server.hub.oplog)
+    auth.on_admit = server.service.links.forget  # a principal admitted again inherits no link
     log.info("identity: TX.WTF sessions at %s become principals; %s", auth.txwtf_url,
              "the room token admits guests" if auth.room_token else "guests are admitted")
 
