@@ -281,6 +281,7 @@ class Hub:
         self._ban_hits: dict[str, Window] = {}  # address -> refused-by-ban attempts
         self._native_chat: dict[str, Window] = {}  # principal id -> sublevels.say lines
         self.native_names: dict[str, str] = {}  # a guest principal id -> the name it chats as
+        self.app_speakers: dict[str, str] = {}  # casefolded name -> name, of the app's speakers
         if hasattr(self.accounts, "on_change"):
             self.accounts.on_change = self.refresh_roles
         # Fan-out groups (see _regroup): every member, and the members on the hub's own loop,
@@ -1887,6 +1888,13 @@ class Hub:
         self.native_names[pid] = wanted
         return wanted, ""
 
+    def is_app_user(self, name: str) -> bool:
+        """Whether ``name`` is a sublevels app user's: a guest's chosen name, or a name that has
+        spoken through sublevels.say. (pycvc 4.0.11 tells the program nothing when a relay
+        connection closes, so this may still be true of one who has left.)"""
+        k = name.casefold()
+        return k in self.app_speakers or any(n.casefold() == k for n in self.native_names.values())
+
     def say_native(self, principal: dict, text: str, name: str = "") -> dict:
         """A native client's main-chat line (sublevels.say): through the room bridge, as the
         conference room's users speak in NMDC (``[room]name``, a prefix no NMDC nick may take),
@@ -1912,6 +1920,9 @@ class Hub:
             self.counters.drop("native_chat_rate")
             return {"ok": False, "error": "you are sending too fast"}
         name = self.bridge.say(who, text)
+        self.app_speakers[who.casefold()] = who
+        if len(self.app_speakers) > 4096:
+            self.app_speakers.pop(next(iter(self.app_speakers)))
         self.counters.add("native_chat")
         return {"ok": True, "as": name}
 

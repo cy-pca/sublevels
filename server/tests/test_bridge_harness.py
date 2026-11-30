@@ -85,6 +85,13 @@ def test_a_signed_in_native_client_speaks_in_main_chat(room, harness, server):
         assert guest.call(WHOAMI)["name"] == "guest-1a2b"
         assert guest.call(SAY, "me too", "guest-1a2b") == {"ok": True, "as": "[standup]guest-1a2b"}
         assert conn.take()[-1] == "<[standup]guest-1a2b> me too|"
+        # P3 §5: the app can't read room DMs yet (transfix/libcvc#1655), so a PM to an app user
+        # says so, not "not online"; and an unknown room name still gets "not in the room".
+        hub.message(s, CP.encode("$To: [standup]guest-1a2b From: yara $<yara> psst|"))
+        assert conn.take()[-1] == ("$To: yara From: sublevels $<sublevels> [standup]guest-1a2b is "
+                                   "on the sublevels app and can't receive private messages yet.|")
+        hub.message(s, CP.encode("$To: [standup]nobody From: yara $<yara> psst|"))
+        assert "is not in the room now" in conn.take()[-1]
         hub.publish()
         chat = web.get_tree(f"{hub.tree_path}.chat")
         lines = [(m["nick"], m["text"], m["kind"]) for _, m in sorted(

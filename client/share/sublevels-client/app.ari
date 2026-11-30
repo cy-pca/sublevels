@@ -133,6 +133,9 @@ windows:
       - { text: "", bind: me.name_error }
       - { text: "", bind: me.link_error }
       - { text: "Your roles on the hub", bind: me.roles, visible_when: (!= (state-get "me.roles") "") }
+      # Conversations (STATE.md, P3 §5) are room DMs, which a relay-joined document can't post or
+      # read in libcvc 4.0.11 (transfix/libcvc#1655): said here, not left missing.
+      - text: "Private messages aren't available in this client yet"
       - separator
       - include: sl_hub_view     # the relay's hub, `main` (a unit's args are fixed at load)
         args: { hub: "main", id: hub, root: sublevels.hubs.main }

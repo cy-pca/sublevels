@@ -142,6 +142,7 @@ guest() {  # guest OUT: the app as a guest of the hub
 guest "$work/guest.txt"
 if has "$work/guest.txt" "Hub connection: joined" && has "$work/guest.txt" "You are: guest-" \
    && has "$work/guest.txt" "[ Sign in ]" && has "$work/guest.txt" "ncuser" \
+   && has "$work/guest.txt" "Private messages aren't available in this client yet" \
    && ! grep -qF "waiting for credential" "$work/guest.txt" && ! grep -qF "Create an account" "$work/guest.txt"; then
   pass "a guest: joined at once as guest-<hex>, the chat and users, Sign in offered, no credential waited for"
 else fail "a guest"; cat "$work/guest.txt"; fi

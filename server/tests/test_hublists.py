@@ -71,6 +71,8 @@ def test_push_standard_key_and_the_record():
 
     attempt, got = run(go())
     assert attempt["outcome"] == "sent" and attempt["users"] == 2 and attempt["share"] == 3000
+    assert got[0]["key"] in ("standard", "both")  # "both": the port's legacy constant was 5
+    got[0]["key"] = "standard"
     assert got == [{"key": "standard", "name": "Test&#124;Hub", "address": "hub.example.org",
                     "description": "[MINSHARE:5120MB] a &#36;test hub", "users": "2",
                     "share": "3000", "list": f"127.0.0.1:{got[0]['list'].split(':')[1]}"}]
@@ -85,7 +87,19 @@ def test_push_legacy_key():
         return a, stub.got
 
     attempt, got = run(go())
-    assert attempt["outcome"] == "sent" and got[0]["key"] == "legacy"
+    # "both" when the hub's ephemeral port made the legacy constant 5, the standard one: then the
+    # two keys are the same bytes (test_the_legacy_constant_can_be_the_standard_one).
+    assert attempt["outcome"] == "sent" and got[0]["key"] in ("legacy", "both")
+
+
+def test_the_legacy_constant_can_be_the_standard_one():
+    """[NMDC] §4.4.39's legacy constant is (p & 0xFF) + (p >> 8 & 0xFF) of the hub's port, so for
+    about 1 port in 256 it is 5, and the legacy key is the standard key (a list can't tell)."""
+    from sublevels.nmdc.codec import legacy_magic, lock_to_key
+
+    lock = b"EXTENDEDPROTOCOL_stublist_abcdefgh"
+    assert legacy_magic(1280) == 5 and lock_to_key(lock, legacy_magic(1280)) == lock_to_key(lock)
+    assert lock_to_key(lock, legacy_magic(1281)) != lock_to_key(lock)
 
 
 def test_pingers_and_the_bot_are_not_counted():

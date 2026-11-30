@@ -54,9 +54,15 @@ class StubList:
                 self.got.append({"error": "no $Key", "raw": data})
                 return
             key = dcn_unescape(parts[0][len(b"$Key "):])
-            if key == dcn_unescape(lock_to_key(self.lock)):
+            standard = dcn_unescape(lock_to_key(self.lock))
+            legacy = dcn_unescape(lock_to_key(self.lock, legacy_magic(peer_port)))
+            if key == standard == legacy:
+                # The hub's port gave the legacy constant 5, the standard one (about 1 port in 256):
+                # the two keys are the same bytes, so the key says neither.
+                which = "both"
+            elif key == standard:
                 which = "standard"
-            elif key == dcn_unescape(lock_to_key(self.lock, legacy_magic(peer_port))):
+            elif key == legacy:
                 which = "legacy"
             else:
                 which = "wrong"
