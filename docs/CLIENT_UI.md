@@ -214,6 +214,12 @@ Splits that resize already exist (§5.8's row-split panes), and so do `tabs:`, `
 
 Every step ships `ari snapshot` tests in FTXUI and tvision, plus `arigl`, with the fake adapter.
 
+**A layout pass** (noted 2026-11-30, from #99): for admins, the admin console window opens over the
+app's other windows (Messages, Public hubs). The windows need arranging as LAYOUT §1 describes:
+views in the central area switched through a views panel, not stacked windows.
+- **Related:** mounts only run while shown in libcvc 4.0.11 (transfix/libcvc#1658), so a views
+  panel must keep a mount that has work to do shown until that is fixed.
+
 **Reacting to nicotina's sign-in** (Joe, 2026-11-30):
 - **Today** the app links a guest's connection to its account (§1) by watching nicotina's
   `sessions.site.state` go to `in`, and unlinks when it leaves.
