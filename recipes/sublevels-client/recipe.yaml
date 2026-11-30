@@ -1,7 +1,7 @@
 schema_version: 1
 recipe:
   name: sublevels-client
-  upstream_version: "0.2.0"
+  upstream_version: "0.3.0"
   cvc_revision: 1
   maintainer: "cvcpkg group"
   maintainer_email: "info@cvcpkg.org"
@@ -11,10 +11,12 @@ recipe:
   tags: [client, direct-connect, nmdc, ariadne, admin]
   description: >-
     The sublevels client's apps, as Ariadne documents that run in a terminal (ari, FTXUI or
-    tvision) or a window (arigl). This first cut is the admin console for operators of a sublevels
-    hub: settings, the message of the day and rules, hub lists, the location policy, bans, the
-    operator and connection logs, analytics, and the users online with kick, redirect and ban.
-    `sublevels-client admin --hub URL --token-file FILE` starts it.
+    tvision), a window (arigl) or a browser page (arigl-web). `sublevels-client app` is the hub
+    app: guests join at once and chat under a name they choose, signing in to the hub's TX.WTF is
+    optional, and admins get the admin console (settings, documents, hub lists, the location
+    policy, bans, the logs, live and stored analytics, people and geography).
+    `sublevels-client admin --hub URL --token-file FILE` is the admin console alone, and
+    `sublevels-client web` builds the app as a web page.
 
 # Documents and a launcher, nothing compiled, so one build serves every platform ari runs on. The
 # components install as cvc://components/sublevels/* (docs/CLIENT_UI.md CU-D3). When nicotina and

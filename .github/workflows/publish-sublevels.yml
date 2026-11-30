@@ -1,10 +1,11 @@
 name: publish-sublevels
 
-# Publish the sublevels recipe to cvcpkg.org, under the cy-pca organisation. Started by hand, on main
-# only: bump upstream_version in recipes/sublevels/recipe.yaml and server/src/sublevels/__init__.py
-# (cvc_revision for a packaging-only change), merge, then run this. sublevels is Python and documents
-# (platform any, arch noarch), so one GitHub-hosted runner packs the one bundle every platform
-# installs.
+# Publish a recipe of this repository to cvcpkg.org, under the cy-pca organisation: sublevels (the
+# server) or sublevels-client (the client's documents and launcher), the `recipe` input. Started by
+# hand, on main only: bump upstream_version in recipes/<recipe>/recipe.yaml (and, for sublevels,
+# server/src/sublevels/__init__.py; cvc_revision for a packaging-only change), merge, then run this.
+# Both are Python or documents (platform any, arch noarch), so one GitHub-hosted runner packs the
+# one bundle every platform installs.
 #
 # The token is the CVCPKG_PUBLISHER_TOKEN repository secret: a cvcpkg.org publisher that is a
 # member of the cy-pca organisation. Only the publish step sees it. Without it the run builds,
@@ -13,6 +14,12 @@ name: publish-sublevels
 
 on:
   workflow_dispatch:
+    inputs:
+      recipe:
+        description: "the recipe to publish"
+        type: choice
+        options: [sublevels, sublevels-client]
+        default: sublevels
 
 concurrency:
   group: sublevels-publish
@@ -23,10 +30,12 @@ permissions:
 
 jobs:
   publish:
-    name: pack and publish
+    name: pack and publish ${{ inputs.recipe }}
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      RECIPE: ${{ inputs.recipe }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-cvcpkg
@@ -36,18 +45,20 @@ jobs:
         run: |
           set -euo pipefail
           prefix="$RUNNER_TEMP/prefix"
-          cvcpkg build sublevels --local --platform any --prefix "$prefix"
-          cvcpkg pack sublevels --recipes-dir recipes --no-default-recipes --from-prefix "$prefix" \
+          cvcpkg build "$RECIPE" --local --platform any --prefix "$prefix"
+          cvcpkg pack "$RECIPE" --recipes-dir recipes --no-default-recipes --from-prefix "$prefix" \
             --platform any --output-dir dist/
           ls -l dist/
           n=0
           for f in dist/*.tar.gz; do
+            # "sublevels-<version>-any-..." for the server, never "sublevels-client-...": the
+            # version starts with a digit.
             case "$(basename "$f")" in
-              sublevels-*-any-noarch-*) n=$((n + 1)) ;;
-              *) echo "::error::$(basename "$f") is not a sublevels any/noarch bundle; publishing nothing"; exit 1 ;;
+              "$RECIPE"-[0-9]*-any-noarch-*) n=$((n + 1)) ;;
+              *) echo "::error::$(basename "$f") is not a $RECIPE any/noarch bundle; publishing nothing"; exit 1 ;;
             esac
           done
-          [ "$n" = 1 ] || { echo "::error::expected one sublevels bundle, packed $n"; exit 1; }
+          [ "$n" = 1 ] || { echo "::error::expected one $RECIPE bundle, packed $n"; exit 1; }
 
       - name: Publish
         env:
@@ -59,7 +70,7 @@ jobs:
             exit 1
           fi
           cvcpkg publish dist/*.tar.gz --server https://cvcpkg.org --org cy-pca
-          cvcpkg recipe push sublevels --recipes-dir recipes --no-default-recipes \
+          cvcpkg recipe push "$RECIPE" --recipes-dir recipes --no-default-recipes \
             --server https://cvcpkg.org --org cy-pca
 
       # As a person installs it: the published bundle and its arisrvx from the registry, then the
@@ -68,8 +79,15 @@ jobs:
         run: |
           set -euo pipefail
           check="$RUNNER_TEMP/check"
-          cvcpkg install sublevels --prefix "$check" --config release --link shared \
+          cvcpkg install "$RECIPE" --prefix "$check" --config release --link shared \
             --no-fallback-to-source
-          "$check/bin/sublevels" version
-          test -x "$check/bin/arisrvx" || { echo "::error::the install has no arisrvx beside sublevels"; exit 1; }
-          bash server/ci/smoke-package.sh "$check"
+          if [ "$RECIPE" = sublevels ]; then
+            "$check/bin/sublevels" version
+            test -x "$check/bin/arisrvx" || { echo "::error::the install has no arisrvx beside sublevels"; exit 1; }
+            bash server/ci/smoke-package.sh "$check"
+          else
+            "$check/bin/sublevels-client" help | grep -q "sublevels-client app"
+            test -x "$check/bin/ari" || { echo "::error::the install has no ari beside sublevels-client"; exit 1; }
+            "$check/bin/ari" validate --component-path "$check/share/sublevels-client" \
+              "$check/share/sublevels-client/admin.ari"
+          fi
