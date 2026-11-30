@@ -38,10 +38,11 @@ checks=(
   "Location policy|Policy: off|Set the policy|GeoLite2 loaded: true"
   "Bans|ip:203.0.113.7|net:198.51.100.0/24|permanent|spamming"
   "Logs|Operator log|topic|dave|erin|closed by the client"
+  "Live|Users online: 4|Total share: 6.0 GB|Largest share: 5.0 GB, alice|Sharing nothing: 1|London, England, GB|AS64500 Example Net|(unknown)|Clone groups: 0|10.0.0.9"
   "Analytics|Users, the last hour|Bytes out"
   "Users online|alice|81.2.69.1|GB|joe|admin|Selected: nobody"
   "People|Find (a nick|alice|guest|online|account|Registered accounts|Machines (client ids)|Logins, newest first"
-  "Geography|Online now: 4|London|GB|Logins in the period|By city"
+  "Geography|Online now: 4|London|GB|Logins in the period|By city|By network (ASN|Example Net"
 )
 for backend in ftxui tvision; do
   for c in "${checks[@]}"; do

@@ -71,6 +71,12 @@ class Service:
             out["nmdcs"] = {"address": self.hub.nmdcs_url(), "keyprint": self.hub.keyprint}
         return out
 
+    def public_live(self) -> dict:
+        """P11 §6.6's public snapshots: the totals, the share distribution and by country."""
+        if self.hub is None:
+            return {}
+        return self.hub.live_stats(private=False)
+
     def admin_stats(self) -> dict:
         """The D14 counters and live values, for operators."""
         return {"version": self.version, "uptime": round(self.uptime(), 3),

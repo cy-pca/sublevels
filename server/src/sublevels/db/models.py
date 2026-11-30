@@ -46,6 +46,8 @@ class Connection(Model, table=True):
     country: Optional[str] = Field(default=None, max_length=2)
     region: Optional[str] = Field(default=None, max_length=128)
     city: Optional[str] = Field(default=None, max_length=128)
+    asn: Optional[int] = Field(default=None, sa_type=sa.BigInteger, index=True)  # P11 §6.5
+    asn_org: Optional[str] = Field(default=None, max_length=128)
     client: Optional[str] = Field(default=None, max_length=64)
     version: Optional[str] = Field(default=None, max_length=32)
     protocol: Optional[str] = Field(default=None, max_length=16)

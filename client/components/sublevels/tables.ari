@@ -191,3 +191,38 @@ units:
       - { text: "", bind: "{rows}.{i}.machines" }
       - { text: "", bind: "{rows}.{i}.first_seen" }
       - { text: "", bind: "{rows}.{i}.last_seen" }
+  # P11 §6.1's live breakdowns (admin.<h>.stats.live): rows of key, users and share.
+  sl_table_keyed:
+    args: { rows: admin.hub.stats.live.countries, id: keyed, what: country }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: ["{what}", users, share]
+    cells:
+      - { text: "", bind: "{rows}.{i}.key" }
+      - { text: "", bind: "{rows}.{i}.users" }
+      - { text: "", bind: "{rows}.{i}.share" }
+  sl_table_addresses:
+    args: { rows: admin.hub.stats.live.addresses, id: addresses_now }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: [address, users, nicks, clones]
+    cells:
+      - { text: "", bind: "{rows}.{i}.address" }
+      - { text: "", bind: "{rows}.{i}.users" }
+      - { text: "", bind: "{rows}.{i}.nicks" }
+      - { text: "", bind: "{rows}.{i}.clone" }
+  sl_table_asn:
+    args: { rows: admin_geo.hub.history.asns, id: asns }
+    type: table
+    id: "{id}"
+    rows: (state-get "{rows}")
+    columns: [ASN, organisation, logins, people, client ids, bytes]
+    cells:
+      - { text: "", bind: "{rows}.{i}.asn" }
+      - { text: "", bind: "{rows}.{i}.asn_org" }
+      - { text: "", bind: "{rows}.{i}.logins" }
+      - { text: "", bind: "{rows}.{i}.people" }
+      - { text: "", bind: "{rows}.{i}.client_ids" }
+      - { text: "", bind: "{rows}.{i}.bytes" }

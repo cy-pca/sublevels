@@ -3,6 +3,16 @@
   "attribution": "This hub includes GeoLite2 data created by MaxMind, available from https://www.maxmind.com.",
   "days": "10950",
   "history": {
+   "asns": [
+    {
+     "asn": "64500",
+     "asn_org": "Example Net",
+     "bytes": "522 B",
+     "client_ids": "1",
+     "logins": "1",
+     "people": "1"
+    }
+   ],
    "cities": [
     {
      "bytes": "521 B",
@@ -62,6 +72,13 @@
    ]
   },
   "online": {
+   "asns": [
+    {
+     "asn": "64500",
+     "asn_org": "Example Net",
+     "users": "1"
+    }
+   ],
    "cities": [
     {
      "city": "",

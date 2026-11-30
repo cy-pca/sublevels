@@ -42,6 +42,33 @@ def _row(d: dict, fields: dict[str, str]) -> dict[str, str]:
     return out
 
 
+def live_tree(hub) -> dict[str, Any]:
+    """admin.<h>.stats.live (P11 §6.1): the live snapshots, every field text."""
+    lv = hub.live_stats()
+    def rows(items, fields):
+        return [{k: (_bytes(r.get(src)) if k == "share" else text(r.get(src)) or "(unknown)"
+                     if k == "key" else text(r.get(src)))
+                 for k, src in fields.items()} for r in items]
+    keyed = {"key": "key", "users": "users", "share": "share"}
+    out = {"totals": {**{k: text(v) for k, v in lv["totals"].items()},
+                       "share": _bytes(lv["totals"]["share"]),
+                       "average_share": _bytes(lv["totals"]["average_share"])},
+            "share": {**{k: _bytes(v) for k, v in lv["share"].items() if k not in ("max_nick", "zero")},
+                      "max_nick": text(lv["share"]["max_nick"]), "zero": text(lv["share"]["zero"])},
+            "modes": {k: text(v) for k, v in lv["modes"].items()},
+            "country_count": text(lv["country_count"]),
+            "clone_groups": text(lv["clone_groups"]),
+            "countries": rows(lv["countries"], keyed), "regions": rows(lv["regions"], keyed),
+            "cities": rows(lv["cities"], keyed),
+            "addresses": [{"address": text(r["address"]), "users": text(r["users"]),
+                           "nicks": text(r["nicks"]), "clone": "clone" if r["clone"] else ""}
+                          for r in lv["addresses"]],
+            "asn": "on" if "asns" in lv else "off"}
+    if "asns" in lv:  # absent without the ASN database (P11 §6.5)
+        out["asns"] = rows(lv["asns"], keyed)
+    return out
+
+
 async def console_tree(service, *, connections_offset: int = 0, connections_limit: int = 50,
                  metrics=("users", "chat", "search", "bytes_out")) -> dict[str, Any]:
     hub = service.hub
@@ -87,6 +114,7 @@ async def console_tree(service, *, connections_offset: int = 0, connections_limi
     for m in metrics:
         pts = (await hub.analytics.query(m, "10s", since=now - 3600))["points"]
         stats[m] = ",".join(f"{v:g}" for _, v in pts)
+    stats["live"] = live_tree(hub)
     return {
         "role": "admin",
         "settings": settings,
@@ -179,6 +207,9 @@ async def geo_tree(hub, days: float = 7.0, top: int = 25) -> dict[str, Any]:
                                     for r in live["countries"]],
                       "cities": [_row(r, {"country": "country", "region": "region", "city": "city",
                                           "users": "users"}) for r in live["cities"]]}}
+    if "asns" in live:
+        out["online"]["asns"] = [_row(r, {"asn": "asn", "asn_org": "asn_org", "users": "users"})
+                                 for r in live["asns"]]
     h = got.get("history")
     if h is not None:
         def rows(level, fields):
@@ -191,4 +222,6 @@ async def geo_tree(hub, days: float = 7.0, top: int = 25) -> dict[str, Any]:
                           "regions": rows("regions", {"country": "country", "region": "region"}),
                           "cities": rows("cities", {"country": "country", "region": "region",
                                                     "city": "city"})}
+        if "asns" in h:
+            out["history"]["asns"] = rows("asns", {"asn": "asn", "asn_org": "asn_org"})
     return out
