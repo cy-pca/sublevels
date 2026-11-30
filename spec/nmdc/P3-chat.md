@@ -44,8 +44,24 @@ built (P2 §2).
 
 ## 4. Hub text
 
-- The hub speaks through a bot user, by default named `sublevels`. The bot is in the user list
-  (P2 §6), in `$BotList`, and in `$OpList` so that clients treat its messages as trusted.
+- The hub speaks through a bot user, by default named `sublevels` and described `the hub`. The
+  bot is in the user list (P2 §6), in `$BotList`, and in `$OpList` so that clients treat its
+  messages as trusted.
+- **The bot is configurable** (Joe, 2026-11-30). Its nick and its description are hub settings,
+  `bot_nick` and `bot_description`:
+  - **Who:** they are set at deploy time, and an `admin` changes them at run time (P6 §3:
+    `!bot nick`, `!bot description`, or the admin console's hub settings).
+  - **Storage:** they are kept in D17's database and survive restarts, and a stored value wins
+    over the deploy-time default.
+  - **A new nick** passes P2 §3's checks: it is valid, not held by an online user, and not a
+    registered nick. It is refused with a bot line if not.
+  - **A rename, live:** the hub sends everyone `$Quit <old>|`, then the bot's new `$MyINFO`,
+    `$OpList` and, to `BotList` clients, `$BotList`. The old nick is then free, and every later bot
+    line (the MOTD, ban refusals, answers) uses the new one.
+  - **A new description** is sent to everyone as the bot's new `$MyINFO`.
+  - **Records:** both changes go in the operator log (P6 §7).
+- **Multi-line text** (the MOTD, the rules, `+help`, a command's answer) is one message with its
+  lines joined by `\r\n`, never one message per line (P2 §7).
 - **To one user** the hub uses a private message from the bot, or a main-chat line that only that
   user receives (`<sublevels> text|` written to their connection alone). Replies to commands and
   refusals during login use main-chat lines, because a client may not open private-message

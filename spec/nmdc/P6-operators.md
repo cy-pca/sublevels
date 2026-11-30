@@ -65,6 +65,7 @@ Typed in main chat or in a private message to the hub bot (P3 §1). The hub answ
 | `!bans [filter]` | op | lists the bans in force |
 | `!info <nick>` | op | the user's client id, account, address, country, client, connection time and recent connections (roadmap D13) |
 | `!topic <text>` | admin | sets the topic, and sends `$HubTopic` (or the hub name) to everyone |
+| `!bot nick <nick>`, `!bot description <text>` | admin | renames the hub bot, or changes its description (P3 §4) |
 | `!motd set …`, `!rules set …` | admin | edits the documents (also editable in the admin document) |
 
 - **Targets:** `nick:<nick>` (matches the nick's account when it has one, and the online user's

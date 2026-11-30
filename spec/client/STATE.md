@@ -126,7 +126,7 @@ admin API and room-call functions (P6 §6):
 
 | Path | Holds |
 |---|---|
-| `admin.<h>.settings.*` | name, topic, description, limits, TLS and keyprint, transport; editable by `admin` only |
+| `admin.<h>.settings.*` | name, topic, description, `bot_nick`, `bot_description` (P3 §4), limits, TLS and keyprint, transport; editable by `admin` only |
 | `admin.<h>.docs.{motd, rules}` | the documents' text, for the editors |
 | `admin.<h>.hublists` (rows) | P9's targets and their last results |
 | `admin.<h>.policy.*` | the location policy (D12) |

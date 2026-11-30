@@ -37,8 +37,11 @@ load into their public-hubs window.
   - `$BotINFO <list name> <list URL>|`, sent once it is in.
 - **What it reads:**
   - `$Lock`'s `Pk` (the software, when `$HubINFO` gives none);
-  - `$HubName`, `$HubTopic`, and `$HubINFO` (max users, min share, min slots, max hubs, hub type,
-    owner, and when present, category and encoding) [NMDC] §4.5.7 [OBS-VH];
+  - `$HubName`, `$HubTopic`, and `$HubINFO`. The entry's name is `$HubName` with a trailing
+    ` - <topic>` removed when it matches the `$HubTopic` received (P2 §7). With no `$HubTopic`, it
+    is the whole `$HubName`;
+  - from `$HubINFO`: max users, min share, min slots, max hubs, hub type, owner, and when present,
+    category and encoding [NMDC] §4.5.7 [OBS-VH];
   - `$SetIcon` and `$SetLogo`, when the hub sends them (P9 §2), as the entry's `Icon` and `Logo`;
   - the user list: the count and the total share from the `$MyINFO`s, leaving out nicks in
     `$BotList`. The operators come from `$OpList`.
