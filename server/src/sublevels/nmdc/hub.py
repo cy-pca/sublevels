@@ -156,7 +156,7 @@ class Session:
                  "last_search", "sr_sent", "ctm_rate", "ctm_remote", "bytes_in", "bytes_out",
                  "close_reason", "login_timer", "fanout", "groups", "pinger", "pinger_timer",
                  "visit", "location", "account", "opened_wall", "role", "last_pm",
-                 "location_refusal", "refusal")
+                 "location_refusal", "refusal", "keyed", "hubinfo_due")
 
     def __init__(self, sid: int, conn: Conn, ip: str, port: int, protocol: str, tls: bool,
                  now: float, limits):
@@ -214,6 +214,8 @@ class Session:
         self.pinger = False  # a hub list's pinger (P9 §2): BotINFO in $Supports, or $BotINFO
         self.pinger_timer = None
         self.visit: dict | None = None  # its entry in Hub.visits
+        self.keyed = False  # its $Key came (P2 §1: before or after $ValidateNick)
+        self.hubinfo_due = False  # a $BotINFO before $Hello: $HubINFO follows the $Hello
 
     @property
     def mode(self) -> str:
@@ -653,6 +655,10 @@ class Hub:
             s.pinger = True  # P9 §2
 
     def _key(self, s: Session, text: str) -> None:
+        # Once, before or after $ValidateNick (P2 §1: the order isn't enforced, #103).
+        if s.keyed:
+            return
+        s.keyed = True
         # The key's bytes as the client sent them: a code page's round trip changes them in a
         # utf-8 hub, where they aren't UTF-8 (P1 §2, §5).
         raw = getattr(self, "_raw", b"")
@@ -686,6 +692,11 @@ class Hub:
     def _validate_nick(self, s: Session, text: str) -> None:
         if s.nick:
             return  # one nick per connection
+        if not s.keyed and self.config.strict_key:
+            # P2 §1: the order isn't enforced, but a strict hub wants the key first
+            self.counters.add("key_mismatch")
+            self.close(s, "$ValidateNick before $Key")
+            return
         nick = text[len("$ValidateNick "):-1]
         why = self.nick_problem(nick)
         if why == "taken" and self.accounts.is_registered(nick):
@@ -773,6 +784,9 @@ class Hub:
     def _hello(self, s: Session) -> None:
         self.send(s, f"$Hello {s.nick}|")
         s.state = INFO
+        if s.hubinfo_due:  # a pinger's $BotINFO before its login (P9 §2)
+            s.hubinfo_due = False
+            self._write(s, self.pinger_answer())
 
     def _version(self, s: Session, text: str) -> None:
         pass  # accepted and ignored (P2 §2 step 7)
@@ -837,6 +851,8 @@ class Hub:
             self.bridge.updated(s)
 
     def _go_online(self, s: Session) -> None:
+        if not s.keyed:  # P2 §1: never sent its $Key (a strict hub closed it at $ValidateNick)
+            self.counters.add("key_mismatch")
         if s.location_refusal:  # never reached (only $MyPass clears it), but never let one in
             self._refuse_location(s, s.location_refusal)
             return
@@ -914,6 +930,9 @@ class Hub:
             s.visit["botinfo"] = said
         else:
             s.visit = {"botinfo": said}  # kept for _pinger_start
+        if s.state in (LOCK, NICK, PASS):
+            s.hubinfo_due = True  # answered after its $Hello
+            return
         self._write(s, self.pinger_answer())
 
     def _unannounce(self, s: Session) -> None:
@@ -2031,15 +2050,18 @@ class Hub:
 
 
 _AFTER_LOCK = frozenset({LOCK, NICK})
+# P2 §1 (#103): a client's login messages come in any order before it is online (te-home's pinger
+# sends $ValidateNick before $Key); each is taken once, where it still means something.
+_LOGIN = frozenset({LOCK, NICK, PASS, INFO})
 Hub._handlers = {
-    "$Supports": (_AFTER_LOCK, Hub._supports),
-    "$Key": (_AFTER_LOCK, Hub._key),
-    "$ValidateNick": (frozenset({NICK}), Hub._validate_nick),
+    "$Supports": (_LOGIN, Hub._supports),
+    "$Key": (_LOGIN, Hub._key),
+    "$ValidateNick": (_AFTER_LOCK, Hub._validate_nick),
     "$MyPass": (frozenset({PASS}), Hub._my_pass),
     "$Version": (frozenset({INFO}), Hub._version),
     "$GetNickList": (frozenset({INFO, ONLINE}), Hub._get_nick_list),
     "$MyINFO": (frozenset({INFO, ONLINE}), Hub._my_info),
-    "$BotINFO": (frozenset({INFO, ONLINE}), Hub._bot_info),
+    "$BotINFO": (_LOGIN | {ONLINE}, Hub._bot_info),
     "$Kick": (frozenset({ONLINE}), Hub._kick),
     "$Close": (frozenset({ONLINE}), Hub._close_cmd),
     "$OpForceMove": (frozenset({ONLINE}), Hub._op_force_move),
