@@ -1,0 +1,20 @@
+# The admin console as an application the sublevels app mounts (app.ari) for admins: the admin
+# view (C1, docs/CLIENT_UI.md §4.9) over room-call (components/sublevels/admin_rpc.ari), through the
+# relay its shell joined with the user's TX.WTF sign-in, so no admin token is involved. The hub's
+# admin functions take the admin role (server/src/sublevels/rpc.py): anyone else is refused there.
+# It refreshes every 15 seconds and on each action, and until the relay answers, every 2.
+meta: { name: Hub admin, min_libcvc: 4.0.11 }
+requires: [room-call]
+import: [components/sublevels/act.ari, components/sublevels/admin.ari]
+init: |
+  (state-set "adapters.hub" "rpc")
+  (state-set "next_refresh" (str (time-now)))
+on_tick: |
+  (if (> (time-now) (float (state-get "next_refresh")))
+    (begin
+      (set ok (if (= (state-get "adapters.hub.state") "online") (sl-admin-rpc-refresh "hub")
+                (sl-admin-rpc-connect "hub")))
+      (state-set "next_refresh" (str (+ (time-now) (if ok 15.0 2.0))))))
+windows:
+  - include: sl_admin
+    args: { h: hub, title: "Hub admin" }

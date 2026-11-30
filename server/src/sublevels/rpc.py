@@ -16,9 +16,12 @@ log = logging.getLogger("sublevels.rpc")
 
 PING = "sublevels.ping"
 WHOAMI = "sublevels.whoami"
+SAY = "sublevels.say"
 # Native operators' functions (P6 §6), each for callers with the admin role.
 OPERATOR = ("sublevels.kick", "sublevels.redirect", "sublevels.ban", "sublevels.unban",
             "sublevels.bans", "sublevels.info", "sublevels.analytics")
+# The admin console's (C1) own reads and edits, likewise for admins.
+CONSOLE = ("sublevels.console", "sublevels.set", "sublevels.save_doc", "sublevels.register_lists")
 
 
 def available() -> bool:
@@ -28,6 +31,20 @@ def available() -> bool:
     except ImportError:
         return False
     return True
+
+
+def _actor(ctx) -> str:
+    p = ctx.principal or {}
+    return str(p.get("name") or p.get("id") or "native operator")
+
+
+def _guard(fn) -> dict:
+    """An edit's result as ``{"ok": True, ...}``, or its refusal as ``{"ok": False, "error"}``."""
+    try:
+        got = fn()
+    except (ValueError, KeyError) as e:
+        return {"ok": False, "error": str(e).strip("'")}
+    return {"ok": True, **(got if isinstance(got, dict) else {})}
 
 
 def register(service: Service) -> list[str]:
@@ -51,6 +68,13 @@ def register(service: Service) -> list[str]:
         return {"id": str(p.get("id") or ""), "name": str(p.get("name") or ""),
                 "account": str(p.get("account") or ""),
                 "roles": [str(r) for r in p.get("roles") or ()]}
+
+    @export(name=SAY, clients=True, timeout=5)
+    def say(ctx, text):
+        """The hub's main chat, from a native client signed in with TX.WTF (a minimal C2)."""
+        if service.hub is None:
+            return {"ok": False, "error": "no hub"}
+        return service.hub.say_native(ctx.principal or {}, str(text))
 
     def op(name):
         def wrap(fn):
@@ -85,4 +109,26 @@ def register(service: Service) -> list[str]:
     def analytics(ctx, metric="", resolution="10s", since=""):
         return service.operator_call(ctx.principal, "analytics", metric, resolution, since)
 
-    return [PING, WHOAMI, *OPERATOR]
+    # The admin console (C1) over room-call, for a client signed in with TX.WTF (no admin token):
+    # the same tree and edits as GET /admin/console and the admin API.
+
+    @op("sublevels.console")
+    async def console(ctx, offset=0, limit=50):
+        if service.hub is None:
+            return {"ok": False, "error": "no hub"}
+        return {"ok": True, "tree": await service.admin_console(
+            connections_offset=max(0, int(offset)), connections_limit=max(1, min(int(limit), 500)))}
+
+    @op("sublevels.set")
+    def set_(ctx, key, value):
+        return _guard(lambda: service.hub.set_setting(str(key), value, _actor(ctx)))
+
+    @op("sublevels.save_doc")
+    def save_doc(ctx, name, text):
+        return _guard(lambda: service.hub.set_document(str(name), str(text), _actor(ctx)))
+
+    @op("sublevels.register_lists")
+    async def register_lists(ctx):
+        return {"ok": True, **(await service.register_hublists())}
+
+    return [PING, WHOAMI, SAY, *OPERATOR, *CONSOLE]

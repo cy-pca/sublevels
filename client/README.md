@@ -5,7 +5,9 @@ host and no compiled widget. Every view runs in a terminal (`ari`, with FTXUI or
 window (`arigl`). It builds on nicotina's TX.WTF components and cyprty's conference components,
 never the other way round (CU-D3).
 
-This is C1: the **admin console** (docs/CLIENT_UI.md §4.9, spec/client/LAYOUT.md §12).
+This is C1, the **admin console** (docs/CLIENT_UI.md §4.9, spec/client/LAYOUT.md §12), and v0 of
+**the sublevels app** (`share/sublevels-client/app.ari`): a shell document (libcvc's ARIADNE_SHELL)
+for testing, admin and general chat, signed in with the hub's TX.WTF.
 
 | Path | What |
 |---|---|
@@ -13,10 +15,15 @@ This is C1: the **admin console** (docs/CLIENT_UI.md §4.9, spec/client/LAYOUT.m
 | `components/sublevels/act.ari` | `(sublevels-act VERB H ...)`, routed to the adapter that owns hub H |
 | `components/sublevels/admin_common.ari` | writing `admin.<h>` and the editors, for both adapters |
 | `components/sublevels/admin_native.ari` | the native adapter's admin part: the hub's HTTP admin API |
+| `components/sublevels/admin_rpc.ari` | the same over room-call, for a TX.WTF admin (no token) |
+| `components/sublevels/hub.ari` | a minimal hub view (C2's beginning): header, main chat and users, from the hub's published tree, speaking with `sublevels.say` |
 | `components/sublevels/admin_fake.ari` | the fake adapter's: fixtures, and actions played on a copy |
 | `components/sublevels/tables.ari` | the console's tables, over `type: table`; U1 replaces only this file |
 | `components/sublevels/admin.ari` | the admin view: `sl_admin` (a window) and `sl_admin_view` (a group) |
 | `share/sublevels-client/admin.ari` | the admin console as an app |
+| `share/sublevels-client/app.ari` | the sublevels app: nicotina's sign-in, the hub view, the admin console mounted for admins |
+| `share/sublevels-client/admin_app.ari` | the admin console as the app mounts it, over room-call |
+| `web/stage.sh` | lays the app out with nicotina's components (every load relative, for the browser too) |
 | `bin/sublevels-client` | the launcher |
 | `tests/` | `ari test` documents, the view's snapshot document, fixtures, and `run.sh` |
 
@@ -32,6 +39,38 @@ P/bin/sublevels-client admin --hub http://127.0.0.1:8411 --token-env SUBLEVELS_A
 `--admin-token-file`). The launcher gives the host that one origin and hands it the token as
 credential `sublevels-admin`, bound to that origin. The document never holds the token, no other
 origin is sent it, and it never appears on a command line.
+
+## The app
+
+```sh
+sublevels-client app --txwtf https://thistledown.sublevels.net --relay grpcs://thistledown.sublevels.net:7700 \
+  --room thistledown --nicotina ~/src/nicotina/share/nicotina
+```
+
+1. **Sign-in.** nicotina's components sign the user in to the hub's TX.WTF. The host keeps the
+   session as nicotina's credential (`txwtf.<host>`), bound to TX.WTF's origin and the relay's.
+2. **The relay.** The app's relay block joins with that credential, once it holds a token. The
+   hub's authenticate hook (server/src/sublevels/identity.py, docs/IDENTITY.md §3) checks it with
+   TX.WTF and gives the connection the user's roles.
+3. **Chat.** The hub view binds what the relay mirrors (`sublevels.hubs.main.*`: the chat as lines,
+   the users as names). `sublevels.say` speaks in the main chat as `[room]<username>`, through
+   the room bridge.
+4. **Admin.** `sublevels.whoami` says who the hub thinks the user is. An admin gets the admin
+   console, mounted as an application (`admin_app.ari`), over room-call. Everyone else's admin
+   calls are refused by the hub.
+5. **The conference.** `--conference DOC` mounts a conference application beside the hub view:
+   cyprty's, once it is componentized.
+
+What libcvc 4.0.11's shell allows, and so how it is laid out:
+- **Mounts:** a mounted app can call room-call through its shell's relay, but can't read the
+  relay's mirror or load `data:`, and its `args` are text substitutions. So the hub view is the
+  shell's own window, and the admin console, which needs only room-call, is a mount.
+- **Paths:** every load is relative, so the staged tree works from disk and over https.
+
+`client/tests/app.sh` covers it:
+- signed out, and signed in (nicotina's stub TX.WTF) as an admin and not, in FTXUI and tvision;
+- a real hub under arisrvx with TX.WTF embedded: a TX.WTF admin's session admitted by the hook,
+  and the admin console reading the hub over room-call.
 
 ## How it works
 

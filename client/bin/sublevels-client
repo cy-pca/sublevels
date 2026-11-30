@@ -9,6 +9,18 @@
 #         --admin-token-file) is handed to the host as credential `sublevels-admin`, bound to that
 #         origin only: the document never holds it, and no other origin can be sent it.
 #
+#   sublevels-client app --txwtf URL --relay URL [--room NAME] --nicotina DIR [--window]
+#                        [--conference DOC] [--credential-store S] [-- host flags...]
+#
+# app     the sublevels app (share/sublevels-client/app.ari): sign in to the hub's TX.WTF at URL
+#         (nicotina's sign-in), then the hub's chat and users, and for admins its admin console, all
+#         through the relay at --relay (grpc://host:port, grpcs://, or ws://), which admits the app
+#         with that sign-in (docs/IDENTITY.md §3). No token is shared: the host keeps the session
+#         as nicotina's credential, bound to TX.WTF's origin and the relay's. --nicotina is
+#         nicotina's share/nicotina (a checkout's, until its nicotina-components package ships).
+#         --credential-store keeps the sign-in across runs (default: sublevels, in the user's
+#         config dir).
+#
 # The components (cvc://components/sublevels/*) are found beside this script: under
 # ../share/sublevels-client when installed, or .. in a checkout (client/). ari and arigl come from
 # cvcpkg (cvcpkg install ari arigl).
@@ -24,13 +36,53 @@ else
 fi
 docs=$root/share/sublevels-client
 
-usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 app=${1:-}
 [[ -n "$app" ]] || { usage; exit 2; }
 shift
 case "$app" in
   admin) ;;
+  app)
+    txwtf="" relay="" room=standup nicotina="" window="" conference="" store=sublevels extra=()
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --txwtf) txwtf=${2:?--txwtf needs a URL}; shift 2 ;;
+        --relay) relay=${2:?--relay needs a URL}; shift 2 ;;
+        --room) room=${2:?}; shift 2 ;;
+        --nicotina) nicotina=${2:?}; shift 2 ;;
+        --window) window=1; shift ;;
+        --conference) conference=${2:?}; shift 2 ;;
+        --credential-store) store=${2:?}; shift 2 ;;
+        --) shift; extra+=("$@"); break ;;
+        *) echo "sublevels-client: unknown option $1" >&2; exit 2 ;;
+      esac
+    done
+    [[ "$txwtf" =~ ^https?://[^/]+$ ]] || { echo "sublevels-client: --txwtf must be http(s)://host[:port]" >&2; exit 2; }
+    [[ "$relay" =~ ^(grpcs?|ws)://([^/]+)$ ]] || { echo "sublevels-client: --relay must be grpc://, grpcs:// or ws://host:port" >&2; exit 2; }
+    case "${BASH_REMATCH[1]}" in grpcs) relay_origin=https://${BASH_REMATCH[2]} ;; *) relay_origin=http://${BASH_REMATCH[2]} ;; esac
+    [[ -f "$nicotina/components/session.ari" ]] || { echo "sublevels-client: --nicotina DIR must be nicotina's share/nicotina" >&2; exit 2; }
+    # nicotina keeps the session as txwtf.<host>; a host with a port can't name a credential, and
+    # then nicotina's own fallback, txwtf, is the one bound.
+    hostpart=${txwtf#*://}
+    cred=txwtf.$hostpart; [[ "$hostpart" == *:* ]] && cred=txwtf
+    work=$(mktemp -d)  # the app's tree (links, no secret) and its policy; removed on exit
+    for f in "$docs"/*.ari; do ln -s "$f" "$work/"; done
+    ln -s "$components/components" "$work/components"
+    ln -s "$(cd "$nicotina" && pwd)" "$work/nicotina"
+    printf 'allow %s
+allow %s
+credential %s %s
+credential %s %s
+' "$txwtf" "$relay_origin" \
+      "$cred" "$txwtf" "$cred" "$relay_origin" >"$work/policy"
+    host=(ari run); [[ -n "$window" ]] && host=(arigl run)
+    args=(--instance "$txwtf"); [[ -n "$conference" ]] && args+=(--conference "$conference")
+    rc=0
+    (cd "$work" && "${host[@]}" --net-policy policy --credential-store "$store" --relay "$relay" \
+       --relay-room "$room" --relay-credential "$cred" "${extra[@]}" app.ari "${args[@]}") || rc=$?
+    rm -rf "$work"
+    exit $rc ;;
   help|-h|--help) usage; exit 0 ;;
   *) echo "sublevels-client: no app '$app' (see sublevels-client help)" >&2; exit 2 ;;
 esac

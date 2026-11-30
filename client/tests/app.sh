@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# client/tests/app.sh PREFIX NICOTINA: the sublevels app (share/sublevels-client/app.ari), staged
+# with nicotina's components (client/web/stage.sh) from NICOTINA, a cy-pca/nicotina checkout (its
+# share/nicotina, and its tests/stub_txwtf.py for a TX.WTF that keeps a session).
+#
+#   1. Signed out (no TX.WTF session): nicotina's sign-in form, and the relay waiting for the
+#      credential. Then signed in (the stub's session), as an admin and not: the admin console is
+#      mounted for an admin only. ari snapshot, FTXUI and tvision.
+#   2. With ARISRVX set and txwtf installed in PREFIX: a real hub under arisrvx with TX.WTF embedded
+#      (the deploy's shape). A TX.WTF admin signs in; the relay admits the app with that session
+#      (docs/IDENTITY.md §3); the hub says it is an admin, the admin console mounts and reads the
+#      hub over room-call; an NMDC user's line shows in the app's chat. No admin token anywhere.
+set -euo pipefail
+
+[[ $# -eq 2 ]] || { echo "usage: $0 PREFIX NICOTINA" >&2; exit 2; }
+prefix=$(cd "$1" && pwd) nicotina=$(cd "$2" && pwd)
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+client=$(cd "$here/.." && pwd)
+server=$(cd "$client/../server" && pwd)
+ari=$prefix/bin/ari
+py=$prefix/bin/python3.12
+work=$(mktemp -d)
+pids=()
+cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; rm -rf "$work"; }
+trap cleanup EXIT
+failed=0
+pass() { echo "app: PASS $*"; }
+fail() { echo "app: FAIL $*"; failed=1; }
+ports() { python3 -c "
+import socket
+ss=[socket.socket() for _ in range($1)]
+[s.bind(('127.0.0.1', 0)) for s in ss]
+print(*[s.getsockname()[1] for s in ss])"; }
+has() { grep -qF -- "$2" "$1" || { echo "  (no '$2' in $1)"; return 1; }; }
+
+stage=$work/stage
+bash "$client/web/stage.sh" "$stage" "$nicotina/share/nicotina" >/dev/null
+
+# --- 1. signed out, then signed in with the stub --------------------------------------------------
+python3 -I -B "$nicotina/tests/stub_txwtf.py" --port 0 --port-file "$work/stubport" \
+  --log "$work/stub.log" --signed-in ada 2>"$work/stub.err" &
+pids+=($!)
+for _ in $(seq 100); do [[ -s "$work/stubport" ]] && break; sleep 0.05; done
+stub="http://127.0.0.1:$(cat "$work/stubport")"
+export STUB_TOKEN
+STUB_TOKEN=$(python3 -I -B -c "import sys; sys.path.insert(0, sys.argv[1]); import stub_txwtf as s
+print(s.TOKENS['ada'])" "$nicotina/tests")   # never echoed
+printf 'allow %s\ncredential txwtf %s\n' "$stub" "$stub" >"$work/stub.policy"
+# No relay answers on port 9: the app only waits for it.
+relay=(--relay grpc://127.0.0.1:9 --relay-credential txwtf)
+for backend in ftxui tvision; do
+  out=$work/out-$backend.txt
+  (cd "$stage" && "$ari" snapshot --backend "$backend" --net-allow "$stub" "${relay[@]}" \
+     --frames 120 --width 200 --height 50 app.ari --instance "$stub" >"$out" 2>&1) || true
+  if has "$out" "Create an account" && has "$out" "once credential txwtf holds a token"; then
+    pass "signed out ($backend): nicotina's sign-in, the relay waiting for the sign-in"
+  else fail "signed out ($backend)"; cat "$out"; fi
+  admin=$work/admin-$backend.txt
+  (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
+     --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
+     app.ari --instance "$stub" --fake_roles "admin, op" >"$admin" 2>&1) || true
+  if has "$admin" "TX.WTF: in ada" && has "$admin" "Hub admin" && ! grep -qF "Create an account" "$admin"; then
+    pass "signed in as an admin ($backend): the session, and the admin console mounted"
+  else fail "signed in as an admin ($backend)"; cat "$admin"; fi
+  user=$work/user-$backend.txt
+  (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
+     --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
+     app.ari --instance "$stub" --fake_roles "op" >"$user" 2>&1) || true
+  if has "$user" "TX.WTF: in ada" && ! grep -qF "Hub admin" "$user"; then
+    pass "signed in, not an admin ($backend): no admin console"
+  else fail "signed in, not an admin ($backend)"; cat "$user"; fi
+done
+
+# --- 2. a real hub with TX.WTF embedded -------------------------------------------------------------
+if [[ -z "${ARISRVX:-}" ]] || ! "$py" -c "import txwtf.api" 2>/dev/null; then
+  echo "app: SKIP the real hub (set ARISRVX, and install txwtf-cp312 in $prefix)"
+  exit "$failed"
+fi
+read -r st me ws ht nm tp < <(ports 6)
+tx=$work/txwtf
+mkdir -p "$tx/storage"
+export TXWTF_DB_URL="sqlite+aiosqlite:///$tx/txwtf.sqlite3" TXWTF_STORAGE_PATH="$tx/storage"
+TXWTF_API_JWT_SECRET=$(head -c 32 /dev/urandom | base64 | tr -dc A-Za-z0-9)   # this run's only
+export TXWTF_API_JWT_SECRET
+(cd "$tx" && "$py" -m txwtf init-db --skip-root-user >"$work/initdb.log" 2>&1)
+(cd "$server" && env SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
+   SUBLEVELS_NMDCS_LISTEN=off SUBLEVELS_DATA_DIR="$work/data" SUBLEVELS_HUBLISTS=off \
+   SUBLEVELS_HUB_NAME="App Test Hub" SUBLEVELS_TXWTF=embedded SUBLEVELS_TXWTF_LISTEN=127.0.0.1:$tp \
+   "$ARISRVX" --python main.py --doc share/sublevels/server.ari --state-listen 127.0.0.1:$st \
+   --media-listen 127.0.0.1:$me --ws-listen 127.0.0.1:$ws --shutdown-timeout 5 \
+   >"$work/hub.log" 2>&1) &
+pids+=($!)
+txwtf=http://127.0.0.1:$tp
+for _ in $(seq 120); do curl -fsS -o /dev/null "$txwtf/docs" 2>/dev/null && break; sleep 0.5; done
+pw="Aa1#$(head -c 12 /dev/urandom | base64 | tr -dc A-Za-z0-9)"   # this run's only, never echoed
+body=$(printf '{"username":"hubadmin","password":"%s","verify_password":"%s","name":"Hub Admin","email":"hubadmin@example.org"}' "$pw" "$pw")
+curl -fsS -o /dev/null -X POST "$txwtf/user/register" -H 'Content-Type: application/json' -d "$body" \
+  || { fail "TX.WTF: register the admin"; exit 1; }
+export TXWTF_TOKEN
+TXWTF_TOKEN=$(curl -fsS -X POST "$txwtf/user/login" -H 'Content-Type: application/json' \
+  -d "$(printf '{"username":"hubadmin","password":"%s"}' "$pw")" | "$py" -c "import sys, json
+print(json.load(sys.stdin)['token'])")
+grep -q "identity: TX.WTF sessions at $txwtf become principals" "$work/hub.log" \
+  && pass "the hub judges the relay's connections with its TX.WTF" || fail "the hub has no authenticate hook"
+# An NMDC user, to say something the app's chat must show.
+(cd "$server" && "$py" - "$nm" <<'EOF' >"$work/nmdc.log" 2>&1) &
+import asyncio, sys
+sys.path.insert(0, "tools")
+from nmdc_client import Client
+async def go():
+    c = Client("ncuser")
+    await c.connect("127.0.0.1", int(sys.argv[1]))
+    await c.login()
+    await asyncio.sleep(2)
+    c.send("<ncuser> hello from an NMDC client|")
+    await asyncio.sleep(60)
+asyncio.run(go())
+EOF
+pids+=($!)
+sleep 4
+printf 'allow %s\nallow http://127.0.0.1:%s\ncredential txwtf %s\ncredential txwtf http://127.0.0.1:%s\n' \
+  "$txwtf" "$st" "$txwtf" "$st" >"$work/real.policy"
+out=$work/real.txt
+(cd "$stage" && "$ari" snapshot --net-policy "$work/real.policy" --credential-env txwtf=TXWTF_TOKEN \
+   --relay "grpc://127.0.0.1:$st" --relay-room standup --relay-credential txwtf --frames 2400 \
+   --width 220 --height 60 app.ari --instance "$txwtf" >"$out" 2>&1) || true
+if has "$out" "relay: joined" && has "$out" "You are: admin" && has "$out" "Hub: App Test Hub"; then
+  pass "a TX.WTF admin: the relay admitted the sign-in, and the admin console reads the hub over room-call"
+else fail "the real hub: the admin console"; cat "$out"; tail -20 "$work/hub.log"; fi
+grep -q "identity: .* is hubadmin (admin, op)" "$work/hub.log" \
+  && pass "the hub's hook made the app's connection hubadmin (admin, op)" || fail "the hook's verdict"
+if grep -qF "$TXWTF_TOKEN" "$out" "$work/hub.log"; then fail "the session token was printed"; else
+  pass "the session token appears in no output"; fi
+exit "$failed"

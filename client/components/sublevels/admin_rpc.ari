@@ -1,0 +1,87 @@
+# admin_rpc.ari: the native adapter's admin part over room-call, for a client signed in with
+# TX.WTF (docs/IDENTITY.md §3): the relay admits the connection with the user's TX.WTF session, and
+# the hub's admin functions (server/src/sublevels/rpc.py, roles ["admin"]) answer its admins. No
+# token is shared: the document joins the relay with its sign-in's credential.
+#
+#   (sl-admin-rpc-connect H)   hub H is the relay's hub; loads it
+#   (sl-admin-rpc-refresh H)   one sublevels.console call, written as admin.<H>
+#   (sl-admin-rpc-load H)      the same, and the editors refilled
+#   (sl-rpc-act VERB H ARGS)   an action (STATE.md "Admin"), then a refresh
+#   (sl-rpc-whoami)            sublevels.whoami: {id name account roles}, or nil before the relay
+
+meta: { name: sublevels admin room-call adapter, min_libcvc: 4.0.11 }
+
+requires: [room-call]
+
+import: [core.ari, admin_common.ari]
+
+functions: |
+  ; room-call with ARGS (a list of up to three), so each verb below can pass its own.
+  (defun sl-rpc-call (name args)
+    (set n (length args))
+    (if (= n 0) (room-call name)
+      (if (= n 1) (room-call name (nth args 0))
+        (if (= n 2) (room-call name (nth args 0) (nth args 1))
+          (room-call name (nth args 0) (nth args 1) (nth args 2))))))
+  ; A call's answer, or #f with the error in events (forbidden, unavailable, ...).
+  (defun sl-rpc (what name args)
+    (try (sl-rpc-call name args)
+      (catch (e)
+        (begin
+          (sl-event "error" (str-concat what ": " (sl-text (get-attr e "code")) " "
+                                        (sl-text (get-attr e "message"))) "admin")
+          #f))))
+  (defun sl-rpc-ok (r what)
+    (if (and r (get-attr r "ok")) #t
+      (begin
+        (if r (sl-event "error" (str-concat what ": " (sl-text (get-attr r "error"))) "admin") #f)
+        #f)))
+  (defun sl-rpc-whoami ()
+    (try (room-call "sublevels.whoami") (catch (e) #f)))
+  (defun sl-admin-rpc-refresh (h) (sl-admin-rpc-get h #f))
+  (defun sl-admin-rpc-load (h) (sl-admin-rpc-get h #t))
+  (defun sl-admin-rpc-get (h fill)
+    (set r (sl-rpc "refresh" "sublevels.console"
+                   (list (int (sl-num (str-concat "adapters." h ".offset") 0)) 50)))
+    (if (sl-rpc-ok r "refresh")
+      (begin
+        (if fill (sl-admin-write-filled h (get-attr r "tree")) (sl-admin-write h (get-attr r "tree")))
+        (state-set (str-concat "adapters." h ".state") "online")
+        #t)
+      (begin (state-set (str-concat "adapters." h ".state") "error") #f)))
+  (defun sl-admin-rpc-connect (h)
+    (state-set (str-concat "adapters." h) "rpc")
+    (state-set (str-concat "adapters." h ".offset") "0")
+    (sl-admin-rpc-load h))
+  (defun sl-rpc-send (what name args)
+    (set r (sl-rpc what name args))
+    (if (sl-rpc-ok r what) (begin (sl-event "info" what "admin") #t) #f))
+  (defun sl-rpc-act (verb h a)
+    (sl-rpc-do verb h a)
+    (if (or (= verb "set") (= verb "save_doc")) (sl-admin-rpc-load h) (sl-admin-rpc-refresh h)))
+  ; The hub acts as the signed-in user (its TX.WTF username is the principal's name).
+  (defun sl-rpc-do (verb h a)
+    (if (= verb "kick")
+      (return (sl-rpc-send (str-concat "kicked " (nth a 0)) "sublevels.kick" (list (nth a 0) (nth a 1)))))
+    (if (= verb "redirect")
+      (return (sl-rpc-send (str-concat "redirected " (nth a 0) " to " (nth a 1))
+                           "sublevels.redirect" (list (nth a 0) (nth a 1) (nth a 2)))))
+    (if (= verb "ban")
+      (return (sl-rpc-send (str-concat "banned " (nth a 0) " (" (nth a 1) ")")
+                           "sublevels.ban" (list (nth a 0) (nth a 1) (nth a 2)))))
+    (if (= verb "unban")
+      (return (sl-rpc-send (str-concat "removed the ban on " (nth a 0)) "sublevels.unban" (list (nth a 0)))))
+    (if (= verb "set")
+      (return (sl-rpc-send (str-concat "set " (nth a 0)) "sublevels.set" (list (nth a 0) (nth a 1)))))
+    (if (= verb "save_doc")
+      (return (sl-rpc-send (str-concat "saved the " (if (= (nth a 0) "motd") "message of the day" "rules"))
+                           "sublevels.save_doc" (list (nth a 0) (nth a 1)))))
+    (if (= verb "register_lists")
+      (return (sl-rpc-send "registered with the hub lists" "sublevels.register_lists" (list))))
+    (if (= verb "page")
+      (begin
+        (set o (+ (sl-num (str-concat "adapters." h ".offset") 0) (float (nth a 0))))
+        (state-set (str-concat "adapters." h ".offset") (sl-text (int (if (< o 0) 0 o))))
+        (return #t)))
+    (if (= verb "refresh") (return #t))
+    (sl-event "error" (str-concat "no action " verb) "admin"))

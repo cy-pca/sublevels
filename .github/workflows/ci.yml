@@ -575,7 +575,10 @@ jobs:
     # (client/tests/run.sh): ari test of its logic over the fake adapter and a fixture the hub's own
     # code makes; ari snapshot of every tab in FTXUI and tvision, and arigl snapshot in a window
     # (cvcpkg's Xvfb and Mesa); the native adapter and the app against a real hub under arisrvx,
-    # with the admin token handed to the host as a credential; and the sublevels-client package.
+    # with the admin token handed to the host as a credential; the sublevels app (app.ari) with
+    # nicotina's components, signed out and in, and against a hub with TX.WTF embedded, its admin
+    # console over room-call under a TX.WTF admin's session (client/tests/app.sh); and the
+    # sublevels-client package.
     name: client
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -595,6 +598,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/client"
           CLIENT_OUT="$RUNNER_TEMP/client" ARISRVX=~/sublevels-ci/deps/bin/arisrvx \
             bash client/tests/run.sh ~/sublevels-ci/deps
+      - uses: actions/checkout@v4
+        with:
+          repository: cy-pca/nicotina  # its components, until nicotina-components ships (N5)
+          path: nicotina
+      - name: The app (app.ari) with nicotina, and against a hub with TX.WTF embedded
+        run: |
+          cvcpkg install txwtf-cp312 --prefix ~/sublevels-ci/deps --config release --link shared \
+            --no-fallback-to-source
+          ARISRVX=~/sublevels-ci/deps/bin/arisrvx bash client/tests/app.sh ~/sublevels-ci/deps nicotina
       - name: The sublevels-client package
         run: |
           cvcpkg build sublevels-client --local --platform any --prefix ~/sublevels-ci/deps

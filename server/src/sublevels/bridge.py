@@ -144,7 +144,21 @@ class RoomBridge:
         name = self.shown(msg.name or msg.pid)
         self.peers[name.casefold()] = msg.pid
         self.hub.broadcast(f"<{name}> {escape(msg.text)}|")
+        self.hub.log_chat(name, msg.text, "bridged")
         self.hub.counters.add("bridge_from_room")
+
+    def say(self, name: str, text: str) -> str:
+        """A native client's line (Hub.say_native): to every NMDC user as ``[room]name``, and to
+        the room, as a participant's would be. Returns the name it was shown as."""
+        shown = self.shown(name)
+        self.hub.broadcast(f"<{shown}> {escape(text)}|")
+        self.hub.log_chat(shown, text, "bridged")
+        try:
+            self.host.room_chat_post(self.room, text[:2000], sender_id=user_id(shown), name=shown,
+                                     via="web")
+        except (ValueError, AttributeError) as e:
+            log.info("room bridge: %s's line was refused by the room: %s", shown, e)
+        return shown
 
     def dm(self, msg) -> None:
         """A participant's direct message to a bridged (NMDC) user."""
