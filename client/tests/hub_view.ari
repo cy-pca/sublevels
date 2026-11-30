@@ -8,13 +8,16 @@ requires: [json-parse, state-set-tree]
 import: [cvc://components/sublevels/hub.ari]
 args:
   tab: { type: string, default: Chat, help: "the tab to show" }
+  roles: { type: string, default: "", help: "me.roles: op or admin shows the user actions" }
 data:
   hub: { uri: fixtures/hub_main.json, as: text }
 on_tick: |
   (if (and (is-null (state-get "sublevels.hubs.main.name")) (= (data-status "hub") "ready"))
     (begin
       (state-set-tree "sublevels.hubs.main" (json-parse (state-get "data.hub.text")))
-      (state-set "view.main.tab" (state-get "args.tab"))))
+      (state-set "view.main.tab" (state-get "args.tab"))
+      (state-set "me.roles" (state-get "args.roles"))
+      (state-set "view.main.user" (if (= (state-get "args.roles") "") "" "alice"))))
 windows:
   - include: sl_hub_window
     args: { hub: main, id: hub, title: "Example Hub", root: sublevels.hubs.main }

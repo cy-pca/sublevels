@@ -21,3 +21,6 @@ tests:
     (assert (= (state-get "me.name") "visitor42"))
     (assert (= (sl-me-text (get-attr (room-call "server.whoami") "username")) "visitor42") "the relay has it too")
     (assert (sl-hub-say "main" "hello as a guest") (state-get "view.main.say_error"))
+  a_guests_kick_is_refused: |
+    (sl-hub-op "main" "kick" (list "ncuser" "no"))
+    (assert (string.contains (state-get "view.main.op_result") "forbidden") (state-get "view.main.op_result"))

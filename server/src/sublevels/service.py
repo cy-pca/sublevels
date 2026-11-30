@@ -132,23 +132,25 @@ class Service:
                             connections_limit=connections_limit, metrics=metrics)
 
     def operator_call(self, principal: dict, action: str, *args) -> dict:
-        """A native operator's room-call (P6 §6): the caller has the admin role (the export
-        checks it), and acts under its principal's name."""
+        """A native operator's room-call (P6 §6): the caller is an op or an admin (the export
+        checks it), and acts under its principal's name and with its role, so P6's rules for an
+        op hold (no permanent ban, no lifting another's)."""
         from .nmdc.operators import OpError
 
         if self.hub is None:
             return {"ok": False, "error": "no hub"}
         actor = str(principal.get("name") or principal.get("id") or "native operator")
+        role = "admin" if "admin" in (principal.get("roles") or ()) else "op"
         ops = self.hub.ops
         try:
             if action == "kick":
-                return ops.kick(actor, "admin", str(args[0]), str(args[1]))
+                return ops.kick(actor, role, str(args[0]), str(args[1]))
             if action == "redirect":
-                return ops.redirect(actor, "admin", str(args[0]), str(args[1]), str(args[2]))
+                return ops.redirect(actor, role, str(args[0]), str(args[1]), str(args[2]))
             if action == "ban":
-                return ops.ban(actor, "admin", str(args[0]), str(args[1]), str(args[2]))
+                return ops.ban(actor, role, str(args[0]), str(args[1]), str(args[2]))
             if action == "unban":
-                return ops.unban(actor, "admin", str(args[0]))
+                return ops.unban(actor, role, str(args[0]))
             if action == "bans":
                 return {"ok": True, "bans": ops.bans(str(args[0]))}
             if action == "info":

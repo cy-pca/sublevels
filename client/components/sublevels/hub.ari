@@ -19,6 +19,9 @@
 #   sl_hub_window  the same in a window (args hub, id, title)
 # Functions:
 #   (sl-hub-say HUB TEXT)   post TEXT to the hub's main chat; a refusal is shown under the input
+#   (sl-hub-op HUB VERB ARGS)  an operator's action on the user picked in the user table (P6 §6:
+#                           kick, redirect, ban, info), as room-call sublevels.<VERB>; what came of
+#                           it in view.<HUB>.op_result. The hub decides who may (ops and admins).
 #
 # The hub publishes the chat as ready lines (chat.lines) and the users as names (users.names), so
 # the view draws them with no program walking rows each frame.
@@ -39,6 +42,37 @@ functions: |
                                                          (str (get-attr e "message")))))))
     (if (get-attr r "ok") #t
       (begin (state-set (str-concat "view." hub ".say_error") (str (get-attr r "error"))) #f)))
+
+  ; The room-call sublevels.<verb> with ARGS (up to three), and a linked guest's secret last.
+  (defun sl-hub-call (verb a)
+    (set key (state-get "me.link_secret"))
+    (set args (slice a 0 (length a)))
+    (if (not (or (is-null key) (= key ""))) (append args (dict "__link" key)) #f)
+    (set n (length args))
+    (set name (str-concat "sublevels." verb))
+    (if (= n 0) (room-call name)
+      (if (= n 1) (room-call name (nth args 0))
+        (if (= n 2) (room-call name (nth args 0) (nth args 1))
+          (if (= n 3) (room-call name (nth args 0) (nth args 1) (nth args 2))
+            (room-call name (nth args 0) (nth args 1) (nth args 2) (nth args 3)))))))
+  (defun sl-hub-op (hub verb args)
+    (set out (str-concat "view." hub ".op_result"))
+    (set a (nth args 0))
+    (if (or (is-null a) (= a "") (= a "nick:"))
+      (return (state-set out "Pick a user first (the > in the user table).")))
+    (set r (try (sl-hub-call verb args)
+             (catch (e) (dict "ok" #f "error" (str-concat (str (get-attr e "code")) ": "
+                                                         (str (get-attr e "message")))))))
+    (if (not (get-attr r "ok"))
+      (return (state-set out (str-concat verb " " a ": " (str (get-attr r "error"))))))
+    (state-set out
+      (if (= verb "info")
+        (if (get-attr r "online")
+          (string.join (list a (str (get-attr r "address")) (str (get-attr r "country"))
+                             (str (get-attr r "client")) (str (get-attr r "version"))) "  ")
+          (str-concat a " is not online."))
+        (str-concat verb " " a ": done")))
+    #t)
 
 units:
   sl_hub_view:
@@ -91,9 +125,38 @@ units:
                     height: 260
           - type: group
             tab: Users
+            # P6 §6's actions on the picked user, for ops and admins (the hub refuses anyone else).
+            context_menu:
+              id: "{id}_user_menu"
+              items:
+                - menu_item: Info
+                  on: (sl-hub-op "{hub}" "info" (list (state-get "view.{hub}.user")))
+                - menu_item: Kick
+                  on: (sl-hub-op "{hub}" "kick" (list (state-get "view.{hub}.user") (state-get "view.{hub}.reason")))
+                - menu_item: Ban 1 hour
+                  on: (sl-hub-op "{hub}" "ban" (list (str-concat "nick:" (state-get "view.{hub}.user")) "1h" (state-get "view.{hub}.reason")))
             children:
               - include: sl_hub_users_table
-                args: { rows: "{root}.users.rows", id: "{id}_user_table" }
+                args: { rows: "{root}.users.rows", id: "{id}_user_table", hub: "{hub}" }
+              - type: group
+                visible_when: (or (string.contains (str (state-get "me.roles")) "op") (string.contains (str (state-get "me.roles")) "admin"))
+                children:
+                  - { text: "Picked", bind: "view.{hub}.user" }
+                  - { input_text: "Reason", bind: "view.{hub}.reason" }
+                  - { input_text: "Redirect to (host:port or nmdcs://host:port)", bind: "view.{hub}.redirect_to" }
+                  - { input_text: "Ban for (10m, 1h, 1d or perm)", bind: "view.{hub}.ban_for" }
+                  - type: group
+                    layout: { kind: horizontal }
+                    children:
+                      - button: Info
+                        on: (sl-hub-op "{hub}" "info" (list (state-get "view.{hub}.user")))
+                      - button: Kick
+                        on: (sl-hub-op "{hub}" "kick" (list (state-get "view.{hub}.user") (state-get "view.{hub}.reason")))
+                      - button: Redirect
+                        on: (sl-hub-op "{hub}" "redirect" (list (state-get "view.{hub}.user") (state-get "view.{hub}.redirect_to") (state-get "view.{hub}.reason")))
+                      - button: Ban
+                        on: (sl-hub-op "{hub}" "ban" (list (str-concat "nick:" (state-get "view.{hub}.user")) (state-get "view.{hub}.ban_for") (state-get "view.{hub}.reason")))
+                  - { text: "", bind: "view.{hub}.op_result" }
           - type: group
             tab: Message of the day
             children:
@@ -109,12 +172,16 @@ units:
   # The users online (STATE.md "Hubs"), ops first and the bot leading, as the hub publishes them
   # (<root>.users.rows, every field text).
   sl_hub_users_table:
-    args: { rows: sublevels.hubs.main.users.rows, id: hub_users }
+    args: { rows: sublevels.hubs.main.users.rows, id: hub_users, hub: main }
     type: table
     id: "{id}"
     rows: (state-get "{rows}")
-    columns: [nick, share, description, client, mode, country, TLS, " "]
+    columns: [{label: "pick"}, nick, share, description, client, mode, country, TLS, " "]
     cells:
+      # The pick is the view's (view.<hub>.user), never written into the hub's (read-only) rows.
+      - button: ">"
+        on: (state-set "view.{hub}.user" (state-get "{rows}.{i}.nick"))
+        selected: (= (state-get "view.{hub}.user") (state-get "{rows}.{i}.nick"))
       - { text: "", bind: "{rows}.{i}.nick" }
       - { text: "", bind: "{rows}.{i}.share" }
       - { text: "", bind: "{rows}.{i}.description" }

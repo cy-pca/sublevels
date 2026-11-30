@@ -61,7 +61,8 @@ done
 # The hub view (C2): every tab, in both terminal backends, over what a hub publishes.
 hub_checks=(
   "Chat|Hub: Example Hub|Topic: the example topic|Users online: 3|Shared: 5.0 GiB|alice: hello everyone|@mod"
-  "Users|nick|5.0 GiB|EiskaltDC++|GB|DE|bot|op"
+  "Users|pick|nick|5.0 GiB|EiskaltDC++|GB|DE|bot|op"
+  "Users (op)|Picked: alice|Reason|Ban for|[ Kick ]|[ Redirect ]|[ Ban ]|[ Info ]"
   "Message of the day|Welcome to the example hub.|Be kind."
   "Rules|1. No spam.|2. Share something."
 )
@@ -70,7 +71,8 @@ for backend in ftxui tvision; do
     IFS='|' read -r tab want <<<"${c%%|*}|${c#*|}"
     out=$work/hub-$backend-${tab// /_}.txt
     "$ari" snapshot --backend "$backend" --component-path "$client" --frames 8 \
-      --width 140 --height 30 "$here/hub_view.ari" --tab "$tab" >"$out" 2>&1
+      --width 140 --height 40 "$here/hub_view.ari" --tab "${tab%% (op)}" \
+      $([[ "$tab" == *" (op)" ]] && echo --roles op) >"$out" 2>&1
     missing=()
     IFS='|' read -ra wants <<<"$want"
     for w in "${wants[@]}"; do grep -qF -- "$w" "$out" || missing+=("$w"); done

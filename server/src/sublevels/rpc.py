@@ -22,7 +22,9 @@ NICK = "sublevels.nick"
 LINK = ("sublevels.link_begin", "sublevels.unlink")
 # A guest's settings, kept per client id until libcvc keeps a document's (guest_settings.py).
 GUEST = ("sublevels.guest_settings", "sublevels.guest_settings_set")
-# Native operators' functions (P6 §6), each for callers with the admin role.
+# Native operators' functions (P6 §6): kick, redirect, ban, unban, bans and info for ops and
+# admins, under P6's rules for each role (an op may not ban for good, nor lift another's ban), and
+# analytics for admins.
 OPERATOR = ("sublevels.kick", "sublevels.redirect", "sublevels.ban", "sublevels.unban",
             "sublevels.bans", "sublevels.info", "sublevels.analytics")
 # The admin console's (C1) own reads and edits, likewise for admins.
@@ -201,27 +203,30 @@ def register(service: Service) -> list[str]:
     def op(name):
         return gate(name, ["admin"])
 
-    @op("sublevels.kick")
+    def staff(name):
+        return gate(name, ["op", "admin"])
+
+    @staff("sublevels.kick")
     def kick(ctx, target, reason=""):
         return service.operator_call(ctx.principal, "kick", target, reason)
 
-    @op("sublevels.redirect")
+    @staff("sublevels.redirect")
     def redirect(ctx, target, address, reason=""):
         return service.operator_call(ctx.principal, "redirect", target, address, reason)
 
-    @op("sublevels.ban")
+    @staff("sublevels.ban")
     def ban(ctx, target, duration, reason=""):
         return service.operator_call(ctx.principal, "ban", target, duration, reason)
 
-    @op("sublevels.unban")
+    @staff("sublevels.unban")
     def unban(ctx, target):
         return service.operator_call(ctx.principal, "unban", target)
 
-    @op("sublevels.bans")
+    @staff("sublevels.bans")
     def bans(ctx, text=""):
         return service.operator_call(ctx.principal, "bans", text)
 
-    @op("sublevels.info")
+    @staff("sublevels.info")
     def info(ctx, target):
         return service.operator_call(ctx.principal, "info", target)
 
@@ -246,9 +251,6 @@ def register(service: Service) -> list[str]:
     @op("sublevels.save_doc")
     def save_doc(ctx, name, text):
         return _guard(lambda: service.hub.set_document(str(name), str(text), _actor(ctx)))
-
-    def staff(name):
-        return gate(name, ["op", "admin"])
 
     @staff("sublevels.people")
     async def people(ctx, text="", limit=50):
