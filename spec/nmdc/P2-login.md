@@ -208,7 +208,14 @@ delay other connections' traffic.
     before it being the hub's name. When there is no ` - `, it takes only the **first word** as the
     name and the rest as the description. thistledown's `$HubName sublevels cybernetic imperium //
     thistledown` showed in its hub list as "sublevels" [OBS-EI] (Joe, 2026-11-30).
-  - **The `$HubName` sent with `$Lock`** (§1, step 1) has the same form.
+  - **The `$HubName` sent with `$Lock`** (§1, step 1) is the name alone, `$HubName <name>|`, as
+    Verlihub sends it [CAP-verlihub-paladin]. Only the one after login (§7) carries ` - <topic>`.
+    Hub lists read the first one as the hub's name:
+    - te-home.net listed paladin as "sublevels.net hub resurrection // paladin";
+    - it listed thistledown as "sublevels cybernetic imperium // thistledown - hub with
+      experimental services" while thistledown sent the topic form at `$Lock` [OBS-TEHOME]
+      (Joe, 2026-11-30).
+    EiskaltDC++ takes the later `$HubName`, so it still shows the full name.
   - **A hub name containing ` - `** is shown cut short by those clients. The admin console warns
     when an admin sets one.
 - **The message of the day** is sent as **one** main-chat message from the hub bot (P3 §4), as
