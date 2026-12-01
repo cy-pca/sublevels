@@ -62,6 +62,19 @@ class DatabaseError(RuntimeError):
 
 # -- URLs -----------------------------------------------------------------------------------------
 
+NO_DATABASE = ("no database named: give --db URL, set SUBLEVELS_DB_URL, or --env-file the hub's "
+               "environment file (its unit's EnvironmentFile). A default SQLite file would be a "
+               "different database from the running hub's.")
+
+
+def cli_database_url(given: str = "", env=None) -> str:
+    """The database a command-line tool (``sublevels db``, ``sublevels accounts``) works on: the
+    one it is given (``--db``) or ``SUBLEVELS_DB_URL``, never a default file, so it can't open
+    another database than the running hub's without saying so. "" when none is named."""
+    env = os.environ if env is None else env
+    return resolve_url((given or env.get("SUBLEVELS_DB_URL", "")).strip())
+
+
 def resolve_url(url: str = "", data_dir: str = "") -> str:
     """The async URL for ``url``, or for the data directory's file when ``url`` is empty; "" when
     there is neither (no database). Plain driver names get their async drivers."""

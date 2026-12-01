@@ -102,15 +102,18 @@ accounts and documents are not keyed by hub.
 ## By hand
 
 ```sh
-sublevels db [--db URL] upgrade            # to the newest revision
-sublevels db [--db URL] current            # where it is, and the newest
+sublevels db --env-file /etc/sublevels/<hub>.env upgrade     # to the newest revision
+sublevels db --env-file /etc/sublevels/<hub>.env current     # where it is, and the newest
 sublevels db [--db URL] check              # the models and the migrations agree
 sublevels db [--db URL] import --data-dir /var/lib/sublevels/main
-sublevels accounts [--db URL] add NICK --role op    # the password from stdin
+sublevels accounts --env-file /etc/sublevels/<hub>.env add NICK --role op --generate
 sublevels accounts [--db URL] role|exempt|remove|list ...
 ```
 
-`--db` defaults to `SUBLEVELS_DB_URL`, else `$SUBLEVELS_DATA_DIR/sublevels.sqlite3`.
+Each names its database: `--db URL`, `SUBLEVELS_DB_URL`, or `--env-file` the hub's environment
+file (its unit's `EnvironmentFile`, read as `KEY=VALUE` lines, never run). There is no default: a
+default SQLite file would be a different database from the running hub's, so without one of these
+they refuse. Each prints the database it opened (its password redacted) before it changes anything.
 
 ### Changing the schema
 
