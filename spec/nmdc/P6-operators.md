@@ -65,6 +65,9 @@ Typed in main chat or in a private message to the hub bot (P3 §1). The hub answ
 | `!bans [filter]` | op | lists the bans in force |
 | `!info <nick>` | op | the user's client id, account, address, country, client, connection time and recent connections (roadmap D13) |
 | `!topic <text>` | admin | sets the topic, and sends `$HubTopic` (or the hub name) to everyone |
+| `!reg <nick> [role]` | admin | without TX.WTF only: creates a hub account and PMs the admin its one-time password (P2 §4) |
+| `!unreg <nick>`, `!setrole <nick> <role>` | admin | without TX.WTF only: removes an account, or changes its role |
+| `+passwd <new>` | user (registered) | without TX.WTF only, over NMDCS: changes the user's own hub password (P2 §4) |
 | `!bot nick <nick>`, `!bot description <text>` | admin | renames the hub bot, or changes its description (P3 §4) |
 | `!motd set …`, `!rules set …` | admin | edits the documents (also editable in the admin document) |
 
