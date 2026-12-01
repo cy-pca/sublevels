@@ -216,6 +216,30 @@ def hub_config(args: argparse.Namespace) -> HubConfig:
     return cfg
 
 
+def use_txwtf_accounts(hub, plan, reserved, env=None) -> None:
+    """With TX.WTF, its accounts are the hub's (I3, #109): every username a registered nick, an
+    NMDC app password its $MyPass. Hub-local accounts are inactive meanwhile, and named here."""
+    from .identity import local_url, parse_roles
+    from .nmdc.txwtf_accounts import TxwtfAccounts, in_process, over_http
+
+    env = os.environ if env is None else env
+    local = getattr(hub.accounts, "accounts", None) or {}
+    if local:
+        log.warning("accounts: TX.WTF is on, so the hub's own accounts are inactive: %s",
+                    ", ".join(sorted(a["nick"] for a in local.values())))
+    if hasattr(hub.accounts, "stop"):
+        hub.accounts.stop()
+    if plan.mode == "embedded":
+        passwords = in_process(env.get("SUBLEVELS_TXWTF_APP_PASSWORDS", ""))
+    else:
+        passwords = over_http(local_url(plan.url), env.get("SUBLEVELS_TXWTF_SERVICE_TOKEN", ""))
+    accounts = TxwtfAccounts(reserved, passwords, parse_roles(env.get("SUBLEVELS_TXWTF_ROLES", "")))
+    accounts.hub = hub
+    accounts.on_change = hub.refresh_roles
+    hub.accounts = accounts
+    log.info("accounts: TX.WTF's (%s): NMDC logs in with an app password over TLS", plan.mode)
+
+
 def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | None = "off",
           txwtf_listen: str | None = None) -> int:
     """Serve until the host stops; returns its exit status."""
@@ -246,6 +270,8 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
         if not txwtf_db:
             log.warning("reserved nicks: no TX.WTF database URL (TXWTF_DB_URL), so TX.WTF's "
                         "usernames can't be read and no nick is refused as an account's")
+    if plan.mode != "off":
+        use_txwtf_accounts(server.hub, plan, reserved)
     server.service.txwtf = plan.as_tree()
     authenticate(server, plan)
     host = server.host

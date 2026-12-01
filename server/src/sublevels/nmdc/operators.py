@@ -274,6 +274,8 @@ class Operators:
         password. The hashing runs off the hub's loop, and the answer follows."""
         hub = self.hub
         accounts = hub.accounts
+        if getattr(accounts, "source", "") == "txwtf":
+            return ["Your password is TX.WTF's: change it, or make a new NMDC app password, there."]
         if not s.account or not hasattr(accounts, "put"):
             return ["+passwd is for registered nicks, logged in with their password."]
         if hub.config.password_requires_tls and not s.tls:
@@ -354,7 +356,7 @@ class Operators:
         hub = self.hub
         accounts = hub.accounts
         if not hasattr(accounts, "put"):
-            return ["This hub's accounts aren't its own: see !help."]
+            return [self.not_ours()]
         from .accounts import _key
         from .passwords import generate_password, hash_password
 
@@ -376,12 +378,18 @@ class Operators:
 
         return self._off_loop(s, lambda: hash_password(password), then, private=True)
 
+    def not_ours(self) -> str:
+        if getattr(self.hub.accounts, "source", "") == "txwtf":
+            return ("This hub's accounts are TX.WTF's: register there, and log in here with an "
+                    "NMDC app password made there.")
+        return "This hub has no accounts of its own."
+
     def new_account_problem(self, nick: str, role: str) -> str:
         """Why ``nick`` can't be registered with ``role`` ("" when it can)."""
         from .accounts import ROLES, _key
 
         if not hasattr(self.hub.accounts, "put"):
-            return "This hub's accounts aren't its own."
+            return self.not_ours()
         if role not in ROLES:
             return f"A role is one of {', '.join(ROLES)}."
         why = self.hub.nick_problem(nick, relay=False)
@@ -412,7 +420,7 @@ class Operators:
         hub = self.hub
         accounts = hub.accounts
         if not hasattr(accounts, "remove"):
-            return ["This hub's accounts aren't its own: see !help."]
+            return [self.not_ours()]
         if not accounts.remove(nick):
             return [f"{nick} has no account."]
         hub.oplog("unregister", s.nick, nick, "")
@@ -424,7 +432,7 @@ class Operators:
         hub = self.hub
         accounts = hub.accounts
         if not hasattr(accounts, "put"):
-            return ["This hub's accounts aren't its own: see !help."]
+            return [self.not_ours()]
         from .accounts import ROLES, _key
 
         if role not in ROLES:
