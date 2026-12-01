@@ -3,9 +3,11 @@ nick, logged in with an NMDC app password over TLS, checked off the hub's loop; 
 accounts are closed; hub-local accounts are inactive."""
 
 import asyncio
+import base64
 import logging
 import sys
 import types
+from dataclasses import dataclass
 
 from nmdc_fakes import World, myinfo
 from sublevels.nmdc import HubConfig
@@ -14,26 +16,28 @@ from sublevels.nmdc.txwtf_accounts import OverHttp, TxwtfAccounts, in_process
 from sublevels.reserved import ReservedNames, fold
 from sublevels.txwtf_service import TxwtfPlan
 
-JOE = {"username": "tfx", "enabled": True, "is_admin": True, "groups": [],
-       "app_password_id": "ap1"}
+JOE = {"username": "tfx", "groups": ["sublevels-admins"], "app_password_id": "1",
+       "user_id": "7"}
+ROLES = {"sublevels-admins": "admin", "sublevels-ops": "op"}
+
+
+@dataclass(frozen=True)
+class Rev:  # T2's AppPasswordRevocation
+    user_id: int
+    username: str
+    app_password_ids: tuple
+    scopes: tuple
+    reason: str
 
 
 class Passwords:
-    """T2's checks, stubbed: tfx's NMDC app password is "app-pw-1"."""
-
-    def __init__(self):
-        self.revoked: set[str] = set()
-        self.asked = 0
+    """T2's check, stubbed: tfx's NMDC app password is "app-pw-1"."""
 
     async def check(self, username, password):
-        self.asked += 1
         await asyncio.sleep(0)
         if fold(username) == "tfx" and password == "app-pw-1":
             return dict(JOE)
         return None
-
-    async def valid(self, app_password_id):
-        return app_password_id not in self.revoked
 
 
 def names(*usernames):
@@ -43,7 +47,8 @@ def names(*usernames):
 
 
 def hub(passwords=None, **cfg):
-    acc = TxwtfAccounts(names("tfx", "ada"), passwords if passwords is not None else Passwords())
+    acc = TxwtfAccounts(names("tfx", "ada"), passwords if passwords is not None else Passwords(),
+                        ROLES)
     w = World(HubConfig(**cfg), accounts=acc)
     acc.hub = w.hub
     return w, acc
@@ -94,18 +99,20 @@ def test_the_right_password_takes_over_a_live_login():
     asyncio.run(go())
 
 
-def test_revoked_app_passwords_and_removed_accounts_are_logged_out():
+def test_revocations_and_removed_accounts_log_out():
     async def go():
-        p = Passwords()
-        w, acc = hub(p)
+        w, acc = hub()
+        s, conn = await login(w, "tfx", "app-pw-1")
+        assert acc.revoked(Rev(7, "tfx", (2,), ("nmdc",), "revoked")) == []  # another app password
+        assert acc.revoked(Rev(7, "tfx", (1,), ("nmdc",), "revoked")) == ["tfx"]
+        assert s.state == "closed" and "revoked" in s.close_reason
+        assert any("Logged out: its NMDC app password was revoked." in m for m in conn.messages())
+        s, conn = await login(w, "tfx", "app-pw-1")
+        assert acc.revoked(Rev(7, "tfx", (), (), "account_disabled")) == ["tfx"]
+        assert "disabled" in s.close_reason
         s, conn = await login(w, "tfx", "app-pw-1")
         assert await acc.recheck_now() == []
-        p.revoked.add("ap1")
-        assert await acc.recheck_now() == ["tfx"]
-        assert s.state == "closed" and "revoked" in s.close_reason
-        p.revoked.clear()
-        s, conn = await login(w, "tfx", "app-pw-1")
-        acc.names.names.discard("tfx")  # the account removed (or disabled) in TX.WTF
+        acc.names.names.discard("tfx")  # removed in TX.WTF
         assert await acc.recheck_now() == ["tfx"] and "gone" in s.close_reason
     asyncio.run(go())
 
@@ -128,7 +135,7 @@ def test_turning_txwtf_on_makes_local_accounts_inactive(caplog):
     w = World(HubConfig(), accounts=local)
     with caplog.at_level(logging.WARNING, logger="sublevels"):
         use_txwtf_accounts(w.hub, TxwtfPlan("external", "https://tx.example"), names("tfx"),
-                           env={"SUBLEVELS_TXWTF_SERVICE_TOKEN": "svc"})
+                           env={"SUBLEVELS_TXWTF_CLIENT_ID": "hub"})
     assert isinstance(w.hub.accounts, TxwtfAccounts) and w.hub.accounts.hub is w.hub
     assert "inactive: Dora" in caplog.text
     assert not w.hub.accounts.is_registered("dora") and w.hub.accounts.is_registered("TFX")
@@ -156,34 +163,53 @@ def test_the_adapters():
     async def go():
         calls = []
 
-        async def post(url, token, body):
-            calls.append((url, token, body))
-            return (200, dict(JOE)) if body["password"] == "app-pw-1" else (401, None)
+        async def post(url, auth, form):
+            calls.append((url, auth, form))
+            if form["password"] == "app-pw-1":
+                return 200, {"active": True, "user_id": 7, "username": "tfx",
+                             "groups": ["sublevels-ops"], "scope": "nmdc", "app_password_id": 1}
+            return 401, {"active": False}
 
-        async def get(url, token):
-            calls.append((url, token))
-            return (404, None) if "/gone/" in url else (200, {"valid": True})
-
-        h = OverHttp("https://tx.example/", "svc", post=post, get=get)
-        assert (await h.check("tfx", "app-pw-1"))["username"] == "tfx"
+        h = OverHttp("https://tx.example/", "hub-client", "s3cret", post=post)
+        got = await h.check("tfx", "app-pw-1")
+        assert got == {"username": "tfx", "groups": ["sublevels-ops"], "app_password_id": "1",
+                       "user_id": "7"}
         assert await h.check("tfx", "nope") is None
-        assert calls[0] == ("https://tx.example/user/app-passwords/check", "svc",
-                            {"username": "tfx", "password": "app-pw-1", "scope": "nmdc"})
-        assert await h.valid("ap1") and not await h.valid("gone")
+        url, auth, form = calls[0]
+        assert url == "https://tx.example/oauth/app-passwords/check"
+        assert auth == "Basic " + base64.b64encode(b"hub-client:s3cret").decode()
+        assert form == {"username": "tfx", "password": "app-pw-1", "scope": "nmdc"}
 
+        @dataclass(frozen=True)
+        class AppPasswordAccount:
+            user_id: int
+            username: str
+            groups: tuple
+            app_password_id: int
+            scope: str
+
+        listeners = []
         mod = types.ModuleType("fake_txwtf_t2")
 
-        async def check_app_password(username, password, scope):
+        async def check_app_password(username, password, scope="nmdc", *, engine=None):
             assert scope == "nmdc"
-            return dict(JOE) if password == "app-pw-1" else None
+            if password == "app-pw-1":
+                return AppPasswordAccount(7, "tfx", ("sublevels-admins",), 1, "nmdc")
+            return None
 
-        async def app_password_valid(app_password_id):
-            return app_password_id == "ap1"
+        def add_revocation_listener(cb):
+            listeners.append(cb)
+            return lambda: listeners.remove(cb)
         mod.check_app_password = check_app_password
-        mod.app_password_valid = app_password_valid
+        mod.add_revocation_listener = add_revocation_listener
         sys.modules["fake_txwtf_t2"] = mod
         p = in_process("fake_txwtf_t2")
-        assert (await p.check("tfx", "app-pw-1"))["is_admin"] and await p.valid("ap1")
-        assert not await p.valid("ap2")
+        assert (await p.check("tfx", "app-pw-1"))["groups"] == ["sublevels-admins"]
+        assert await p.check("tfx", "x") is None
         assert in_process("no_such_module_t2") is None
+        acc = TxwtfAccounts(names("tfx"), p, ROLES)
+        acc.start(lambda delay, fn: None, asyncio.get_running_loop())
+        assert listeners == [acc.revoked]
+        acc.stop()
+        assert listeners == []
     asyncio.run(go())

@@ -4,133 +4,136 @@ P2 §4, #109).
 When the hub has a TX.WTF (embedded, or the one it is configured with), its accounts are TX.WTF's
 and nobody else's: hub-local accounts are inactive (server.py warns, naming them). Every TX.WTF
 username is a registered nick: ``$ValidateNick`` gets ``$GetPass``, over TLS only
-(``password_requires_tls``), and ``$MyPass`` is an **NMDC app password** made in TX.WTF (txwtf T2),
-never the account's own password. The check runs off the hub's loop (``check_async``); a wrong
-one gets ``$BadPass`` and P2 §4's rate limit, as for hub-local accounts. Roles come from TX.WTF as
-the relay's hook gives them (identity.roles_of: a site admin is ``admin``,
-``SUBLEVELS_TXWTF_ROLES`` maps groups to ``op`` or ``admin``).
+(``password_requires_tls``), and ``$MyPass`` is an **NMDC app password** made in TX.WTF (txwtf T2,
+cy-pca/txwtf#25), never the account's own password. The check runs off the hub's loop
+(``check_async``); a wrong one gets ``$BadPass`` and P2 §4's rate limit, as for hub-local
+accounts. Roles come from the account's TX.WTF groups through ``SUBLEVELS_TXWTF_ROLES``
+(``group=op|admin``), as the relay hook maps them.
 
-Each account's logins are checked again every ``RECHECK`` seconds: one whose app password was
-revoked, or whose account was disabled or removed, is closed.
+TX.WTF's side (:class:`AppPasswords`):
 
-TX.WTF's side is :class:`AppPasswords`:
+- **in process**, with an embedded TX.WTF (:func:`in_process`): ``check_app_password(username,
+  password, scope="nmdc")`` (an ``AppPasswordAccount`` or None), and revocations pushed to the hub
+  as they happen (``add_revocation_listener``): a revoked app password closes its logins, a
+  disabled account all of its logins;
+- **over HTTP**, with a TX.WTF elsewhere (:func:`over_http`): ``POST /oauth/app-passwords/check``
+  (form fields), authenticated as the hub's confidential OAuth client
+  (``SUBLEVELS_TXWTF_CLIENT_ID`` and ``SUBLEVELS_TXWTF_CLIENT_SECRET_FILE``). TX.WTF has no route
+  to ask whether an app password is still good, so an external hub learns of a revocation at the
+  next login; an account TX.WTF removes is logged out by the re-check below.
 
-- **in process** (:func:`in_process`), with an embedded TX.WTF: ``check_app_password(username,
-  password, scope="nmdc")`` and ``app_password_valid(app_password_id)``, imported from
-  ``SUBLEVELS_TXWTF_APP_PASSWORDS`` (``module`` or ``module:check,valid``);
-- **over HTTP** (:func:`over_http`), with a TX.WTF elsewhere: ``POST /user/app-passwords/check``
-  and ``GET /user/app-passwords/<id>/valid``, with the service's bearer
-  (``SUBLEVELS_TXWTF_SERVICE_TOKEN``).
-
-The checks answer the account (``username``, ``enabled``, ``is_admin``, ``groups``,
-``app_password_id``) or None. Until txwtf ships T2, no NMDC password is accepted, and the hub
-says why once.
+Every ``RECHECK`` seconds the logged-in accounts are checked against TX.WTF's usernames (the
+reserved list): one TX.WTF no longer has is logged out. Until TX.WTF has T2, no NMDC password is
+accepted, and the hub says why once. A password is never logged, nor an app password's id with a
+username.
 """
 
 from __future__ import annotations
 
+import base64
 import importlib
 import logging
 from typing import Any, Awaitable, Callable, Protocol
 
-from ..identity import roles_of
 from ..reserved import fold
 
 log = logging.getLogger("sublevels.accounts")
 
-RECHECK = 300.0  # seconds between re-checks of the logged-in accounts' app passwords
+RECHECK = 300.0  # seconds between re-checks of the logged-in accounts against TX.WTF's usernames
 SCOPE = "nmdc"
-DEFAULT_MODULE = "txwtf.core.app_passwords"
+MODULE = "txwtf.core.app_passwords"
+
+
+def account_dict(got: Any) -> dict | None:
+    """T2's ``AppPasswordAccount`` (or the HTTP route's JSON) as {username, groups, id}."""
+    if got is None:
+        return None
+    if isinstance(got, dict):
+        if got.get("active") is False:
+            return None
+        g = got
+    else:
+        g = {k: getattr(got, k, None) for k in ("username", "groups", "app_password_id",
+                                                "user_id", "scope")}
+    if not g.get("username"):
+        return None
+    return {"username": str(g["username"]), "groups": [str(x) for x in g.get("groups") or ()],
+            "app_password_id": str(g.get("app_password_id") or ""),
+            "user_id": str(g.get("user_id") or "")}
+
+
+def roles_from_groups(groups, mapping: dict[str, str]) -> list[str]:
+    """The hub's roles for TX.WTF group names, through SUBLEVELS_TXWTF_ROLES (identity.py's)."""
+    roles = {mapping[g] for g in groups if g in mapping}
+    if "admin" in roles:
+        roles.add("op")
+    return sorted(roles)
 
 
 class AppPasswords(Protocol):
     async def check(self, username: str, password: str) -> dict | None: ...
 
-    async def valid(self, app_password_id: str) -> bool: ...
-
 
 class InProcess:
-    """An embedded TX.WTF's own functions."""
+    """An embedded TX.WTF's own functions (T2)."""
 
-    def __init__(self, check: Callable[..., Awaitable[Any]],
-                 valid: Callable[[str], Awaitable[Any]] | None):
+    def __init__(self, check: Callable[..., Awaitable[Any]], listen=None):
         self._check = check
-        self._valid = valid
+        self.listen = listen  # add_revocation_listener, when there is one
 
     async def check(self, username: str, password: str) -> dict | None:
-        got = await self._check(username, password, scope=SCOPE)
-        return got if isinstance(got, dict) else None
-
-    async def valid(self, app_password_id: str) -> bool:
-        if self._valid is None or not app_password_id:
-            return True  # nothing to ask: the account's own state still counts (TxwtfAccounts)
-        return bool(await self._valid(app_password_id))
+        return account_dict(await self._check(username, password, scope=SCOPE))
 
 
 def in_process(spec: str = "") -> InProcess | None:
-    """The embedded TX.WTF's app-password functions, or None (no T2 yet: said once)."""
-    spec = spec or DEFAULT_MODULE
-    module, _, names = spec.partition(":")
-    check_name, _, valid_name = (names or "check_app_password,app_password_valid").partition(",")
+    """The embedded TX.WTF's app passwords (``module``, default txwtf.core.app_passwords), or
+    None (no T2 yet: said once)."""
+    module = spec or MODULE
     try:
         mod = importlib.import_module(module)
-        check = getattr(mod, check_name)
+        check = mod.check_app_password
     except (ImportError, AttributeError) as e:
         log.warning("accounts: TX.WTF's NMDC app passwords aren't available (%s: %s): no NMDC "
-                    "password is accepted until txwtf has them (T2)", spec, type(e).__name__)
+                    "password is accepted until txwtf has them (T2)", module, type(e).__name__)
         return None
-    return InProcess(check, getattr(mod, valid_name, None) if valid_name else None)
+    return InProcess(check, getattr(mod, "add_revocation_listener", None))
 
 
 class OverHttp:
-    """A TX.WTF elsewhere, with the service's bearer."""
+    """A TX.WTF elsewhere, asked as the hub's confidential OAuth client."""
 
-    def __init__(self, base_url: str, token: str, post=None, get=None):
+    def __init__(self, base_url: str, client_id: str, client_secret: str, post=None):
         self.base = base_url.rstrip("/")
-        self.token = token
-        self._post = post or _http_post
-        self._get = get or _http_get
+        self.auth = "Basic " + base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
+        self._post = post or _http_post_form
 
     async def check(self, username: str, password: str) -> dict | None:
-        status, body = await self._post(f"{self.base}/user/app-passwords/check", self.token,
+        status, body = await self._post(f"{self.base}/oauth/app-passwords/check", self.auth,
                                         {"username": username, "password": password,
                                          "scope": SCOPE})
-        return body if status == 200 and isinstance(body, dict) else None
-
-    async def valid(self, app_password_id: str) -> bool:
-        if not app_password_id:
-            return True
-        status, body = await self._get(
-            f"{self.base}/user/app-passwords/{app_password_id}/valid", self.token)
-        if status == 200 and isinstance(body, dict):
-            return bool(body.get("valid"))
-        # gone (404, 410): revoked; anything else (TX.WTF away, a bad service token) keeps the login
-        return status not in (404, 410)
+        if status == 401 and isinstance(body, dict) and body.get("error") == "unauthorized_client":
+            log.warning("accounts: TX.WTF refused the hub's OAuth client (%s): it must be a "
+                        "confidential client", self.base)
+        return account_dict(body) if status == 200 and isinstance(body, dict) else None
 
 
-def over_http(base_url: str, token: str) -> OverHttp | None:
-    if not token:
-        log.warning("accounts: no SUBLEVELS_TXWTF_SERVICE_TOKEN for %s: no NMDC password is "
-                    "accepted", base_url)
+def over_http(base_url: str, client_id: str, client_secret: str) -> OverHttp | None:
+    if not (client_id and client_secret):
+        log.warning("accounts: no OAuth client for %s (SUBLEVELS_TXWTF_CLIENT_ID and "
+                    "SUBLEVELS_TXWTF_CLIENT_SECRET_FILE): no NMDC password is accepted", base_url)
         return None
-    return OverHttp(base_url, token)
+    return OverHttp(base_url, client_id, client_secret)
 
 
-async def _http_post(url: str, token: str, body: dict) -> tuple[int, Any]:
+async def _http_post_form(url: str, auth: str, form: dict) -> tuple[int, Any]:
     import httpx
 
     async with httpx.AsyncClient(timeout=5.0) as client:
-        r = await client.post(url, json=body, headers={"Authorization": f"Bearer {token}"})
+        r = await client.post(url, data=form, headers={"Authorization": auth})
         try:
             return r.status_code, r.json()
         except ValueError:
             return r.status_code, None
-
-
-async def _http_get(url: str, token: str) -> tuple[int, Any]:
-    from ..identity import _http_fetch
-
-    return await _http_fetch(url, token)
 
 
 class TxwtfAccounts:
@@ -150,6 +153,7 @@ class TxwtfAccounts:
         self.on_change = None
         self.timer = None
         self.hub = None  # for the re-check's closes (server.py sets it)
+        self._remove = None  # the revocation listener's remover (embedded)
 
     def is_registered(self, nick: str) -> bool:
         return self.names is not None and self.names.holds(nick)
@@ -165,12 +169,11 @@ class TxwtfAccounts:
         except Exception as e:  # noqa: BLE001 - TX.WTF away: refused, never let in
             log.warning("accounts: asking TX.WTF about %s failed: %s", nick, type(e).__name__)
             return False
-        if not user or user.get("enabled") is False or fold(str(user.get("username") or "")) \
-                != fold(nick):
+        if not user or fold(user["username"]) != fold(nick):
             return False
-        self.logged[fold(nick)] = {"username": str(user["username"]),
-                                   "roles": roles_of(user, self.mapping),
-                                   "grant": str(user.get("app_password_id") or "")}
+        self.logged[fold(nick)] = {"username": user["username"],
+                                   "roles": roles_from_groups(user["groups"], self.mapping),
+                                   "grant": user["app_password_id"]}
         if len(self.logged) > 4096:
             self.logged.pop(next(iter(self.logged)))
         return True
@@ -185,40 +188,54 @@ class TxwtfAccounts:
     def location_exempt(self, nick: str) -> bool:
         return False
 
-    # -- the re-check: revoked app passwords, disabled or removed accounts -----------------------
+    # -- logging out: revocations (embedded), and accounts TX.WTF no longer has ----------------
 
-    async def recheck_now(self) -> list[str]:
-        """Close the NMDC logins of accounts whose app password was revoked, or that TX.WTF no
-        longer has (removed or disabled: gone from the reserved names). The nicks closed."""
+    def _log_out(self, username: str, why: str, grants: set[str] | None = None) -> list[str]:
+        """Close ``username``'s NMDC logins (only those on ``grants``, when given)."""
         hub = self.hub
         if hub is None:
             return []
         closed = []
         for u in list(hub.users.values()):
-            if not u.account:
+            if not u.account or fold(u.account) != fold(username) or u.state == "closed":
                 continue
             entry = self.logged.get(fold(u.account))
-            why = ""
-            if entry is None or not self.is_registered(u.account):
-                why = "its TX.WTF account is gone"
-            elif self.passwords is not None:
-                try:
-                    if not await self.passwords.valid(entry["grant"]):
-                        why = "its NMDC app password was revoked"
-                except Exception as e:  # noqa: BLE001 - TX.WTF away: keep the login
-                    log.info("accounts: re-checking %s failed: %s", u.account, type(e).__name__)
-            if why and u.state != "closed":
-                hub.bot_say(u, f"Logged out: {why}.")
-                hub.oplog("txwtf_logout", "hub", u.nick, why)
-                hub.close(u, why)
-                self.logged.pop(fold(u.account), None)
-                closed.append(u.nick)
+            if grants is not None and (entry is None or entry["grant"] not in grants):
+                continue
+            hub.bot_say(u, f"Logged out: {why}.")
+            hub.oplog("txwtf_logout", "hub", u.nick, why)
+            hub.close(u, why)
+            self.logged.pop(fold(u.account), None)
+            closed.append(u.nick)
+        return closed
+
+    def revoked(self, rev) -> list[str]:
+        """T2's revocation listener (embedded): an ``AppPasswordRevocation``'s app passwords close
+        their logins; a disabled account closes all of its logins."""
+        username = str(getattr(rev, "username", "") or "")
+        if getattr(rev, "reason", "") == "account_disabled":
+            return self._log_out(username, "its TX.WTF account was disabled")
+        grants = {str(i) for i in getattr(rev, "app_password_ids", ()) or ()}
+        return self._log_out(username, "its NMDC app password was revoked", grants)
+
+    async def recheck_now(self) -> list[str]:
+        """Log out the accounts TX.WTF no longer has (gone from its usernames). The nicks closed."""
+        hub = self.hub
+        if hub is None:
+            return []
+        closed = []
+        for u in list(hub.users.values()):
+            if u.account and u.state != "closed" and not self.is_registered(u.account):
+                closed += self._log_out(u.account, "its TX.WTF account is gone")
         return closed
 
     def start(self, call_later, loop=None) -> None:
         import asyncio
 
         self._loop = loop or asyncio.get_event_loop()
+        listen = getattr(self.passwords, "listen", None)
+        if listen is not None and self._remove is None:  # embedded: revocations as they happen
+            self._remove = listen(self.revoked)
 
         def again():
             self._loop.create_task(self.recheck_now())
@@ -229,3 +246,9 @@ class TxwtfAccounts:
         if self.timer is not None:
             self.timer.cancel()
             self.timer = None
+        if self._remove is not None:
+            try:
+                self._remove()
+            except Exception:  # noqa: BLE001 - TX.WTF's; nothing to keep
+                pass
+            self._remove = None

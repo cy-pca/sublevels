@@ -231,8 +231,13 @@ def use_txwtf_accounts(hub, plan, reserved, env=None) -> None:
         hub.accounts.stop()
     if plan.mode == "embedded":
         passwords = in_process(env.get("SUBLEVELS_TXWTF_APP_PASSWORDS", ""))
-    else:
-        passwords = over_http(local_url(plan.url), env.get("SUBLEVELS_TXWTF_SERVICE_TOKEN", ""))
+    else:  # as the hub's confidential OAuth client (IDENTITY.md §3)
+        secret = ""
+        path = env.get("SUBLEVELS_TXWTF_CLIENT_SECRET_FILE", "")
+        if path:
+            with open(path, encoding="utf-8") as f:
+                secret = f.readline().strip()
+        passwords = over_http(local_url(plan.url), env.get("SUBLEVELS_TXWTF_CLIENT_ID", ""), secret)
     accounts = TxwtfAccounts(reserved, passwords, parse_roles(env.get("SUBLEVELS_TXWTF_ROLES", "")))
     accounts.hub = hub
     accounts.on_change = hub.refresh_roles
