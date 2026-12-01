@@ -314,7 +314,10 @@ class Hub:
         """The bot's key and $MyINFO, from config.bot_nick and config.bot_description (P3 §4)."""
         bot = self.config.bot_nick
         self.bot_key = nick_key(bot)
-        self.bot_info = self._enc(f"$MyINFO $ALL {bot} {escape(self.config.bot_description)}$ $"
+        # With a client tag, as Verlihub's bots have theirs (<Verlihub V:…>): hub lists and
+        # clients read the hub's software from it too (P3 §4, #118).
+        self.bot_info = self._enc(f"$MyINFO $ALL {bot} {escape(self.config.bot_description)}"
+                                  f"<sublevels V:{__version__},M:A,H:0/0/1,S:0>$ $"
                                   f"Hub\x01$$0$|")
 
     # -- plumbing ----------------------------------------------------------------------------------
@@ -540,7 +543,9 @@ class Hub:
             self.close(s, "plain connection to a TLS-only hub")
             return s
         s.lock = make_lock()
-        self._write(s, b"$Lock " + s.lock + f" Pk=sublevels{__version__}|".encode())
+        # "Pk=sublevels <version>", with a space, as Verlihub's "Pk=Verlihub 1.7.0.0" (P1 §4,
+        # #118): hub lists show the software from it.
+        self._write(s, b"$Lock " + s.lock + f" Pk=sublevels {__version__}|".encode())
         # The name alone here, as Verlihub sends it: hub lists' pingers (te-home's) take this one
         # as the hub's name. After login, " - <topic>" too (P2 §7).
         self.send(s, self.hub_name_line(full=False))
