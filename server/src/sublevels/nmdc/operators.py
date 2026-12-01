@@ -13,6 +13,7 @@ room's messages do not carry.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -32,7 +33,7 @@ HELP = [
     ("user", "+help", "this list"),
     ("user", "+motd", "the message of the day"),
     ("user", "+rules", "the hub's rules"),
-    ("account", "+passwd <current> <new>", "change your password (over TLS)"),
+    ("account", "+passwd [<current>] <new>", "change your password (over TLS)"),
     ("op", "!kick <nick> [reason]", "disconnect a user (a warning: no ban)"),
     ("op", "!redirect <nick> <address> [reason]", "send a user to another hub"),
     ("op", "!ban <target> <duration> [reason]", "ban nick:, id:, ip:, net: or account: for "
@@ -45,6 +46,10 @@ HELP = [
     ("admin", "!rules set <text>", "replace the rules (\\n for a new line)"),
     ("admin", "!bot nick <nick>", "rename the hub bot"),
     ("admin", "!bot description <text>", "change the hub bot's description"),
+    ("admin", "!reg <nick> [role]", "register a nick (user, op or admin); its password comes to "
+                                    "you alone, once, by PM"),
+    ("admin", "!unreg <nick>", "remove a nick's account"),
+    ("admin", "!setrole <nick> <role>", "change an account's role"),
 ]
 
 
@@ -261,11 +266,12 @@ class Operators:
 
     # -- +passwd (migration gap G4) -----------------------------------------------------------------
 
-    def passwd(self, s, rest: str) -> list[str]:
-        """``+passwd <current> <new>``: a registered user, logged in with their password, sets a
-        new one (the one-time passwords of MIGRATION 3.2 option B are changed this way). Over TLS
-        when the hub takes passwords only over TLS; the line goes to no one else (P6 §3), and
-        neither password is logged. A wrong current password counts as a wrong login password."""
+    def passwd(self, s, rest: str, private: bool = True) -> list[str]:
+        """``+passwd [<current>] <new>``: a registered user, logged in with their password, sets a
+        new one (a password from !reg or the CLI is changed this way). Over TLS when the hub takes
+        passwords only over TLS; the line goes to no one else (P6 §3), and neither password is
+        logged. The current one, when given, is checked; a wrong one counts as a wrong login
+        password. The hashing runs off the hub's loop, and the answer follows."""
         hub = self.hub
         accounts = hub.accounts
         if not s.account or not hasattr(accounts, "put"):
@@ -273,35 +279,164 @@ class Operators:
         if hub.config.password_requires_tls and not s.tls:
             return ["Change your password over TLS (nmdcs://): this connection is in the clear."]
         args = rest.split()
-        if len(args) != 2:
-            return ["Usage: +passwd <current password> <new password>"]
-        old, new = args
-        now = hub.clock()
-        if not accounts.check(s.account, old):
-            from .limits import Window
-
-            w = hub._bad_pass.setdefault(s.identity, Window(hub.limits.bad_password_count,
-                                                            hub.limits.bad_password_window))
-            w.hit(now)
-            hub.counters.refuse("passwd_wrong")
-            hub.oplog("refused_passwd", s.nick, s.account, "wrong current password")
-            if not w.room(now):
-                hub.close(s, "password retries exhausted")
-                return []
-            return ["That is not your current password."]
+        if len(args) not in (1, 2):
+            return ["Usage: +passwd [<current password>] <new password>"]
+        old, new = (args[0], args[1]) if len(args) == 2 else ("", args[0])
         if not PASSWORD_MIN <= len(new) <= PASSWORD_MAX:
             return [f"A password is {PASSWORD_MIN} to {PASSWORD_MAX} characters."]
-        if new == old:
+        if old and new == old:
             return ["That is your current password."]
-        if "|" in new or any(ord(c) < 32 for c in new):
-            return ["A password can't have | or control characters: $MyPass couldn't send it."]
-        from .accounts import _key, hash_password
+        if "|" in new or "$" in new or any(ord(c) < 32 for c in new):
+            return ["A password can't have | $ or control characters: $MyPass couldn't send it."]
+        from .accounts import _key
+        from .passwords import hash_password, verify_password
 
-        a = accounts.accounts[_key(s.account)]
-        accounts.put(a["nick"], hash_password(new), a["role"], a["location_exempt"])
-        hub.counters.add("passwd")
-        hub.oplog("passwd", s.nick, s.account, "")
-        return ["Password changed. Use the new one from your next login."]
+        stored = accounts.accounts[_key(s.account)]["password"]
+
+        def work():
+            return (not old or verify_password(old, stored)), hash_password(new)
+
+        def then(result) -> list[str]:
+            right, fresh = result
+            now = hub.clock()
+            if not right:
+                from .limits import Window
+
+                w = hub._bad_pass.setdefault(s.identity, Window(hub.limits.bad_password_count,
+                                                                hub.limits.bad_password_window))
+                w.hit(now)
+                hub.counters.refuse("passwd_wrong")
+                hub.oplog("refused_passwd", s.nick, s.account, "wrong current password")
+                if not w.room(now):
+                    hub.close(s, "password retries exhausted")
+                    return []
+                return ["That is not your current password."]
+            a = accounts.accounts.get(_key(s.account))
+            if a is None:
+                return ["Your account was removed meanwhile."]
+            accounts.put(a["nick"], fresh, a["role"], a["location_exempt"])
+            hub.counters.add("passwd")
+            hub.oplog("passwd", s.nick, s.account, "")
+            return ["Password changed. Use the new one from your next login."]
+
+        return self._off_loop(s, work, then, private)
+
+    def _off_loop(self, s, work, then, private: bool = True) -> list[str]:
+        """``work()`` (password hashing) on the hashing pool, then ``then(result)``'s lines to
+        ``s``; at once where there is no running loop (the tests' World)."""
+        hub = self.hub
+        say = hub.bot_pm_lines if private else hub.bot_say_lines
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return then(work())
+        from .passwords import run_hashing
+
+        def done(f) -> None:
+            if f.cancelled() or s.state == "closed":
+                return
+            if f.exception() is not None:
+                log.warning("accounts: %s", type(f.exception()).__name__)
+                say(s, ["That didn't work: try again."])
+                return
+            lines = then(f.result())
+            if lines:
+                say(s, lines)
+        loop.create_task(run_hashing(work)).add_done_callback(done)
+        return []
+
+    # -- accounts (P6 §3, #109): !reg, !unreg, !setrole ----------------------------------------------
+
+    def register(self, s, nick: str, role: str) -> list[str]:
+        """``!reg <nick> [role]``: a hub-local account with a password made here, sent to the
+        admin alone, once, by PM (never logged); its owner logs in with it and changes it with
+        +passwd."""
+        hub = self.hub
+        accounts = hub.accounts
+        if not hasattr(accounts, "put"):
+            return ["This hub's accounts aren't its own: see !help."]
+        from .accounts import _key
+        from .passwords import generate_password, hash_password
+
+        problem = self.new_account_problem(nick, role)
+        if problem:
+            return [problem]
+        password = generate_password()
+
+        def then(fresh) -> list[str]:
+            if _key(nick) in accounts.accounts:
+                return [f"{nick} is registered already."]
+            accounts.put(nick, fresh, role)
+            hub.oplog("register", s.nick, nick, role)
+            if hasattr(hub, "refresh_roles"):
+                hub.refresh_roles()
+            hub.bot_pm(s, f"{nick}'s password, shown this once: {password} . They log in with it "
+                          "(over TLS) and change it with +passwd.")
+            return [f"Registered {nick} ({role})."]
+
+        return self._off_loop(s, lambda: hash_password(password), then, private=True)
+
+    def new_account_problem(self, nick: str, role: str) -> str:
+        """Why ``nick`` can't be registered with ``role`` ("" when it can)."""
+        from .accounts import ROLES, _key
+
+        if not hasattr(self.hub.accounts, "put"):
+            return "This hub's accounts aren't its own."
+        if role not in ROLES:
+            return f"A role is one of {', '.join(ROLES)}."
+        why = self.hub.nick_problem(nick, relay=False)
+        if why and why != "taken":
+            return f"{nick!r} can't be a nick ({why})."
+        if _key(nick) in self.hub.accounts.accounts:
+            return f"{nick} is registered already: !setrole changes its role."
+        return ""
+
+    async def add_account(self, actor: str, nick: str, role: str) -> dict:
+        """The console's account_add (#109): as !reg, the password in the reply alone."""
+        from .accounts import _key
+        from .passwords import generate_password, hash_password, run_hashing
+
+        problem = self.new_account_problem(nick, role)
+        if problem:
+            return {"ok": False, "error": problem}
+        password = generate_password()
+        fresh = await run_hashing(hash_password, password)
+        if _key(nick) in self.hub.accounts.accounts:
+            return {"ok": False, "error": f"{nick} is registered already."}
+        self.hub.accounts.put(nick, fresh, role)
+        self.hub.oplog("register", actor, nick, role)
+        self.hub.refresh_roles()
+        return {"ok": True, "nick": nick, "role": role, "password": password}
+
+    def unregister(self, s, nick: str) -> list[str]:
+        hub = self.hub
+        accounts = hub.accounts
+        if not hasattr(accounts, "remove"):
+            return ["This hub's accounts aren't its own: see !help."]
+        if not accounts.remove(nick):
+            return [f"{nick} has no account."]
+        hub.oplog("unregister", s.nick, nick, "")
+        if hasattr(hub, "refresh_roles"):
+            hub.refresh_roles()
+        return [f"Removed {nick}'s account."]
+
+    def set_role(self, s, nick: str, role: str) -> list[str]:
+        hub = self.hub
+        accounts = hub.accounts
+        if not hasattr(accounts, "put"):
+            return ["This hub's accounts aren't its own: see !help."]
+        from .accounts import ROLES, _key
+
+        if role not in ROLES:
+            return [f"A role is one of {', '.join(ROLES)}."]
+        a = accounts.accounts.get(_key(nick))
+        if a is None:
+            return [f"{nick} has no account: !reg makes one."]
+        accounts.put(a["nick"], a["password"], role, a["location_exempt"])
+        hub.oplog("set_role", s.nick, a["nick"], role)
+        if hasattr(hub, "refresh_roles"):
+            hub.refresh_roles()
+        return [f"{a['nick']} is {role} now."]
 
     # -- the hub commands (P6 §3) ------------------------------------------------------------------
 
@@ -312,11 +447,11 @@ class Operators:
         cmd = word[1:].lower()
         rest = unescape(rest).strip()
         try:  # an answer of several lines is one message (P3 §4)
-            say(s, self._run(s, word[0], cmd, rest))
+            say(s, self._run(s, word[0], cmd, rest, private))
         except OpError as e:
             say(s, [str(e)])
 
-    def _run(self, s, sigil: str, cmd: str, rest: str) -> list[str]:
+    def _run(self, s, sigil: str, cmd: str, rest: str, private: bool = True) -> list[str]:
         hub, role, me = self.hub, s.role, s.nick
         if sigil == "+" and cmd == "help" or sigil == "!" and cmd == "help":
             lines = ["Commands:"]
@@ -330,7 +465,7 @@ class Operators:
         if sigil == "+" and cmd in ("motd", "rules"):
             return hub.documents.lines(cmd) or ["(none yet)"]
         if sigil == "+" and cmd == "passwd":
-            return self.passwd(s, rest)
+            return self.passwd(s, rest, private)
         if sigil == "+" and cmd == "hublist" and hub.hublist is not None:
             hubs = hub.hublist.listed(rest, limit=20)
             if not hubs:
@@ -405,6 +540,16 @@ class Operators:
                     return [str(e)]
                 return [f"The bot is {hub.config.bot_nick}" + (
                     f", described {hub.config.bot_description!r}." if sub == "description" else ".")]
+            if cmd in ("reg", "unreg", "setrole"):
+                need(role, "admin")
+                if cmd == "reg" and len(args) in (1, 2) and args[0]:
+                    return self.register(s, args[0], args[1] if len(args) == 2 else "user")
+                if cmd == "unreg" and len(args) == 1 and args[0]:
+                    return self.unregister(s, args[0])
+                if cmd == "setrole" and len(args) == 2:
+                    return self.set_role(s, args[0], args[1])
+                return [{"reg": "Usage: !reg <nick> [user|op|admin]", "unreg": "Usage: !unreg <nick>",
+                         "setrole": "Usage: !setrole <nick> <user|op|admin>"}[cmd]]
             if cmd in ("motd", "rules"):
                 sub, _, text = rest.partition(" ")
                 if sub != "set":

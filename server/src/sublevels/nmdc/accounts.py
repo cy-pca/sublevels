@@ -7,9 +7,11 @@ changed from the command line reaches a running hub, and roles can change while 
 without a database reads ``SUBLEVELS_ACCOUNTS_FILE`` (JSON) for the run; with one, that file is
 imported into it (``sublevels.db.legacy``) whenever the file changes.
 
-Passwords are stored as scrypt hashes, never in the clear. Accounts are managed with::
+Passwords are stored as argon2id hashes (passwords.py), never in the clear, and checked off the
+hub's loop. Accounts are managed with::
 
     python -m sublevels.nmdc.accounts [--db URL] add NICK [--role op]   # the password from stdin
+    python -m sublevels.nmdc.accounts [--db URL] add NICK --generate    # one made and printed once
     python -m sublevels.nmdc.accounts [--db URL] role NICK admin
     python -m sublevels.nmdc.accounts [--db URL] exempt NICK on   # may log in from a refused location
     python -m sublevels.nmdc.accounts [--db URL] remove NICK
@@ -24,42 +26,20 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import base64
-import hashlib
-import hmac
 import json
 import logging
 import os
-import secrets
 import sys
 import tempfile
 import time
+
+from .passwords import (generate_password, hash_password, needs_rehash, run_hashing,  # noqa: F401
+                        verify_password)
 
 log = logging.getLogger("sublevels.accounts")
 
 ROLES = ("user", "op", "admin")
 RANK = {r: i for i, r in enumerate(ROLES)}
-_N, _R, _P = 2 ** 14, 8, 1
-
-
-def hash_password(password: str) -> str:
-    salt = secrets.token_bytes(16)
-    h = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=_N, r=_R, p=_P, dklen=32)
-    b = base64.b64encode
-    return f"scrypt${_N}${_R}${_P}${b(salt).decode()}${b(h).decode()}"
-
-
-def verify_password(password: str, stored: str) -> bool:
-    try:
-        kind, n, r, p, salt, h = stored.split("$")
-        if kind != "scrypt":
-            return False
-        want = base64.b64decode(h)
-        got = hashlib.scrypt(password.encode("utf-8"), salt=base64.b64decode(salt), n=int(n),
-                             r=int(r), p=int(p), dklen=len(want))
-    except (ValueError, TypeError):
-        return False
-    return hmac.compare_digest(got, want)
 
 
 def _key(nick: str) -> str:
@@ -153,6 +133,29 @@ class Accounts:
         a = self.accounts.get(_key(nick))
         return a is not None and verify_password(password, a["password"])
 
+    async def check_async(self, nick: str, password: str) -> bool:
+        """``check``, off the hub's loop (an argon2id hash costs about 64 MiB and 0.1 s). A good
+        password on a hash from before #109 is hashed again with argon2id."""
+        a = self.accounts.get(_key(nick))
+        if a is None:
+            return False
+        ok = await run_hashing(verify_password, password, a["password"])
+        if ok and needs_rehash(a["password"]):
+            fresh = await run_hashing(hash_password, password)
+            now = self.accounts.get(_key(nick))
+            if now is not None and now["password"] == a["password"]:  # unchanged meanwhile
+                self.put(now["nick"], fresh, now["role"], now["location_exempt"])
+        return ok
+
+    def remove(self, nick: str) -> bool:
+        """Remove an account (in memory, and queued for the database). False if there was none."""
+        k = _key(nick)
+        if self.accounts.pop(k, None) is None:
+            return False
+        if self.db is not None:
+            self.db.op(lambda conn: delete_account(conn, k))
+        return True
+
     def role(self, nick: str) -> str:
         a = self.accounts.get(_key(nick))
         return a["role"] if a else "user"
@@ -190,6 +193,13 @@ async def put_account(conn, row: dict) -> None:
             {k: v for k, v in row.items() if k not in ("key", "created_at")}))
     else:
         await conn.execute(t.insert(), [row])
+
+
+async def delete_account(conn, key: str) -> None:
+    from ..db.models import Account
+
+    t = Account.__table__
+    await conn.execute(t.delete().where(t.c.key == key))
 
 
 def _parse(data: dict, where: str) -> dict[str, dict]:
@@ -232,9 +242,13 @@ def main(argv=None) -> int:
                    help="the hub's database (default: $SUBLEVELS_DB_URL, else "
                         "$SUBLEVELS_DATA_DIR/sublevels.sqlite3)")
     sub = p.add_subparsers(dest="cmd", required=True)
-    a = sub.add_parser("add", help="add or replace an account; the password is read from stdin")
+    a = sub.add_parser("add", help="add or replace an account; the password is read from stdin, "
+                                   "or with --generate made and printed once")
     a.add_argument("nick")
     a.add_argument("--role", choices=ROLES, default="user")
+    a.add_argument("--generate", action="store_true",
+                   help="make a password and print it once on stdout (give it to its owner, who "
+                        "changes it with +passwd)")
     r = sub.add_parser("role", help="change an account's role")
     r.add_argument("nick")
     r.add_argument("role", choices=ROLES)
@@ -250,7 +264,10 @@ def main(argv=None) -> int:
     args = p.parse_args(argv)
     args.file = path
     password = ""
-    if args.cmd == "add":
+    if args.cmd == "add" and args.generate:
+        password = generate_password()
+        print(password)  # stdout only, once: never logged
+    elif args.cmd == "add":
         if sys.stdin.isatty():
             import getpass
             password = getpass.getpass(f"password for {args.nick}: ")

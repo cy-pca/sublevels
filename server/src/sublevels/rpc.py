@@ -33,6 +33,10 @@ OPERATOR = ("sublevels.kick", "sublevels.redirect", "sublevels.ban", "sublevels.
 # The admin console's (C1) own read, for ops and admins (P11 §6.6: an op sees it all, and the
 # settings read-only), and its edits, for admins.
 CONSOLE = ("sublevels.console", "sublevels.set", "sublevels.save_doc", "sublevels.register_lists")
+# The hub's own accounts (#109), for admins: listed, made (the password in the reply alone, once),
+# removed, and given a role.
+ACCOUNTS = ("sublevels.accounts", "sublevels.account_add", "sublevels.account_remove",
+            "sublevels.account_role")
 # Who has been here, and from where (D13), for ops as well as admins (Joe, 2026-11-30).
 PEOPLE = ("sublevels.people", "sublevels.person", "sublevels.geo", "sublevels.console_people",
           "sublevels.console_person", "sublevels.console_geo", "sublevels.series",
@@ -285,6 +289,50 @@ def register(service: Service) -> list[str]:
     def set_(ctx, key, value):
         return _guard(lambda: service.hub.set_setting(str(key), value, _actor(ctx)))
 
+    @op(ACCOUNTS[0])
+    def accounts(ctx):
+        acc = service.hub.accounts if service.hub is not None else None
+        rows = getattr(acc, "accounts", None)
+        if rows is None:
+            return {"ok": False, "error": "this hub's accounts aren't its own"}
+        return {"ok": True, "accounts": [{"nick": a["nick"], "role": a["role"],
+                                          "location_exempt": a["location_exempt"]}
+                                         for a in sorted(rows.values(), key=lambda a: a["nick"])]}
+
+    @op(ACCOUNTS[1])
+    async def account_add(ctx, nick, role="user"):
+        """A hub-local account; its password is in this reply alone, shown once (never logged)."""
+        if service.hub is None:
+            return {"ok": False, "error": "no hub"}
+        return await service.hub.ops.add_account(_actor(ctx), str(nick), str(role or "user"))
+
+    @op(ACCOUNTS[2])
+    def account_remove(ctx, nick):
+        if service.hub is None or not hasattr(service.hub.accounts, "remove"):
+            return {"ok": False, "error": "this hub's accounts aren't its own"}
+        if not service.hub.accounts.remove(str(nick)):
+            return {"ok": False, "error": f"{nick} has no account"}
+        service.hub.oplog("unregister", _actor(ctx), str(nick), "")
+        service.hub.refresh_roles()
+        return {"ok": True}
+
+    @op(ACCOUNTS[3])
+    def account_role(ctx, nick, role):
+        from .nmdc.accounts import ROLES, _key
+
+        acc = service.hub.accounts if service.hub is not None else None
+        rows = getattr(acc, "accounts", None)
+        if rows is None:
+            return {"ok": False, "error": "this hub's accounts aren't its own"}
+        a = rows.get(_key(str(nick)))
+        if a is None or role not in ROLES:
+            return {"ok": False, "error": f"no account {nick!r}" if a is None
+                    else f"a role is one of {', '.join(ROLES)}"}
+        acc.put(a["nick"], a["password"], role, a["location_exempt"])
+        service.hub.oplog("set_role", _actor(ctx), a["nick"], role)
+        service.hub.refresh_roles()
+        return {"ok": True, "nick": a["nick"], "role": role}
+
     @op("sublevels.save_doc")
     def save_doc(ctx, name, text):
         return _guard(lambda: service.hub.set_document(str(name), str(text), _actor(ctx)))
@@ -353,4 +401,5 @@ def register(service: Service) -> list[str]:
     async def register_lists(ctx):
         return {"ok": True, **(await service.register_hublists())}
 
-    return [PING, WHOAMI, SAY, NICK, HELLO, *LINK, *GUEST, *PUBLIC, *OPERATOR, *CONSOLE, *PEOPLE]
+    return [PING, WHOAMI, SAY, NICK, HELLO, *LINK, *GUEST, *PUBLIC, *OPERATOR, *CONSOLE,
+            *ACCOUNTS, *PEOPLE]
