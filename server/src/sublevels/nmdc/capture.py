@@ -1,7 +1,8 @@
 """Interop captures (HubConfig.capture_dir): each connection's messages, both ways, in
 ``<capture_dir>/<id>-<protocol>.log``, one line per message: seconds since connect, the direction
 (``<`` from the client, ``>`` to it), and the bytes as Python escapes them, so \\x05 and the code
-page's high bytes stay visible. A ``#`` line opens and closes the file.
+page's high bytes stay visible. A ``#`` line opens and closes the file. A ``$MyPass``'s password is
+never written.
 
 Both transports capture: the asyncio listener all a connection is sent; the native engine what is
 sent to that connection alone (its group broadcasts, such as others' $MyINFO and main chat, go out
@@ -31,7 +32,10 @@ class Capture:
         self.file.flush()
 
     def received(self, msg: bytes) -> None:
-        """One message from the client, with its ``|``."""
+        """One message from the client, with its ``|``. A ``$MyPass`` is written without its
+        password (#109): no password is in any capture or log."""
+        if msg.startswith(b"$MyPass "):
+            msg = b"$MyPass <redacted>|"
         self.file.write(f"{time.monotonic() - self.t0:9.3f} < {msg!r}\n")
 
     def close(self, reason: str) -> None:

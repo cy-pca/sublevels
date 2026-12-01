@@ -157,7 +157,7 @@ class Session:
                  "last_search", "sr_sent", "ctm_rate", "ctm_remote", "bytes_in", "bytes_out",
                  "close_reason", "login_timer", "fanout", "groups", "pinger", "pinger_timer",
                  "visit", "location", "account", "opened_wall", "role", "last_pm",
-                 "location_refusal", "refusal", "keyed", "hubinfo_due", "supports_sent")
+                 "location_refusal", "refusal", "keyed", "hubinfo_due", "supports_sent", "pass_pending")
 
     def __init__(self, sid: int, conn: Conn, ip: str, port: int, protocol: str, tls: bool,
                  now: float, limits):
@@ -218,6 +218,7 @@ class Session:
         self.keyed = False  # its $Key came (P2 §1: before or after $ValidateNick)
         self.hubinfo_due = False  # a $BotINFO before $Hello: $HubINFO follows the $Hello
         self.supports_sent = False  # the hub's own $Supports went (once per connection)
+        self.pass_pending = False  # its $MyPass is being checked (off the hub's loop)
 
     @property
     def mode(self) -> str:
@@ -778,8 +779,37 @@ class Hub:
         self._hello(s)
 
     def _my_pass(self, s: Session, text: str) -> None:
+        """P2 §4: the password, checked off the hub's loop where the accounts can (an argon2id
+        hash, a TX.WTF app password); the login goes on when the answer comes. Never logged."""
+        if s.pass_pending:
+            return
         password = text[len("$MyPass "):-1]
-        if not self.accounts.check(s.nick, password):
+        check_async = getattr(self.accounts, "check_async", None)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if check_async is None or loop is None:
+            self._password_checked(s, self.accounts.check(s.nick, password))
+            return
+        s.pass_pending = True
+        task = loop.create_task(check_async(s.nick, password))
+
+        def done(t: asyncio.Task) -> None:
+            s.pass_pending = False
+            ok = False
+            if not t.cancelled():
+                if t.exception() is not None:
+                    log.warning("accounts: checking %s's password failed: %s", s.nick,
+                                type(t.exception()).__name__)
+                else:
+                    ok = bool(t.result())
+            if s.state != CLOSED:
+                self._password_checked(s, ok)
+        task.add_done_callback(done)
+
+    def _password_checked(self, s: Session, ok: bool) -> None:
+        if not ok:
             w = self._bad_pass.setdefault(s.identity, Window(self.limits.bad_password_count,
                                                              self.limits.bad_password_window))
             w.hit(self.clock())

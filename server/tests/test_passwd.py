@@ -47,6 +47,17 @@ def test_a_registered_user_changes_their_password():
     assert s2.state == "online"
 
 
+def test_the_new_password_alone_from_a_session_logged_in_with_it():
+    """#109: +passwd <new>, the session having logged in with its password."""
+    acc = accounts()
+    w = World(HubConfig(), accounts=acc)
+    s, conn = login(w, "dora", "one-time-pw")
+    conn.take()
+    w.send(s, "<dora> +passwd only-the-new-one|")
+    assert bot(conn) == ["<sublevels> Password changed. Use the new one from your next login.|"]
+    assert acc.check("dora", "only-the-new-one")
+
+
 def test_by_private_message_to_the_bot():
     acc = accounts()
     w = World(HubConfig(), accounts=acc)
@@ -59,8 +70,8 @@ def test_by_private_message_to_the_bot():
 
 
 @pytest.mark.parametrize("line,why", [
-    ("+passwd", "Usage: +passwd <current password> <new password>"),
-    ("+passwd one-time-pw", "Usage:"),
+    ("+passwd", "Usage: +passwd [<current password>] <new password>"),
+    ("+passwd one-time-pw a-new-secret extra", "Usage:"),
     ("+passwd one-time-pw short", "8 to 128 characters"),
     ("+passwd one-time-pw one-time-pw", "That is your current password."),
     ("+passwd guess something-long", "That is not your current password."),
