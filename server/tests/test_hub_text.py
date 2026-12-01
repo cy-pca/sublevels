@@ -5,6 +5,7 @@ text as one message, a configurable bot (P3 §4, P6 §3), and a utf-8 hub (P1 §
 import pytest
 
 from nmdc_fakes import World, myinfo
+from sublevels import __version__
 from sublevels.nmdc import HubConfig
 from test_nmdc_p6 import bot, login, world
 
@@ -38,12 +39,13 @@ def test_the_bot_is_renamed_live():
     assert bot(cb) == []  # the answer comes from the bot under its new nick
     out = ca.take()
     assert out[0] == "$Quit sublevels|"
-    assert out[1].startswith("$MyINFO $ALL Hubbot the hub$")
+    assert out[1].startswith("$MyINFO $ALL Hubbot the hub<sublevels V:")
     assert out[2].startswith("$OpList Hubbot$$")
     assert out[3] == "$BotList Hubbot$$|"
     assert w.hub.nick_problem("sublevels") == "" and w.hub.nick_problem("hubbot") == "reserved"
     w.send(b, "<boss> !bot description keeps the lights on|")
-    assert ca.take() == ["$MyINFO $ALL Hubbot keeps the lights on$ $Hub\x01$$0$|"]
+    assert ca.take() == [f"$MyINFO $ALL Hubbot keeps the lights on<sublevels V:{__version__},"
+                         "M:A,H:0/0/1,S:0>$ $Hub\x01$$0$|"]
     w.send(a, "<alice> +rules|")
     assert ca.take()[-1].startswith("<Hubbot> ")  # every later bot line
     assert [x["target"] for x in list(w.hub.actions)[-2:]] == ["bot_nick", "bot_description"]

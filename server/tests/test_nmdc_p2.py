@@ -11,7 +11,7 @@ def test_on_connect_lock_then_hub_name():
     s, conn = w.connect()
     first, second = conn.take()
     assert first.startswith("$Lock EXTENDEDPROTOCOL_sublevels_")
-    assert first.endswith(f" Pk=sublevels{__version__}|")
+    assert first.endswith(f" Pk=sublevels {__version__}|")  # as Verlihub's (#118)
     assert second == "$HubName Test Hub|"
 
 
