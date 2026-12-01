@@ -90,7 +90,7 @@ def test_everyone_else_is_refused_at_validatenick():
         out = conn.messages()
         assert out[-1] == REFUSAL and conn.closed and s.close_reason == "location policy (GB)"
         assert "$GetPass|" not in out and not any("$ValidateDenide" in x for x in out)
-        assert not any(x.startswith("$Supports") for x in out)  # never got past the nick
+        assert not any(x.startswith("$Hello") for x in out)  # never got past the nick
     assert not w.hub.users
     assert [x["target"] for x in w.hub.actions if x["action"] == "refused_location"] == \
         ["alice", "member"]
@@ -102,7 +102,9 @@ def test_a_held_connection_cannot_skip_the_nick():
     conn.take()
     w.send(s, "$Supports NoHello|", f"$Key {w.key_for(conn)}|", myinfo("op"), "<op> hi|",
            "$GetNickList|", "$MyPass pw|")
-    assert s.state == "nick" and conn.take() == [] and not w.hub.users
+    # only the hub's $Supports, answering the client's (P2 §1 step 2)
+    assert s.state == "nick" and [m for m in conn.take() if not m.startswith("$Supports ")] == []
+    assert not w.hub.users
     w.clock.advance(w.hub.limits.login_timeout + 1)
     assert conn.closed and s.close_reason == "login timeout"
 

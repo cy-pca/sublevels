@@ -157,7 +157,7 @@ class Session:
                  "last_search", "sr_sent", "ctm_rate", "ctm_remote", "bytes_in", "bytes_out",
                  "close_reason", "login_timer", "fanout", "groups", "pinger", "pinger_timer",
                  "visit", "location", "account", "opened_wall", "role", "last_pm",
-                 "location_refusal", "refusal", "keyed", "hubinfo_due")
+                 "location_refusal", "refusal", "keyed", "hubinfo_due", "supports_sent")
 
     def __init__(self, sid: int, conn: Conn, ip: str, port: int, protocol: str, tls: bool,
                  now: float, limits):
@@ -217,6 +217,7 @@ class Session:
         self.visit: dict | None = None  # its entry in Hub.visits
         self.keyed = False  # its $Key came (P2 §1: before or after $ValidateNick)
         self.hubinfo_due = False  # a $BotINFO before $Hello: $HubINFO follows the $Hello
+        self.supports_sent = False  # the hub's own $Supports went (once per connection)
 
     @property
     def mode(self) -> str:
@@ -663,6 +664,16 @@ class Hub:
         s.supports = frozenset(f for f in text[len("$Supports "):-1].split(" ") if f)
         if "BotINFO" in s.supports:
             s.pinger = True  # P9 §2
+        # P2 §1 step 2 (#106): the hub's $Supports answers the client's at once, as Verlihub's does;
+        # te-home's pinger waits for it before its $ValidateNick.
+        self._send_supports(s)
+
+    def _send_supports(self, s: Session) -> None:
+        """The hub's ``$Supports``, once per connection: on the client's, else at its
+        ``$ValidateNick``."""
+        if not s.supports_sent:
+            s.supports_sent = True
+            self.send(s, f"$Supports {HUB_SUPPORTS}{' ZPipe0' if self.config.zpipe != 'off' else ''}|")
 
     def _key(self, s: Session, text: str) -> None:
         # Once, before or after $ValidateNick (P2 §1: the order isn't enforced, #103).
@@ -745,7 +756,7 @@ class Hub:
             self._refuse_ban(s, ban)
             return
         s.nick, s.key = nick, nick_key(nick)
-        self.send(s, f"$Supports {HUB_SUPPORTS}{' ZPipe0' if self.config.zpipe != 'off' else ''}|")
+        self._send_supports(s)  # a client that sent no $Supports gets it here, as before
         if registered:
             if self.config.password_requires_tls and not s.tls:
                 where = f" at {self.nmdcs_url()}" if self.config.nmdcs_address else ""

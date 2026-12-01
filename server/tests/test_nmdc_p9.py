@@ -167,3 +167,31 @@ def test_a_botinfo_before_login_is_answered_after_hello():
     assert not any(m.startswith("$HubINFO") for m in out[:hello])
     w.send(s, "$Version 1,0091|", myinfo("TEPinger_x2", share=0))
     assert w.hub.visits[-1]["botinfo"] == "te-home.net pinger"
+
+
+def test_a_pinger_that_waits_for_the_hubs_supports_gets_hello_and_hubinfo():
+    """P2 §1 step 2 (#106): the hub answers the client's $Supports with its own at once, as
+    Verlihub does; te-home's pinger sends $Supports and $Key, then waits for it before its nick."""
+    w = world()
+    s, conn = w.connect()
+    conn.take()
+    w.send(s, f"$Supports {PINGER}|", f"$Key {w.key_for(conn)}|")
+    out = conn.take()
+    assert [m for m in out if m.startswith("$Supports ")] == [
+        "$Supports NoGetINFO NoHello UserIP2 BotList HubTopic HubINFO UserCommand ZPipe0|"]
+    w.send(s, "$ValidateNick TEPinger_x3|")
+    out = conn.take()
+    assert "$Hello TEPinger_x3|" in out
+    assert not any(m.startswith("$Supports ") for m in out)  # once per connection
+    w.send(s, "$Version 1,0091|", "$GetNickList|", myinfo("TEPinger_x3", share=0),
+           "$BotINFO te-home.net pinger|")
+    assert any(m.startswith("$HubINFO Test Hub$") for m in conn.take())
+
+
+def test_a_client_without_supports_gets_the_hubs_at_its_nick():
+    w = world()
+    s, conn = w.connect()
+    conn.take()
+    w.send(s, f"$Key {w.key_for(conn)}|", "$ValidateNick plain|")
+    out = conn.take()
+    assert sum(m.startswith("$Supports ") for m in out) == 1 and "$Hello plain|" in out
