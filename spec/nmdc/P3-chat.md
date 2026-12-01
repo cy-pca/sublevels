@@ -47,6 +47,11 @@ built (P2 §2).
 - The hub speaks through a bot user, by default named `sublevels` and described `the hub`. The
   bot is in the user list (P2 §6), in `$BotList`, and in `$OpList` so that clients treat its
   messages as trusted.
+- **The bot's `$MyINFO` carries the hub's software tag,** as Verlihub's bots do
+  [CAP-verlihub-paladin]:
+  `$MyINFO $ALL <bot> <description><sublevels V:<version>,M:A,H:0/0/1,S:0>$ $<flag>$$0$|`.
+  paladin's bot is `<Verlihub V:1.7.0.0,M:A,H:0/0/1,S:0>`. DC clients show it in the client column,
+  and hub lists may read it too (P9 §2).
 - **The bot is configurable** (Joe, 2026-11-30). Its nick and its description are hub settings,
   `bot_nick` and `bot_description`:
   - **Who:** they are set at deploy time, and an `admin` changes them at run time (P6 §3:
