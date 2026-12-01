@@ -247,6 +247,30 @@ trusting it.
 - TX.WTF's `/user/` refuses a bogus token (401). That's the call the relay's hook makes.
 - The operator's account is admin (§6), and nothing else exists that you didn't create.
 
+## Running commands against a live hub (planned)
+
+Joe, 2026-12-01: "ideally the sublevels client should also support these commands if the user logs in
+as an admin, then it can execute these commands on the running server. perhaps the `sublevels`
+command can invoke the client using a `client` subcommand then pass further arguments to the
+sublevels client instance. Also lean on environment variables to pass the username/password, or a
+token from an already logged in session".
+
+- **`sublevels client <command> [args…]`** joins the hub's relay as the signed-in user, through the
+  guest link (CLIENT_UI §1) or a credential join. It runs the command through the admin and
+  operator room-calls the console already uses (`accounts`, `account_add`, `kick`, `ban`, `set`,
+  `save_doc`, …), with the same role checks. Nothing reaches the server another way, and an `op`
+  gets only what an op may do.
+- **Credentials from the environment,** in this order:
+  - `SUBLEVELS_TOKEN`: a session token from an already signed-in session. This is preferred: no
+    password in the environment;
+  - `SUBLEVELS_USERNAME` and `SUBLEVELS_PASSWORD`: a TX.WTF sign-in when TX.WTF is on, else a hub
+    account.
+  Neither is ever printed or logged. A password on the command line is not accepted.
+- **Commands that open the database directly** (`sublevels db …`, `sublevels accounts …`) need the
+  hub's own environment (`/etc/sublevels/<hub>.env`), so that they use its `SUBLEVELS_DB_URL`. They
+  refuse to run when it isn't set, instead of quietly using a default SQLite file.
+- **An unknown subcommand** is an error, never a second `serve`.
+
 ## Upgrades
 
 1. Run the backup.
