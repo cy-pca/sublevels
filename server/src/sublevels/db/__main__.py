@@ -18,7 +18,7 @@ import logging
 import os
 import sys
 
-from . import Database, DatabaseError, redact, resolve_url
+from . import NO_DATABASE, Database, DatabaseError, cli_database_url, redact
 from . import migrations as m
 
 
@@ -51,12 +51,11 @@ def main(argv=None) -> int:
             db.close()
         return 0
 
-    url = resolve_url(args.db or os.environ.get("SUBLEVELS_DB_URL", ""),
-                      os.environ.get("SUBLEVELS_DATA_DIR", ""))
+    url = cli_database_url(args.db)
     if not url:
-        print("no database: give --db URL, or set SUBLEVELS_DB_URL or SUBLEVELS_DATA_DIR",
-              file=sys.stderr)
+        print(NO_DATABASE, file=sys.stderr)
         return 2
+    print(f"database: {redact(url)}", file=sys.stderr)  # which one, before anything is changed
     try:
         db = Database(url, schema=args.schema).start()
     except DatabaseError as e:

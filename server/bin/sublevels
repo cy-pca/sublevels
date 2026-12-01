@@ -7,8 +7,10 @@
 #
 #   sublevels [serve] [options] [-- arisrvx flags...]
 #   sublevels check   [options]        arisrvx check: imports the program, binds nothing
-#   sublevels db ARGS...               the hub's database: upgrade, current, check, import (D17)
-#   sublevels accounts ARGS...         the hub's accounts: add, role, exempt, remove, list (P6)
+#   sublevels db [--env-file F] ARGS...        the hub's database: upgrade, current, check, import
+#   sublevels accounts [--env-file F] ARGS...  the hub's accounts: add, role, exempt, remove, list
+#     (each names its database: --db URL, SUBLEVELS_DB_URL, or --env-file the hub's environment
+#     file, the unit's EnvironmentFile; never a default file, which would be another database)
 #   sublevels version | help
 #
 # It runs the arisrvx beside it in the prefix (cvcpkg install sublevels), else arisrvx on PATH.
@@ -32,8 +34,9 @@ fi
 usage() {
   cat <<'EOF'
 usage: sublevels [serve|check] [options] [-- arisrvx flags...]
-       sublevels db [--db URL] upgrade|current|check|import [--data-dir DIR]|downgrade REV
-       sublevels accounts [--db URL] add NICK [--role op|admin]|role|exempt|remove|list
+       sublevels db [--env-file F] [--db URL] upgrade|current|check|import [--data-dir DIR]|downgrade REV
+       sublevels accounts [--env-file F] [--db URL] add NICK [--role op|admin]|role|exempt|remove|list
+       (db and accounts need --db URL, SUBLEVELS_DB_URL, or --env-file /etc/sublevels/<hub>.env)
        sublevels version | help
        sublevels unit           the systemd unit for this install (docs/DEPLOY.md)
 
@@ -139,9 +142,29 @@ import sublevels; print('sublevels', sublevels.__version__)"
     # Python with sublevels on its path: the prefix's (installed), else python3 and the checkout.
     mod=sublevels.db; [[ "$1" == accounts ]] && mod=sublevels.nmdc.accounts
     shift
+    if [[ "${1:-}" == --env-file ]]; then
+      # The hub's environment file (systemd's EnvironmentFile format: KEY=VALUE lines), read as
+      # data, never run, so this works on the hub's own database.
+      [[ -r "${2:-}" ]] || { echo "sublevels: --env-file needs a readable file" >&2; exit 2; }
+      while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+          k=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]}
+          [[ "$v" =~ ^\"(.*)\"$ || "$v" =~ ^\'(.*)\'$ ]] && v=${BASH_REMATCH[1]}
+          export "$k=$v"
+        fi
+      done <"$2"
+      shift 2
+    fi
     py=python3; [[ -x "$here/python3.12" ]] && py="$here/python3.12"
     PYTHONPATH="$prefix/src${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m "$mod" "$@"
     ;;
+  "") ;;
+  -*) ;;  # serve's options, without the word
+  *)
+    # A word that isn't a subcommand is a mistake (a typo of accounts, say), never a second
+    # server on the default ports.
+    echo "sublevels: no such command: $1 (sublevels help)" >&2
+    exit 2 ;;
 esac
 
 room=standup state=0.0.0.0:7700 media=0.0.0.0:7701 ws=0.0.0.0:7702
