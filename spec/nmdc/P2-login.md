@@ -92,8 +92,9 @@ hub     the user list (§6), $HubTopic, the message of the day (§7)
   user who logs in with a registered nick must give its password.
 - **Every TX.WTF account's username is a registered nick** (Joe, 2026-11-30: "We should reject
   users that try to change their name to a registered user").
-  - **Which accounts:** the hub's TX.WTF, embedded or configured. A guest, on NMDC or in the app,
-    may not take one.
+  - **Which accounts:** the hub's TX.WTF, embedded or configured. Without TX.WTF, the hub's own
+    accounts (§4) are the registered nicks instead. A guest, on NMDC or in the app, may not take
+    one.
   - **Comparison:** case-insensitive, after Unicode NFKC and case folding, so `TFX` and a
     full-width `ｔｆｘ` both match `tfx`.
   - **Where it is checked:** at `$ValidateNick`, and at every rename. A rename is an app guest's
@@ -134,9 +135,32 @@ hub     the user list (§6), $HubTopic, the message of the day (§7)
 - **A wrong password:** `$BadPass|`, then close. Repeated failures from one address or identity
   hash are rate-limited (5 per 10 minutes by default), and further attempts are refused before
   `$GetPass`.
-- **What the password is.** Accounts are TX.WTF accounts, and the password is a hub password the
-  user's TX.WTF account issues for NMDC use. The hub checks it with TX.WTF and never stores it in
-  clear. The TX.WTF side is specified in M2; until then the hub runs with no registered accounts.
+- **Where accounts come from** (Joe, 2026-11-30: "I want to make sure it keeps working without
+  tx.wtf and still supports hub passwords, but when tx.wtf is enabled we should use it's
+  accounts"). There is one source at a time, chosen by whether the hub has a TX.WTF (embedded or
+  configured).
+  - **With TX.WTF,** accounts are TX.WTF accounts:
+    - every username is a registered nick (§3);
+    - the password is a hub password the account issues for NMDC (txwtf's app passwords, scope
+      `nmdc`, shown once, revocable);
+    - the hub checks it with TX.WTF (in process when embedded, by its service route when external),
+      and never stores it;
+    - roles come from TX.WTF groups.
+    The hub's own accounts are not used. If any exist, the hub logs a warning at start naming them,
+    and `sublevels accounts list` shows them as inactive.
+  - **Without TX.WTF,** accounts are the hub's own, in D17's database, managed by admins:
+    - `!reg <nick> [role]` (P6 §3), the console, or `sublevels accounts add <nick> [--role]` creates
+      one with a one-time password. It is shown once, only to the admin who made it (by PM, or on the
+      CLI's stdout), and never logged;
+    - the user changes it with `+passwd <new>` after logging in over NMDCS;
+    - `!unreg <nick>` removes an account, and `!setrole <nick> <role>` changes its role;
+    - passwords are stored hashed (argon2id), and compared in constant time;
+    - the registered nicks are these accounts' names.
+  - **In both cases:**
+    - `$GetPass` and `$MyPass` go over TLS only (`password_requires_tls`);
+    - the rate limit below applies;
+    - the hub never logs a password;
+    - the account is recorded on the login (connection log, registry).
 - **Accounts are optional** [D-9]. A user without an account logs in with any free, unreserved
   nick, and is identified by their client id: for an NMDC connection, the registry's fallback id
   from its addresses (roadmap D9). Nicks are also checked against the registry's usernames, so a
