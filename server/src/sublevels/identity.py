@@ -16,6 +16,13 @@ Every connection the relay accepts is judged here before it is admitted, and get
   makes it. A connection with it is a guest of the room.
 - **No bearer:** a guest (``guest:<transport>:<peer>``, no roles) in an open room; refused when the
   room has a token. rcon still makes any connection an admin (ARISRV_IDENTITY §2.5).
+- **A hub account** (P2 §4: the hub's own accounts are the source when it has no TX.WTF): a bearer
+  ``slacct~<base64url(name:password), unpadded>`` (:data:`ACCOUNT_BEARER`: a relay credential is a
+  bearer token's characters only), checked against them off the hub's loop (argon2id), becomes
+  ``{"id": "account:<name>", "name": <name>, "roles": [...]}`` with the account's role. Only over
+  TLS: a relay serving TLS (``sublevels serve --relay-tls``), or a loopback peer (the hub's own
+  host, or its TLS proxy). At most ``LOCAL_TRIES`` wrong ones per address in ``LOCAL_WINDOW``
+  seconds. The sublevels app's sign-in and ``sublevels client`` use it.
 
 TX.WTF is the hub's own: in this process (``--txwtf embedded``, at its listen address) or the URL
 ``--txwtf`` names (ID-D2: only the relay's own TX.WTF is trusted). Not yet: refusing a session on
@@ -27,6 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import logging
 import os
 import re
@@ -38,6 +46,38 @@ log = logging.getLogger("sublevels.identity")
 _JWT = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 ROLES = ("op", "admin")
 CACHE_S = 60.0
+LOCAL_TRIES, LOCAL_WINDOW = 5, 600.0  # a hub account's wrong passwords, per address (P2 §4)
+ACCOUNT_BEARER = "slacct~"  # a hub account's relay credential: this, then base64url(name:password)
+
+
+def account_bearer(name: str, password: str) -> str:
+    """A hub account's relay credential (no TX.WTF)."""
+    import base64
+
+    return ACCOUNT_BEARER + base64.urlsafe_b64encode(f"{name}:{password}".encode()) \
+        .decode().rstrip("=")
+
+
+def signed_in(pid: str) -> bool:
+    """A principal that is an account: TX.WTF's (``txwtf:``) or the hub's own (``account:``)."""
+    return pid.startswith(("txwtf:", "account:"))
+
+
+def peer_address(peer: str) -> str:
+    """A peer's address alone: ``ADDR:PORT``, ``[v6]:PORT``, or gRPC's ``ipv4:ADDR:PORT`` and
+    ``ipv6:[v6]:PORT``."""
+    for prefix in ("ipv4:", "ipv6:"):
+        if peer.startswith(prefix):
+            peer = peer[len(prefix):]
+    return peer.rsplit(":", 1)[0].strip("[]") if ":" in peer else peer
+
+
+def _loopback(peer: str) -> bool:
+    """Whether ``peer`` is the hub's own host."""
+    try:
+        return ipaddress.ip_address(peer_address(peer)).is_loopback
+    except ValueError:
+        return False
 
 
 def parse_roles(text: str) -> dict[str, str]:
@@ -74,7 +114,8 @@ class Authenticator:
     def __init__(self, txwtf_url: str = "", *, room_token: str = "",
                  roles: dict[str, str] | None = None,
                  fetch: Callable[[str, str], Awaitable[tuple[int, Any]]] | None = None,
-                 clock=time.monotonic, cache_s: float = CACHE_S):
+                 clock=time.monotonic, cache_s: float = CACHE_S, accounts=None,
+                 relay_tls: bool = False):
         self.txwtf_url = txwtf_url.rstrip("/")
         self.room_token = room_token
         self.roles = roles or {}
@@ -82,7 +123,13 @@ class Authenticator:
         self.clock = clock
         self.cache_s = cache_s
         self.cache: dict[str, tuple[float, dict]] = {}
-        self.counts = {"session": 0, "refused": 0, "guest": 0, "room": 0, "cached": 0}
+        self.counts = {"session": 0, "refused": 0, "guest": 0, "room": 0, "cached": 0,
+                       "account": 0}
+        # The hub's own accounts (no TX.WTF), and whether the relay serves TLS (P2 §4).
+        self.accounts = accounts
+        self.relay_tls = relay_tls
+        self._wrong: dict[str, Any] = {}  # address -> its wrong passwords' window
+        self._wrong_seen: dict[str, set[str]] = {}  # address -> those already counted (hashes)
         # on_admit(principal, transport, peer) at every connection admitted (links.Links.admit):
         # its relay-connection row (D13), and a reused principal's link ended.
         self.on_admit = None
@@ -116,6 +163,9 @@ class Authenticator:
             return {"id": f"guest:{who}", "name": "guest", "roles": []}
         if bearer and _JWT.fullmatch(bearer) and self.txwtf_url:
             return await self.session(bearer, who)
+        if bearer.startswith(ACCOUNT_BEARER) and self.accounts is not None:
+            return await self.account(bearer[len(ACCOUNT_BEARER):], who,
+                                      getattr(cred, "peer", "") or "")
         if not bearer and not self.room_token:
             self.counts["guest"] += 1
             return {"id": f"guest:{who}", "name": "guest", "roles": []}
@@ -154,6 +204,54 @@ class Authenticator:
         log.info("identity: %s is %s (%s)", who, principal["name"],
                  ", ".join(principal["roles"]) or "no roles")
         return dict(principal)
+
+    async def account(self, encoded: str, who: str, peer: str) -> dict | None:
+        """A hub account's name and password (P2 §4), over TLS only, checked off the loop."""
+        import base64
+        import binascii
+
+        from .nmdc.limits import Window
+
+        if not (self.relay_tls or _loopback(peer)):
+            self.counts["refused"] += 1
+            log.warning("identity: refused %s: a hub account's password over a relay without TLS "
+                        "(sublevels serve --relay-tls)", who)
+            return None
+        address = peer_address(peer)
+        now = self.clock()
+        w = self._wrong.get(address)
+        if w is not None and not w.room(now):
+            self.counts["refused"] += 1
+            log.info("identity: refused %s: too many wrong passwords", who)
+            return None
+        try:
+            raw = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+            name, sep, password = raw.decode().partition(":")
+        except (binascii.Error, UnicodeDecodeError, ValueError):
+            name, sep, password = "", "", ""
+        ok = bool(sep and name and password) and await self.accounts.check_async(
+            name, password, address=address)
+        if not ok:
+            if len(self._wrong) > 4096:
+                self._wrong.clear()
+                self._wrong_seen.clear()
+            # A client retries a refused join with the same credential: count each wrong one once.
+            seen = self._wrong_seen.setdefault(address, set())
+            h = hashlib.sha256(encoded.encode()).hexdigest()
+            w = self._wrong.setdefault(address, Window(LOCAL_TRIES, LOCAL_WINDOW))
+            if h not in seen:
+                seen.add(h)
+                w.hit(now)
+            self.counts["refused"] += 1
+            log.info("identity: refused %s: a wrong hub account or password", who)
+            return None
+        role = self.accounts.role(name)
+        a = self.accounts.accounts.get(name.casefold(), {})
+        nick = str(a.get("nick") or name)
+        roles = {"admin": ["admin", "op"], "op": ["op"]}.get(role, [])
+        self.counts["account"] += 1
+        log.info("identity: %s is %s, a hub account (%s)", who, nick, ", ".join(roles) or "user")
+        return {"id": f"account:{nick}", "account": nick, "name": nick, "roles": roles}
 
     def stats(self) -> dict:
         return {"txwtf": self.txwtf_url or None, "room_token": bool(self.room_token),

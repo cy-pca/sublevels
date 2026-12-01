@@ -156,6 +156,30 @@ print(*[s.getsockname()[1] for s in ss])")
   else
     fail "the admin app against a real hub"; cat "$work/app.txt"
   fi
+  # P2 §4 without TX.WTF: a hub account signs in on the relay (its name and password the relay
+  # credential, from loopback), and `sublevels client` runs the console's calls as it.
+  hpw="Aa1#$(head -c 12 /dev/urandom | base64 | tr -dc A-Za-z0-9)"   # this run's only, never echoed
+  py=$prefix/bin/python3.12
+  printf '%s\n' "$hpw" | (cd "$server" && PYTHONPATH=src SUBLEVELS_DB_URL="sqlite:///$work/data/sublevels.sqlite3" \
+    "$py" -m sublevels.nmdc.accounts add localboss --role admin >"$work/acct.log" 2>&1) || true
+  sleep 6   # the hub reads its accounts again every 5 s
+  hubcli() {  # hubcli OUT PASSWORD COMMAND...
+    local out=$1 pw=$2; shift 2
+    (cd "$server" && env -u SUBLEVELS_TOKEN SUBLEVELS_USERNAME=localboss SUBLEVELS_PASSWORD="$pw" \
+       SUBLEVELS_TXWTF_URL=off SUBLEVELS_ARI="$ari" SUBLEVELS_RELAY="grpc://127.0.0.1:$st" \
+       PYTHONPATH=src "$py" -m sublevels.client_cli "$@" >"$out" 2>&1)
+  }
+  w=0 x=0 y=0
+  hubcli "$work/hubcli-whoami.txt" "$hpw" whoami || w=$?
+  hubcli "$work/hubcli-set.txt" "$hpw" set topic "set by a hub account" || x=$?
+  hubcli "$work/hubcli-wrong.txt" "not-the-password" whoami || y=$?
+  if [[ $w == 0 && $x == 0 && $y == 4 ]] && grep -q '"account:localboss"' "$work/hubcli-whoami.txt" \
+     && grep -q '"set by a hub account"' "$work/hubcli-set.txt" \
+     && ! grep -qF "$hpw" "$work"/hubcli-*.txt "$work/hub.log"; then
+    pass "no TX.WTF: a hub account runs sublevels client (whoami, set); a wrong password is refused"
+  else
+    fail "a hub account on the relay ($w $x $y)"; cat "$work/acct.log" "$work"/hubcli-*.txt; grep identity: "$work/hub.log"
+  fi
   kill -TERM "$hub" 2>/dev/null; wait "$hub" 2>/dev/null
 else
   echo "client: SKIP the native adapter (no ARISRVX)"

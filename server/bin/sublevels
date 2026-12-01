@@ -238,6 +238,7 @@ relay=(--room "$room" --state-listen "$state" --media-listen "$media" --ws-liste
 if [[ -n "$relay_tls" ]]; then
   [[ -n "$cert" && -n "$key" ]] || { echo "sublevels: --relay-tls needs --tls-cert and --tls-key" >&2; exit 2; }
   relay+=(--tls-cert "$cert" --tls-key "$key")
+  envs+=("SUBLEVELS_RELAY_TLS=1")  # the program knows: hub accounts may sign in on it (identity.py)
 fi
 envs+=("SUBLEVELS_ROOM=$room")
 if [[ -z "${SUBLEVELS_DATA_DIR+set}" ]] && ! printf '%s\n' "${envs[@]}" | grep -q '^SUBLEVELS_DATA_DIR='; then

@@ -11,7 +11,9 @@ Credentials, from the environment only (never the command line, never printed or
 - ``SUBLEVELS_TOKEN``: a TX.WTF session token from a signed-in session (preferred: no password in
   the environment);
 - else ``SUBLEVELS_USERNAME`` and ``SUBLEVELS_PASSWORD``: signed in to TX.WTF (``POST
-  /user/login``) for this command, and signed out after it.
+  /user/login``) for this command, and signed out after it; or, on a hub without TX.WTF
+  (``SUBLEVELS_TXWTF_URL=off``, or none answers), a hub account, its name and password the
+  relay credential (identity.account_bearer), which the hub checks over TLS only (P2 §4).
 
 Where: ``--relay URL`` (``SUBLEVELS_RELAY``, default ``grpc://127.0.0.1:7700``), ``--room``
 (``SUBLEVELS_ROOM``, default ``standup``) and ``--txwtf URL`` (``SUBLEVELS_TXWTF_URL``, default
@@ -48,6 +50,8 @@ import subprocess
 import sys
 import tempfile
 from urllib.parse import urlsplit
+
+from .identity import ACCOUNT_BEARER
 
 MARK = "SUBLEVELS-CLIENT "
 TOKEN_ENV = "SUBLEVELS_CLIENT_SESSION"  # how the token reaches ari: its environment only
@@ -121,9 +125,17 @@ tests:
 """
 
 
+def hub_account(user: str, password: str) -> str:
+    """A hub account's relay credential (no TX.WTF): identity.account_bearer's."""
+    from .identity import account_bearer
+
+    return account_bearer(user, password)
+
+
 def session_token(env, txwtf: str) -> tuple[str, bool]:
-    """The TX.WTF session to join as: SUBLEVELS_TOKEN, else a sign-in with SUBLEVELS_USERNAME and
-    SUBLEVELS_PASSWORD (True: made here, to sign out after)."""
+    """The credential to join as: SUBLEVELS_TOKEN, else SUBLEVELS_USERNAME and SUBLEVELS_PASSWORD
+    signed in to TX.WTF (True: made here, to sign out after), or, without TX.WTF, a hub
+    account's (credential_kind says which)."""
     token = (env.get("SUBLEVELS_TOKEN") or "").strip()
     if token:
         return token, False
@@ -131,11 +143,15 @@ def session_token(env, txwtf: str) -> tuple[str, bool]:
     if not (user and password):
         raise Fail("no credential: set SUBLEVELS_TOKEN (a signed-in session's), or "
                    "SUBLEVELS_USERNAME and SUBLEVELS_PASSWORD")
+    if txwtf == "off":
+        return hub_account(user, password), False
     import httpx
 
     try:
         r = httpx.post(f"{txwtf.rstrip('/')}/user/login", timeout=10.0,
                        json={"username": user, "password": password})
+    except httpx.ConnectError:
+        return hub_account(user, password), False  # no TX.WTF here: the hub's own accounts
     except httpx.HTTPError as e:
         raise Fail(f"TX.WTF at {txwtf} couldn't be reached ({type(e).__name__})", 4) from None
     body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
@@ -166,10 +182,12 @@ def find_ari(env) -> str:
 
 
 def policy(relay: str, txwtf: str) -> str:
-    """The net policy: the relay may be given the txwtf credential, and nothing else is reached."""
+    """The net policy: the relay (and TX.WTF, for a session) may be given the credential, and
+    nothing else is reached. ``txwtf`` "": a hub account's, for the relay alone."""
     u = urlsplit(relay)
     origin = f"{'https' if u.scheme in ('grpcs', 'wss') else 'http'}://{u.netloc}"
-    return f"allow {origin}\ncredential txwtf {origin}\nallow {txwtf}\ncredential txwtf {txwtf}\n"
+    out = f"allow {origin}\ncredential txwtf {origin}\n"
+    return out + (f"allow {txwtf}\ncredential txwtf {txwtf}\n" if txwtf else "")
 
 
 def run(command: str, args: list[str], *, relay: str, room: str, txwtf: str, env=None,
@@ -186,7 +204,8 @@ def run(command: str, args: list[str], *, relay: str, room: str, txwtf: str, env
                 f.write(document(name, cargs))
             pol = os.path.join(d, "policy")
             with open(pol, "w", encoding="utf-8") as f:
-                f.write(policy(relay, txwtf))
+                f.write(policy(relay, "" if token.startswith(ACCOUNT_BEARER) or txwtf == "off"
+                               else txwtf))
             child = {k: v for k, v in env.items()
                      if k not in ("SUBLEVELS_TOKEN", "SUBLEVELS_PASSWORD")}
             child[TOKEN_ENV] = token
@@ -200,7 +219,8 @@ def run(command: str, args: list[str], *, relay: str, room: str, txwtf: str, env
     out = (p.stdout or "") + (p.stderr or "")
     line = next((x for x in out.splitlines() if MARK in x), None)
     if line is None:
-        raise Fail("the hub's relay didn't answer (is it running, and is the session valid?)", 4)
+        raise Fail("the hub's relay didn't admit the call: is it running, and are the credentials "
+                   "right?", 4)
     text = line[line.index(MARK) + len(MARK):].strip()
     if text.endswith('"'):
         text = text[:-1]

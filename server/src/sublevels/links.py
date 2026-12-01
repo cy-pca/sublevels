@@ -112,7 +112,7 @@ class Links:
 
     def begin(self, pid: str) -> str:
         """A nonce for the guest connection ``pid`` to link with."""
-        if not pid or pid.startswith("txwtf:"):
+        if not pid or pid.startswith(("txwtf:", "account:")):
             raise LinkError("this connection is not a guest's")
         self.touch(pid)
         nonce = secrets.token_urlsafe(24)  # 192 bits

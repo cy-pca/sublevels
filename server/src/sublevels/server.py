@@ -142,6 +142,18 @@ def authenticate(server: Server, plan) -> None:
     if mode not in ("auto", "off"):
         raise ValueError(f"SUBLEVELS_AUTH {mode!r}: auto or off")
     host = server.host
+    if mode != "off" and plan.mode == "off" and hasattr(host, "authenticate") \
+            and hasattr(server.hub.accounts, "check_async"):
+        # No TX.WTF: the hub's own accounts sign in on the relay too (P2 §4), over TLS only.
+        tls = (os.environ.get("SUBLEVELS_RELAY_TLS") or "").strip().lower() in ("1", "true", "yes")
+        base = Authenticator.from_env("")
+        auth = Authenticator("", room_token=base.room_token, accounts=server.hub.accounts,
+                             relay_tls=tls)
+        host.authenticate(auth)
+        server.service.identity = auth
+        log.info("identity: no TX.WTF; the hub's own accounts sign in on the relay (%s)",
+                 "TLS" if tls else "loopback only: sublevels serve --relay-tls for others")
+        return
     if mode == "off" or plan.mode == "off" or not plan.url or not hasattr(host, "authenticate"):
         log.info("identity: the relay's own check (no TX.WTF to verify sessions against%s)",
                  ", SUBLEVELS_AUTH=off" if mode == "off" else "")
