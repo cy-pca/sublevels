@@ -408,7 +408,7 @@ All taken as recommended.
 |---|---|---|
 | ID-D1 | The root identity | **The TX.WTF account** on the same host (3.1). The device key proves the device; the client id stays the device's (D9). Not the device key, not a binding record (4). |
 | ID-D2 | What the client shows the relay | **Its TX.WTF session token**, the one nicotina adopts, verified in process when TX.WTF is embedded and by `GET /user/` when it is external. Only the relay's own TX.WTF; an audience-bound token for other operators' relays later (5). |
-| ID-D3 | NMDC logins | **A hub password the TX.WTF account issues** (txwtf app passwords, scoped `nmdc`, shown once, revocable), with the TX.WTF username as the nick, over TLS. The hub never stores it. |
+| ID-D3 | NMDC logins | **Revised 2026-12-01 (Joe):** no app passwords and no hub features in TX.WTF. The TX.WTF username is a registered nick. The hub logs in to TX.WTF's existing `POST /user/login` with the password the DC client sends over TLS, holds the session token in memory, re-checks it with `GET /user/`, and disconnects when it ends. See P2 §4. (The earlier app-password design, cy-pca/txwtf#25, was closed unmerged.) |
 | ID-D4 | Account names | **Reserved everywhere** for their account, online or not. txwtf adds a nick-safe rule for new usernames, and older names get a derived form. |
 | ID-D5 | Guest names | `guest-<hex>` on the relay, from the guest's id, so a returning guest gets it back and can't change it. Any free nick that isn't an account's on the hub (NMDC's way). |
 | ID-D6 | What guests may do | As in 3.9. TX.WTF: public reads. Rooms: enter, chat, audio and video. Hub: chat, search and downloads; relay-mode transfers and operator tools need an account. Each part can turn guests off. |
