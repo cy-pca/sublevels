@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sublevels"
-version = "0.3.2"  # = sublevels.__version__ and recipes/sublevels (tests/test_versions.py)
+version = "0.3.3"  # = sublevels.__version__ and recipes/sublevels (tests/test_versions.py)
 description = "A Direct Connect hub for the Ariadne stack, run as an arisrvx service"
 readme = "README.md"
 license = { text = "MIT" }
