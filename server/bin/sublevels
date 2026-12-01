@@ -11,6 +11,8 @@
 #   sublevels accounts [--env-file F] ARGS...  the hub's accounts: add, role, exempt, remove, list
 #     (each names its database: --db URL, SUBLEVELS_DB_URL, or --env-file the hub's environment
 #     file, the unit's EnvironmentFile; never a default file, which would be another database)
+#   sublevels client COMMAND [ARGS...]         admin and operator commands against a running hub,
+#     as the signed-in user (SUBLEVELS_TOKEN, or SUBLEVELS_USERNAME and SUBLEVELS_PASSWORD)
 #   sublevels version | help
 #
 # It runs the arisrvx beside it in the prefix (cvcpkg install sublevels), else arisrvx on PATH.
@@ -37,6 +39,7 @@ usage: sublevels [serve|check] [options] [-- arisrvx flags...]
        sublevels db [--env-file F] [--db URL] upgrade|current|check|import [--data-dir DIR]|downgrade REV
        sublevels accounts [--env-file F] [--db URL] add NICK [--role op|admin]|role|exempt|remove|list
        (db and accounts need --db URL, SUBLEVELS_DB_URL, or --env-file /etc/sublevels/<hub>.env)
+       sublevels client COMMAND [ARGS...]   (sublevels client help)
        sublevels version | help
        sublevels unit           the systemd unit for this install (docs/DEPLOY.md)
 
@@ -157,6 +160,13 @@ import sublevels; print('sublevels', sublevels.__version__)"
     fi
     py=python3; [[ -x "$here/python3.12" ]] && py="$here/python3.12"
     PYTHONPATH="$prefix/src${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m "$mod" "$@"
+    ;;
+  client)
+    # The hub's admin and operator commands against a running hub, as the signed-in user (its
+    # credentials from the environment only: client_cli.py).
+    shift
+    py=python3; [[ -x "$here/python3.12" ]] && py="$here/python3.12"
+    PYTHONPATH="$prefix/src${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m sublevels.client_cli "$@"
     ;;
   "") ;;
   -*) ;;  # serve's options, without the word

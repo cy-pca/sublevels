@@ -287,6 +287,24 @@ if has "$work/dm-b.txt" "TX.WTF DM" && has "$work/dm-b.txt" "hello from dmone" \
    && has "$work/dm-a2.txt" "hello back from dmtwo"; then
   pass "two signed-in app hosts exchange a TX.WTF DM, listed with its source's badge (D18 §4)"
 else fail "a TX.WTF DM between two app hosts"; cat "$work/dm-a.txt" "$work/dm-b.txt" "$work/dm-a2.txt"; fi
+# `sublevels client` (spec #113): the hub's commands from a shell, as the signed-in user, through
+# the console's own role-checked room-calls. hubadmin may; dmone, a plain user, may not.
+client_cli() {  # client_cli OUT TOKEN COMMAND...: the CLI, its session from the environment
+  local out=$1 tok=$2; shift 2
+  (cd "$server" && env -u SUBLEVELS_USERNAME -u SUBLEVELS_PASSWORD SUBLEVELS_TOKEN="$tok" \
+     SUBLEVELS_ARI="$ari" SUBLEVELS_RELAY="grpc://127.0.0.1:$st" SUBLEVELS_TXWTF_URL="$txwtf" \
+     PYTHONPATH="$server/src" "$py" -m sublevels.client_cli "$@" >"$out" 2>&1)
+}
+w=0 b=0 f=0 n=0  # exit codes (set -e: kept, not fatal)
+client_cli "$work/cli-whoami.txt" "$TXWTF_TOKEN" whoami || w=$?
+client_cli "$work/cli-bans.txt" "$TXWTF_TOKEN" bans || b=$?
+client_cli "$work/cli-set.txt" "$DM1_TOKEN" set topic "not yours" || f=$?
+(cd "$server" && env -u SUBLEVELS_TOKEN -u SUBLEVELS_USERNAME -u SUBLEVELS_PASSWORD \
+   PYTHONPATH="$server/src" "$py" -m sublevels.client_cli whoami >"$work/cli-none.txt" 2>&1) || n=$?
+if [[ $w == 0 && $b == 0 && $f == 3 && $n == 2 ]] && grep -q '"admin"' "$work/cli-whoami.txt" \
+   && grep -q "forbidden" "$work/cli-set.txt" && grep -q "no credential" "$work/cli-none.txt"; then
+  pass "sublevels client: an admin's whoami and bans; a user forbidden; no credential, no call"
+else fail "sublevels client ($w $b $f $n)"; cat "$work"/cli-*.txt; fi
 PATH="$prefix/bin:$PATH" bash "$client/bin/sublevels-client" app --txwtf "$txwtf" \
   --relay "grpc://127.0.0.1:$st" --room standup --nicotina "$nicotina/share/nicotina" \
   --credential-store "$work/launcher-store" --snapshot 600 >"$work/launcher.txt" 2>&1 || true
@@ -294,6 +312,6 @@ if has "$work/launcher.txt" "Hub connection: joined" && has "$work/launcher.txt"
    && ! grep -qF "could not be resolved" "$work/launcher.txt" && ! grep -qF "unknown unit" "$work/launcher.txt"; then
   pass "sublevels-client app from this checkout: a guest, every import resolved"
 else fail "sublevels-client app"; cat "$work/launcher.txt"; fi
-if grep -qF -e "$TXWTF_TOKEN" -e "$DM1_TOKEN" -e "$DM2_TOKEN" "$out" "$work/hub.log" "$work"/dm-*.txt; then fail "a session token was printed"; else
+if grep -qF -e "$TXWTF_TOKEN" -e "$DM1_TOKEN" -e "$DM2_TOKEN" "$out" "$work/hub.log" "$work"/dm-*.txt "$work"/cli-*.txt; then fail "a session token was printed"; else
   pass "the session token appears in no output"; fi
 exit "$failed"
