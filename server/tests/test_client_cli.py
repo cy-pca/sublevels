@@ -93,3 +93,22 @@ def test_the_policy_gives_the_credential_to_the_relay_and_txwtf_only():
     assert p.splitlines() == ["allow https://hub.example:7700",
                               "credential txwtf https://hub.example:7700",
                               "allow https://hub.example", "credential txwtf https://hub.example"]
+
+
+def test_without_txwtf_a_hub_account_is_the_credential(monkeypatch):
+    import httpx
+
+    from sublevels.identity import ACCOUNT_BEARER, account_bearer
+
+    env = {"SUBLEVELS_USERNAME": "localboss", "SUBLEVELS_PASSWORD": "a-hub-pw-1"}
+    assert session_token(env, "off") == (account_bearer("localboss", "a-hub-pw-1"), False)
+
+    def refused(*a, **kw):
+        raise httpx.ConnectError("nothing listens")
+    monkeypatch.setattr(httpx, "post", refused)  # TX.WTF away: an error, never a hub account
+    with pytest.raises(Fail) as e:
+        session_token(env, "http://127.0.0.1:8086")
+    assert e.value.status == 4
+    assert account_bearer("localboss", "a-hub-pw-1").startswith(ACCOUNT_BEARER)
+    assert policy("grpcs://hub.example:7700", "").splitlines() == [
+        "allow https://hub.example:7700", "credential txwtf https://hub.example:7700"]

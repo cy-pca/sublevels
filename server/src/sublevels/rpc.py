@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 
+from .identity import signed_in
 from .service import Service
 
 log = logging.getLogger("sublevels.rpc")
@@ -126,11 +127,11 @@ def register(service: Service) -> list[str]:
         p = await acting(service, ctx)
         pid = str(p.get("id") or "")
         name = str(p.get("name") or "")
-        if service.hub is not None and not pid.startswith("txwtf:"):
+        if service.hub is not None and not signed_in(pid):
             name = service.hub.native_names.get(pid, "")
         return {"id": pid, "name": name, "account": str(p.get("account") or ""),
                 "roles": [str(r) for r in p.get("roles") or ()],
-                "guest": not pid.startswith("txwtf:"), "linked": "via" in p,
+                "guest": not signed_in(pid), "linked": "via" in p,
                 "guests": bool(service.hub is not None and service.hub.config.allow_guests)}
 
     @export(name=SAY, clients=True, timeout=5)

@@ -2018,7 +2018,7 @@ class Hub:
         hub can't tell a guest's new connection from another guest's (a guest's principal is its
         connection's until IDENTITY.md L1), so it doesn't try."""
         pid = str(principal.get("id") or "")
-        if pid.startswith("txwtf:"):
+        if pid.startswith(("txwtf:", "account:")):  # an account: its own name
             return str(principal.get("name") or pid), ""
         if not self.config.allow_guests:
             return "", "this hub is for registered users only: sign in to chat"
@@ -2136,7 +2136,7 @@ class Hub:
         if not label:
             return {"ok": False, "error": "a label is one of sublevels, nicotina, cyprty, ariadne"}
         pid = str(principal.get("id") or "")
-        who = (str(principal.get("name") or "") if pid.startswith("txwtf:")
+        who = (str(principal.get("name") or "") if pid.startswith(("txwtf:", "account:"))
                else self.native_names.get(pid, ""))
         if not who:
             return {"ok": False, "error": "no name to label"}
