@@ -133,7 +133,7 @@ class Accounts:
         a = self.accounts.get(_key(nick))
         return a is not None and verify_password(password, a["password"])
 
-    async def check_async(self, nick: str, password: str) -> bool:
+    async def check_async(self, nick: str, password: str, address: str = "") -> bool:
         """``check``, off the hub's loop (an argon2id hash costs about 64 MiB and 0.1 s). A good
         password on a hash from before #109 is hashed again with argon2id."""
         a = self.accounts.get(_key(nick))

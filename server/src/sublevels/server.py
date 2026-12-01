@@ -216,11 +216,12 @@ def hub_config(args: argparse.Namespace) -> HubConfig:
     return cfg
 
 
-def use_txwtf_accounts(hub, plan, reserved, env=None) -> None:
-    """With TX.WTF, its accounts are the hub's (I3, #109): every username a registered nick, an
-    NMDC app password its $MyPass. Hub-local accounts are inactive meanwhile, and named here."""
+def use_txwtf_accounts(hub, plan, reserved, env=None, transport=None) -> None:
+    """With TX.WTF, its accounts are the hub's (P2 §4, #112): every username a registered nick, the
+    password checked by logging in to TX.WTF over HTTP (loopback when embedded). Hub-local accounts
+    are inactive meanwhile, and named here."""
     from .identity import local_url, parse_roles
-    from .nmdc.txwtf_accounts import TxwtfAccounts, in_process, over_http
+    from .nmdc.txwtf_accounts import TxwtfAccounts
 
     env = os.environ if env is None else env
     local = getattr(hub.accounts, "accounts", None) or {}
@@ -229,20 +230,16 @@ def use_txwtf_accounts(hub, plan, reserved, env=None) -> None:
                     ", ".join(sorted(a["nick"] for a in local.values())))
     if hasattr(hub.accounts, "stop"):
         hub.accounts.stop()
-    if plan.mode == "embedded":
-        passwords = in_process(env.get("SUBLEVELS_TXWTF_APP_PASSWORDS", ""))
-    else:  # as the hub's confidential OAuth client (IDENTITY.md §3)
-        secret = ""
-        path = env.get("SUBLEVELS_TXWTF_CLIENT_SECRET_FILE", "")
-        if path:
-            with open(path, encoding="utf-8") as f:
-                secret = f.readline().strip()
-        passwords = over_http(local_url(plan.url), env.get("SUBLEVELS_TXWTF_CLIENT_ID", ""), secret)
-    accounts = TxwtfAccounts(reserved, passwords, parse_roles(env.get("SUBLEVELS_TXWTF_ROLES", "")))
+    accounts = TxwtfAccounts(local_url(plan.url), reserved,
+                             parse_roles(env.get("SUBLEVELS_TXWTF_ROLES", "")),
+                             domain=env.get("TXWTF_LOCAL_DOMAIN", ""),
+                             session_seconds=hub.config.txwtf_session_seconds,
+                             transport=transport)
     accounts.hub = hub
     accounts.on_change = hub.refresh_roles
     hub.accounts = accounts
-    log.info("accounts: TX.WTF's (%s): NMDC logs in with an app password over TLS", plan.mode)
+    log.info("accounts: TX.WTF's (%s, %s): NMDC logs in with the TX.WTF password, over TLS",
+             plan.mode, accounts.base)
 
 
 def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | None = "off",
