@@ -139,13 +139,39 @@ hub     the user list (§6), $HubTopic, the message of the day (§7)
   tx.wtf and still supports hub passwords, but when tx.wtf is enabled we should use it's
   accounts"). There is one source at a time, chosen by whether the hub has a TX.WTF (embedded or
   configured).
-  - **With TX.WTF,** accounts are TX.WTF accounts:
-    - every username is a registered nick (§3);
-    - the password is a hub password the account issues for NMDC (txwtf's app passwords, scope
-      `nmdc`, shown once, revocable);
-    - the hub checks it with TX.WTF (in process when embedded, by its service route when external),
-      and never stores it;
-    - roles come from TX.WTF groups.
+  - **With TX.WTF,** accounts are TX.WTF accounts, and the hub logs in to TX.WTF as the user (Joe,
+    2026-12-01: TX.WTF must stay unaware of the hub, with no hub features in it and no circular
+    dependency).
+    - **No hub code in TX.WTF.** The hub only calls TX.WTF's existing HTTP API, over loopback when
+      it is embedded, and imports nothing from it.
+    - **A registered nick is a TX.WTF username** (§3). The hub learns this from its cached list
+      (#94), or else from `GET /.well-known/webfinger?resource=acct:<nick>@<TX.WTF domain>` (public:
+      200 is an account, 404 is not).
+    - **A login with such a nick needs a password.** The hub sends `$GetPass`, over TLS only
+      (`password_requires_tls`).
+    - **On `$MyPass`,** the hub calls `POST /user/login` with `{username, password, expire_delta}`,
+      off the hub loop, sending `X-Forwarded-For: <client address>` so that TX.WTF's per-address
+      login limit counts the user, not the hub.
+      - **Success** gives a session token: the user is in.
+      - **Any error** (wrong password, unknown or disabled account, a federated shadow account) gives
+        `$BadPass` and a close. The error is passed on as it is: one generic line, with no detail
+        about which part was wrong.
+      - **TX.WTF asks for email two-factor:** the user is refused with a bot line, "This account
+        uses email two-factor sign-in, which DC clients can't answer. Use the sublevels app, or turn
+        it off.", then `$BadPass`.
+    - **The token** is held in memory for that connection only: never written to disk, the
+      database, a log or a capture.
+      - **Roles** come from `GET /user/` with it: TX.WTF site admin gives `admin`, and groups map to
+        `op` through `txwtf_roles`.
+      - **That same `GET /user/` is repeated every 5 minutes.** A 401 (session revoked or expired,
+        or the account disabled) closes the login with a bot line: "Your TX.WTF session ended.
+        Reconnect to sign in again."
+      - **The session's length** is `txwtf_session_seconds` (default 12 hours). There's no renewal
+        without the password, so when it ends, the user is disconnected the same way.
+      - **When the connection closes,** the hub calls `POST /user/logout` with the token.
+    - **The password** passes through the hub only to TX.WTF. It is never stored, logged or
+      captured (`$MyPass` is redacted). It is the account's own TX.WTF password, so it travels only
+      over NMDCS. A DC client may save it in its favourites, and docs/SERVER_SETUP.md says so.
     The hub's own accounts are not used. If any exist, the hub logs a warning at start naming them,
     and `sublevels accounts list` shows them as inactive.
   - **Without TX.WTF,** accounts are the hub's own, in D17's database, managed by admins:
