@@ -7,10 +7,10 @@
 #
 #   sublevels [serve] [options] [-- arisrvx flags...]
 #   sublevels check   [options]        arisrvx check: imports the program, binds nothing
-#   sublevels db [--env-file F] ARGS...        the hub's database: upgrade, current, check, import
-#   sublevels accounts [--env-file F] ARGS...  the hub's accounts: add, role, exempt, remove, list
-#     (each names its database: --db URL, SUBLEVELS_DB_URL, or --env-file the hub's environment
-#     file, the unit's EnvironmentFile; never a default file, which would be another database)
+#   sublevels db [--env-file F]... ARGS...        the hub's database: upgrade, current, check, import
+#   sublevels accounts [--env-file F]... ARGS...  the hub's accounts: add, role, exempt, remove, list
+#     (each names its database: --db URL, SUBLEVELS_DB_URL, --env-file the hub's environment files
+#     in order, or --unit NAME, whose own EnvironmentFile list is read; never a default file)
 #   sublevels client COMMAND [ARGS...]         admin and operator commands against a running hub,
 #     as the signed-in user (SUBLEVELS_TOKEN, or SUBLEVELS_USERNAME and SUBLEVELS_PASSWORD)
 #   sublevels version | help
@@ -36,9 +36,10 @@ fi
 usage() {
   cat <<'EOF'
 usage: sublevels [serve|check] [options] [-- arisrvx flags...]
-       sublevels db [--env-file F] [--db URL] upgrade|current|check|import [--data-dir DIR]|downgrade REV
-       sublevels accounts [--env-file F] [--db URL] add NICK [--role op|admin]|role|exempt|remove|list
-       (db and accounts need --db URL, SUBLEVELS_DB_URL, or --env-file /etc/sublevels/<hub>.env)
+       sublevels db [--unit U | --env-file F...] [--db URL] upgrade|current|check|import [--data-dir DIR]|downgrade REV
+       sublevels accounts [--unit U | --env-file F...] [--db URL] add NICK [--role op|admin]|role|exempt|remove|list
+       (db and accounts need --db URL, SUBLEVELS_DB_URL, --env-file F (repeatable, in order) or
+        --unit sublevels@<hub>, which reads that unit's EnvironmentFile list)
        sublevels client COMMAND [ARGS...]   (sublevels client help)
        sublevels version | help
        sublevels unit           the systemd unit for this install (docs/DEPLOY.md)
@@ -145,19 +146,40 @@ import sublevels; print('sublevels', sublevels.__version__)"
     # Python with sublevels on its path: the prefix's (installed), else python3 and the checkout.
     mod=sublevels.db; [[ "$1" == accounts ]] && mod=sublevels.nmdc.accounts
     shift
-    if [[ "${1:-}" == --env-file ]]; then
-      # The hub's environment file (systemd's EnvironmentFile format: KEY=VALUE lines), read as
-      # data, never run, so this works on the hub's own database.
-      [[ -r "${2:-}" ]] || { echo "sublevels: --env-file needs a readable file" >&2; exit 2; }
+    # The hub's environment, from its files (systemd's EnvironmentFile format: KEY=VALUE lines),
+    # read as data, never run, in order (a later file's values win, as in the unit): each
+    # --env-file F, or --unit NAME's own EnvironmentFile list (systemctl show), so the database is
+    # the hub's own even when it's in a file of its own (/etc/hubs-db/...).
+    read_env() {
+      [[ -r "$1" ]] || { echo "sublevels: can't read $1 (an environment file: run as its owner)" >&2; exit 2; }
+      local line k v
       while IFS= read -r line || [[ -n "$line" ]]; do
         if [[ "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
           k=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]}
           [[ "$v" =~ ^\"(.*)\"$ || "$v" =~ ^\'(.*)\'$ ]] && v=${BASH_REMATCH[1]}
           export "$k=$v"
         fi
-      done <"$2"
-      shift 2
-    fi
+      done <"$1"
+    }
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --env-file) [[ -n "${2:-}" ]] || { echo "sublevels: --env-file needs a file" >&2; exit 2; }
+          read_env "$2"; shift 2 ;;
+        --unit) [[ -n "${2:-}" ]] || { echo "sublevels: --unit needs a unit, e.g. sublevels@main" >&2; exit 2; }
+          files=$(systemctl show -p EnvironmentFiles --value "$2" 2>/dev/null) \
+            || { echo "sublevels: systemctl can't show $2" >&2; exit 2; }
+          [[ -n "$files" ]] || { echo "sublevels: $2 has no EnvironmentFile" >&2; exit 2; }
+          # each "/path (ignore_errors=no|yes)", one per line or several on one; a missing file
+          # with ignore_errors=yes is skipped, as systemd skips it
+          while IFS= read -r entry; do
+            f=${entry%% (ignore_errors=*}
+            [[ "$entry" == *"ignore_errors=yes"* && ! -e "$f" ]] && continue
+            read_env "$f"
+          done < <(grep -oE '[^[:space:]]+ \(ignore_errors=(yes|no)\)' <<<"$files")
+          shift 2 ;;
+        *) break ;;
+      esac
+    done
     py=python3; [[ -x "$here/python3.12" ]] && py="$here/python3.12"
     PYTHONPATH="$prefix/src${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m "$mod" "$@"
     ;;

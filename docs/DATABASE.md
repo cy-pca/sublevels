@@ -102,16 +102,20 @@ accounts and documents are not keyed by hub.
 ## By hand
 
 ```sh
-sublevels db --env-file /etc/sublevels/<hub>.env upgrade     # to the newest revision
-sublevels db --env-file /etc/sublevels/<hub>.env current     # where it is, and the newest
+sublevels db --unit sublevels@<hub> upgrade    # to the newest revision, on that unit's database
+sublevels db --unit sublevels@<hub> current    # where it is, and the newest
+sublevels db --env-file /etc/sublevels/<hub>.env --env-file /etc/hubs-db/sublevels.env current
 sublevels db [--db URL] check              # the models and the migrations agree
 sublevels db [--db URL] import --data-dir /var/lib/sublevels/main
 sublevels accounts --env-file /etc/sublevels/<hub>.env add NICK --role op --generate
 sublevels accounts [--db URL] role|exempt|remove|list ...
 ```
 
-Each names its database: `--db URL`, `SUBLEVELS_DB_URL`, or `--env-file` the hub's environment
-file (its unit's `EnvironmentFile`, read as `KEY=VALUE` lines, never run). There is no default: a
+Each names its database: `--db URL`, `SUBLEVELS_DB_URL`, `--env-file` the hub's environment files
+(repeatable, applied in order, so a later file's value wins, as in the unit), or `--unit NAME`, which
+reads that unit's own `EnvironmentFile` list from `systemctl show` (the database's URL may be in a
+root-only file of its own, such as `/etc/hubs-db/sublevels.env`). The files are read as `KEY=VALUE`
+lines, never run, so run the command as a user that may read them. There is no default: a
 default SQLite file would be a different database from the running hub's, so without one of these
 they refuse. Each prints the database it opened (its password redacted) before it changes anything.
 

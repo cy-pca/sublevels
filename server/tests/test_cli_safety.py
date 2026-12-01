@@ -65,4 +65,27 @@ def test_db_and_accounts_read_the_hubs_env_file(tmp_path):
     assert r.returncode == 2 and "no database named" in r.stderr
     os.unlink(shim / "python3")
     r = run("accounts", "--env-file", str(tmp_path / "missing.env"), "list")
-    assert r.returncode == 2 and "--env-file needs a readable file" in r.stderr
+    assert r.returncode == 2 and "can't read" in r.stderr
+
+
+def test_several_env_files_in_order_and_a_units_own(tmp_path):
+    """The database's URL may be in a file of its own (/etc/hubs-db/...): --env-file repeats, in
+    order, and --unit reads the unit's EnvironmentFile list from systemctl."""
+    db = tmp_path / "hub.sqlite3"
+    hub_env = tmp_path / "hub.env"
+    hub_env.write_text("SUBLEVELS_HUB_NAME=thistledown\nSUBLEVELS_DB_URL=sqlite:///nowhere.db\n")
+    db_env = tmp_path / "db.env"
+    db_env.write_text(f"SUBLEVELS_DB_URL=sqlite:///{db}\n")  # a later file's value wins
+    shim = tmp_path / "bin"
+    shim.mkdir()
+    r = run("accounts", "--env-file", str(hub_env), "--env-file", str(db_env), "list", shim=shim)
+    assert r.returncode == 0 and f"database: sqlite+aiosqlite:///{db}" in r.stderr, r.stderr
+    os.unlink(shim / "python3")
+    (shim / "systemctl").write_text(
+        "#!/bin/sh\n"
+        f'echo "{hub_env} (ignore_errors=no)"\n'
+        f'echo "{tmp_path / "absent.env"} (ignore_errors=yes)"\n'
+        f'echo "{db_env} (ignore_errors=no)"\n')
+    (shim / "systemctl").chmod(0o755)
+    r = run("accounts", "--unit", "sublevels@thistledown", "list", shim=shim)
+    assert r.returncode == 0 and f"database: sqlite+aiosqlite:///{db}" in r.stderr, r.stderr
