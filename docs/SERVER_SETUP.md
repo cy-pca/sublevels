@@ -116,6 +116,14 @@ the account root: sign-in, accounts and roles (IDENTITY.md).
 Restart the hub twice and check that TX.WTF's rows are still there. Its default database URL is
 in-memory SQLite, so a missing `TXWTF_API_DB_URL` loses every account at restart.
 
+### 5a. A TX.WTF elsewhere
+
+A hub can use a TX.WTF that runs on its own (`--txwtf https://tx.example`) rather than embedded. It
+needs only that base URL: the hub calls TX.WTF's ordinary HTTP API (`POST /user/login`, `GET
+/user/`, `POST /user/logout`, webfinger), just as it does with an embedded one over loopback. TX.WTF
+trusts `X-Forwarded-For` only from loopback and private addresses, so across the internet its
+login limit counts the hub's address.
+
 ## 6. The first admin
 
 **Register the operator's account first, before the site is announced.** TX.WTF makes the first
@@ -130,8 +138,24 @@ owns it.
    TX.WTF's `/user/` and gives site admins `admin` and `op`.
    - Other groups map with `SUBLEVELS_TXWTF_ROLES=group=role,…`.
    - More TX.WTF admins come from the first admin's TX.WTF admin pages, or `txwtf group add-user root <name>`.
-4. **For NMDC clients**, which can't use a TX.WTF password yet (identity I3), add hub accounts:
-   `sublevels accounts add NICK --role admin`, with the password from stdin, over TLS.
+4. **NMDC clients** (P2 §4, ID-D3, #112) log in with the account's **own TX.WTF password**.
+   - Every TX.WTF username is a registered nick, and the hub asks for its password over TLS
+     (`nmdcs://`) only.
+   - The hub logs in to TX.WTF as the user: `POST /user/login` over loopback, with the client's
+     address in `X-Forwarded-For`, so TX.WTF's per-address limit counts the user. It keeps the
+     session token in memory, for that connection only.
+   - Roles come from `GET /user/`: a site admin is `admin`, and groups map through
+     `SUBLEVELS_TXWTF_ROLES`.
+   - The session lasts `SUBLEVELS_TXWTF_SESSION_SECONDS` (default 12 hours). It's checked every
+     5 minutes, so a session revoked in TX.WTF, or a disabled account, disconnects within that. A
+     user is disconnected when the session ends.
+   - An account with email two-factor sign-in can't log in from a DC client; the bot says so.
+   - **A DC client may save the password** in its favourites, and it's the account's TX.WTF
+     password. Users who'd rather not can sign in with the sublevels app instead.
+   - While TX.WTF is on, the hub's own accounts (`sublevels accounts`) are **inactive**. The hub
+     names them in a warning at start, and `sublevels accounts list` marks them. A hub with
+     `--no-txwtf` uses its own accounts: `sublevels accounts add NICK --role admin --generate`
+     prints a password once, and `!reg`, `!unreg`, `!setrole` and `+passwd` manage them.
 5. **Optional:** TX.WTF's invite-only mode closes sign-up to people with an invite.
 
 ## 7. The hub's settings and unit

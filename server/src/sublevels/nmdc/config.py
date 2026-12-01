@@ -123,6 +123,9 @@ class HubConfig:
     hublist_interval: float = 900.0  # seconds between pushes to each target
     hublist_jitter: float = 120.0  # up to this much random delay on each
     pinger_time: float = 60.0  # a pinger is closed this long after it logs in (P9 §2)
+    # A TX.WTF login's session length (P2 §4, #112): asked of TX.WTF as expire_delta; the user is
+    # disconnected when it ends (no renewal without the password).
+    txwtf_session_seconds: int = 43200
     # Geolocation (D11): a GeoLite2 City database the operator downloaded ("" for none).
     geoip_db: str = ""
     geoip_asn_db: str = ""  # a GeoLite2 ASN database (P11 §6.5): ASN breakdowns; none without it
@@ -258,6 +261,8 @@ class HubConfig:
             kw["zpipe_min"] = int(env["SUBLEVELS_ZPIPE_MIN"])
         if env.get("SUBLEVELS_MAX_USERS"):
             kw["max_users"] = int(env["SUBLEVELS_MAX_USERS"])
+        if env.get("SUBLEVELS_TXWTF_SESSION_SECONDS"):
+            kw["txwtf_session_seconds"] = int(env["SUBLEVELS_TXWTF_SESSION_SECONDS"])
         for var, name in {"SUBLEVELS_STRICT_KEY": "strict_key",
                           "SUBLEVELS_TLS_REQUIRED": "tls_required",
                           "SUBLEVELS_COUNTRY_PREFIX": "country_prefix",

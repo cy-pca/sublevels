@@ -157,7 +157,7 @@ class Session:
                  "last_search", "sr_sent", "ctm_rate", "ctm_remote", "bytes_in", "bytes_out",
                  "close_reason", "login_timer", "fanout", "groups", "pinger", "pinger_timer",
                  "visit", "location", "account", "opened_wall", "role", "last_pm",
-                 "location_refusal", "refusal", "keyed", "hubinfo_due", "supports_sent", "pass_pending")
+                 "location_refusal", "refusal", "keyed", "hubinfo_due", "supports_sent", "pass_pending", "grant", "grant_timer")
 
     def __init__(self, sid: int, conn: Conn, ip: str, port: int, protocol: str, tls: bool,
                  now: float, limits):
@@ -219,6 +219,8 @@ class Session:
         self.hubinfo_due = False  # a $BotINFO before $Hello: $HubINFO follows the $Hello
         self.supports_sent = False  # the hub's own $Supports went (once per connection)
         self.pass_pending = False  # its $MyPass is being checked (off the hub's loop)
+        self.grant = None  # a TX.WTF login's session (txwtf_accounts.Grant): memory only
+        self.grant_timer = None  # its end (no renewal without the password)
 
     @property
     def mode(self) -> str:
@@ -568,9 +570,11 @@ class Hub:
     def _leave(self, s: Session) -> None:
         was_online = s.state == ONLINE
         s.state = CLOSED
-        for t in (s.login_timer, s.info_timer, s.pinger_timer):
+        for t in (s.login_timer, s.info_timer, s.pinger_timer, s.grant_timer):
             if t is not None:
                 t.cancel()
+        if s.grant is not None and hasattr(self.accounts, "closed"):
+            self.accounts.closed(s)  # its TX.WTF session ends too (POST /user/logout)
         self.pingers.pop(s.id, None)
         row = self.log_row(s)
         self.recent.append(row)
@@ -714,8 +718,25 @@ class Hub:
         return ""
 
     def _validate_nick(self, s: Session, text: str) -> None:
-        if s.nick:
-            return  # one nick per connection
+        if s.nick or s.pass_pending:
+            return  # one nick per connection (a lookup or a check may be under way)
+        nick = text[len("$ValidateNick "):-1]
+        needs = getattr(self.accounts, "needs_lookup", None)
+        if needs is not None and needs(nick):
+            # TX.WTF's accounts without its list (#94): ask its webfinger, then decide (#112)
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            if loop is not None:
+                s.pass_pending = True
+
+                def looked(t: asyncio.Task) -> None:
+                    s.pass_pending = False
+                    if s.state != CLOSED and not s.nick:
+                        self._validate_nick(s, text)
+                loop.create_task(self.accounts.lookup(nick)).add_done_callback(looked)
+                return
         if not s.keyed and self.config.strict_key:
             # P2 §1: the order isn't enforced, but a strict hub wants the key first
             self.counters.add("key_mismatch")
@@ -780,7 +801,7 @@ class Hub:
 
     def _my_pass(self, s: Session, text: str) -> None:
         """P2 §4: the password, checked off the hub's loop where the accounts can (an argon2id
-        hash, a TX.WTF app password); the login goes on when the answer comes. Never logged."""
+        hash, a TX.WTF login); the login goes on when the answer comes. Never logged."""
         if s.pass_pending:
             return
         password = text[len("$MyPass "):-1]
@@ -793,7 +814,7 @@ class Hub:
             self._password_checked(s, self.accounts.check(s.nick, password))
             return
         s.pass_pending = True
-        task = loop.create_task(check_async(s.nick, password))
+        task = loop.create_task(check_async(s.nick, password, address=s.ip))
 
         def done(t: asyncio.Task) -> None:
             s.pass_pending = False
@@ -803,13 +824,17 @@ class Hub:
                     log.warning("accounts: checking %s's password failed: %s", s.nick,
                                 type(t.exception()).__name__)
                 else:
-                    ok = bool(t.result())
+                    ok = t.result()  # True, a TX.WTF session, or a refusal with its line
             if s.state != CLOSED:
                 self._password_checked(s, ok)
         task.add_done_callback(done)
 
-    def _password_checked(self, s: Session, ok: bool) -> None:
+    def _password_checked(self, s: Session, ok) -> None:
+        """``ok``: True, or a TX.WTF login's session (kept on ``s``); false, perhaps with a bot line
+        to say first (TX.WTF's two-factor)."""
         if not ok:
+            if getattr(ok, "message", ""):
+                self.bot_say(s, ok.message)
             w = self._bad_pass.setdefault(s.identity, Window(self.limits.bad_password_count,
                                                              self.limits.bad_password_window))
             w.hit(self.clock())
@@ -817,6 +842,11 @@ class Hub:
             self._refused(s, "bad_password")
             self.close(s, "wrong password")
             return
+        if ok is not True and getattr(ok, "token", None):  # TX.WTF's session, this login's only
+            s.grant = ok
+            if ok.expires is not None and hasattr(self.accounts, "end"):
+                s.grant_timer = self.call_later(max(0.0, ok.expires - time.time()),
+                                                lambda: self.accounts.end(s))
         old = self.claimed.get(s.key)
         if old is not None and old is not s:
             self.close(old, "logged in again elsewhere")  # the user reconnecting (P2 §3)
@@ -2000,11 +2030,11 @@ class Hub:
         why = self.nick_problem(wanted, relay=False) if len(wanted) <= 32 else "length"
         if why == "taken" or k in {nick_key(u.nick) for u in self.users.values()}:
             why = "taken by a user online"
-        elif not why and self.accounts.is_registered(wanted):
-            why = "registered: sign in to use it"
         elif not why and self.reserved is not None and self.reserved.holds(wanted):
             from ..reserved import refusal
-            return "", refusal(wanted)  # P2 §3: a TX.WTF account's username
+            return "", refusal(wanted)  # P2 §3: a TX.WTF account's username (its accounts, #112)
+        elif not why and self.accounts.is_registered(wanted):
+            why = "registered: sign in to use it"
         elif not why and k in self.participants and self.participants[k].label == "cyprty":
             # a conference client's relay name: it never takes a name at the hub, so whoever asks
             # for it here is someone else (D18)

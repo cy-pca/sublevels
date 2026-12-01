@@ -133,7 +133,7 @@ class Accounts:
         a = self.accounts.get(_key(nick))
         return a is not None and verify_password(password, a["password"])
 
-    async def check_async(self, nick: str, password: str) -> bool:
+    async def check_async(self, nick: str, password: str, address: str = "") -> bool:
         """``check``, off the hub's loop (an argon2id hash costs about 64 MiB and 0.1 s). A good
         password on a hash from before #109 is hashed again with argon2id."""
         a = self.accounts.get(_key(nick))
@@ -234,6 +234,21 @@ def _write(path: str, data: dict) -> None:
 COMMANDS = ("add", "role", "exempt", "remove", "list")
 
 
+def txwtf_on(env=None) -> bool:
+    """Whether the hub runs with a TX.WTF (SUBLEVELS_TXWTF: embedded, the default when txwtf is
+    installed, or a URL), whose accounts are then the hub's and these inactive (#109)."""
+    value = ((os.environ if env is None else env).get("SUBLEVELS_TXWTF") or "embedded").strip()
+    if value == "off":
+        return False
+    if value != "embedded":
+        return True
+    try:
+        import txwtf.api  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     p = argparse.ArgumentParser(prog="python -m sublevels.nmdc.accounts",
@@ -288,7 +303,8 @@ def _main_json(args, password: str) -> int:
     if args.cmd == "list":
         for n, acc in sorted(accounts.items()):
             ex = "\tlocation-exempt" if acc.get("location_exempt") else ""
-            print(f"{n}\t{acc.get('role', 'user')}{ex}")
+            off = "\tinactive (TX.WTF is on)" if txwtf_on() else ""
+            print(f"{n}\t{acc.get('role', 'user')}{ex}{off}")
         return 0
     if args.cmd == "add":
         if found and found != args.nick:
@@ -331,7 +347,8 @@ def _main_db(args, password: str) -> int:
                 if args.cmd == "list":
                     for r in sorted(rows.values(), key=lambda r: r["nick"]):
                         ex = "\tlocation-exempt" if r["location_exempt"] else ""
-                        print(f"{r['nick']}\t{r['role']}{ex}")
+                        off = "\tinactive (TX.WTF is on)" if txwtf_on() else ""
+                        print(f"{r['nick']}\t{r['role']}{ex}{off}")
                     return 0
                 if args.cmd == "add":
                     old = rows.get(k)
