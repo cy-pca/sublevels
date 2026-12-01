@@ -68,8 +68,10 @@ def build() -> dict:
                             rules=("1. No spam.", "2. Share something.")),
                   tree=tree, accounts=Accounts())
         w.hub.geo = Geo()
-        for nick, ip, share in (("alice", "81.2.69.1", 5 << 30), ("bob", "2.16.0.1", 0)):
-            w.login(nick, ip=ip, share=share, client="EiskaltDC++")
+        for nick, ip, share, tag in (
+                ("alice", "81.2.69.1", 5 << 30, "<EiskaltDC++ V:2.6.4,M:A,H:1/0/2,S:5>"),
+                ("bob", "2.16.0.1", 0, "<AirDC++ V:4.21,M:P,H:0/1/0,S:3,O:2>")):
+            w.login(nick, ip=ip, share=share, tag=tag, email=f"{nick}@example.org")
         s, conn = w.connect("10.0.0.9")
         w.send(s, "$Supports NoHello|", f"$Key {w.key_for(conn)}|", "$ValidateNick mod|",
                "$MyPass pw|", myinfo("mod", share=1 << 20))

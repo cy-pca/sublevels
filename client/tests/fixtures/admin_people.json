@@ -7,7 +7,7 @@
     {
      "asn": "64500",
      "asn_org": "Example Net",
-     "bytes": "571 B",
+     "bytes": "587 B",
      "client_ids": "1",
      "logins": "1",
      "people": "1"
@@ -15,7 +15,7 @@
    ],
    "cities": [
     {
-     "bytes": "642 B",
+     "bytes": "658 B",
      "city": "",
      "client_ids": "2",
      "country": "",
@@ -24,7 +24,7 @@
      "region": ""
     },
     {
-     "bytes": "571 B",
+     "bytes": "587 B",
      "city": "London",
      "client_ids": "1",
      "country": "GB",
@@ -36,14 +36,14 @@
    "client_ids": "3",
    "countries": [
     {
-     "bytes": "642 B",
+     "bytes": "658 B",
      "client_ids": "2",
      "country": "",
      "logins": "2",
      "people": "2"
     },
     {
-     "bytes": "571 B",
+     "bytes": "587 B",
      "client_ids": "1",
      "country": "GB",
      "logins": "1",
@@ -54,7 +54,7 @@
    "people": "3",
    "regions": [
     {
-     "bytes": "642 B",
+     "bytes": "658 B",
      "client_ids": "2",
      "country": "",
      "logins": "2",
@@ -62,7 +62,7 @@
      "region": ""
     },
     {
-     "bytes": "571 B",
+     "bytes": "587 B",
      "client_ids": "1",
      "country": "GB",
      "logins": "1",
@@ -371,7 +371,7 @@
    },
    "bytes": {
     "in": "0,0,0,0,0",
-    "out": "0,172.8,73,91.5,153.3"
+    "out": "0,177.6,74.6,93.1,154.9"
    },
    "logins": "0,0.3,0.1,0.1,0.1",
    "logouts": "0,0.2,0,0,0",

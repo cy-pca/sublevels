@@ -47,10 +47,10 @@
     "share": 5368709120
    },
    "u2": {
-    "client": "EiskaltDC++",
+    "client": "AirDC++",
     "country": "DE",
     "description": "",
-    "mode": "A",
+    "mode": "P",
     "nick": "bob",
     "op": false,
     "protocol": "nmdc",
@@ -70,44 +70,76 @@
   "names": "@mod\nalice\nbob",
   "rows": [
    {
-    "client": "",
+    "client": "sublevels",
+    "connection": "Hub",
     "country": "",
     "description": "the hub",
-    "mode": "",
+    "email": "",
+    "hubs": "0/0/1",
+    "mode": "A",
     "nick": "sublevels",
     "op": "bot",
     "share": "0 B",
-    "tls": ""
+    "share_exact": "0",
+    "slots": "0",
+    "software": "sublevels 0.3.3",
+    "tag": "<sublevels V:0.3.3,M:A,H:0/0/1,S:0>",
+    "tls": "",
+    "version": "0.3.3"
    },
    {
     "client": "test",
+    "connection": "LAN(T3)",
     "country": "",
     "description": "",
+    "email": "",
+    "hubs": "1/0/0",
     "mode": "A",
     "nick": "mod",
     "op": "op",
     "share": "1.0 MiB",
-    "tls": ""
+    "share_exact": "1048576",
+    "slots": "3",
+    "software": "test 1.0",
+    "tag": "<test V:1.0,M:A,H:1/0/0,S:3>",
+    "tls": "",
+    "version": "1.0"
    },
    {
     "client": "EiskaltDC++",
+    "connection": "LAN(T3)",
     "country": "GB",
     "description": "",
+    "email": "alice@example.org",
+    "hubs": "1/0/2",
     "mode": "A",
     "nick": "alice",
     "op": "",
     "share": "5.0 GiB",
-    "tls": ""
+    "share_exact": "5368709120",
+    "slots": "5",
+    "software": "EiskaltDC++ 2.6.4",
+    "tag": "<EiskaltDC++ V:2.6.4,M:A,H:1/0/2,S:5>",
+    "tls": "",
+    "version": "2.6.4"
    },
    {
-    "client": "EiskaltDC++",
+    "client": "AirDC++",
+    "connection": "LAN(T3)",
     "country": "DE",
     "description": "",
-    "mode": "A",
+    "email": "bob@example.org",
+    "hubs": "0/1/0",
+    "mode": "P",
     "nick": "bob",
     "op": "",
     "share": "0 B",
-    "tls": ""
+    "share_exact": "0",
+    "slots": "3",
+    "software": "AirDC++ 4.21",
+    "tag": "<AirDC++ V:4.21,M:P,H:0/1/0,S:3,O:2>",
+    "tls": "",
+    "version": "4.21"
    }
   ]
  }
