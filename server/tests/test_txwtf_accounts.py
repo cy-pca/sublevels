@@ -173,7 +173,7 @@ def test_the_adapters():
         h = OverHttp("https://tx.example/", "hub-client", "s3cret", post=post)
         got = await h.check("tfx", "app-pw-1")
         assert got == {"username": "tfx", "groups": ["sublevels-ops"], "app_password_id": "1",
-                       "user_id": "7"}
+                       "user_id": "7", "is_admin": False}
         assert await h.check("tfx", "nope") is None
         url, auth, form = calls[0]
         assert url == "https://tx.example/oauth/app-passwords/check"
@@ -207,9 +207,31 @@ def test_the_adapters():
         assert (await p.check("tfx", "app-pw-1"))["groups"] == ["sublevels-admins"]
         assert await p.check("tfx", "x") is None
         assert in_process("no_such_module_t2") is None
+        assert (await in_process("fake_txwtf_t2:check_app_password").check("tfx", "app-pw-1"))
+        assert in_process("fake_txwtf_t2:no_such_function") is None
         acc = TxwtfAccounts(names("tfx"), p, ROLES)
         acc.start(lambda delay, fn: None, asyncio.get_running_loop())
         assert listeners == [acc.revoked]
         acc.stop()
         assert listeners == []
     asyncio.run(go())
+
+
+def test_a_site_admin_is_admin_whatever_its_groups():
+    from sublevels.nmdc.txwtf_accounts import account_dict, roles_from_groups
+
+    @dataclass(frozen=True)
+    class WithAdmin:
+        user_id: int
+        username: str
+        groups: tuple
+        app_password_id: int
+        scope: str
+        is_admin: bool
+
+    a = account_dict(WithAdmin(1, "tfx", (), 3, "nmdc", True))
+    assert a["is_admin"] and roles_from_groups(a["groups"], ROLES, a["is_admin"]) == ["admin", "op"]
+    assert account_dict({"active": True, "username": "x", "groups": ["sublevels-ops"],
+                         "is_admin": True})["is_admin"]
+    assert roles_from_groups(["sublevels-ops"], ROLES) == ["op"]
+    assert roles_from_groups(["other"], ROLES) == []

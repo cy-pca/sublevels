@@ -7,8 +7,8 @@ username is a registered nick: ``$ValidateNick`` gets ``$GetPass``, over TLS onl
 (``password_requires_tls``), and ``$MyPass`` is an **NMDC app password** made in TX.WTF (txwtf T2,
 cy-pca/txwtf#25), never the account's own password. The check runs off the hub's loop
 (``check_async``); a wrong one gets ``$BadPass`` and P2 §4's rate limit, as for hub-local
-accounts. Roles come from the account's TX.WTF groups through ``SUBLEVELS_TXWTF_ROLES``
-(``group=op|admin``), as the relay hook maps them.
+accounts. Roles are the relay hook's: a TX.WTF site admin (``is_admin``, where T2 gives it) is
+``admin``, and groups map through ``SUBLEVELS_TXWTF_ROLES`` (``group=op|admin``).
 
 TX.WTF's side (:class:`AppPasswords`):
 
@@ -41,7 +41,7 @@ log = logging.getLogger("sublevels.accounts")
 
 RECHECK = 300.0  # seconds between re-checks of the logged-in accounts against TX.WTF's usernames
 SCOPE = "nmdc"
-MODULE = "txwtf.core.app_passwords"
+DEFAULT = "txwtf.core.app_passwords:check_app_password"  # SUBLEVELS_TXWTF_APP_PASSWORDS's
 
 
 def account_dict(got: Any) -> dict | None:
@@ -54,17 +54,20 @@ def account_dict(got: Any) -> dict | None:
         g = got
     else:
         g = {k: getattr(got, k, None) for k in ("username", "groups", "app_password_id",
-                                                "user_id", "scope")}
+                                                "user_id", "scope", "is_admin")}
     if not g.get("username"):
         return None
     return {"username": str(g["username"]), "groups": [str(x) for x in g.get("groups") or ()],
             "app_password_id": str(g.get("app_password_id") or ""),
-            "user_id": str(g.get("user_id") or "")}
+            "user_id": str(g.get("user_id") or ""), "is_admin": bool(g.get("is_admin"))}
 
 
-def roles_from_groups(groups, mapping: dict[str, str]) -> list[str]:
-    """The hub's roles for TX.WTF group names, through SUBLEVELS_TXWTF_ROLES (identity.py's)."""
+def roles_from_groups(groups, mapping: dict[str, str], is_admin: bool = False) -> list[str]:
+    """The hub's roles: a TX.WTF site admin is ``admin`` (when T2 says ``is_admin``, as the relay
+    hook does), and group names map through SUBLEVELS_TXWTF_ROLES (identity.py's)."""
     roles = {mapping[g] for g in groups if g in mapping}
+    if is_admin:
+        roles.add("admin")
     if "admin" in roles:
         roles.add("op")
     return sorted(roles)
@@ -86,15 +89,17 @@ class InProcess:
 
 
 def in_process(spec: str = "") -> InProcess | None:
-    """The embedded TX.WTF's app passwords (``module``, default txwtf.core.app_passwords), or
-    None (no T2 yet: said once)."""
-    module = spec or MODULE
+    """The embedded TX.WTF's app passwords: ``module:function`` (SUBLEVELS_TXWTF_APP_PASSWORDS,
+    default txwtf.core.app_passwords:check_app_password; the revocation listener is the module's
+    add_revocation_listener), or None (no T2 yet: said once)."""
+    spec = spec or DEFAULT
+    module, _, name = spec.partition(":")
     try:
         mod = importlib.import_module(module)
-        check = mod.check_app_password
+        check = getattr(mod, name or "check_app_password")
     except (ImportError, AttributeError) as e:
         log.warning("accounts: TX.WTF's NMDC app passwords aren't available (%s: %s): no NMDC "
-                    "password is accepted until txwtf has them (T2)", module, type(e).__name__)
+                    "password is accepted until txwtf has them (T2)", spec, type(e).__name__)
         return None
     return InProcess(check, getattr(mod, "add_revocation_listener", None))
 
@@ -169,10 +174,12 @@ class TxwtfAccounts:
         except Exception as e:  # noqa: BLE001 - TX.WTF away: refused, never let in
             log.warning("accounts: asking TX.WTF about %s failed: %s", nick, type(e).__name__)
             return False
+        user = account_dict(user)  # any adapter's answer, in one shape
         if not user or fold(user["username"]) != fold(nick):
             return False
         self.logged[fold(nick)] = {"username": user["username"],
-                                   "roles": roles_from_groups(user["groups"], self.mapping),
+                                   "roles": roles_from_groups(user["groups"], self.mapping,
+                                                              user["is_admin"]),
                                    "grant": user["app_password_id"]}
         if len(self.logged) > 4096:
             self.logged.pop(next(iter(self.logged)))

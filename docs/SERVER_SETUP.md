@@ -116,6 +116,24 @@ the account root: sign-in, accounts and roles (IDENTITY.md).
 Restart the hub twice and check that TX.WTF's rows are still there. Its default database URL is
 in-memory SQLite, so a missing `TXWTF_API_DB_URL` loses every account at restart.
 
+### 5a. A TX.WTF elsewhere
+
+A hub can use a TX.WTF that runs on its own (`--txwtf https://tx.example`) rather than embedded.
+NMDC logins are then checked over HTTP (`POST /oauth/app-passwords/check`), with the hub signed in
+as a **confidential OAuth client** of that TX.WTF:
+
+1. Register a confidential client for the hub in TX.WTF (its OIDC client admin), allowed to use
+   the app-password check.
+2. Give the hub its id and secret:
+   - `SUBLEVELS_TXWTF_CLIENT_ID=<client id>`;
+   - `SUBLEVELS_TXWTF_CLIENT_SECRET_FILE=/etc/sublevels/<hub>-txwtf-client` (one line, mode 0600,
+     owned by the service user). The secret is read from the file, never from the environment.
+
+Without them the hub accepts no NMDC password, and says so at start. TX.WTF has no route yet for
+asking whether an app password is still valid, so an external hub learns of a revoked one at that
+user's next login. An embedded TX.WTF needs neither setting: it is asked in process, and revocations
+reach the hub as they happen.
+
 ## 6. The first admin
 
 **Register the operator's account first, before the site is announced.** TX.WTF makes the first
@@ -130,8 +148,17 @@ owns it.
    TX.WTF's `/user/` and gives site admins `admin` and `op`.
    - Other groups map with `SUBLEVELS_TXWTF_ROLES=group=role,…`.
    - More TX.WTF admins come from the first admin's TX.WTF admin pages, or `txwtf group add-user root <name>`.
-4. **For NMDC clients**, which can't use a TX.WTF password yet (identity I3), add hub accounts:
-   `sublevels accounts add NICK --role admin`, with the password from stdin, over TLS.
+4. **NMDC clients** (identity I3, #109) log in with an **NMDC app password**, which each user makes
+   in TX.WTF (txwtf T2), never with their TX.WTF password.
+   - Every TX.WTF username is a registered nick: the hub asks for the password over TLS
+     (`nmdcs://`) only.
+   - The roles are the relay hook's: a site admin is `admin`, and groups map through
+     `SUBLEVELS_TXWTF_ROLES`.
+   - Revoking the app password, or disabling the account, logs that NMDC login out.
+   - While TX.WTF is on, the hub's own accounts (`sublevels accounts`) are **inactive**. The hub
+     names them in a warning at start, and `sublevels accounts list` marks them. A hub with
+     `--no-txwtf` uses its own accounts: `sublevels accounts add NICK --role admin --generate`
+     prints a password once, and `!reg`, `!unreg`, `!setrole` and `+passwd` manage them.
 5. **Optional:** TX.WTF's invite-only mode closes sign-up to people with an invite.
 
 ## 7. The hub's settings and unit
