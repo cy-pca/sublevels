@@ -24,7 +24,7 @@ and ignores the rest (P1 §1).
 ## 2. The sequence
 
 ```
-hub     $Lock EXTENDEDPROTOCOL_sublevels_… Pk=sublevels0.1.0|$HubName <name>|
+hub     $Lock EXTENDEDPROTOCOL_sublevels_… Pk=sublevels 0.1.0|$HubName <name>|
 client  $Supports <features>|$Key <key>|$ValidateNick <nick>|
 hub     $Supports <hub features>|
 hub     $GetPass|                                  (only for a registered nick, §4)

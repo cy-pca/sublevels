@@ -81,6 +81,15 @@ users and share, then leaves.
   - Sizes are in bytes.
   - With `<address>` set to 127.0.0.1, one list removes the hub [NMDC] §4.5.7. The hub never
     sends a loopback address.
+- **How lists name the hub's software** (Joe, 2026-12-01: te-home shows thistledown's Software as
+  "Unknown", but paladin's as "Verlihub 1.7.0.0").
+  - **What the hub sends,** in Verlihub's shape: `Pk=sublevels <version>` in `$Lock` (P1 §4), the
+    bot's `<sublevels V:<version>,…>` tag (P3 §4), and `$HubINFO`'s hub type `sublevels <version>`.
+  - **Which of these te-home reads** isn't documented [To capture]. Its hub statistics list only
+    software it knows (Verlihub, PtokaX, YnHub, FlexHub, ADCH++). If "Unknown" remains with all three
+    in place, te-home matches a fixed list, and its support hub has to add `sublevels`.
+  - **Other fields are te-home-side by its own FAQ:** the secure address is shown for hubs that
+    "told us about support for it", and network grouping is assigned by its moderators on request.
 - **Treatment.** A pinger:
   - is not announced to users. No `$MyINFO`, `$Hello` or `$Quit` is sent for it, and it is not in
     the user list others receive. It still receives the user list itself (P2 §6), since that is

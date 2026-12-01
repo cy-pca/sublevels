@@ -86,8 +86,10 @@ Text that must carry `$` or `|` uses one of two escape schemes [NMDC] §4.1.3.
   `A-Z a-z 0-9`. A lock MUST NOT contain a space, `$` or `|`, and [NMDC] records the original hub's
   locks as using bytes 37 to 122 only; the hub's alphabet stays inside both rules.
 - The lock is chosen afresh for each connection. The hub keeps it, to check the `$Key`.
-- `Pk=` carries the hub's name and version, for example `Pk=sublevels0.1.0`. Nothing interprets
-  it [NMDC] §4.4.38.
+- `Pk=` carries the hub's software and version, **with a space between them, as Verlihub writes
+  it**: `Pk=sublevels 0.3.3`. paladin sends `Pk=Verlihub 1.7.0.0` [CAP-verlihub-paladin]. Clients
+  don't interpret it [NMDC] §4.4.38, but hub lists may read it to name a hub's software (P9 §2,
+  "Software"). The `$Lock` line's other rules still hold, because the space comes after ` Pk=`.
 - Other hubs put a TLS hint in the lock. [OBS-VH]: when it has a TLS port, Verlihub's lock is
   `EXTENDEDPROTOCOL_NMDC_`, then `TLS_` (or `TLSONLY_` when it refuses plain connections), then
   random digits. The hub does not add such a hint unless an M1 capture shows a client acting on it
