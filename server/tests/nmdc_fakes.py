@@ -98,7 +98,7 @@ class World:
         return CP.decode(lock_to_key(lock))
 
     def login(self, nick, *, ip="10.0.0.1", supports=ALL, mode="A", share=1000, tls=False,
-              description="", client="test"):
+              description="", client="test", tag=None, email=""):
         s, conn = self.connect(ip, tls)
         self.send(s, f"$Supports {supports}|", f"$Key {self.key_for(conn)}|",
                   f"$ValidateNick {nick}|")
@@ -106,14 +106,17 @@ class World:
             return s, conn
         self.send(s, "$Version 1,0091|", "$GetNickList|", myinfo(nick, mode=mode, share=share,
                                                                     description=description,
-                                                                    client=client))
+                                                                    client=client, tag=tag,
+                                                                    email=email))
         return s, conn
 
 
-def myinfo(nick, *, mode="A", share=1000, description="", client="test", flag="\x01", email=""):
-    """A $MyINFO as a client writes it; mode None leaves the tag out."""
-    tag = f"<{client} V:1.0,M:{mode},H:1/0/0,S:3>" if mode else ""
-    return f"$MyINFO $ALL {nick} {description}{tag}$ $LAN(T3){flag}${email}${share}$|"
+def myinfo(nick, *, mode="A", share=1000, description="", client="test", flag="\x01", email="",
+           tag=None, connection="LAN(T3)"):
+    """A $MyINFO as a client writes it; mode None leaves the tag out, tag gives it whole."""
+    if tag is None:
+        tag = f"<{client} V:1.0,M:{mode},H:1/0/0,S:3>" if mode else ""
+    return f"$MyINFO $ALL {nick} {description}{tag}$ ${connection}{flag}${email}${share}$|"
 
 
 def labelled(text, label="nmdc"):

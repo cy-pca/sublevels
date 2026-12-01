@@ -170,13 +170,14 @@ units:
                 bind: "{root}.documents.rules.text"
                 height: 300
   # The users online (STATE.md "Hubs"), ops first and the bot leading, as the hub publishes them
-  # (<root>.users.rows, every field text).
+  # (<root>.users.rows, every field text); client is "software" (client and version), as DC
+  # clients show it.
   sl_hub_users_table:
     args: { rows: sublevels.hubs.main.users.rows, id: hub_users, hub: main }
     type: table
     id: "{id}"
     rows: (state-get "{rows}")
-    columns: [{label: "pick"}, nick, share, description, client, mode, country, TLS, " "]
+    columns: [{label: "pick"}, nick, share, description, client, slots, hubs, mode, country, TLS, " "]
     cells:
       # The pick is the view's (view.<hub>.user), never written into the hub's (read-only) rows.
       - button: ">"
@@ -185,7 +186,9 @@ units:
       - { text: "", bind: "{rows}.{i}.nick" }
       - { text: "", bind: "{rows}.{i}.share" }
       - { text: "", bind: "{rows}.{i}.description" }
-      - { text: "", bind: "{rows}.{i}.client" }
+      - { text: "", bind: "{rows}.{i}.software" }
+      - { text: "", bind: "{rows}.{i}.slots" }
+      - { text: "", bind: "{rows}.{i}.hubs" }
       - { text: "", bind: "{rows}.{i}.mode" }
       - { text: "", bind: "{rows}.{i}.country" }
       - { text: "", bind: "{rows}.{i}.tls" }

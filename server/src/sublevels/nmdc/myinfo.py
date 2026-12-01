@@ -23,6 +23,7 @@ class MyInfo:
     flag: int
     email: str
     share: int
+    version: str = ""  # the tag's V: value, or ""
 
 
 def parse_tag(tag: str, ipv6: bool = False) -> tuple[str, dict[str, str]]:
@@ -76,4 +77,4 @@ def parse(text: str, ipv6: bool = False) -> MyInfo | None:
                   mode=mode_of(params, ipv6) if tag else UNKNOWN,
                   slots=int(slots_text) if slots_text.isdigit() else None,
                   hubs=params.get("H", ""), connection=connection, flag=flag, email=fields[3],
-                  share=share)
+                  share=share, version=params.get("V", ""))

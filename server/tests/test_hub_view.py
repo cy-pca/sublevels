@@ -43,3 +43,27 @@ def test_the_fixture_has_publishs_shape():
         fixture = json.load(f)
     assert fixture == json.loads(json.dumps(build())), \
         "client/tests/fixtures/hub_main.json is stale: run server/tools/make_hub_fixture.py"
+
+
+def test_rows_carry_the_dc_tag():
+    """Each row's tag fields (LAYOUT §2): client and version as DC clients show them, slots, hubs,
+    the raw tag, connection, e-mail and the exact share; the bot as sublevels and its version."""
+    from sublevels import __version__
+
+    tree = Tree()
+    w = World(HubConfig(name="H"), tree=tree)
+    w.login("ek", share=5 << 30, tag="<EiskaltDC++ V:2.6.4,M:A,H:1/0/2,S:5>", email="ek@x.org")
+    w.login("air", tag="<AirDC++ V:4.21,M:P,H:0/1/0,S:3,O:2>")
+    w.login("vbot", tag="<Verlihub V:1.7.0.0,M:A,H:0/0/1,S:0>")
+    w.hub.publish()
+    rows = {r["nick"]: r for r in tree.values[w.hub.tree_path]["users"]["rows"]}
+    ek, air, vbot, bot = rows["ek"], rows["air"], rows["vbot"], rows["sublevels"]
+    assert (ek["software"], ek["slots"], ek["hubs"], ek["email"], ek["share_exact"]) == (
+        "EiskaltDC++ 2.6.4", "5", "1/0/2", "ek@x.org", str(5 << 30))
+    assert ek["tag"] == "<EiskaltDC++ V:2.6.4,M:A,H:1/0/2,S:5>" and ek["connection"] == "LAN(T3)"
+    assert (air["client"], air["version"], air["slots"], air["hubs"]) == ("AirDC++", "4.21", "3",
+                                                                          "0/1/0")
+    assert vbot["software"] == "Verlihub 1.7.0.0" and vbot["hubs"] == "0/0/1"
+    assert (bot["client"], bot["version"], bot["software"]) == (
+        "sublevels", __version__, f"sublevels {__version__}")
+    assert all(isinstance(v, str) for r in rows.values() for v in r.values())

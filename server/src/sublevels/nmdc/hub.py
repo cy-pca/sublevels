@@ -57,6 +57,7 @@ _PORT = re.compile(r"(\d{1,5})([A-Za-z]*)")
 # What a pinger may not do (P9 §2): dropped.
 _COUNTED = {"$MyINFO": "myinfo_in", "$MCTo:": "mcto"}
 _PINGER_DROPS = frozenset({"$To:", "$Search", "$SR", "$ConnectToMe", "$RevConnectToMe"})
+BOT_TAG = f"<sublevels V:{__version__},M:A,H:0/0/1,S:0>"  # the bot's client tag (P3 §4, #118)
 RECENT = 4096  # connections' rows kept in memory (Hub.recent)
 CHAT_KEEP = 100  # main-chat lines published for native clients (Hub.chat_log)
 
@@ -317,7 +318,7 @@ class Hub:
         # With a client tag, as Verlihub's bots have theirs (<Verlihub V:…>): hub lists and
         # clients read the hub's software from it too (P3 §4, #118).
         self.bot_info = self._enc(f"$MyINFO $ALL {bot} {escape(self.config.bot_description)}"
-                                  f"<sublevels V:{__version__},M:A,H:0/0/1,S:0>$ $"
+                                  f"{BOT_TAG}$ $"
                                   f"Hub\x01$$0$|")
 
     # -- plumbing ----------------------------------------------------------------------------------
@@ -2091,10 +2092,14 @@ class Hub:
 
     # -- everyone on the relay, in the NMDC user list (D18, participants.py) ------------------------
 
+    @staticmethod
+    def _participant_tag(p: Participant) -> str:
+        return f"<{p.label} V:{p.version or '0'},M:P,H:1/0/0,S:0>"
+
     def _participant_info(self, p: Participant) -> str:
         """A relay client's $MyINFO, written by the hub (P2 §5): the label as its description's
         end and as its tag's client, passive, no share."""
-        tag = f"<{p.label} V:{p.version or '0'},M:P,H:1/0/0,S:0>"
+        tag = self._participant_tag(p)
         description = f"[{p.label}]{tag}" if self.config.client_labels else tag
         return f"$MyINFO $ALL {p.name} {description}$ $Ariadne\x01$$0$|"
 
@@ -2219,19 +2224,34 @@ class Hub:
                                  "op": u.is_op, "country": u.location.country}
         # The same, as the rows a user table binds (C2, STATE.md "Hubs"): ops first, then by nick,
         # every field text, the share as a size. The bot leads, as the user list shows it.
+        # Each row's tag fields too (STATE.md "Hubs", LAYOUT §2): the client and its version (V:,
+        # with "software" both, as DC clients show them), slots (S:), hubs (H: as written), the
+        # raw tag, the connection, the e-mail and the exact share in bytes. Never an address.
+        def tagged(client: str, version: str, slots="", hubs="", tag="", connection="", email="",
+                   share=0) -> dict:
+            return {"client": client, "version": version,
+                    "software": f"{client} {version}".strip(), "slots": slots, "hubs": hubs,
+                    "tag": tag, "connection": connection, "email": email,
+                    "share_exact": str(int(share))}
+
         rows = [{"nick": self.config.bot_nick, "share": "0 B", "description":
-                 self.config.bot_description, "client": "", "mode": "", "country": "",
-                 "tls": "", "op": "bot"}]
+                 self.config.bot_description, "mode": "A", "country": "", "tls": "", "op": "bot",
+                 **tagged("sublevels", __version__, "0", "0/0/1",
+                          BOT_TAG, "Hub")}]
         for u in sorted(self.users.values(), key=lambda u: (not u.is_op, u.nick.casefold())):
             i = u.info
             rows.append({"nick": u.nick, "share": _size(i.share if i else 0),
-                         "description": i.description if i else "",
-                         "client": i.client if i else "", "mode": u.mode,
+                         "description": i.description if i else "", "mode": u.mode,
                          "country": u.location.country, "tls": "TLS" if u.tls else "",
-                         "op": "op" if u.is_op else ""})
+                         "op": "op" if u.is_op else "",
+                         **(tagged(i.client, i.version,
+                                   "" if i.slots is None else str(i.slots), i.hubs, i.tag,
+                                   i.connection, i.email, i.share) if i else tagged("", ""))})
         for p in sorted(self.participants.values(), key=lambda p: p.name.casefold()):
             rows.append({"nick": p.name, "share": "0 B", "description": f"[{p.label}]",
-                         "client": p.label, "mode": "P", "country": "", "tls": "", "op": ""})
+                         "mode": "P", "country": "", "tls": "", "op": "",
+                         **tagged(p.label, p.version, "0", "1/0/0", self._participant_tag(p),
+                                  "Ariadne")})
         share_total = sum((u.info.share if u.info else 0) for u in self.users.values())
         self.tree.set_tree(self.tree_path, {
             "name": self.config.name, "topic": self.topic, "bot": self.config.bot_nick,
