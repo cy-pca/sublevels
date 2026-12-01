@@ -11,9 +11,11 @@ Credentials, from the environment only (never the command line, never printed or
 - ``SUBLEVELS_TOKEN``: a TX.WTF session token from a signed-in session (preferred: no password in
   the environment);
 - else ``SUBLEVELS_USERNAME`` and ``SUBLEVELS_PASSWORD``: signed in to TX.WTF (``POST
-  /user/login``) for this command, and signed out after it; or, on a hub without TX.WTF
-  (``SUBLEVELS_TXWTF_URL=off``, or none answers), a hub account, its name and password the
-  relay credential (identity.account_bearer), which the hub checks over TLS only (P2 §4).
+  /user/login``) for this command, and signed out after it; or, on a hub without TX.WTF, and
+  only when asked for (``--hub-account``, or ``SUBLEVELS_TXWTF_URL=off``; never because TX.WTF
+  doesn't answer, which would send a TX.WTF password to the relay), a hub account, its name and
+  password the relay credential (identity.account_bearer), which the hub checks over TLS only
+  (P2 §4).
 
 Where: ``--relay URL`` (``SUBLEVELS_RELAY``, default ``grpc://127.0.0.1:7700``), ``--room``
 (``SUBLEVELS_ROOM``, default ``standup``) and ``--txwtf URL`` (``SUBLEVELS_TXWTF_URL``, default
@@ -143,16 +145,14 @@ def session_token(env, txwtf: str) -> tuple[str, bool]:
     if not (user and password):
         raise Fail("no credential: set SUBLEVELS_TOKEN (a signed-in session's), or "
                    "SUBLEVELS_USERNAME and SUBLEVELS_PASSWORD")
-    if txwtf == "off":
+    if txwtf == "off":  # asked for: --hub-account, or SUBLEVELS_TXWTF_URL=off
         return hub_account(user, password), False
     import httpx
 
     try:
         r = httpx.post(f"{txwtf.rstrip('/')}/user/login", timeout=10.0,
                        json={"username": user, "password": password})
-    except httpx.ConnectError:
-        return hub_account(user, password), False  # no TX.WTF here: the hub's own accounts
-    except httpx.HTTPError as e:
+    except httpx.HTTPError as e:  # never a fallback to a hub account: see the module's docstring
         raise Fail(f"TX.WTF at {txwtf} couldn't be reached ({type(e).__name__})", 4) from None
     body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
     if r.status_code == 200 and body.get("two_factor_required"):
@@ -241,6 +241,8 @@ def main(argv=None) -> int:
     p.add_argument("--room", default=os.environ.get("SUBLEVELS_ROOM", "standup"))
     p.add_argument("--txwtf", default=os.environ.get("SUBLEVELS_TXWTF_URL",
                                                      "http://127.0.0.1:8086"))
+    p.add_argument("--hub-account", action="store_true",
+                   help="sign in as a hub account (a hub without TX.WTF): the same as --txwtf off")
     p.add_argument("command", nargs="?", default="help")
     p.add_argument("args", nargs=argparse.REMAINDER)
     a = p.parse_args(argv)
@@ -250,7 +252,8 @@ def main(argv=None) -> int:
               "SUBLEVELS_PASSWORD (never on the command line).")
         return 0
     try:
-        status, answer = run(a.command, a.args, relay=a.relay, room=a.room, txwtf=a.txwtf)
+        status, answer = run(a.command, a.args, relay=a.relay, room=a.room,
+                             txwtf="off" if a.hub_account else a.txwtf)
     except Fail as e:
         print(f"sublevels client: {e}", file=sys.stderr)
         return e.status

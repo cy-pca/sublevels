@@ -165,9 +165,9 @@ print(*[s.getsockname()[1] for s in ss])")
   sleep 6   # the hub reads its accounts again every 5 s
   hubcli() {  # hubcli OUT PASSWORD COMMAND...
     local out=$1 pw=$2; shift 2
-    (cd "$server" && env -u SUBLEVELS_TOKEN SUBLEVELS_USERNAME=localboss SUBLEVELS_PASSWORD="$pw" \
-       SUBLEVELS_TXWTF_URL=off SUBLEVELS_ARI="$ari" SUBLEVELS_RELAY="grpc://127.0.0.1:$st" \
-       PYTHONPATH=src "$py" -m sublevels.client_cli "$@" >"$out" 2>&1)
+    (cd "$server" && env -u SUBLEVELS_TOKEN -u SUBLEVELS_TXWTF_URL SUBLEVELS_USERNAME=localboss \
+       SUBLEVELS_PASSWORD="$pw" SUBLEVELS_ARI="$ari" SUBLEVELS_RELAY="grpc://127.0.0.1:$st" \
+       PYTHONPATH=src "$py" -m sublevels.client_cli --hub-account "$@" >"$out" 2>&1)
   }
   w=0 x=0 y=0
   hubcli "$work/hubcli-whoami.txt" "$hpw" whoami || w=$?

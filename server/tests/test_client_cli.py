@@ -105,8 +105,10 @@ def test_without_txwtf_a_hub_account_is_the_credential(monkeypatch):
 
     def refused(*a, **kw):
         raise httpx.ConnectError("nothing listens")
-    monkeypatch.setattr(httpx, "post", refused)  # no TX.WTF on this host: the hub's own accounts
-    token, made = session_token(env, "http://127.0.0.1:8086")
-    assert token.startswith(ACCOUNT_BEARER) and not made
+    monkeypatch.setattr(httpx, "post", refused)  # TX.WTF away: an error, never a hub account
+    with pytest.raises(Fail) as e:
+        session_token(env, "http://127.0.0.1:8086")
+    assert e.value.status == 4
+    assert account_bearer("localboss", "a-hub-pw-1").startswith(ACCOUNT_BEARER)
     assert policy("grpcs://hub.example:7700", "").splitlines() == [
         "allow https://hub.example:7700", "credential txwtf https://hub.example:7700"]

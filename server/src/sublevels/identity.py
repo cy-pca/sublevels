@@ -129,7 +129,8 @@ class Authenticator:
         self.accounts = accounts
         self.relay_tls = relay_tls
         self._wrong: dict[str, Any] = {}  # address -> its wrong passwords' window
-        self._wrong_seen: dict[str, set[str]] = {}  # address -> those already counted (hashes)
+        self._wrong_seen: dict[str, set[str]] = {}  # address -> those already counted (HMACs)
+        self._seen_key = os.urandom(32)  # this process's: a wrong credential is kept as an HMAC only
         # on_admit(principal, transport, peer) at every connection admitted (links.Links.admit):
         # its relay-connection row (D13), and a reused principal's link ended.
         self.on_admit = None
@@ -237,7 +238,7 @@ class Authenticator:
                 self._wrong_seen.clear()
             # A client retries a refused join with the same credential: count each wrong one once.
             seen = self._wrong_seen.setdefault(address, set())
-            h = hashlib.sha256(encoded.encode()).hexdigest()
+            h = hmac.new(self._seen_key, encoded.encode(), hashlib.sha256).hexdigest()
             w = self._wrong.setdefault(address, Window(LOCAL_TRIES, LOCAL_WINDOW))
             if h not in seen:
                 seen.add(h)
