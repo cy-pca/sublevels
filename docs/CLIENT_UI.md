@@ -318,10 +318,21 @@ ARIADNE_SHELL §4.1–4.13), side by side as in nicotina's golden (SH15):
    - no other state is shared between the two;
    - the e2ee warnings are libcvc's (absent optional requirements still warn), with a small libcvc
      fix proposed;
-   - **unverified:** whether arigl-web runs the shell today. `stage_shell` honours `--shell` under
-     emscripten, but ARIADNE_SHELL 4.9 says the browser shell isn't built. nicotina's spike S0
-     checks it on a staged page. If it doesn't run, that is a libcvc ask (ws:libcvc), and steps
-     2–3 wait for it on the web while native and terminal go ahead.
+   - **arigl-web runs the shell (nicotina's spike S0, 2026-12-02, libcvc 4.0.11).** nicotina ran as
+     a catalog app, and a sibling catalog app's request with the shared credential came back 200
+     as the signed-in user. The page recipe for `client/web/build.sh`:
+     - 4.0.11 has no `--shell`, so stage v4.0.11's `src/cvc/ariadne/components/shell.ari` as a file
+       and make it the page's `src`, with `args: ["--catalog", "apps.json", "--open", "<slugs>"]`;
+     - `preload` lists `apps.json` and every document the apps use: nicotina's share/nicotina
+       `.ari` files and `fleet.policy`, and this app's;
+     - `apps.json` is `{"demos": [{slug, title, desc, doc}, …]}`, one entry for nicotina and one
+       for the hub app;
+     - 4.0.11 gives catalog apps no argv (libcvc 4.0.12 will). Until then nicotina's entry is a
+       small wrapper document, shipped by nicotina N7b, that loads `nicotina/main.ari` with its
+       args. This app stages it;
+     - the credential name is `txwtf.` plus the host, with `:` and other non-name characters made
+       `-` (hashed past 64 characters): `localhost:8765` is `txwtf.localhost-8765`. So a host with
+       a port has a name. build.sh's comment saying otherwise is out of date.
 4. **Sign-in events (N5b),** replacing the `sessions.site.state` watch.
 5. **The release;** the deploy is Joe's word in the deploy session.
 
