@@ -293,13 +293,25 @@ ARIADNE_SHELL §4.1–4.13), side by side as in nicotina's golden (SH15):
   each application is a scene window the shell places, not windows stacked at `[0, 24]`.
 - **Nothing is shared between them but the credential** `txwtf.<host>` (step 3). sublevels never
   reads nicotina's state.
-- **How the hub app hears nicotina's sign-in (decided 2026-12-02): it watches the credential.**
-  - On a short tick, a `GET /user/` with `txwtf.<host>`. A 200 starts the link, using the user it
-    names.
-  - A change of user is a switch: unlink, then link.
-  - A 401 or a missing credential after a 200 is a sign-out or expiry: unlink and stay a guest.
-  - N5b's events (`sessions.<key>.event`) would be used instead only if the shell comes to share
-    state between catalog apps. It doesn't in 4.0.11, so this replaces §6's plan to move to N5b.
+- **How the hub app hears nicotina's sign-in (decided 2026-12-02, with the nicotina session):**
+  each app keeps its own copy of nicotina's `components/session.ari`, which watches the shared
+  credential (nicotina N7b, G4). Nothing is shared between the apps.
+  - On each tick it checks `net-auth-has? <credential> <origin>`. That is local: no network, no
+    polling of TX.WTF.
+  - When the credential appears, it fetches `GET /user/` once, sets state `in`, and writes
+    `event.kind` `signed_in`, or `switched` when the user differs from the last one.
+  - When the credential goes, it writes `signed_out`. A 401 on this copy's own requests writes
+    `expired`.
+  - The hub app watches its own `sessions.site.event` for exactly N5b's kinds (§6). It links on
+    `signed_in` and `switched`, and unlinks on `signed_out` and `expired`.
+  - Limits in 4.0.11, which has only `net-auth-has?`, `-forget` and `-clear`:
+    - a peer can't tell expiry from sign-out; nicotina forgets the credential on a 401, so this
+      copy sees `signed_out`;
+    - a token replaced within one tick wouldn't show. nicotina's own switch forgets the credential
+      and waits a frame before binding the new one, so a switch is always seen.
+  - Not used: `shares:` (SH9, after 4.0.11, and it exposes the shell's settings, not another app's
+    state); app-to-app broadcast (none in 4.0.11; `notify` goes to the bell); a hand-written
+    `GET /user/` poll in the hub app.
 - **DMs are nicotina's own.** The app's direct load of nicotina's dm.ari goes: it caused the 11
   e2ee warnings on the web, and nicotina as a catalog app has none. The Messages window keeps the
   NMDC conversations alone (CU-D6's badge stays for when they meet again).
@@ -335,14 +347,19 @@ ARIADNE_SHELL §4.1–4.13), side by side as in nicotina's golden (SH15):
        `.ari` files and `fleet.policy`, and this app's;
      - `apps.json` is `{"demos": [{slug, title, desc, doc}, …]}`, one entry for nicotina and one
        for the hub app;
-     - 4.0.11 gives catalog apps no argv (libcvc 4.0.12 will). Until then nicotina's entry is a
-       small wrapper document, shipped by nicotina N7b, that loads `nicotina/main.ari` with its
-       args. This app stages it;
+     - 4.0.11 gives catalog apps no argv (libcvc 4.0.12 will), so the catalog entry stays
+       `nicotina/main.ari` and main.ari reads `nicotina/shell_entry.json` itself
+       (`{"instance": "<origin>"}`; `sites`, `start` and `user` optional). build.sh writes that
+       file beside main.ari and preloads it. Run with no arguments, main.ari takes each missing
+       one from the file, then from its defaults (instance https://tx.wtf, start feed). Run with
+       arguments, it ignores the file. There's no wrapper document: in 4.0.11 a document that
+       `load:`s main.ari warns that "the fragment's args: is ignored";
      - the credential name is `txwtf.` plus the host, with `:` and other non-name characters made
        `-` (hashed past 64 characters): `localhost:8765` is `txwtf.localhost-8765`. So a host with
        a port has a name. build.sh's comment saying otherwise is out of date.
-4. **The credential watch** (8.2), replacing the `sessions.site.state` watch, and the direct dm.ari
-   load removed.
+4. **Sign-in events (N5b)** from the app's own session.ari copy (8.2), replacing the
+   `sessions.site.state` watch, and the direct dm.ari load removed. This needs nicotina N7b, and
+   main.ari reading `shell_entry.json`.
 5. **The release;** the deploy is Joe's word in the deploy session.
 
 Shell gaps found on arigl-web go to ws:libcvc as issues (the shell owners), not worked around in
