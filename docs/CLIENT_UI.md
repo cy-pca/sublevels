@@ -234,6 +234,105 @@ views in the central area switched through a views panel, not stacked windows.
   - whether libcvc's application shell can run an action named in a mount argument. That is
     unverified, and would be a libcvc ask.
 
+## 8. On libcvc's application shell, with nicotina's full app (Joe, 2026-12-02)
+
+Joe: the web app's windows, sign-in among them, "don't work at all"; "do the proper fix … use the
+shell application also".
+
+### 8.1 What the live site does today (thistledown, 0.3.3 from 8f621f2)
+
+Checked read-only in the desktop app's browser pane (arigl-web) on 2026-12-01 at 22:48Z, posting
+nothing:
+
+- **The hub header and chat bind.** "Hub: sublevels cybernetic imperium // thistledown", 4 users,
+  79.8 GiB shared, the chat's last lines, the side list of nicks. The Users tab shows #121's
+  columns. The empty header the spec writer saw earlier was not reproduced. Leading guess, not yet
+  confirmed: a frame drawn after "relay: joined" but before the mirror's first copy of
+  `sublevels.hubs.main` arrived. The app shows nothing for that wait. **Fix:** say "Waiting for the
+  hub…" while `sublevels.hubs.main.name` is null, and have the smoke test (8.4) wait on the name.
+- **"You are: test-client"** is a name saved in that browser profile's storage, which several agent
+  sessions share. Someone in it chose the name and posted "mic check" as test-client at 05:16Z. It
+  is not baked into the build: no file in sublevels, nicotina or libcvc has the string. **Fix:**
+  none in the client. Agent sessions should clear the site's storage before testing as a guest.
+- **The browser pane's clicks.** The pane presses and releases in one frame, and ImGui drops that,
+  so a tab or button "highlights but does nothing". A press held over two frames (a short drag)
+  works. A real mouse spans frames, so this is not what users hit. Touch input still has to be
+  checked in real Chrome and Safari (8.4).
+- **Sign in:** not exercised live. The auto-mode guard refuses clicking it on the production site.
+  From the code (`share/sublevels-client/app.ari`), these could make it look dead:
+  - its window opens at `pos: [0, 24]`, on top of the sublevels window's own spot, with no focus
+    or raise;
+  - it is a `visible_when` window holding a `load:` of nicotina's signin.ari, whose init has run
+    while hidden. libcvc#1658 says hidden *mounts* don't run, so whether a `load:` behaves the same
+    is to be checked;
+  - nicotina's e2ee verbs are absent on arigl-web (11 "optional requirement … not available"
+    warnings in the console). They're optional, so not the cause, but they show nicotina's DM
+    only half works on the web.
+
+  This is to be reproduced against a local hub in arigl-web (8.4) before changing anything.
+- **nicotina is only partly there:** the app loads nicotina's session, signin and dm components,
+  not nicotina's app (feed, profile, notifications). So TX.WTF itself is missing from the web app.
+
+### 8.2 The design
+
+The client becomes **two applications in libcvc's shell** (`cvc://components/shell.ari`,
+ARIADNE_SHELL §4.1–4.13), side by side as in nicotina's golden (SH15):
+
+- **nicotina, its full app,** as one `mounts:` entry: feed, profile, DMs and its own sign-in. It
+  keeps the TX.WTF session under the credential name it uses today (`txwtf.<host>`). Signing in
+  happens once, there.
+- **The sublevels hub app,** as another entry: the hub view, public hubs and conversations. Its
+  admin console stays a nested mount, shown for admins. It follows nicotina's sign-in events
+  (§6, N5b: `signed_in`, `switched`, `signed_out`, `expired`) to link and unlink its relay
+  connection, as it does now from `sessions.site.state`.
+- **cyprty** joins as a third entry once it is componentized (D18 §5). Nothing in the shell
+  document is specific to it.
+- **The shell owns** the menubar (an Apps menu with the three, a Windows menu), the tray, the
+  shared notification feed and the settings across runs (SH16). These replace the app's own
+  `menubar`, its `ui.*_open` flags and its hand-placed windows. That also settles §6's layout pass:
+  each application is a scene window the shell places, not windows stacked at `[0, 24]`.
+- **The share between them is explicit** (`shares:`, §4.8): the session subtree nicotina writes
+  and sublevels reads (read-only for sublevels), and nothing else. sublevels never sees nicotina's
+  credential store. Its relay credential is the same name, granted by the shell's entry.
+- **Native and terminal** run the same shell document; `sublevels-client`'s launcher starts
+  `shell.ari` with a catalog naming the two (three) entries. The web build stages nicotina's full
+  `share/nicotina` beside the components.
+
+### 8.3 Order
+
+1. **The live bugs, small and first** (one PR):
+   - the "Waiting for the hub…" line;
+   - the Sign in window placed clear of the sublevels window, and raised when it opens;
+   - whatever the local reproduction (8.4) finds about sign-in.
+2. **The shell catalog and entries:** a `client/share/sublevels-client/catalog.json` and the hub
+   app as a shell entry. Its `menubar` and window flags move into the shell's Apps and Windows
+   menus.
+3. **nicotina as an entry:** settled with the nicotina session (local_51dfbf23). What nicotina
+   needs to run as a shell application on the web:
+   - its base URL as an argument;
+   - the credential name;
+   - e2ee verbs optional, as now, with a visible "DMs are not end-to-end encrypted here" state.
+4. **Sign-in events (N5b),** replacing the `sessions.site.state` watch.
+5. **The release;** the deploy is Joe's word in the deploy session.
+
+Shell gaps found on arigl-web go to ws:libcvc as issues (the shell owners), not worked around in
+sublevels.
+
+### 8.4 Tests
+
+- **An arigl-web smoke** against a real local hub with embedded TX.WTF (`guesthub.sh`), headless
+  Chrome:
+  - the header shows the hub's name;
+  - Sign in opens, takes the stub user's password and links the relay connection ("You are" changes
+    to the account);
+  - nicotina's feed renders its first post.
+
+  Clicks are held over two frames.
+- **`ari snapshot`** of the shell layout (FTXUI and tvision), with the two entries open.
+- **nicotina's `tests/shell.sh`** form, from their side, unchanged.
+- The current `tests/run.sh` and `tests/app.sh` keep passing through step 1; steps 2–4 move them to
+  start the shell.
+
 ## 7. Decisions (Joe, 2026-11-26)
 
 All taken as proposed.
