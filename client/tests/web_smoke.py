@@ -8,7 +8,9 @@ the browser, it checks that:
   - the relay joins and the hub's name arrives (the app prints "sublevels: hub: <name>");
   - nicotina's full app is mounted beside the hub ("sublevels: nicotina: open");
   - signing in to TX.WTF in nicotina's form links the hub app's connection to the account
-    ("sublevels: you are: <user> (linked)"), with no second sign-in.
+    ("sublevels: you are: <user> (linked)"), with no second sign-in;
+  - nicotina then loads its feed as the user (a signed-in GET /social/timeline that TX.WTF
+    answers 200, seen at the page's origin).
 
 Run with a python that has playwright (and its chromium) and aiohttp. Exits 0 when all pass.
 """
@@ -89,8 +91,9 @@ def register(tx_port: int, password: str) -> None:
     urllib.request.urlopen(req, timeout=10).close()
 
 
-def same_origin(webdir: str, ws_port: int, tx_port: int) -> web.Application:
-    """/apps/sublevels/ is the page, /relay-ws the relay's WebSocket, the rest TX.WTF."""
+def same_origin(webdir: str, ws_port: int, tx_port: int, seen: list) -> web.Application:
+    """/apps/sublevels/ is the page, /relay-ws the relay's WebSocket, the rest TX.WTF. Each TX.WTF
+    request goes in `seen` as (method, path, status, signed in)."""
 
     async def relay(req):
         ours = web.WebSocketResponse()
@@ -115,6 +118,7 @@ def same_origin(webdir: str, ws_port: int, tx_port: int) -> web.Application:
                 headers={k: v for k, v in req.headers.items() if k.lower() not in drop},
                 allow_redirects=False) as r:
             body = await r.read()
+            seen.append((req.method, req.path, r.status, "authorization" in req.headers))
             skip = {"content-length", "transfer-encoding", "content-encoding", "connection"}
             return web.Response(status=r.status, body=body,
                                 headers={k: v for k, v in r.headers.items() if k.lower() not in skip})
@@ -127,7 +131,7 @@ def same_origin(webdir: str, ws_port: int, tx_port: int) -> web.Application:
     return app
 
 
-async def browse(url: str, password: str, shots: str) -> list[str]:
+async def browse(url: str, password: str, shots: str, seen: list) -> list[str]:
     from playwright.async_api import async_playwright
 
     lines: list[str] = []
@@ -177,6 +181,12 @@ async def browse(url: str, password: str, shots: str) -> list[str]:
             await press(55, 238)
             if not await until(f"sublevels: you are: {USER} (linked)", 60):
                 failures.append(f"signing in as {USER} in nicotina didn't link the hub connection")
+            end = time.time() + 60
+            while time.time() < end and not any(
+                    p.startswith("/social/timeline") and st == 200 and auth for _, p, st, auth in seen):
+                await asyncio.sleep(0.5)
+            if not any(p.startswith("/social/timeline") and st == 200 and auth for _, p, st, auth in seen):
+                failures.append("nicotina never loaded its feed signed in (GET /social/timeline)")
             await page.screenshot(path=os.path.join(shots, "3-signed-in.png"))
         bad = [m for m in lines if "Not opened" in m or "refused" in m]
         failures += [f"console: {m}" for m in bad]
@@ -211,11 +221,12 @@ def main(argv: list[str]) -> int:
                         "--room", "standup"], check=True, stdout=subprocess.DEVNULL)
 
         async def run() -> list[str]:
-            runner = web.AppRunner(same_origin(out, ports["ws"], ports["tx"]))
+            seen: list = []
+            runner = web.AppRunner(same_origin(out, ports["ws"], ports["tx"], seen))
             await runner.setup()
             await web.TCPSite(runner, "localhost", port).start()
             try:
-                return await browse(f"{origin}/apps/sublevels/", password, shots)
+                return await browse(f"{origin}/apps/sublevels/", password, shots, seen)
             finally:
                 await runner.cleanup()
 
@@ -231,8 +242,8 @@ def main(argv: list[str]) -> int:
     if failures:
         print(open(os.path.join(work, "hub.log")).read()[-3000:])
         return 1
-    print("web: PASS the page joins, shows the hub, runs nicotina beside it, and nicotina's "
-          "sign-in links the hub connection")
+    print("web: PASS the page joins, shows the hub, runs nicotina beside it; nicotina's sign-in "
+          "links the hub connection, and nicotina loads its feed")
     if shots == work:
         shutil.rmtree(work, ignore_errors=True)
     return 0
