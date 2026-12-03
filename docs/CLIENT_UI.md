@@ -358,7 +358,8 @@ ARIADNE_SHELL §4.1–4.13), side by side as in nicotina's golden (SH15):
        `-` (hashed past 64 characters): `localhost:8765` is `txwtf.localhost-8765`. So a host with
        a port has a name. build.sh's comment saying otherwise is out of date.
 4. **Sign-in events (N5b)** from the app's own session.ari copy (8.2), replacing the
-   `sessions.site.state` watch, and the direct dm.ari load removed. This needs nicotina N7b, and main.ari reading `shell_entry.json`.
+   `sessions.site.state` watch, and the direct dm.ari load removed. This needs nicotina N7b, and
+   main.ari reading `shell_entry.json`.
 5. **The release;** the deploy is Joe's word in the deploy session.
 
 Shell gaps found on arigl-web go to ws:libcvc as issues (the shell owners), not worked around in
