@@ -635,6 +635,15 @@ jobs:
           print("web page:", len(c["preload"]), "documents preloaded; flags", c["flags"])
           PY
           cat app.policy
+      - name: The web page end to end (headless Chromium, client/tests/web_smoke.py)
+        run: |
+          # Chromium 137+ (arigl-web needs JSPI): Playwright 1.55's.
+          python3 -m venv "$RUNNER_TEMP/smoke-venv"
+          "$RUNNER_TEMP/smoke-venv/bin/pip" install -q "playwright==1.55.0" "aiohttp==3.14.5"
+          "$RUNNER_TEMP/smoke-venv/bin/playwright" install --with-deps chromium-headless-shell
+          WEB_SMOKE_OUT="$RUNNER_TEMP/client/web-smoke" "$RUNNER_TEMP/smoke-venv/bin/python" \
+            client/tests/web_smoke.py ~/sublevels-ci/deps nicotina/share/nicotina \
+            "$RUNNER_TEMP/web-prefix/share/arigl-web"
       - name: The sublevels-client package
         run: |
           cvcpkg build sublevels-client --local --platform any --prefix ~/sublevels-ci/deps

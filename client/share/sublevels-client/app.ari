@@ -49,6 +49,11 @@ args:
   test_dm: { type: string, default: "", help: "tests only: ID or ID|TEXT: open TX.WTF conversation ID in Messages once signed in, and send TEXT there" }
 
 functions: |
+  ; Print "sublevels: WHAT: TEXT" when TEXT changes and isn't empty.
+  (defun sl-app-say (what text)
+    (if (and (!= text "") (!= text (sl-me-text (state-get (str-concat "said." what)))))
+      (begin (state-set (str-concat "said." what) text)
+             (print (str-concat "sublevels: " what ": " text))) #f))
   ; Ops and admins get the admin console (P11 §6.6: an op sees it all, the settings read-only).
   (defun sl-app-admin? (roles)
     (set yes #f)
@@ -126,6 +131,15 @@ on_tick: |
   ; when the hub holds none. A pending link is retried every 10 s.
   (if (!= (sl-me-on-event) "") (state-set "me.next_whoami" "0") #f)
   (sl-me-link-step)
+  ; A line on stdout (a browser's console) as each milestone changes: the hub's name once the
+  ; mirror has it, nicotina's application (open, or refused and why), and who the hub says this is.
+  ; For a reader of the console, and for client/tests/web_smoke.py.
+  (sl-app-say "hub" (sl-me-text (state-get "sublevels.hubs.main.name")))
+  (if (= (state-get "args.nicotina_app") "1")
+    (sl-app-say "nicotina" (string.trim (str-concat (sl-me-text (state-get "apps.nicotina.status")) " "
+                                                    (sl-me-text (state-get "apps.nicotina.error"))))) #f)
+  (sl-app-say "you are" (str-concat (sl-me-text (state-get "me.name"))
+                                    (if (= (state-get "me.linked") "1") " (linked)" "")))
   ; This device's favorite hubs, once the relay has told the app its client id (hublists.ari).
   (if (and (!= (sl-me-text (state-get "me.client_id")) "") (is-null (state-get "favorites.loaded")))
     (sl-fav-load) #f)
