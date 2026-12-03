@@ -44,6 +44,7 @@ relay: { room: standup, subscribe: [sublevels] }
 args:
   instance: { type: string, required: true, help: "the hub's TX.WTF, https://host" }
   conference: { type: string, default: "", help: "a conference application's document, mounted beside" }
+  nicotina_app: { type: string, default: "", help: "1: nicotina's full app (nicotina/main.ari) beside the hub: TX.WTF's sign-in, feed and DMs there" }
   fake_roles: { type: string, default: "", help: "tests only: these roles, with no hub to ask (the admin console mounts for admin)" }
   test_dm: { type: string, default: "", help: "tests only: ID or ID|TEXT: open TX.WTF conversation ID in Messages once signed in, and send TEXT there" }
 
@@ -82,6 +83,13 @@ init: |
   (state-set "dms.site.head" "")
   (state-set "me.test_dm" "")
   (state-set "sessions.site.cmd" "resume")
+  ; nicotina's full app as an application beside this one (CLIENT_UI §8.2), as the `local`
+  ; principal, so the TX.WTF credential it binds is this app's too, and this app's own session
+  ; copy (nicotina N7b) turns its sign-in into events here. It takes its arguments from
+  ; nicotina/shell_entry.json (a mounted document gets no argv in libcvc 4.0.11).
+  (if (= (state-get "args.nicotina_app") "1")
+    (begin (state-set "apps.nicotina.uri" "nicotina/main.ari")
+           (state-set "apps.nicotina.catalog" "1")))
   (if (!= (state-get "args.fake_roles") "") (state-set "me.roles" (state-get "args.fake_roles")))
   (if (!= (state-get "args.conference") "")
     (begin (state-set "apps.conference.uri" (state-get "args.conference"))
@@ -171,7 +179,7 @@ windows:
           - button: Public hubs
             on: (begin (state-set "ui.public_open" (if (= (state-get "ui.public_open") "1") "" "1")) (sl-lists-load))
           - button: Sign in
-            visible_when: (!= (state-get "sessions.site.state") "in")
+            visible_when: (and (!= (state-get "args.nicotina_app") "1") (!= (state-get "sessions.site.state") "in"))
             on: (state-set "ui.signin_open" (if (= (state-get "ui.signin_open") "1") "" "1"))
           - button: Messages
             visible_when: (= (state-get "sessions.site.state") "in")
@@ -220,7 +228,7 @@ windows:
     size: [420, 300]
     # On Sign in, or when the relay join waits for a sign-in (--relay-credential). A reactive
     # expression calls builtins only.
-    visible_when: (and (!= (state-get "sessions.site.state") "in") (or (= (state-get "ui.signin_open") "1") (string.starts-with (if (is-null (state-get "relay.status")) "" (state-get "relay.status")) "waiting for credential")))
+    visible_when: (and (!= (state-get "args.nicotina_app") "1") (!= (state-get "sessions.site.state") "in") (or (= (state-get "ui.signin_open") "1") (string.starts-with (if (is-null (state-get "relay.status")) "" (state-get "relay.status")) "waiting for credential")))
     children:
       - load: nicotina/components/signin.ari
         as: site_signin

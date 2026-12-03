@@ -620,6 +620,14 @@ jobs:
           c = json.load(open("ariadne.config.json"))
           missing = [p for p in [c["src"]] + c["preload"] if not os.path.isfile(p)]
           assert not missing, f"preloaded but not staged: {missing}"
+          # every staged document but the page's own, nicotina's ui/app.ari too (a `! -name app.ari`
+          # once dropped it, and nicotina's app wouldn't mount)
+          staged = {os.path.relpath(os.path.join(d, f)) for d, _, fs in os.walk(".") for f in fs
+                    if f.endswith(".ari")} - {c["src"]}
+          assert staged <= set(c["preload"]), f"staged but not preloaded: {sorted(staged - set(c['preload']))}"
+          assert "nicotina/ui/app.ari" in c["preload"]
+          assert c["args"][-2:] == ["--nicotina_app", "1"], c["args"]
+          assert json.load(open("nicotina/shell_entry.json")) == {"instance": "https://thistledown.sublevels.net"}
           for f in ("index.html", "arigl.wasm", "arigl-web.js", "app.policy"):
               assert os.path.isfile(f), f
           assert "--relay-credential" not in c["flags"], "the page joins as a guest (Joe, 2026-11-30)"

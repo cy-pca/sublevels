@@ -48,12 +48,12 @@ done
 [[ "$room" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "build: --room: letters, digits, . _ -" >&2; exit 2; }
 instance=${instance:-$origin}
 host=${instance#*://}
-# nicotina keeps a site's session as txwtf.<host> (its site-cred-name). A credential name is
-# 1-64 of A-Z a-z 0-9 . _ -, so a TX.WTF on a port (host:port) can't be signed in to this way.
+# nicotina keeps a site's session as txwtf.<host> (its site-cred-name), every character but
+# A-Z a-z 0-9 . _ - made "-" (hashed past 64): a TX.WTF on localhost:8765 is txwtf.localhost-8765.
 [[ "$base" == /*/ || "$base" == / ]] || { echo "build: --base must start and end with /" >&2; exit 2; }
-cred=${cred:-txwtf.$host}
+cred=${cred:-txwtf.$(printf '%s' "$host" | sed 's/[^A-Za-z0-9._-]/-/g')}
 [[ "$cred" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || {
-  echo "build: the TX.WTF at $instance makes nicotina's credential '$cred', which libcvc can't name (no port, please)" >&2; exit 2; }
+  echo "build: the TX.WTF at $instance makes nicotina's credential '$cred': pass --credential" >&2; exit 2; }
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 bash "$here/stage.sh" "$out" "$nicotina" >/dev/null
@@ -76,9 +76,14 @@ inst_origin=$(printf '%s' "$instance" | sed -E 's#^(https?://[^/]+).*#\1#')
   fi
 } >"$out/app.policy"
 
+# nicotina's full app runs beside the hub (CLIENT_UI §8.2, app.ari --nicotina_app). Mounted, it gets
+# no argv in libcvc 4.0.11, so its main.ari takes the instance from shell_entry.json beside it.
+"${PYTHON:-python3}" -c 'import json, sys; json.dump({"instance": sys.argv[1]}, open(sys.argv[2], "w"))' \
+  "$instance" "$out/nicotina/shell_entry.json"
+
 # Every document the page may load: the app's (admin_app.ari is mounted by URI, so nothing names
-# it), its components and nicotina's, fetched with the page.
-preload=$(cd "$out" && find . -name '*.ari' ! -name app.ari -printf '%P\n' | sort)
+# it), its components and nicotina's, with nicotina's entry, fetched with the page.
+preload=$(cd "$out" && { find . -name '*.ari' ! -path ./app.ari -printf '%P\n'; printf '%s\n' nicotina/shell_entry.json; } | sort)
 "${PYTHON:-python3}" - "$out" "$path" "$room" "$cred" "$instance" "$origin" "$base" "$relay" "$signin" $preload <<'EOF'
 import json, sys
 out, path, room, cred, instance, origin, base, relay, signin, *preload = sys.argv[1:]
@@ -89,7 +94,7 @@ config = {
     "src_param": False,
     "flags": ["--net-policy", base + "app.policy", "--relay", relay or "{ws_origin}" + path,
               "--relay-room", room] + (["--relay-credential", cred] if signin else []),
-    "args": ["--instance", inst],
+    "args": ["--instance", inst, "--nicotina_app", "1"],
     "preload": ["app.policy"] + preload,
     "fullscreen_button": True,
 }
