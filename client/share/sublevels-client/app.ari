@@ -143,6 +143,9 @@ on_tick: |
           (state-set "me.test_dm" "shown")) #f))
     #f)
 
+# The windows the main one opens are placed inside it, offset from its corner, so each one's own
+# title and frame show (CLIENT_UI §8.1: at the main window's corner they hid it and its text showed
+# through). The shell places them later (§8.2).
 windows:
   - load: nicotina/components/session.ari
     as: site
@@ -184,7 +187,7 @@ windows:
         args: { hub: "main", id: hub, root: sublevels.hubs.main }
   - window: Public hubs
     id: public
-    pos: [0, 30]
+    pos: [120, 90]
     visible_when: (= (state-get "ui.public_open") "1")
     children:
       - include: sl_public_hubs
@@ -196,7 +199,7 @@ windows:
   # hidden, and the badged list above is the one list.
   - window: Messages
     id: messages
-    pos: [0, 36]
+    pos: [100, 70]
     size: [700, 480]
     visible_when: (and (= (state-get "sessions.site.state") "in") (= (state-get "ui.messages_open") "1"))
     children:
@@ -213,7 +216,8 @@ windows:
               dm: {to: dms.site, mode: rw}
   - window: Sign in
     id: signin
-    pos: [0, 24]
+    pos: [80, 50]
+    size: [420, 300]
     # On Sign in, or when the relay join waits for a sign-in (--relay-credential). A reactive
     # expression calls builtins only.
     visible_when: (and (!= (state-get "sessions.site.state") "in") (or (= (state-get "ui.signin_open") "1") (string.starts-with (if (is-null (state-get "relay.status")) "" (state-get "relay.status")) "waiting for credential")))
