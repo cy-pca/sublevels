@@ -292,9 +292,17 @@ ARIADNE_SHELL §4.1–4.13), side by side as in nicotina's golden (SH15):
   `menubar`, its `ui.*_open` flags and its hand-placed windows. That also settles §6's layout pass:
   each application is a scene window the shell places, not windows stacked at `[0, 24]`.
 - **Nothing is shared between them but the credential** `txwtf.<host>` (step 3). sublevels never
-  reads nicotina's state. **Open:** N5b's sign-in events are written to `sessions.<key>.event` in
-  nicotina's own state. With no shared state, sublevels needs another way to hear them: a shell
-  notification, or the credential's appearance on its own relay join. Asked of the nicotina session.
+  reads nicotina's state.
+- **How the hub app hears nicotina's sign-in (decided 2026-12-02): it watches the credential.**
+  - On a short tick, a `GET /user/` with `txwtf.<host>`. A 200 starts the link, using the user it
+    names.
+  - A change of user is a switch: unlink, then link.
+  - A 401 or a missing credential after a 200 is a sign-out or expiry: unlink and stay a guest.
+  - N5b's events (`sessions.<key>.event`) would be used instead only if the shell comes to share
+    state between catalog apps. It doesn't in 4.0.11, so this replaces §6's plan to move to N5b.
+- **DMs are nicotina's own.** The app's direct load of nicotina's dm.ari goes: it caused the 11
+  e2ee warnings on the web, and nicotina as a catalog app has none. The Messages window keeps the
+  NMDC conversations alone (CU-D6's badge stays for when they meet again).
 - **Native and terminal** run the same shell document; `sublevels-client`'s launcher starts
   `shell.ari` with a catalog naming the two (three) entries. The web build stages nicotina's full
   `share/nicotina` beside the components.
@@ -333,7 +341,8 @@ ARIADNE_SHELL §4.1–4.13), side by side as in nicotina's golden (SH15):
      - the credential name is `txwtf.` plus the host, with `:` and other non-name characters made
        `-` (hashed past 64 characters): `localhost:8765` is `txwtf.localhost-8765`. So a host with
        a port has a name. build.sh's comment saying otherwise is out of date.
-4. **Sign-in events (N5b),** replacing the `sessions.site.state` watch.
+4. **The credential watch** (8.2), replacing the `sessions.site.state` watch, and the direct dm.ari
+   load removed.
 5. **The release;** the deploy is Joe's word in the deploy session.
 
 Shell gaps found on arigl-web go to ws:libcvc as issues (the shell owners), not worked around in
@@ -348,7 +357,8 @@ sublevels.
     to the account);
   - nicotina's feed renders its first post.
 
-  Clicks are held over two frames.
+  Clicks are held over two frames, and the test waits out the loading overlay, which lingers a
+  few seconds after load and eats the first clicks.
 - **`ari snapshot`** of the shell layout (FTXUI and tvision), with the two entries open.
 - **nicotina's `tests/shell.sh`** form, from their side, unchanged.
 - The current `tests/run.sh` and `tests/app.sh` keep passing through step 1; steps 2–4 move them to
