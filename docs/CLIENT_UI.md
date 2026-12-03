@@ -291,9 +291,8 @@ ARIADNE_SHELL §4.1–4.13), side by side as in nicotina's golden (SH15):
   shared notification feed and the settings across runs (SH16). These replace the app's own
   `menubar`, its `ui.*_open` flags and its hand-placed windows. That also settles §6's layout pass:
   each application is a scene window the shell places, not windows stacked at `[0, 24]`.
-- **The share between them is explicit** (`shares:`, §4.8): the session subtree nicotina writes
-  and sublevels reads (read-only for sublevels), and nothing else. sublevels never sees nicotina's
-  credential store. Its relay credential is the same name, granted by the shell's entry.
+- **Nothing is shared between them but the credential** `txwtf.<host>` (step 3). sublevels never
+  reads nicotina's state. It learns of sign-in from that credential and N5b's events.
 - **Native and terminal** run the same shell document; `sublevels-client`'s launcher starts
   `shell.ari` with a catalog naming the two (three) entries. The web build stages nicotina's full
   `share/nicotina` beside the components.
@@ -307,11 +306,20 @@ ARIADNE_SHELL §4.1–4.13), side by side as in nicotina's golden (SH15):
 2. **The shell catalog and entries:** a `client/share/sublevels-client/catalog.json` and the hub
    app as a shell entry. Its `menubar` and window flags move into the shell's Apps and Windows
    menus.
-3. **nicotina as an entry:** settled with the nicotina session (local_51dfbf23). What nicotina
-   needs to run as a shell application on the web:
-   - its base URL as an argument;
-   - the credential name;
-   - e2ee verbs optional, as now, with a visible "DMs are not end-to-end encrypted here" state.
+3. **nicotina as an entry.** Its contract (the nicotina session, 2026-12-02):
+   - the catalog entry is document `nicotina/main.ari`, staged as share/nicotina beside the app,
+     with argv `--instance {origin}` and the page's flags allowing `{origin}`;
+   - sign-in is shared through the credential `txwtf.<host>` (`txwtf` for a host with a port),
+     which the hub app binds too. Every catalog entry runs as the `local` principal (ARIADNE_SHELL
+     4.8, 4.12), so the two share it. A document opened from a link would not, so **both must be
+     catalog entries**;
+   - no other state is shared between the two;
+   - the e2ee warnings are libcvc's (absent optional requirements still warn), with a small libcvc
+     fix proposed;
+   - **unverified:** whether arigl-web runs the shell today. `stage_shell` honours `--shell` under
+     emscripten, but ARIADNE_SHELL 4.9 says the browser shell isn't built. nicotina's spike S0
+     checks it on a staged page. If it doesn't run, that is a libcvc ask (ws:libcvc), and steps
+     2–3 wait for it on the web while native and terminal go ahead.
 4. **Sign-in events (N5b),** replacing the `sessions.site.state` watch.
 5. **The release;** the deploy is Joe's word in the deploy session.
 
