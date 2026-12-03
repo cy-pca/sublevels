@@ -307,6 +307,19 @@ ARIADNE_SHELL §4.1–4.13), side by side as in nicotina's golden (SH15):
   `shell.ari` with a catalog naming the two (three) entries. The web build stages nicotina's full
   `share/nicotina` beside the components.
 
+**As built on libcvc 4.0.11 (2026-12-03, spiked natively and in arigl-web):** the hub app can't be
+one of shell.ari's catalog applications yet. Mounted, it gets no relay: `relay.status` stays empty,
+nothing is mirrored, and its `relay:` block is ignored. The relay and `room-call` belong to the
+top-level document. So the hub app stays the top-level document, and it is a shell itself (its
+`mounts: apps` slot, which already holds the admin console):
+- with `--nicotina_app 1` (the web page passes it) it mounts nicotina's full app, `nicotina/main.ari`,
+  as the `local` principal. That gives nicotina's menus, tray, feed, DMs and sign-in, and it shares
+  the credential, so the app's own session copy sees nicotina's sign-in (N7b);
+- in that mode the app's own Sign in button and window step aside for nicotina's.
+
+shell.ari as the page's `src` waits for libcvc to give a mounted application the relay. That gap is
+filed in ws:libcvc. The page recipe in 8.3 stays the target.
+
 ### 8.3 Order
 
 1. **The live bugs, small and first** (one PR):
