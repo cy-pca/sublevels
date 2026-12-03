@@ -318,7 +318,7 @@ top-level document. So the hub app stays the top-level document, and it is a she
 - in that mode the app's own Sign in button and window step aside for nicotina's.
 
 shell.ari as the page's `src` waits for libcvc to give a mounted application the relay. That gap is
-filed in ws:libcvc. The page recipe in 8.3 stays the target.
+filed as transfix/libcvc#1683. The page recipe in 8.3 stays the target.
 
 ### 8.3 Order
 
