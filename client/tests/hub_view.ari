@@ -12,8 +12,9 @@ args:
 data:
   hub: { uri: fixtures/hub_main.json, as: text }
 on_tick: |
-  (if (and (is-null (state-get "sublevels.hubs.main.name")) (= (data-status "hub") "ready"))
+  (if (and (is-null (state-get "test.loaded")) (= (data-status "hub") "ready"))
     (begin
+      (state-set "test.loaded" "1")
       (state-set-tree "sublevels.hubs.main" (json-parse (state-get "data.hub.text")))
       (state-set "view.main.tab" (state-get "args.tab"))
       (state-set "me.roles" (state-get "args.roles"))

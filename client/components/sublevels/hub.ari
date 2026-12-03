@@ -80,6 +80,10 @@ units:
     type: group
     id: "{id}_view"
     children:
+      # Between the relay's join and the mirror's first copy of the hub the header would be empty
+      # (CLIENT_UI §8.1): say so.
+      - text: "Waiting for the hub…"
+        visible_when: (or (is-null (state-get "{root}.name")) (= (state-get "{root}.name") ""))
       - { text: "Hub", bind: "{root}.name" }
       - { text: "Topic", bind: "{root}.topic" }
       - { text: "Users online", bind: "{root}.users.count" }
