@@ -292,7 +292,9 @@ ARIADNE_SHELL §4.1–4.13), side by side as in nicotina's golden (SH15):
   `menubar`, its `ui.*_open` flags and its hand-placed windows. That also settles §6's layout pass:
   each application is a scene window the shell places, not windows stacked at `[0, 24]`.
 - **Nothing is shared between them but the credential** `txwtf.<host>` (step 3). sublevels never
-  reads nicotina's state. It learns of sign-in from that credential and N5b's events.
+  reads nicotina's state. **Open:** N5b's sign-in events are written to `sessions.<key>.event` in
+  nicotina's own state. With no shared state, sublevels needs another way to hear them: a shell
+  notification, or the credential's appearance on its own relay join. Asked of the nicotina session.
 - **Native and terminal** run the same shell document; `sublevels-client`'s launcher starts
   `shell.ari` with a catalog naming the two (three) entries. The web build stages nicotina's full
   `share/nicotina` beside the components.
