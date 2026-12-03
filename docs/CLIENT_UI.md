@@ -347,17 +347,18 @@ ARIADNE_SHELL §4.1–4.13), side by side as in nicotina's golden (SH15):
        `.ari` files and `fleet.policy`, and this app's;
      - `apps.json` is `{"demos": [{slug, title, desc, doc}, …]}`, one entry for nicotina and one
        for the hub app;
-     - 4.0.11 gives catalog apps no argv (libcvc 4.0.12 will). Until then nicotina's entry is
-       its wrapper, `share/nicotina/shell_entry.ari` (nicotina N7b), staged as
-       `nicotina/shell_entry.ari` (the catalog's `doc`). It loads `main.ari` with its args linked
-       and takes the instance from a `shell_entry.json` beside it, `{"instance": "<origin>"}`,
-       which build.sh writes and preloads. Without that file it falls back to args, then
-       https://tx.wtf;
+     - 4.0.11 gives catalog apps no argv (libcvc 4.0.12 will), so the catalog entry stays
+       `nicotina/main.ari` and main.ari reads `nicotina/shell_entry.json` itself
+       (`{"instance": "<origin>"}`; `sites`, `start` and `user` optional). build.sh writes that
+       file beside main.ari and preloads it. Run with no arguments, main.ari takes each missing
+       one from the file, then from its defaults (instance https://tx.wtf, start feed). Run with
+       arguments, it ignores the file. There's no wrapper document: in 4.0.11 a document that
+       `load:`s main.ari warns that "the fragment's args: is ignored";
      - the credential name is `txwtf.` plus the host, with `:` and other non-name characters made
        `-` (hashed past 64 characters): `localhost:8765` is `txwtf.localhost-8765`. So a host with
        a port has a name. build.sh's comment saying otherwise is out of date.
 4. **Sign-in events (N5b)** from the app's own session.ari copy (8.2), replacing the
-   `sessions.site.state` watch, and the direct dm.ari load removed. This needs nicotina N7b.
+   `sessions.site.state` watch, and the direct dm.ari load removed. This needs nicotina N7b, and main.ari reading `shell_entry.json`.
 5. **The release;** the deploy is Joe's word in the deploy session.
 
 Shell gaps found on arigl-web go to ws:libcvc as issues (the shell owners), not worked around in
