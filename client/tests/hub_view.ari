@@ -9,6 +9,7 @@ import: [cvc://components/sublevels/hub.ari]
 args:
   tab: { type: string, default: Chat, help: "the tab to show" }
   roles: { type: string, default: "", help: "me.roles: op or admin shows the user actions" }
+  pick: { type: string, default: "", help: "pick this user (sl-hub-pick): the picked-user pane" }
 data:
   hub: { uri: fixtures/hub_main.json, as: text }
 on_tick: |
@@ -18,7 +19,9 @@ on_tick: |
       (state-set-tree "sublevels.hubs.main" (json-parse (state-get "data.hub.text")))
       (state-set "view.main.tab" (state-get "args.tab"))
       (state-set "me.roles" (state-get "args.roles"))
-      (state-set "view.main.user" (if (= (state-get "args.roles") "") "" "alice"))))
+      (state-set "view.main.user" (if (= (state-get "args.roles") "") "" "alice"))
+      (if (!= (state-get "args.pick") "")
+        (sl-hub-pick "main" "sublevels.hubs.main.users.rows" (state-get "args.pick")) #f)))
 windows:
   - include: sl_hub_window
     args: { hub: main, id: hub, title: "Example Hub", root: sublevels.hubs.main }
