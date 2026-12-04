@@ -35,6 +35,10 @@ from aiohttp import web
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 HUB_NAME = "Smoke Test Hub"
+# Where to press in an 800x600 page: the central window's chat, the Views menu, its TX.WTF item.
+HUB_CHAT = (300, 450)
+VIEWS_MENU = (30, 10)
+VIEWS_TXWTF = (40, 102)
 USER = "smoke"
 
 
@@ -173,6 +177,15 @@ async def browse(url: str, password: str, shots: str, seen: list) -> list[str]:
 
             # Where nicotina's sign-in window lays its fields out in an 800x600 page (arigl's own
             # fonts, so the same on every Chromium): Username, Password, then its Sign in button.
+            # The central window to the front (a click on its chat), as a user would: nicotina's
+            # window goes under it. Views > TX.WTF must bring it back (CLIENT_UI §8.5).
+            await press(*HUB_CHAT)
+            await page.screenshot(path=os.path.join(shots, "1b-hub-in-front.png"))
+            await press(*VIEWS_MENU)
+            await page.screenshot(path=os.path.join(shots, "1c-views-menu.png"))
+            await press(*VIEWS_TXWTF)
+            await asyncio.sleep(0.5)
+            await page.screenshot(path=os.path.join(shots, "1d-txwtf-in-front.png"))
             await press(150, 186)
             await page.keyboard.type(USER, delay=60)
             await press(150, 212)
