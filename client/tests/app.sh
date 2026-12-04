@@ -185,9 +185,10 @@ guest() {  # guest OUT: the app as a guest of the hub
 guest "$work/guest.txt"
 if has "$work/guest.txt" "Hub connection: joined" && has "$work/guest.txt" "You are: guest-" \
    && has "$work/guest.txt" "[ Sign in ]" && has "$work/guest.txt" "ncuser" \
+   && has "$work/guest.txt" "(*) Hub  ( ) Public hubs  ( ) Messages" && has "$work/guest.txt" " Views " \
    && has "$work/guest.txt" "Private messages aren't available in this client yet" \
    && ! grep -qF "waiting for credential" "$work/guest.txt" && ! grep -qF "Create an account" "$work/guest.txt"; then
-  pass "a guest: joined at once as guest-<hex>, the chat and users, Sign in offered, no credential waited for"
+  pass "a guest: joined at once as guest-<hex>, the chat and users in the Hub tab (Views menu), Sign in offered, no credential waited for"
 else fail "a guest"; cat "$work/guest.txt"; fi
 if "$ari" test --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" --relay-room standup \
      --component-path "$client" "$here/app_guest.ari" >"$work/guest-test.log" 2>&1; then
