@@ -55,6 +55,23 @@ functions: |
         (if (= n 2) (room-call name (nth args 0) (nth args 1))
           (if (= n 3) (room-call name (nth args 0) (nth args 1) (nth args 2))
             (room-call name (nth args 0) (nth args 1) (nth args 2) (nth args 3)))))))
+  ; Pick NICK in ROWS (the hub's users.rows): its row's fields into view.<hub>.picked, for the
+  ; picked-user pane (LAYOUT §2); for an op or admin, the hub's Info too, which adds the address.
+  (defun sl-hub-pick (hub rows nick)
+    (set out (str-concat "view." hub ".picked."))
+    (state-set (str-concat "view." hub ".user") nick)
+    (state-set (str-concat out "address") "")
+    (state-set (str-concat "view." hub ".op_result") "")
+    (for i (range 0 (int (state-get rows)))
+      (if (= (state-get (str-concat rows "." (str i) ".nick")) nick)
+        (for f (list "software" "tag" "connection" "email" "share" "share_exact" "slots" "hubs"
+                     "mode" "country" "description")
+          (set v (state-get (str-concat rows "." (str i) "." f)))
+          (state-set (str-concat out f) (if (is-null v) "" v))) #f))
+    (if (or (string.contains (str (state-get "me.roles")) "op")
+            (string.contains (str (state-get "me.roles")) "admin"))
+      (sl-hub-op hub "info" (list nick)) #f)
+    #t)
   (defun sl-hub-op (hub verb args)
     (set out (str-concat "view." hub ".op_result"))
     (set a (nth args 0))
@@ -68,8 +85,10 @@ functions: |
     (state-set out
       (if (= verb "info")
         (if (get-attr r "online")
-          (string.join (list a (str (get-attr r "address")) (str (get-attr r "country"))
-                             (str (get-attr r "client")) (str (get-attr r "version"))) "  ")
+          (begin
+            (state-set (str-concat "view." hub ".picked.address") (str (get-attr r "address")))
+            (string.join (list a (str (get-attr r "address")) (str (get-attr r "country"))
+                             (str (get-attr r "client")) (str (get-attr r "version"))) "  "))
           (str-concat a " is not online."))
         (str-concat verb " " a ": done")))
     #t)
@@ -142,6 +161,24 @@ units:
             children:
               - include: sl_hub_users_table
                 args: { rows: "{root}.users.rows", id: "{id}_user_table", hub: "{hub}" }
+              # The picked user (LAYOUT §2), for everyone: what their $MyINFO says. An op or
+              # admin also gets the address, from the hub's Info (P11 §6.6).
+              - type: group
+                id: "{id}_picked"
+                visible_when: (!= (if (is-null (state-get "view.{hub}.user")) "" (state-get "view.{hub}.user")) "")
+                children:
+                  - { text: "User", bind: "view.{hub}.user" }
+                  - { text: "Client", bind: "view.{hub}.picked.software" }
+                  - { text: "Tag", bind: "view.{hub}.picked.tag" }
+                  - { text: "Connection", bind: "view.{hub}.picked.connection" }
+                  - { text: "E-mail", bind: "view.{hub}.picked.email" }
+                  - { text: "Share", bind: "view.{hub}.picked.share" }
+                  - { text: "Share (bytes)", bind: "view.{hub}.picked.share_exact" }
+                  - { text: "Slots", bind: "view.{hub}.picked.slots" }
+                  - { text: "Hubs", bind: "view.{hub}.picked.hubs" }
+                  - text: "Address"
+                    bind: "view.{hub}.picked.address"
+                    visible_when: (or (string.contains (str (state-get "me.roles")) "op") (string.contains (str (state-get "me.roles")) "admin"))
               - type: group
                 visible_when: (or (string.contains (str (state-get "me.roles")) "op") (string.contains (str (state-get "me.roles")) "admin"))
                 children:
@@ -185,7 +222,7 @@ units:
     cells:
       # The pick is the view's (view.<hub>.user), never written into the hub's (read-only) rows.
       - button: ">"
-        on: (state-set "view.{hub}.user" (state-get "{rows}.{i}.nick"))
+        on: (sl-hub-pick "{hub}" "{rows}" (state-get "{rows}.{i}.nick"))
         selected: (= (state-get "view.{hub}.user") (state-get "{rows}.{i}.nick"))
       - { text: "", bind: "{rows}.{i}.nick" }
       - { text: "", bind: "{rows}.{i}.share" }
