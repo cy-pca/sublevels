@@ -55,6 +55,7 @@ def test_rows_carry_the_dc_tag():
     w.login("ek", share=5 << 30, tag="<EiskaltDC++ V:2.6.4,M:A,H:1/0/2,S:5>", email="ek@x.org")
     w.login("air", tag="<AirDC++ V:4.21,M:P,H:0/1/0,S:3,O:2>")
     w.login("vbot", tag="<Verlihub V:1.7.0.0,M:A,H:0/0/1,S:0>")
+    w.login("dcpp", tag="<++ V:0.779,M:A,H:9/9/3,S:39>")
     w.hub.publish()
     rows = {r["nick"]: r for r in tree.values[w.hub.tree_path]["users"]["rows"]}
     ek, air, vbot, bot = rows["ek"], rows["air"], rows["vbot"], rows["sublevels"]
@@ -64,6 +65,8 @@ def test_rows_carry_the_dc_tag():
     assert (air["client"], air["version"], air["slots"], air["hubs"]) == ("AirDC++", "4.21", "3",
                                                                           "0/1/0")
     assert vbot["software"] == "Verlihub 1.7.0.0" and vbot["hubs"] == "0/0/1"
+    dcpp = rows["dcpp"]  # DC++'s own tag says "++": shown as users know it, the tag's name kept
+    assert (dcpp["software"], dcpp["client"], dcpp["slots"]) == ("DC++ 0.779", "++", "39")
     assert (bot["client"], bot["version"], bot["software"]) == (
         "sublevels", __version__, f"sublevels {__version__}")
     assert all(isinstance(v, str) for r in rows.values() for v in r.values())
