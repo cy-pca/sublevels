@@ -46,9 +46,34 @@ args:
   conference: { type: string, default: "", help: "a conference application's document, mounted beside" }
   nicotina_app: { type: string, default: "", help: "1: nicotina's full app (nicotina/main.ari) beside the hub: TX.WTF's sign-in, feed and DMs there" }
   fake_roles: { type: string, default: "", help: "tests only: these roles, with no hub to ask (the admin console mounts for admin)" }
+  test_front: { type: string, default: "", help: "tests only: hub: bring the central window to the front 1 s after nicotina opens, as a slow maximize does" }
   test_dm: { type: string, default: "", help: "tests only: ID or ID|TEXT: open TX.WTF conversation ID in Messages once signed in, and send TEXT there" }
 
 functions: |
+  ; A mounted application's windows, as state keys relative to this document: its own tree.<id>
+  ; keys, and those of the sites it loads as includes.<APP>.<i> (nicotina's, slots.n of them), e.g.
+  ; includes.nicotina.includes.nicotina.0.tree.signin. Only those subtrees are listed: a listing of
+  ; the whole state is over an action's step budget in a browser.
+  (defun sl-app-windows (app)
+    (set base (str-concat "includes." app))
+    (set trees (list (str-concat base ".tree")))
+    (set n (state-get (str-concat base ".slots.n")))
+    (for i (range 0 (int (if (is-null n) "0" n)))
+      (append trees (str-concat base ".includes." app "." (str i) ".tree")))
+    (set out (list))
+    (for tr trees
+      (for k (state-children tr)
+        (if (string.contains k ".geometry")
+          (begin
+            (set head (nth (string.split k tr) 0))
+            (set rel (string.substring k (string.length head) (string.length k)))
+            (append out (string.substring rel 0 (- (string.length rel) 9)))) #f)))
+    out)
+  ; Bring APP's windows to the front (libcvc's tree.<id>.raise, §5.9): the central window is
+  ; maximized, and a window under it can't be reached (CLIENT_UI §8.5).
+  (defun sl-app-raise (app)
+    (for w (sl-app-windows app) (state-set (str-concat w ".raise") "1"))
+    #t)
   ; Print "sublevels: WHAT: TEXT" when TEXT changes and isn't empty.
   (defun sl-app-say (what text)
     (if (and (!= text "") (!= text (sl-me-text (state-get (str-concat "said." what)))))
@@ -139,6 +164,23 @@ on_tick: |
                                                     (sl-me-text (state-get "apps.nicotina.error"))))) #f)
   (sl-app-say "you are" (str-concat (sl-me-text (state-get "me.name"))
                                     (if (= (state-get "me.linked") "1") " (linked)" "")))
+  ; tests only (args.test_front): the central window to the front after nicotina's, as live.
+  (if (and (= (state-get "args.test_front") "hub") (not (is-null (state-get "me.raise_until")))
+           (is-null (state-get "me.test_front"))
+           (> (time-now) (- (float (state-get "me.raise_until")) 2.0)))
+    (begin (state-set "me.test_front" "1") (state-set "tree.main.raise" "1")) #f)
+  ; nicotina's windows in front of the maximized central window: whenever the set of them changes
+  ; (its sign-in, then its TX.WTF window), and for nicotina's first 3 s, as the central window's
+  ; maximize can come after them. Checked twice a second.
+  (if (and (= (state-get "apps.nicotina.status") "open")
+           (> (time-now) (float (if (is-null (state-get "me.raise_next")) "0" (state-get "me.raise_next")))))
+    (begin
+      (state-set "me.raise_next" (str (+ (time-now) 0.5)))
+      (if (is-null (state-get "me.raise_until")) (state-set "me.raise_until" (str (+ (time-now) 3.0))) #f)
+      (set n (str (length (sl-app-windows "nicotina"))))
+      (if (or (!= n (sl-me-text (state-get "me.raise_count")))
+              (< (time-now) (float (state-get "me.raise_until"))))
+        (begin (state-set "me.raise_count" n) (sl-app-raise "nicotina")) #f)) #f)
   ; This device's favorite hubs, once the relay has told the app its client id (hublists.ari).
   (if (and (!= (sl-me-text (state-get "me.client_id")) "") (is-null (state-get "favorites.loaded")))
     (sl-fav-load) #f)
@@ -172,12 +214,20 @@ menubar:
   - menu: Views
     items:
       - menu_item: Hub
-        on: (state-set "ui.view" "Hub")
+        on: (begin (state-set "ui.view" "Hub") (state-set "tree.main.raise" "1"))
       - menu_item: Public hubs
         on: (begin (state-set "ui.view" "Public hubs") (sl-lists-load))
       - menu_item: Messages
         on: (state-set "ui.view" "Messages")
         enabled_when: (= (state-get "sessions.site.state") "in")
+      - separator
+      # The applications' windows, brought in front of the central one.
+      - menu_item: TX.WTF
+        on: (sl-app-raise "nicotina")
+        enabled_when: (= (state-get "apps.nicotina.status") "open")
+      - menu_item: Hub admin
+        on: (sl-app-raise "admin")
+        enabled_when: (= (state-get "apps.admin.status") "open")
 
 windows:
   - load: nicotina/components/session.ari

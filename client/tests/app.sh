@@ -190,6 +190,18 @@ if has "$work/guest.txt" "Hub connection: joined" && has "$work/guest.txt" "You 
    && ! grep -qF "waiting for credential" "$work/guest.txt" && ! grep -qF "Create an account" "$work/guest.txt"; then
   pass "a guest: joined at once as guest-<hex>, the chat and users in the Hub tab (Views menu), Sign in offered, no credential waited for"
 else fail "a guest"; cat "$work/guest.txt"; fi
+# nicotina's full app beside the hub (--nicotina_app, CLIENT_UI §8.2), as the web page runs it: its
+# sign-in window is drawn in front of the maximized central window (§8.5), not hidden under it,
+# even when the central window comes to the front after it (--test_front hub, as live).
+printf '{"instance": "%s"}\n' "$txwtf" >"$stage/nicotina/shell_entry.json"
+(cd "$stage" && "$ari" snapshot --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" \
+   --relay-room standup --frames 900 --width 200 --height 50 app.ari --instance "$txwtf" \
+   --nicotina_app 1 --test_front hub >"$work/nicotina-app.txt" 2>&1) || true
+rm -f "$stage/nicotina/shell_entry.json"
+if has "$work/nicotina-app.txt" "sublevels: nicotina: open" && grep -qE "┃Username: \[" "$work/nicotina-app.txt" \
+   && has "$work/nicotina-app.txt" "relay: joined" && ! grep -qF "[ Sign in ]" <(grep -v "┃" "$work/nicotina-app.txt"); then
+  pass "nicotina's full app beside the hub: its sign-in window in front of the central window, the hub's own Sign in gone"
+else fail "nicotina's app beside the hub"; cat "$work/nicotina-app.txt"; fi
 if "$ari" test --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" --relay-room standup \
      --component-path "$client" "$here/app_guest.ari" >"$work/guest-test.log" 2>&1; then
   pass "a guest renames under the hub's rules (not an online user's nick) and chats"
