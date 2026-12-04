@@ -61,6 +61,7 @@ def test_db_and_accounts_read_the_hubs_env_file(tmp_path):
     assert r.returncode == 0, r.stderr
     os.unlink(shim / "python3")
     assert f"database: sqlite+aiosqlite:///{db}" in r.stderr
+    assert "RuntimeWarning" not in r.stderr  # runpy's "found in sys.modules" (accounts_cli.py)
     r = run("accounts", "list", shim=shim)
     assert r.returncode == 2 and "no database named" in r.stderr
     os.unlink(shim / "python3")

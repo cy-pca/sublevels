@@ -144,7 +144,7 @@ import sublevels; print('sublevels', sublevels.__version__)"
     exec sed "s#@PREFIX@#$prefix#g" "$prefix/share/sublevels/systemd/sublevels@.service.in" ;;
   db|accounts)
     # Python with sublevels on its path: the prefix's (installed), else python3 and the checkout.
-    mod=sublevels.db; [[ "$1" == accounts ]] && mod=sublevels.nmdc.accounts
+    mod=sublevels.db; [[ "$1" == accounts ]] && mod=sublevels.accounts_cli
     shift
     # The hub's environment, from its files (systemd's EnvironmentFile format: KEY=VALUE lines),
     # read as data, never run, in order (a later file's values win, as in the unit): each
