@@ -57,6 +57,9 @@ _PORT = re.compile(r"(\d{1,5})([A-Za-z]*)")
 # What a pinger may not do (P9 §2): dropped.
 _COUNTED = {"$MyINFO": "myinfo_in", "$MCTo:": "mcto"}
 _PINGER_DROPS = frozenset({"$To:", "$Search", "$SR", "$ConnectToMe", "$RevConnectToMe"})
+# Short client names some tags carry, as users know them, for the user list's software column (the
+# row's `client` keeps the tag's own name). DC++ writes "<++ V:…>"; add others as captures show them.
+CLIENT_NAMES = {"++": "DC++"}
 BOT_TAG = f"<sublevels V:{__version__},M:A,H:0/0/1,S:0>"  # the bot's client tag (P3 §4, #118)
 RECENT = 4096  # connections' rows kept in memory (Hub.recent)
 CHAT_KEEP = 100  # main-chat lines published for native clients (Hub.chat_log)
@@ -2230,7 +2233,8 @@ class Hub:
         def tagged(client: str, version: str, slots="", hubs="", tag="", connection="", email="",
                    share=0) -> dict:
             return {"client": client, "version": version,
-                    "software": f"{client} {version}".strip(), "slots": slots, "hubs": hubs,
+                    "software": f"{CLIENT_NAMES.get(client, client)} {version}".strip(),
+                    "slots": slots, "hubs": hubs,
                     "tag": tag, "connection": connection, "email": email,
                     "share_exact": str(int(share))}
 
