@@ -73,7 +73,7 @@ init: |
   (state-set "me.name_error" "")
   (state-set "edit.name" "")
   (state-set "ui.signin_open" "")
-  (state-set "ui.public_open" "")
+  (state-set "ui.view" "Hub")
   (state-set "me.next_whoami" "0")
   (state-set "me.linked" "")
   (state-set "me.link_error" "")
@@ -81,7 +81,6 @@ init: |
   (state-set "me.want_link" "")
   (state-set "me.event_seq" "")
   (state-set "me.link_count" "0")
-  (state-set "ui.messages_open" "")
   (state-set "ui.site_dm.screen" "")
   (state-set "ui.site_dm.cmd" "")
   (state-set "ui.site_dm.goto" "")
@@ -151,7 +150,7 @@ on_tick: |
     (begin
       (set want (string.split (state-get "args.test_dm") "|"))
       (set step (sl-me-text (state-get "me.test_dm")))
-      (state-set "ui.messages_open" "1")
+      (state-set "ui.view" "Messages")
       (if (and (= step "") (= (state-get "ui.site_dm.screen") "dms"))
         (begin (state-set "ui.site_dm.goto" (str-concat "dm:" (nth want 0)))
                (state-set "ui.site_dm.cmd" "goto")
@@ -165,9 +164,21 @@ on_tick: |
           (state-set "me.test_dm" "shown")) #f))
     #f)
 
-# The windows the main one opens are placed inside it, offset from its corner, so each one's own
-# title and frame show (CLIENT_UI §8.1: at the main window's corner they hid it and its text showed
-# through). The shell places them later (§8.2).
+# The layout (CLIENT_UI §8.5, LAYOUT §1): one central window, filling the work area under the menu
+# bar, shows one view at a time. The views (the hub, Public hubs, Messages) are tabs at ui.view,
+# switched there, from the header's buttons, or from the Views menu. Applications (nicotina's, the
+# admin console) keep windows of their own: libcvc can't put another application's window in a tab.
+menubar:
+  - menu: Views
+    items:
+      - menu_item: Hub
+        on: (state-set "ui.view" "Hub")
+      - menu_item: Public hubs
+        on: (begin (state-set "ui.view" "Public hubs") (sl-lists-load))
+      - menu_item: Messages
+        on: (state-set "ui.view" "Messages")
+        enabled_when: (= (state-get "sessions.site.state") "in")
+
 windows:
   - load: nicotina/components/session.ari
     as: site
@@ -176,8 +187,9 @@ windows:
       args: {to: sites.site, mode: ro}
   - window: sublevels
     id: main
-    pos: [0, 1]
+    pos: [0, 0]
     size: [900, 620]
+    maximized: true
     children:
       - text: "Signed in to TX.WTF as"
         visible_when: (= (state-get "sessions.site.state") "in")
@@ -191,51 +203,57 @@ windows:
           - button: Change name
             on: (sl-me-rename (state-get "edit.name"))
           - button: Public hubs
-            on: (begin (state-set "ui.public_open" (if (= (state-get "ui.public_open") "1") "" "1")) (sl-lists-load))
+            on: (begin (state-set "ui.view" "Public hubs") (sl-lists-load))
           - button: Sign in
             visible_when: (and (!= (state-get "args.nicotina_app") "1") (!= (state-get "sessions.site.state") "in"))
             on: (state-set "ui.signin_open" (if (= (state-get "ui.signin_open") "1") "" "1"))
           - button: Messages
             visible_when: (= (state-get "sessions.site.state") "in")
-            on: (state-set "ui.messages_open" (if (= (state-get "ui.messages_open") "1") "" "1"))
+            on: (state-set "ui.view" "Messages")
       - { text: "", bind: me.name_error }
       - { text: "", bind: me.link_error }
       - { text: "Your roles on the hub", bind: me.roles, visible_when: (!= (state-get "me.roles") "") }
-      # Conversations (STATE.md, P3 §5) are room DMs, which a relay-joined document can't post or
-      # read in libcvc 4.0.11 (transfix/libcvc#1655): said here, not left missing.
-      - text: "Private messages aren't available in this client yet"
-      - separator
-      - include: sl_hub_view     # the relay's hub, `main` (a unit's args are fixed at load)
-        args: { hub: "main", id: hub, root: sublevels.hubs.main }
-  - window: Public hubs
-    id: public
-    pos: [120, 90]
-    visible_when: (= (state-get "ui.public_open") "1")
-    children:
-      - include: sl_public_hubs
-        args: { id: public }
-  # D18 §4: one list of conversations with their sources' badges (CU-D6); a TX.WTF one opens in
-  # nicotina's dm component below it. A mount runs only while it is shown (libcvc 4.0.11), so the
-  # component is shown whenever it has work: before its list is loaded, while a command is pending
-  # (Open and Refresh set one), and while a conversation is open. With its own list loaded it is
-  # hidden, and the badged list above is the one list.
-  - window: Messages
-    id: messages
-    pos: [100, 70]
-    size: [700, 480]
-    visible_when: (and (= (state-get "sessions.site.state") "in") (= (state-get "ui.messages_open") "1"))
-    children:
-      - include: sl_conversations
-      - type: group
-        visible_when: (or (!= (state-get "ui.site_dm.screen") "dms") (!= (state-get "ui.site_dm.cmd") ""))
+      - type: tabs
+        id: views
+        bind: ui.view
+        on: (if (= (state-get "ui.view") "Public hubs") (sl-lists-load) #f)
         children:
-          - load: nicotina/components/dm.ari
-            as: site_dm
-            link:
-              session: {to: sessions.site, mode: rw}
-              args: {to: sites.site, mode: ro}
-              ui: {to: ui.site_dm, mode: rw}
-              dm: {to: dms.site, mode: rw}
+          - type: group
+            tab: Hub
+            children:
+              # Conversations (STATE.md, P3 §5) are room DMs, which a relay-joined document can't
+              # post or read in libcvc 4.0.11 (transfix/libcvc#1655): said here, not left missing.
+              - text: "Private messages aren't available in this client yet"
+              - include: sl_hub_view     # the relay's hub, `main` (a unit's args are fixed at load)
+                args: { hub: "main", id: hub, root: sublevels.hubs.main }
+          - type: group
+            tab: Public hubs
+            children:
+              - include: sl_public_hubs
+                args: { id: public }
+          # D18 §4: one list of conversations with their sources' badges (CU-D6); a TX.WTF one
+          # opens in nicotina's dm component below it. A mount runs only while it is shown (libcvc
+          # 4.0.11), here while this tab is: the component is shown whenever it has work (before
+          # its list is loaded, while a command is pending, while a conversation is open).
+          - type: group
+            tab: Messages
+            children:
+              - text: "Sign in to TX.WTF for your messages."
+                visible_when: (!= (state-get "sessions.site.state") "in")
+              - type: group
+                visible_when: (= (state-get "sessions.site.state") "in")
+                children:
+                  - include: sl_conversations
+                  - type: group
+                    visible_when: (or (!= (state-get "ui.site_dm.screen") "dms") (!= (state-get "ui.site_dm.cmd") ""))
+                    children:
+                      - load: nicotina/components/dm.ari
+                        as: site_dm
+                        link:
+                          session: {to: sessions.site, mode: rw}
+                          args: {to: sites.site, mode: ro}
+                          ui: {to: ui.site_dm, mode: rw}
+                          dm: {to: dms.site, mode: rw}
   - window: Sign in
     id: signin
     pos: [80, 50]
