@@ -394,6 +394,50 @@ sublevels.
 - The current `tests/run.sh` and `tests/app.sh` keep passing through step 1; steps 2–4 move them to
   start the shell.
 
+### 8.5 The layout pass (§6), now that nicotina runs beside the hub
+
+LAYOUT §1 wants one central area that shows one view at a time, with the open views in a views
+panel (a tab bar or a side list), not stacked windows. On libcvc 4.0.11 that splits in two:
+
+- **The hub app's own views become tabs of one central window.** That covers the hub (today's hub
+  view), Public hubs and Messages (the NMDC conversations).
+  - The `sublevels` window fills the work area under the menu bar: `pos: [0, 0]`, the work area's
+    size, no title-bar stacking.
+  - Its first row is the views panel, a tab group with one tab per view.
+  - Public hubs and Messages stop being `visible_when` windows at `[80-120, 50-90]`. Their
+    buttons in the header select the tab instead (`view.tab`), and the menu bar gets a **Views**
+    menu listing the same tabs (LAYOUT §1's Views menu).
+  - The Messages tab label carries an unread count when the conversations index has one.
+  - The header (Hub connection, You are, the name editor) shrinks to one line above the tabs.
+- **Applications stay windows.** nicotina's windows (sign-in, feed, DMs) and the admin console are
+  mounted applications. A host can't put another application's window into its own tab: §4.4 moves
+  only scenes between a window and the main view. So:
+  - they keep their own windows, listed in the menu bar under their application menus (nicotina,
+    Hub admin), with the shell's Windows menu to raise them;
+  - the hub app gives nicotina a starting place clear of the central area's chat, the right third
+    (`apps.nicotina` window placement, if 4.0.11 honours one; else nicotina's own `pos:`);
+  - the admin console opens maximized over the central area when an admin picks Hub admin, and
+    closes back to it, rather than floating at its own corner.
+- **The mount-runs-only-while-shown rule (libcvc#1658)** doesn't touch the tabs, which are this
+  app's own widgets. Messages' TX.WTF part goes with the direct dm.ari load (§8.3 step 4), since
+  nicotina's own DMs replace it.
+- **Later, not in this pass:** the transfers panel and the status bar (LAYOUT §1) come with C3's
+  transfers. The tools toolbar comes with search.
+
+**Shape of the shell:** unchanged. The hub app stays the top-level document holding nicotina and
+the admin console as applications (8.2). The pass is within its own windows.
+
+**Asks of libcvc** (filed only if the pass needs them):
+- a placement for a mounted application's first window (a `pos`/`size` hint on the mount);
+- tab labels bound to state, for the unread mark. If the pass finds labels static, the mark goes in
+  the tab's first line instead.
+
+**Tests:**
+- `ari snapshot` of the central window with each tab (Hub, Public hubs, Messages), in FTXUI and
+  tvision;
+- the app tests keep their checks, now through the tabs;
+- web_smoke.py's sign-in positions are re-measured if nicotina's window moves.
+
 ## 7. Decisions (Joe, 2026-11-26)
 
 All taken as proposed.
