@@ -116,6 +116,45 @@ the account root: sign-in, accounts and roles (IDENTITY.md).
 Restart the hub twice and check that TX.WTF's rows are still there. Its default database URL is
 in-memory SQLite, so a missing `TXWTF_API_DB_URL` loses every account at restart.
 
+### 5b. Its name, description and logos are the hub's (Joe, 2026-12-05)
+
+For a sublevels hub, the embedded TX.WTF and the NMDC hub are one service, so they always show the
+same name, description and logos. The hub is the source of truth and sets TX.WTF to match:
+
+| TX.WTF setting | From the hub (P9 §2, `HubConfig`) |
+|---|---|
+| `site_title` | the hub's name (`name`, `SUBLEVELS_HUB_NAME`), the name alone with no ` - topic` |
+| `site_description` | the hub's description as lists get it: `description`, or the topic when that is empty |
+| `site_logo` | `hub_logo_url` (`$SetLogo`) |
+| `site_logo_small` | `hub_icon_url` (`$SetIcon`) |
+
+- **When:** once TX.WTF's app is up at start, and again whenever any source changes at run time:
+  `!topic`, a hub setting changed from the admin console or `sublevels client`, or a bot or hub
+  rename. Every 5 minutes the hub also reads the four settings back and puts them right if they
+  differ, logging `txwtf: site_title was "…", set to the hub's` once per change. So an edit made in
+  TX.WTF's own admin page is undone, and the hub's settings are where to change these.
+- **Logos:** TX.WTF prefers an uploaded logo file (`site_logo_file_id`, `site_logo_small_file_id`)
+  over the URL. When the hub sets a URL it clears those two, so the URL shows. An empty
+  `hub_logo_url` or `hub_icon_url` clears the matching TX.WTF setting, so TX.WTF falls back to its
+  own default image. A hub that wants its logo everywhere sets both URLs.
+- **How:** in process, through TX.WTF's own settings functions (`txwtf.core.set_site_title`,
+  `set_site_description`, `set_site_logo`, `set_site_logo_small`, and the two `*_file_id`
+  setters), run as TX.WTF's system principal (a session from `txwtf.core.db.get_session(engine,
+  user_id=SYSTEM_USER_ID)`, as `txwtf group` does; `cli_context` only sets up profiling) on
+  TX.WTF's database. TX.WTF gets no sublevels code and no new API (ID-D3: TX.WTF stays unaware of
+  the hub).
+- **Embedded only.** A TX.WTF elsewhere (5a) is not the hub's to change. Its operator sets these
+  there, and the hub logs once at start if its title differs from the hub's name.
+- **Failures** (TX.WTF not installed, its database down) are logged and retried on the next
+  5-minute pass. They never stop the hub.
+- **Tests:** an embedded TX.WTF on SQLite.
+  - After start, TX.WTF's `GET /site/title`, `/site/description`, `/site/logo` and
+    `/site/logo/small` give the hub's values.
+  - With no `description`, `!topic` changes `/site/description`.
+  - Changing the logo setting moves `/site/logo` and clears an uploaded logo file.
+  - A title set through TX.WTF's admin API is put back by the next pass (the pass can be run on
+    demand in tests).
+
 ### 5a. A TX.WTF elsewhere
 
 A hub can use a TX.WTF that runs on its own (`--txwtf https://tx.example`) rather than embedded. It
