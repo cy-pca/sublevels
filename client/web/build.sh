@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # client/web/build.sh OUT --nicotina DIR --arigl-web DIR --origin URL [--base PATH]
 #                         [--room NAME] [--relay-path PATH | --relay URL] [--instance URL]
-#                         [--credential NAME] [--sign-in]
+#                         [--credential NAME] [--sign-in] [--shell-doc FILE]
 #
 # The sublevels app for a browser: OUT is a directory to serve as it is, at the URL path --base
 # (default /apps/sublevels/) of the site whose origin is URL (https://thistledown.sublevels.net):
@@ -23,7 +23,7 @@
 set -euo pipefail
 
 usage() { sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
-out="" nicotina="" web="" origin="" room=standup path=/relay-ws instance="" base=/apps/sublevels/ cred="" relay="" signin=""
+out="" nicotina="" web="" origin="" room=standup path=/relay-ws instance="" base=/apps/sublevels/ cred="" relay="" signin="" shell_doc=""
 [[ $# -ge 1 ]] || { usage >&2; exit 2; }
 out=$1; shift
 while [[ $# -gt 0 ]]; do
@@ -38,11 +38,13 @@ while [[ $# -gt 0 ]]; do
     --relay) relay=${2:?}; shift 2 ;;
     --credential) cred=${2:?}; shift 2 ;;
     --sign-in) signin=1; shift ;;
+    --shell-doc) shell_doc=${2:?}; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "build: unknown option $1" >&2; exit 2 ;;
   esac
 done
 [[ "$origin" =~ ^https?://[^/]+$ ]] || { echo "build: --origin must be http(s)://host[:port]" >&2; exit 2; }
+[[ -f "$shell_doc" ]] || { echo "build: --shell-doc FILE: libcvc's shell.ari (share/libcvc/ariadne/components/shell.ari)" >&2; exit 2; }
 [[ -f "$web/index.html" && -f "$web/arigl.wasm" ]] || { echo "build: --arigl-web DIR must be arigl-web's share/arigl-web" >&2; exit 2; }
 [[ "$path" == /* ]] || { echo "build: --relay-path must start with /" >&2; exit 2; }
 [[ "$room" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "build: --room: letters, digits, . _ -" >&2; exit 2; }
@@ -76,25 +78,41 @@ inst_origin=$(printf '%s' "$instance" | sed -E 's#^(https?://[^/]+).*#\1#')
   fi
 } >"$out/app.policy"
 
-# nicotina's full app runs beside the hub (CLIENT_UI §8.2, app.ari --nicotina_app). Mounted, it gets
-# no argv in libcvc 4.0.11, so its main.ari takes the instance from shell_entry.json beside it.
-"${PYTHON:-python3}" -c 'import json, sys; json.dump({"instance": sys.argv[1]}, open(sys.argv[2], "w"))' \
-  "$instance" "$out/nicotina/shell_entry.json"
-
-# Every document the page may load: the app's, its components and nicotina's, with nicotina's
-# entry, fetched with the page.
-preload=$(cd "$out" && { find . -name '*.ari' ! -path ./app.ari -printf '%P\n'; printf '%s\n' nicotina/shell_entry.json; } | sort)
-"${PYTHON:-python3}" - "$out" "$path" "$room" "$cred" "$instance" "$origin" "$base" "$relay" "$signin" $preload <<'EOF'
+# libcvc's shell runs the page (CLIENT_UI §8.2, §8.5): the hub app (app.ari) and nicotina's full
+# app (nicotina/main.ari) as its catalog's applications, side by side, signed in once in nicotina.
+# The catalog gives an entry no argv, so each takes its arguments from a file beside it:
+# sublevels_entry.json (app.ari) and nicotina/shell_entry.json (main.ari). The shell document is
+# --shell-doc's, staged as the page's src (libcvc's share/libcvc/ariadne/components/shell.ari, of the
+# release the arigl-web is): a cvc:// src would leave the page's files unfetched.
+cat >"$out/apps.json" <<'JSON'
+{"demos": [
+ {"slug": "sublevels", "title": "sublevels", "desc": "the hub: its chat, users and public hubs", "doc": "app.ari"},
+ {"slug": "nicotina", "title": "TX.WTF", "desc": "nicotina: the hub's TX.WTF, its feed, profile and DMs", "doc": "nicotina/main.ari"}
+]}
+JSON
+"${PYTHON:-python3}" - "$instance" "$out" <<'PY'
 import json, sys
-out, path, room, cred, instance, origin, base, relay, signin, *preload = sys.argv[1:]
-inst = "{origin}" if instance == origin else instance
+instance, out = sys.argv[1:]
+json.dump({"instance": instance, "shell": "1"}, open(f"{out}/sublevels_entry.json", "w"))
+json.dump({"instance": instance}, open(f"{out}/nicotina/shell_entry.json", "w"))
+PY
+install -m 0644 "$shell_doc" "$out/shell.ari"
+src=shell.ari
+
+# Every document the page may load: the shell's catalog and its applications', the components
+# they load, and the entries (admin_app.ari is mounted by URI, so nothing names it).
+preload=$(cd "$out" && { find . -name '*.ari' ! -path ./shell.ari -printf '%P\n'
+                         printf '%s\n' apps.json sublevels_entry.json nicotina/shell_entry.json; } | sort)
+"${PYTHON:-python3}" - "$out" "$path" "$room" "$cred" "$src" "$base" "$relay" "$signin" $preload <<'EOF'
+import json, sys
+out, path, room, cred, src, base, relay, signin, *preload = sys.argv[1:]
 config = {
     "title": "sublevels",
-    "src": "app.ari",
+    "src": src,
     "src_param": False,
     "flags": ["--net-policy", base + "app.policy", "--relay", relay or "{ws_origin}" + path,
               "--relay-room", room] + (["--relay-credential", cred] if signin else []),
-    "args": ["--instance", inst, "--nicotina_app", "1"],
+    "args": ["--catalog", "apps.json", "--open", "sublevels,nicotina"],
     "preload": ["app.policy"] + preload,
     "fullscreen_button": True,
 }

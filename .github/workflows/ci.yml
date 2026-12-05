@@ -613,7 +613,8 @@ jobs:
             --config release --no-fallback-to-source
           bash client/web/build.sh "$RUNNER_TEMP/client/web" --nicotina nicotina/share/nicotina \
             --arigl-web "$RUNNER_TEMP/web-prefix/share/arigl-web" \
-            --origin https://thistledown.sublevels.net --room thistledown
+            --origin https://thistledown.sublevels.net --room thistledown \
+            --shell-doc ~/sublevels-ci/deps/share/libcvc/ariadne/components/shell.ari
           cd "$RUNNER_TEMP/client/web"
           python3 - <<'PY'
           import json, os
@@ -626,7 +627,11 @@ jobs:
                     if f.endswith(".ari")} - {c["src"]}
           assert staged <= set(c["preload"]), f"staged but not preloaded: {sorted(staged - set(c['preload']))}"
           assert "nicotina/ui/app.ari" in c["preload"]
-          assert c["args"][-2:] == ["--nicotina_app", "1"], c["args"]
+          # libcvc's shell runs the page, the hub app and nicotina's its catalog (CLIENT_UI §8.5)
+          assert c["src"] == "shell.ari" and "app.ari" in c["preload"], c["src"]
+          assert c["args"] == ["--catalog", "apps.json", "--open", "sublevels,nicotina"], c["args"]
+          assert [d["doc"] for d in json.load(open("apps.json"))["demos"]] == ["app.ari", "nicotina/main.ari"]
+          assert json.load(open("sublevels_entry.json")) == {"instance": "https://thistledown.sublevels.net", "shell": "1"}
           assert json.load(open("nicotina/shell_entry.json")) == {"instance": "https://thistledown.sublevels.net"}
           for f in ("index.html", "arigl.wasm", "arigl-web.js", "app.policy"):
               assert os.path.isfile(f), f
@@ -643,7 +648,8 @@ jobs:
           "$RUNNER_TEMP/smoke-venv/bin/playwright" install --with-deps chromium-headless-shell
           WEB_SMOKE_OUT="$RUNNER_TEMP/client/web-smoke" "$RUNNER_TEMP/smoke-venv/bin/python" \
             client/tests/web_smoke.py ~/sublevels-ci/deps nicotina/share/nicotina \
-            "$RUNNER_TEMP/web-prefix/share/arigl-web"
+            "$RUNNER_TEMP/web-prefix/share/arigl-web" \
+            ~/sublevels-ci/deps/share/libcvc/ariadne/components/shell.ari
       - name: The sublevels-client package
         run: |
           cvcpkg build sublevels-client --local --platform any --prefix ~/sublevels-ci/deps

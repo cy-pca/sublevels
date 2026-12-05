@@ -5,15 +5,20 @@
 #     contract, docs/COMPONENTS.md 3 there): the user signs in to the hub's own TX.WTF;
 #   - the hub's main chat and its users (components/sublevels/hub.ari, a minimal C2), from what the
 #     hub publishes and the relay mirrors;
-#   - the admin console, a window of this app's own (components/sublevels/admin.ari, not an
-#     application of its own, so the menu bar gets no "Hub admin" title), opened on demand from
-#     Hub admin, which is offered once the hub says the user is an op or an admin
-#     (sublevels.whoami; an op sees the settings read-only); the hub refuses everyone else's calls;
+#   - the admin console, mounted as an application (admin_app.ari) when an op or an admin opens it
+#     (Hub admin, offered once the hub says the user is one: sublevels.whoami; an op sees the
+#     settings read-only); the hub refuses everyone else's calls itself;
 #   - a conference application (cyprty's, once it is componentized), mounted when --conference
 #     names one;
-#   - for a signed-in user, Messages: one list of conversations with a badge for each one's source
-#     (components/sublevels/conversations.ari, CU-D6), and nicotina's dm component for TX.WTF DMs
-#     (components/dm.ari, end-to-end encrypted where the host keeps keys), D18 §4.
+#   - Messages, for the hub's private messages once libcvc lets a relay-joined document post and
+#     read room DMs (transfix/libcvc#1655). TX.WTF DMs are nicotina's own, in its app.
+#
+# In libcvc's shell (CLIENT_UI §8.2, §8.5) it is one catalog application and nicotina's full app
+# another, signed in once there: the shell's catalog gives an entry no argv, so it reads its
+# arguments from sublevels_entry.json beside it ({"instance": ..., "shell": "1"}), and with `shell`
+# its own Sign in steps aside for nicotina's. Its relay: block is its own (libcvc#1715), sharing the
+# shell's connection when they match. Run on its own (ari run app.ari --instance URL), as the tests
+# do, it signs in itself.
 #
 # Guests are first-class (Joe, 2026-11-30): run with `--relay URL --relay-room ROOM` and no
 # credential, and the app joins as a guest at once. The relay names it `guest-<hex>` (kept per client
@@ -36,59 +41,46 @@ requires: [room-call, net, net.auth, json-parse, state-set-tree]
 
 import:
   - components/sublevels/hub.ari
-  - components/sublevels/act.ari
-  - components/sublevels/admin.ari
   - components/sublevels/me.ari
   - components/sublevels/hublists.ari
-  - components/sublevels/conversations.ari
 
 relay: { room: standup, subscribe: [sublevels] }
 
 args:
-  instance: { type: string, required: true, help: "the hub's TX.WTF, https://host" }
+  instance: { type: string, default: "", help: "the hub's TX.WTF, https://host (else sublevels_entry.json's)" }
+  shell: { type: string, default: "", help: "1: a shell's catalog application beside nicotina's (else sublevels_entry.json's)" }
   conference: { type: string, default: "", help: "a conference application's document, mounted beside" }
-  nicotina_app: { type: string, default: "", help: "1: nicotina's full app (nicotina/main.ari) beside the hub: TX.WTF's sign-in, feed and DMs there" }
   fake_roles: { type: string, default: "", help: "tests only: these roles, with no hub to ask (Hub admin is offered for op and admin)" }
   open_admin: { type: string, default: "", help: "tests only: 1: open the admin console once Hub admin is offered, as picking it does" }
-  test_front: { type: string, default: "", help: "tests only: hub: bring the central window to the front 1 s after nicotina opens, as a slow maximize does" }
-  test_dm: { type: string, default: "", help: "tests only: ID or ID|TEXT: open TX.WTF conversation ID in Messages once signed in, and send TEXT there" }
+
+# sublevels_entry.json beside this file, when there is one (above): the arguments a shell's catalog
+# application gets no argv for.
+data:
+  entry: { uri: sublevels_entry.json, as: json }
 
 functions: |
-  ; A mounted application's windows, as state keys relative to this document: its own tree.<id>
-  ; keys, and those of the sites it loads as includes.<APP>.<i> (nicotina's, slots.n of them), e.g.
-  ; includes.nicotina.includes.nicotina.0.tree.signin. Only those subtrees are listed: a listing of
-  ; the whole state is over an action's step budget in a browser.
-  (defun sl-app-windows (app)
-    (set base (str-concat "includes." app))
-    (set trees (list (str-concat base ".tree")))
-    (set n (state-get (str-concat base ".slots.n")))
-    (for i (range 0 (int (if (is-null n) "0" n)))
-      (append trees (str-concat base ".includes." app "." (str i) ".tree")))
-    (set out (list))
-    (for tr trees
-      (for k (state-children tr)
-        (if (string.contains k ".geometry")
-          (begin
-            (set head (nth (string.split k tr) 0))
-            (set rel (string.substring k (string.length head) (string.length k)))
-            (append out (string.substring rel 0 (- (string.length rel) 9)))) #f)))
-    out)
-  ; Bring APP's windows to the front (libcvc's tree.<id>.raise, §5.9): the central window is
-  ; maximized, and a window under it can't be reached (CLIENT_UI §8.5).
-  (defun sl-app-raise (app)
-    (for w (sl-app-windows app) (state-set (str-concat w ".raise") "1"))
+  ; cfg.<k>: argument K, or, left empty, sublevels_entry.json's value (a mount's args are read-only).
+  (defun sl-app-args ()
+    (for k (list "instance" "shell" "open_admin")
+      (set v (sl-me-text (state-get (str-concat "args." k))))
+      (state-set (str-concat "cfg." k)
+                 (if (!= v "") v
+                   (sl-me-text (try (state-get (str-concat "data.entry.json." k)) (catch (e) "")))))))
+  ; Hub admin: the admin console (admin_app.ari) as an application of this one, opened on demand
+  ; (CLIENT_UI §8.5); picked again, its window opens and comes to the front.
+  (defun sl-app-admin-open ()
+    (if (is-null (state-get "apps.admin.uri"))
+      (begin (state-set "apps.admin.args.link" (sl-me-text (state-get "me.link_secret")))
+             (state-set "apps.admin.uri" "admin_app.ari")
+             (state-set "apps.admin.catalog" "1"))
+      (begin (state-set "includes.admin.tree.admin.open" "1")
+             (state-set "includes.admin.tree.admin.raise" "1")))
     #t)
   ; Print "sublevels: WHAT: TEXT" when TEXT changes and isn't empty.
   (defun sl-app-say (what text)
     (if (and (!= text "") (!= text (sl-me-text (state-get (str-concat "said." what)))))
       (begin (state-set (str-concat "said." what) text)
              (print (str-concat "sublevels: " what ": " text))) #f))
-  ; Hub admin: the admin console's window, opened (and brought to the front) on demand.
-  (defun sl-app-admin-open ()
-    (state-set "ui.admin_open" "1")
-    (state-set "tree.admin.open" "1")
-    (state-set "tree.admin.raise" "1")
-    #t)
   ; Ops and admins get the admin console (P11 §6.6: an op sees it all, the settings read-only).
   (defun sl-app-admin? (roles)
     (set yes #f)
@@ -99,7 +91,8 @@ functions: |
 # nicotina's holes have their targets before its components write through them, then the session
 # resumes a kept sign-in, if the host keeps one (COMPONENTS.md 3.1).
 init: |
-  (state-set "sites.site.instance" (state-get "args.instance"))
+  (sl-app-args)
+  (state-set "sites.site.instance" (state-get "cfg.instance"))
   (state-set "sessions.site.slot" 0)
   (state-set "nav.site.open" "")
   (state-set "ui.site_signin.screen" "")
@@ -116,33 +109,15 @@ init: |
   (state-set "me.want_link" "")
   (state-set "me.event_seq" "")
   (state-set "me.link_count" "0")
-  (state-set "ui.site_dm.screen" "")
-  (state-set "ui.site_dm.cmd" "")
-  (state-set "ui.site_dm.goto" "")
-  (state-set "dms.site.head" "")
-  (state-set "me.test_dm" "")
-  (state-set "sessions.site.cmd" "resume")
-  ; the admin console's state (components/sublevels/admin.ari, over room-call: admin_rpc.ari)
   (state-set "me.admin" "")
-  (state-set "ui.admin_open" "")
-  (state-set "rpc.link" "")
-  (state-set "adapters.hub" "rpc")
-  (state-set "admin.next_refresh" "0")
-  ; nicotina's full app as an application beside this one (CLIENT_UI §8.2), as the `local`
-  ; principal, so the TX.WTF credential it binds is this app's too, and this app's own session
-  ; copy (nicotina N7b) turns its sign-in into events here. It takes its arguments from
-  ; nicotina/shell_entry.json (a mounted document gets no argv in libcvc 4.0.11).
-  (if (= (state-get "args.nicotina_app") "1")
-    (begin (state-set "apps.nicotina.uri" "nicotina/main.ari")
-           (state-set "apps.nicotina.catalog" "1")))
+  (state-set "sessions.site.cmd" "resume")
   (if (!= (state-get "args.fake_roles") "") (state-set "me.roles" (state-get "args.fake_roles")))
   (if (!= (state-get "args.conference") "")
     (begin (state-set "apps.conference.uri" (state-get "args.conference"))
            (state-set "apps.conference.catalog" "1")))
 
 # Once the relay has admitted the signed-in user, ask the hub who that is; an op or an admin is
-# offered the admin console (Hub admin). Asked again every 30 s (a role can change), and every 3 s
-# until it answers.
+# offered the admin console (Hub admin). Asked again every 30 s (a role can change), and every 3 s until it answers.
 on_tick: |
   (if (!= (state-get "args.fake_roles") "")
     (state-set "me.admin" (if (sl-app-admin? (string.split (state-get "args.fake_roles") ", ")) "1" "")) #f)
@@ -161,21 +136,10 @@ on_tick: |
           (state-set "me.roles" (string.join (get-attr who "roles") ", "))
           (sl-me-hello)
           (state-set "me.admin" (if (sl-app-admin? (get-attr who "roles")) "1" ""))))))
-  ; The admin console, while it is open for an op or an admin: its calls carry the link secret
-  ; (links.py) and it refreshes every 15 s, every 2 s until the hub answers (as admin_app.ari did).
-  (if (and (= (state-get "args.open_admin") "1") (= (state-get "me.admin") "1")
-           (!= (state-get "ui.admin_open") "1"))
+  ; tests only (args.open_admin): the console opened as soon as it is offered, as a pick does.
+  (if (and (= (state-get "cfg.open_admin") "1") (= (state-get "me.admin") "1")
+           (is-null (state-get "apps.admin.uri")))
     (sl-app-admin-open) #f)
-  (if (and (= (state-get "me.admin") "1") (= (state-get "ui.admin_open") "1"))
-    (begin
-      (state-set "rpc.link" (sl-me-text (state-get "me.link_secret")))
-      (if (and (= (state-get "adapters.hub.state") "online") (is-null (state-get "admin_series.hub.window")))
-        (sublevels-act "series" "hub" "1h") #f)  ; the Analytics tab's first window
-      (if (> (time-now) (float (state-get "admin.next_refresh")))
-        (begin
-          (set ok (if (= (state-get "adapters.hub.state") "online") (sl-admin-rpc-refresh "hub")
-                    (sl-admin-rpc-connect "hub")))
-          (state-set "admin.next_refresh" (str (+ (time-now) (if ok 15.0 2.0))))) #f)) #f)
   ; nicotina's sign-in events (COMPONENTS.md §3.11) drive the link of this guest connection to the
   ; account (links.py, an interim until libcvc re-authenticates a joined relay connection): a
   ; sign-in or a switch links, a sign-out or an expired session unlinks, a restored session links
@@ -183,75 +147,29 @@ on_tick: |
   (if (!= (sl-me-on-event) "") (state-set "me.next_whoami" "0") #f)
   (sl-me-link-step)
   ; A line on stdout (a browser's console) as each milestone changes: the hub's name once the
-  ; mirror has it, nicotina's application (open, or refused and why), and who the hub says this is.
+  ; mirror has it, and who the hub says this is.
   ; For a reader of the console, and for client/tests/web_smoke.py.
   (sl-app-say "hub" (sl-me-text (state-get "sublevels.hubs.main.name")))
-  (if (= (state-get "args.nicotina_app") "1")
-    (sl-app-say "nicotina" (string.trim (str-concat (sl-me-text (state-get "apps.nicotina.status")) " "
-                                                    (sl-me-text (state-get "apps.nicotina.error"))))) #f)
   (sl-app-say "you are" (str-concat (sl-me-text (state-get "me.name"))
                                     (if (= (state-get "me.linked") "1") " (linked)" "")))
-  ; tests only (args.test_front): the central window to the front after nicotina's, as live.
-  (if (and (= (state-get "args.test_front") "hub") (not (is-null (state-get "me.raise_until")))
-           (is-null (state-get "me.test_front"))
-           (> (time-now) (- (float (state-get "me.raise_until")) 2.0)))
-    (begin (state-set "me.test_front" "1") (state-set "tree.main.raise" "1")) #f)
-  ; nicotina's windows in front of the maximized central window: whenever the set of them changes
-  ; (its sign-in, then its TX.WTF window), and for nicotina's first 3 s, as the central window's
-  ; maximize can come after them. Checked twice a second.
-  (if (and (= (state-get "apps.nicotina.status") "open")
-           (> (time-now) (float (if (is-null (state-get "me.raise_next")) "0" (state-get "me.raise_next")))))
-    (begin
-      (state-set "me.raise_next" (str (+ (time-now) 0.5)))
-      (if (is-null (state-get "me.raise_until")) (state-set "me.raise_until" (str (+ (time-now) 3.0))) #f)
-      (set n (str (length (sl-app-windows "nicotina"))))
-      (if (or (!= n (sl-me-text (state-get "me.raise_count")))
-              (< (time-now) (float (state-get "me.raise_until"))))
-        (begin (state-set "me.raise_count" n) (sl-app-raise "nicotina")) #f)) #f)
   ; This device's favorite hubs, once the relay has told the app its client id (hublists.ari).
   (if (and (!= (sl-me-text (state-get "me.client_id")) "") (is-null (state-get "favorites.loaded")))
     (sl-fav-load) #f)
-  ; Messages (D18 §4): the conversations' index, while signed in.
-  (if (= (state-get "sessions.site.state") "in") (sl-conv-step) #f)
-  ; tests only (args.test_dm, ID or ID|TEXT): open conversation ID once the dm component has listed
-  ; the conversations, then send TEXT in it, as its Send would.
-  (if (and (!= (state-get "args.test_dm") "") (= (state-get "sessions.site.state") "in"))
-    (begin
-      (set want (string.split (state-get "args.test_dm") "|"))
-      (set step (sl-me-text (state-get "me.test_dm")))
-      (state-set "ui.view" "Messages")
-      (if (and (= step "") (= (state-get "ui.site_dm.screen") "dms"))
-        (begin (state-set "ui.site_dm.goto" (str-concat "dm:" (nth want 0)))
-               (state-set "ui.site_dm.cmd" "goto")
-               (state-set "me.test_dm" "open")) #f)
-      (if (and (= step "open") (= (state-get "ui.site_dm.screen") "dm") (= (state-get "ui.site_dm.cmd") "")
-               (!= (state-get "ui.site_dm.busy") "1"))
-        (if (and (> (length want) 1) (!= (nth want 1) ""))
-          (begin (state-set "dms.site.send" (nth want 1))
-                 (state-set "ui.site_dm.cmd" "dm-send")
-                 (state-set "me.test_dm" "sent"))
-          (state-set "me.test_dm" "shown")) #f))
-    #f)
 
-# The layout (CLIENT_UI §8.5, LAYOUT §1): one central window, filling the work area under the menu
-# bar, shows one view at a time. The views (the hub, Public hubs, Messages) are tabs at ui.view,
-# switched there, from the header's buttons, or from the Views menu. Applications (nicotina's, the
-# admin console) keep windows of their own: libcvc can't put another application's window in a tab.
+# The layout (CLIENT_UI §8.5, LAYOUT §1): one central window shows one view at a time. The views
+# (the hub, Public hubs, Messages) are tabs at ui.view, switched there, from the header's buttons,
+# or from the Views menu. Applications (the admin console, and in the shell nicotina's) keep
+# windows of their own, which the shell's Windows menu lists and brings to the front (libcvc#1715).
+# The central window doesn't open maximized: in the shell that would cover nicotina's window.
 menubar:
   - menu: Views
     items:
       - menu_item: Hub
-        on: (begin (state-set "ui.view" "Hub") (state-set "tree.main.raise" "1"))
+        on: (state-set "ui.view" "Hub")
       - menu_item: Public hubs
         on: (begin (state-set "ui.view" "Public hubs") (sl-lists-load))
       - menu_item: Messages
         on: (state-set "ui.view" "Messages")
-        enabled_when: (= (state-get "sessions.site.state") "in")
-      - separator
-      # The applications' windows, brought in front of the central one.
-      - menu_item: TX.WTF
-        on: (sl-app-raise "nicotina")
-        enabled_when: (= (state-get "apps.nicotina.status") "open")
       - menu_item: Hub admin
         visible_when: (= (state-get "me.admin") "1")
         on: (sl-app-admin-open)
@@ -266,7 +184,6 @@ windows:
     id: main
     pos: [0, 0]
     size: [900, 620]
-    maximized: true
     children:
       - text: "Signed in to TX.WTF as"
         visible_when: (= (state-get "sessions.site.state") "in")
@@ -281,15 +198,12 @@ windows:
             on: (sl-me-rename (state-get "edit.name"))
           - button: Public hubs
             on: (begin (state-set "ui.view" "Public hubs") (sl-lists-load))
+          - button: Sign in
+            visible_when: (and (!= (state-get "cfg.shell") "1") (!= (state-get "sessions.site.state") "in"))
+            on: (state-set "ui.signin_open" (if (= (state-get "ui.signin_open") "1") "" "1"))
           - button: Hub admin
             visible_when: (= (state-get "me.admin") "1")
             on: (sl-app-admin-open)
-          - button: Sign in
-            visible_when: (and (!= (state-get "args.nicotina_app") "1") (!= (state-get "sessions.site.state") "in"))
-            on: (state-set "ui.signin_open" (if (= (state-get "ui.signin_open") "1") "" "1"))
-          - button: Messages
-            visible_when: (= (state-get "sessions.site.state") "in")
-            on: (state-set "ui.view" "Messages")
       - { text: "", bind: me.name_error }
       - { text: "", bind: me.link_error }
       - { text: "Your roles on the hub", bind: me.roles, visible_when: (!= (state-get "me.roles") "") }
@@ -301,8 +215,6 @@ windows:
           - type: group
             tab: Hub
             children:
-              # Conversations (STATE.md, P3 §5) are room DMs, which a relay-joined document can't
-              # post or read in libcvc 4.0.11 (transfix/libcvc#1655): said here, not left missing.
               - text: "Private messages aren't available in this client yet"
               - include: sl_hub_view     # the relay's hub, `main` (a unit's args are fixed at load)
                 args: { hub: "main", id: hub, root: sublevels.hubs.main }
@@ -311,36 +223,21 @@ windows:
             children:
               - include: sl_public_hubs
                 args: { id: public }
-          # D18 §4: one list of conversations with their sources' badges (CU-D6); a TX.WTF one
-          # opens in nicotina's dm component below it. A mount runs only while it is shown (libcvc
-          # 4.0.11), here while this tab is: the component is shown whenever it has work (before
-          # its list is loaded, while a command is pending, while a conversation is open).
+          # The hub's private messages are room DMs, which a relay-joined document can't post or
+          # read yet (transfix/libcvc#1655): said here, not left missing. TX.WTF DMs are in
+          # nicotina's app (CLIENT_UI §8.2), not loaded here.
           - type: group
             tab: Messages
             children:
-              - text: "Sign in to TX.WTF for your messages."
-                visible_when: (!= (state-get "sessions.site.state") "in")
-              - type: group
-                visible_when: (= (state-get "sessions.site.state") "in")
-                children:
-                  - include: sl_conversations
-                  - type: group
-                    visible_when: (or (!= (state-get "ui.site_dm.screen") "dms") (!= (state-get "ui.site_dm.cmd") ""))
-                    children:
-                      - load: nicotina/components/dm.ari
-                        as: site_dm
-                        link:
-                          session: {to: sessions.site, mode: rw}
-                          args: {to: sites.site, mode: ro}
-                          ui: {to: ui.site_dm, mode: rw}
-                          dm: {to: dms.site, mode: rw}
+              - text: "The hub's private messages aren't available here yet."
+              - text: "TX.WTF messages are in the TX.WTF app (its DMs)."
   - window: Sign in
     id: signin
     pos: [80, 50]
     size: [420, 300]
     # On Sign in, or when the relay join waits for a sign-in (--relay-credential). A reactive
-    # expression calls builtins only.
-    visible_when: (and (!= (state-get "args.nicotina_app") "1") (!= (state-get "sessions.site.state") "in") (or (= (state-get "ui.signin_open") "1") (string.starts-with (if (is-null (state-get "relay.status")) "" (state-get "relay.status")) "waiting for credential")))
+    # expression calls builtins only. In the shell nicotina's app signs in instead.
+    visible_when: (and (!= (state-get "cfg.shell") "1") (!= (state-get "sessions.site.state") "in") (or (= (state-get "ui.signin_open") "1") (string.starts-with (if (is-null (state-get "relay.status")) "" (state-get "relay.status")) "waiting for credential")))
     children:
       - load: nicotina/components/signin.ari
         as: site_signin
@@ -348,17 +245,6 @@ windows:
           session: {to: sessions.site, mode: rw}
           nav: {to: nav.site, mode: rw}
           ui: {to: ui.site_signin, mode: rw}
-
-  # The admin console (P11 §6.6), for ops and admins, when opened: a window of this app's own.
-  - window: Hub admin
-    id: admin
-    pos: [60, 40]
-    size: [860, 600]
-    closable: true
-    visible_when: (and (= (state-get "me.admin") "1") (= (state-get "ui.admin_open") "1"))
-    children:
-      - include: sl_admin_view
-        args: { h: hub, id: admin }
 
 root:
   - mounts: apps

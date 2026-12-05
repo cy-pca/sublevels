@@ -430,6 +430,32 @@ once a libcvc and arigl-web release carries it.
 - the admin console's room-call working after nicotina signs in and out;
 - the Windows menu raising nicotina's Sign in window over the hub app's.
 
+**As built** (2026-12-05, against #1715's build, 647b9d9 ≡ libcvc master a576e4d, reporting
+4.0.12):
+- The hub app is a catalog entry and **shares the shell's connection** (`sublevels shares …,
+  mirroring sublevels`). Inside it the mirror and `relay.status` sit at its own root, so its views
+  are unchanged (`sublevels.hubs.main.*`).
+- **The catalog still passes no argv**, and a mount's published `args.*` are read-only. app.ari
+  copies its effective arguments into `cfg.*`: an argument, else `sublevels_entry.json`'s
+  (`instance`, `shell`, `open_admin`). That libcvc now publishes `args:` defaults to a mount, so
+  nicotina's main.ari needed `shell_entry.json` to win whenever no argv arrives (nicotina's
+  `fix/shell-entry-argv`).
+- **The admin console** (admin_app.ari, a nested mount with no `relay:` block) calls through the
+  hub app's connection, which is the shell's. Tested as an admin; `client/tests/shell_apps.ari`.
+  It now opens on demand: Hub admin (header button and Views menu item) shows only for ops and
+  admins.
+- **The page's src must be a staged `shell.ari`** (`build.sh --shell-doc`). With
+  `cvc://components/shell.ari` as the src, arigl-web fetches none of the page's files, `app.policy`
+  included.
+- **A mounted app's `print` reaches the browser console** (web_smoke reads it), but not `ari
+  snapshot`'s output: shell tests use `ari test` on the mounts' state.
+- **Gone:** #135's raise workaround and Views › TX.WTF (the shell's Windows menu lists nicotina's
+  windows per site), `--nicotina_app`, the direct dm.ari load and its DM test, and the maximized
+  central window (in the shell it would cover nicotina's).
+- **Not yet:** the native launcher (`bin/sublevels-client app`) still runs app.ari on its own, with
+  its own sign-in. Moving it to the shell means copying nicotina's tree (its `shell_entry.json`
+  sits beside main.ari) and reworking the launcher's tests.
+
 ### 8.4 Tests
 
 - **An arigl-web smoke** against a real local hub with embedded TX.WTF (`guesthub.sh`), headless

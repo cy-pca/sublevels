@@ -1,0 +1,45 @@
+# The hub app and nicotina's full app as a shell's catalog applications (CLIENT_UI §8.2, §8.5;
+# transfix/libcvc#1715), against a real hub with TX.WTF embedded. Run from the staged app
+# (client/web/stage.sh), with sublevels_entry.json and nicotina/shell_entry.json beside it:
+#   ari test --net-policy P --credential-env <cred>=TOKEN --relay URL --relay-room standup \
+#     --set test.cred=<cred> --set test.origin=<TX.WTF> shell_apps.ari
+# <cred> is nicotina's name for that TX.WTF's session (txwtf.<host>, `:` made `-`) and TOKEN an
+# admin's, bound as nicotina binds it on its sign-in. This document has no relay: block: the host
+# joins on --relay, and the hub app's own block shares that connection.
+meta: { name: sublevels in the shell, min_libcvc: 4.0.12 }
+requires: [net, net.auth]
+state:
+  apps:
+    sublevels: { uri: app.ari, catalog: "1" }
+    nicotina: { uri: nicotina/main.ari, catalog: "1" }
+root:
+  - mounts: apps
+    catalog: [app.ari, nicotina/main.ari]
+tests:
+  the_hub_app_joins_and_mirrors_the_hub: |
+    (while (not (= (state-get "includes.sublevels.relay.status") "joined")) (sleep 0.05))
+    (assert (= (state-get "apps.sublevels.status") "open") (state-get "apps.sublevels.error"))
+    (assert (= (state-get "apps.nicotina.status") "open") (state-get "apps.nicotina.error"))
+    (assert (is-null (state-get "includes.nicotina.relay.status")) "nicotina has no relay")
+    (while (is-null (state-get "includes.sublevels.sublevels.hubs.main.name")) (sleep 0.05))
+    (assert (= (state-get "includes.sublevels.cfg.shell") "1") "shell mode, from sublevels_entry.json")
+  nicotinas_sign_in_links_the_hub_connection: |
+    ; the credential is bound (--credential-env), as nicotina's sign-in binds it: the hub app's own
+    ; session copy sees it (N7b), and the hub links its connection to the account
+    (while (not (= (state-get "includes.sublevels.sessions.site.state") "in")) (sleep 0.05))
+    (while (not (= (state-get "includes.sublevels.me.linked") "1")) (sleep 0.1))
+    (while (not (= (state-get "includes.sublevels.me.admin") "1")) (sleep 0.1))
+  the_admin_console_calls_through_the_hub_apps_connection: |
+    ; a nested mount with no relay: block (admin_app.ari), opened as Hub admin opens it
+    ; (open_admin): its room-calls reach the hub as the linked admin
+    (while (not (= (state-get "includes.sublevels.apps.admin.status") "open")) (sleep 0.05))
+    (while (not (= (state-get "includes.sublevels.includes.admin.admin.hub.role") "admin")) (sleep 0.1))
+    (assert (= (state-get "includes.sublevels.includes.admin.admin.hub.settings.name")
+               (state-get "includes.sublevels.sublevels.hubs.main.name"))
+            (state-get "includes.sublevels.includes.admin.admin.hub.settings.name"))
+  signing_out_unlinks: |
+    (net-auth-forget (state-get "test.cred") (state-get "test.origin"))
+    (while (= (state-get "includes.sublevels.sessions.site.state") "in") (sleep 0.05))
+    (while (= (state-get "includes.sublevels.me.linked") "1") (sleep 0.1))
+    (while (= (state-get "includes.sublevels.me.admin") "1") (sleep 0.1))
+    (assert (= (state-get "includes.sublevels.relay.status") "joined") "still joined, as a guest")
