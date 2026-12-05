@@ -582,6 +582,9 @@ jobs:
     name: client
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      # arigl-web for the web page; 4.0.13 (libcvc#1715) runs the shell page's hub app (web_smoke).
+      ARIGL_WEB: "4.0.11+cvc.1"
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-cvcpkg
@@ -607,9 +610,9 @@ jobs:
           cvcpkg install txwtf-cp312 --prefix ~/sublevels-ci/deps --config release --link shared \
             --no-fallback-to-source
           ARISRVX=~/sublevels-ci/deps/bin/arisrvx bash client/tests/app.sh ~/sublevels-ci/deps nicotina
-      - name: The app as a web page (arigl-web 4.0.11, client/web/build.sh)
+      - name: The app as a web page (client/web/build.sh)
         run: |
-          cvcpkg install "arigl-web==4.0.11+cvc.1" --platform wasm --prefix "$RUNNER_TEMP/web-prefix" \
+          cvcpkg install "arigl-web==$ARIGL_WEB" --platform wasm --prefix "$RUNNER_TEMP/web-prefix" \
             --config release --no-fallback-to-source
           bash client/web/build.sh "$RUNNER_TEMP/client/web" --nicotina nicotina/share/nicotina \
             --arigl-web "$RUNNER_TEMP/web-prefix/share/arigl-web" \
@@ -642,6 +645,13 @@ jobs:
           cat app.policy
       - name: The web page end to end (headless Chromium, client/tests/web_smoke.py)
         run: |
+          # The page is libcvc's shell with the hub app as a catalog application, whose relay: block
+          # needs libcvc 4.0.13 (transfix/libcvc#1715). An older arigl-web can't run it: skipped,
+          # loudly, until ARIGL_WEB names 4.0.13.
+          if [ "$(printf '%s\n' 4.0.13 "${ARIGL_WEB%%+*}" | sort -V | head -1)" != 4.0.13 ]; then
+            echo "::warning title=web_smoke skipped::arigl-web $ARIGL_WEB predates libcvc#1715; the shell page needs 4.0.13 (its hub app gets no relay)"
+            exit 0
+          fi
           # Chromium 137+ (arigl-web needs JSPI): Playwright 1.55's.
           python3 -m venv "$RUNNER_TEMP/smoke-venv"
           "$RUNNER_TEMP/smoke-venv/bin/pip" install -q "playwright==1.55.0" "aiohttp==3.14.5"

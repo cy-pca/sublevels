@@ -453,9 +453,17 @@ the merge, master a576e4d, carries the same change, and master and the release w
 - **Gone:** #135's raise workaround and Views › TX.WTF (the shell's Windows menu lists nicotina's
   windows per site), `--nicotina_app`, the direct dm.ari load and its DM test, and the maximized
   central window (in the shell it would cover nicotina's).
-- **Not yet:** the native launcher (`bin/sublevels-client app`) still runs app.ari on its own, with
-  its own sign-in. Moving it to the shell means copying nicotina's tree (its `shell_entry.json`
-  sits beside main.ari) and reworking the launcher's tests.
+- **The native launcher runs the shell too** (`sublevels-client app`, Joe 2026-12-05): it copies the
+  apps into a work tree, nicotina's included (its `shell_entry.json` sits beside main.ari, since a
+  document's data: files resolve beside its real path), writes the catalog and both entry files, and
+  runs the installed `PREFIX/share/libcvc/ariadne/components/shell.ari` (`--shell-doc` to name
+  another). `ari` can't open `cvc://components/shell.ari` directly.
+- **CI until 4.0.13:** no published arigl-web or libcvc carries #1715 yet (v4.0.12 is the commit
+  before it). The client job's `ARIGL_WEB` names the arigl-web; below 4.0.13 web_smoke is skipped
+  with a warning annotation, and app.sh skips the shell and launcher checks (their `ari` fails
+  shell_apps.ari's `min_libcvc`). **Green CI there doesn't mean a working page:** deployed with
+  4.0.11 or 4.0.12, the hub app gets no relay. Pinning 4.0.13 (`ARIGL_WEB`, the deps, the recipes,
+  `min_libcvc`) turns the checks back on.
 
 ### 8.4 Tests
 

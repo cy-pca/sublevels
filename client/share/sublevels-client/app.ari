@@ -61,7 +61,7 @@ data:
 functions: |
   ; cfg.<k>: argument K, or, left empty, sublevels_entry.json's value (a mount's args are read-only).
   (defun sl-app-args ()
-    (for k (list "instance" "shell" "open_admin")
+    (for k (list "instance" "shell" "open_admin" "conference")
       (set v (sl-me-text (state-get (str-concat "args." k))))
       (state-set (str-concat "cfg." k)
                  (if (!= v "") v
@@ -112,8 +112,8 @@ init: |
   (state-set "me.admin" "")
   (state-set "sessions.site.cmd" "resume")
   (if (!= (state-get "args.fake_roles") "") (state-set "me.roles" (state-get "args.fake_roles")))
-  (if (!= (state-get "args.conference") "")
-    (begin (state-set "apps.conference.uri" (state-get "args.conference"))
+  (if (!= (state-get "cfg.conference") "")
+    (begin (state-set "apps.conference.uri" (state-get "cfg.conference"))
            (state-set "apps.conference.catalog" "1")))
 
 # Once the relay has admitted the signed-in user, ask the hub who that is; an op or an admin is

@@ -13,13 +13,17 @@
 #                        [--sign-in] [--conference DOC] [--credential-store S] [--snapshot FRAMES]
 #                        [-- host flags...]
 #
-# app     the sublevels app (share/sublevels-client/app.ari): the hub's chat and users through the
-#         relay at --relay (grpc://host:port, grpcs://, or ws://), joined at once as a guest who
-#         picks a name; signing in to the hub's TX.WTF at URL (nicotina's sign-in) is optional.
-#         --sign-in makes the relay join present that sign-in instead (it waits for one), which
-#         the admin console needs (docs/IDENTITY.md §3). No token is shared: the host keeps the
-#         session as nicotina's credential, bound to TX.WTF's origin and the relay's. --nicotina is
-#         nicotina's share/nicotina (a checkout's, until its nicotina-components package ships).
+# app     libcvc's shell (shell.ari) with two applications side by side, as the web page has them
+#         (docs/CLIENT_UI.md §8.5): the sublevels app (share/sublevels-client/app.ari), the hub's
+#         chat and users through the relay at --relay (grpc://host:port, grpcs://, or ws://),
+#         joined at once as a guest who picks a name; and nicotina's full app (its main.ari), the
+#         hub's TX.WTF at URL: signing in there, once, links the hub connection to the account.
+#         --sign-in makes the relay join present that sign-in instead (it waits for one). No token
+#         is shared: the host keeps the session as nicotina's credential, bound to TX.WTF's origin
+#         and the relay's. --nicotina is nicotina's share/nicotina (a checkout's, until its
+#         nicotina-components package ships). --shell-doc is libcvc's shell.ari (default: the one
+#         installed beside the host, PREFIX/share/libcvc/ariadne/components/shell.ari; it needs a
+#         libcvc whose mounted applications join their relay: blocks, transfix/libcvc#1715).
 #         --credential-store keeps the sign-in across runs (default: sublevels, in the user's
 #         config dir).
 #
@@ -54,7 +58,7 @@ case "$app" in
   admin) ;;
   web) exec bash "$webdir/build.sh" "$@" ;;
   app)
-    txwtf="" relay="" room=standup nicotina="" window="" conference="" store=sublevels signin="" snapshot="" extra=()
+    txwtf="" relay="" room=standup nicotina="" window="" conference="" store=sublevels signin="" snapshot="" shell_doc="" extra=()
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --txwtf) txwtf=${2:?--txwtf needs a URL}; shift 2 ;;
@@ -66,6 +70,7 @@ case "$app" in
         --snapshot) snapshot=${2:?}; shift 2 ;;  # tests: ari snapshot after FRAMES frames
         --conference) conference=${2:?}; shift 2 ;;
         --credential-store) store=${2:?}; shift 2 ;;
+        --shell-doc) shell_doc=${2:?}; shift 2 ;;
         --) shift; extra+=("$@"); break ;;
         *) echo "sublevels-client: unknown option $1" >&2; exit 2 ;;
       esac
@@ -74,29 +79,38 @@ case "$app" in
     [[ "$relay" =~ ^(grpcs?|ws)://([^/]+)$ ]] || { echo "sublevels-client: --relay must be grpc://, grpcs:// or ws://host:port" >&2; exit 2; }
     case "${BASH_REMATCH[1]}" in grpcs) relay_origin=https://${BASH_REMATCH[2]} ;; *) relay_origin=http://${BASH_REMATCH[2]} ;; esac
     [[ -f "$nicotina/components/session.ari" ]] || { echo "sublevels-client: --nicotina DIR must be nicotina's share/nicotina" >&2; exit 2; }
-    # nicotina keeps the session as txwtf.<host>; a host with a port can't name a credential, and
-    # then nicotina's own fallback, txwtf, is the one bound.
+    # nicotina keeps the session as txwtf.<host>, every character but A-Z a-z 0-9 . _ - made "-"
+    # (txwtf.localhost-8765), and the hub app's session copy watches the same name.
     hostpart=${txwtf#*://}
-    cred=txwtf.$hostpart; [[ "$hostpart" == *:* ]] && cred=txwtf
-    work=$(mktemp -d)  # the app's tree (links, no secret) and its policy; removed on exit
-    # The documents are copied, not linked: a host resolves a document's imports beside its real
-    # path, and they must find the components and nicotina linked here.
+    cred=txwtf.$(printf '%s' "$hostpart" | sed 's/[^A-Za-z0-9._-]/-/g')
+    host=(ari run); [[ -n "$window" ]] && host=(arigl run)
+    [[ -n "$snapshot" ]] && host=(ari snapshot --frames "$snapshot" --width 200 --height 50)
+    if [[ -z "$shell_doc" ]]; then
+      hostbin=$(command -v "${host[0]}") || { echo "sublevels-client: no ${host[0]} on PATH" >&2; exit 2; }
+      shell_doc=$(cd "$(dirname "$hostbin")/.." && pwd)/share/libcvc/ariadne/components/shell.ari
+    fi
+    [[ -f "$shell_doc" ]] || { echo "sublevels-client: no shell.ari at $shell_doc (--shell-doc FILE)" >&2; exit 2; }
+    work=$(mktemp -d)  # the shell's tree (no secret) and its policy; removed on exit
+    # The documents are copied, not linked: a host resolves a document's imports, and its data:
+    # files, beside its real path. nicotina is copied too: its main.ari reads shell_entry.json
+    # beside itself (the catalog gives an application no argv), written here.
     for f in "$docs"/*.ari; do cp "$f" "$work/"; done
+    cp "$shell_doc" "$work/shell.ari"
     ln -s "$components/components" "$work/components"
-    ln -s "$(cd "$nicotina" && pwd)" "$work/nicotina"
+    cp -R "$(cd "$nicotina" && pwd)" "$work/nicotina"
+    printf '{"demos": [\n {"slug": "sublevels", "title": "sublevels", "desc": "the hub", "doc": "app.ari"},\n {"slug": "nicotina", "title": "TX.WTF", "desc": "nicotina", "doc": "nicotina/main.ari"}\n]}\n' >"$work/apps.json"
+    "${PYTHON:-python3}" -c 'import json, sys; json.dump({"instance": sys.argv[1], "shell": "1", "conference": sys.argv[2]}, open(sys.argv[3], "w")); json.dump({"instance": sys.argv[1]}, open(sys.argv[4], "w"))' \
+      "$txwtf" "$conference" "$work/sublevels_entry.json" "$work/nicotina/shell_entry.json"
     printf 'allow %s
 allow %s
 credential %s %s
 credential %s %s
 ' "$txwtf" "$relay_origin" \
       "$cred" "$txwtf" "$cred" "$relay_origin" >"$work/policy"
-    host=(ari run); [[ -n "$window" ]] && host=(arigl run)
-    [[ -n "$snapshot" ]] && host=(ari snapshot --frames "$snapshot" --width 200 --height 50)
-    args=(--instance "$txwtf"); [[ -n "$conference" ]] && args+=(--conference "$conference")
     join=(--relay "$relay" --relay-room "$room"); [[ -n "$signin" ]] && join+=(--relay-credential "$cred")
     rc=0
     (cd "$work" && "${host[@]}" --net-policy policy --credential-store "$store" "${join[@]}" \
-       "${extra[@]}" app.ari "${args[@]}") || rc=$?
+       "${extra[@]}" shell.ari --catalog apps.json --open sublevels,nicotina) || rc=$?
     rm -rf "$work"
     exit $rc ;;
   help|-h|--help) usage; exit 0 ;;

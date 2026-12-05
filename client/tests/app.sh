@@ -276,7 +276,7 @@ export DM1_TOKEN DM2_TOKEN
 # Needs an ari whose mounted applications join their relay: blocks (transfix/libcvc#1715): SHELL_ARI,
 # else this prefix's ari, which is skipped when it predates that (min_libcvc in shell_apps.ari).
 # Three runs: nicotina signed in as an admin (hubadmin), as a plain user (dmone), and not at all.
-shell_ari=${SHELL_ARI:-$ari}
+shell_ari=${SHELL_ARI:-$ari} shell_old=0
 shell_cred="txwtf.$(printf '%s' "${txwtf#*://}" | sed 's/[^A-Za-z0-9._-]/-/g')"
 cp "$here/shell_apps.ari" "$stage/"
 printf '{"instance": "%s", "shell": "1", "open_admin": "1"}\n' "$txwtf" >"$stage/sublevels_entry.json"
@@ -300,7 +300,8 @@ for run in "admin TXWTF_TOKEN" "user DM1_TOKEN" "guest"; do
          *) what="a guest, no Hub admin offered and open_admin ignored" ;;
        esac
        pass "the shell, as $role: the hub app joins and mirrors beside nicotina's; $what" ;;
-    2) echo "app: SKIP the shell (its ari predates mounted applications' relays, libcvc#1715: set SHELL_ARI)"; break ;;
+    2) echo "app: SKIP the shell (its ari predates mounted applications' relays, libcvc#1715: set SHELL_ARI)"
+       shell_old=1; break ;;
     *) fail "the shell, as $role (shell_apps.ari)"; cat "$work/shell-$role.log" ;;
   esac
 done
@@ -323,13 +324,23 @@ if [[ $w == 0 && $b == 0 && $f == 3 && $n == 2 ]] && grep -q '"admin"' "$work/cl
    && grep -q "forbidden" "$work/cli-set.txt" && grep -q "no credential" "$work/cli-none.txt"; then
   pass "sublevels client: an admin's whoami and bans; a user forbidden; no credential, no call"
 else fail "sublevels client ($w $b $f $n)"; cat "$work"/cli-*.txt; fi
-PATH="$prefix/bin:$PATH" bash "$client/bin/sublevels-client" app --txwtf "$txwtf" \
-  --relay "grpc://127.0.0.1:$st" --room standup --nicotina "$nicotina/share/nicotina" \
-  --credential-store "$work/launcher-store" --snapshot 600 >"$work/launcher.txt" 2>&1 || true
-if has "$work/launcher.txt" "Hub connection: joined" && has "$work/launcher.txt" "You are: visitor42" \
-   && ! grep -qF "could not be resolved" "$work/launcher.txt" && ! grep -qF "unknown unit" "$work/launcher.txt"; then
-  pass "sublevels-client app from this checkout: a guest, every import resolved"
-else fail "sublevels-client app"; cat "$work/launcher.txt"; fi
+# The launcher runs the shell (both applications), so it needs the shell's ari too: SHELL_ARI's
+# directory on PATH (SHELL_DOC: its shell.ari, for an ari that isn't installed with one).
+if [[ $shell_old == 1 ]]; then
+  echo "app: SKIP sublevels-client app (the shell's ari predates libcvc#1715: set SHELL_ARI)"
+else
+  PATH="$(dirname "$shell_ari"):$prefix/bin:$PATH" bash "$client/bin/sublevels-client" app --txwtf "$txwtf" \
+    --relay "grpc://127.0.0.1:$st" --room standup --nicotina "$nicotina/share/nicotina" \
+    ${SHELL_DOC:+--shell-doc "$SHELL_DOC"} --credential-store "$work/launcher-store" --snapshot 600 \
+    ${SHELL_DOC:+-- --component-path "$(dirname "$SHELL_DOC")"} >"$work/launcher.txt" 2>&1 || true
+  # the hub app's own lines (it prints each milestone) and nicotina's sign-in at this TX.WTF; the
+  # shell's own dev/processes.ari is left to the host
+  if has "$work/launcher.txt" "sublevels shares" && has "$work/launcher.txt" "sublevels: hub: App Test Hub" \
+     && has "$work/launcher.txt" "sublevels: you are: visitor42" && has "$work/launcher.txt" "Site: < $txwtf >" \
+     && ! grep -v "processes" "$work/launcher.txt" | grep -qF -e "could not be resolved" -e "unknown unit"; then
+    pass "sublevels-client app from this checkout: the shell, the hub app as a guest beside nicotina's, every import resolved"
+  else fail "sublevels-client app"; cat "$work/launcher.txt"; fi
+fi
 if grep -qF -e "$TXWTF_TOKEN" -e "$DM1_TOKEN" -e "$DM2_TOKEN" "$out" "$work/hub.log" "$work"/cli-*.txt; then fail "a session token was printed"; else
   pass "the session token appears in no output"; fi
 exit "$failed"
