@@ -251,24 +251,6 @@ if has "$work/linked.txt" "Signed in to TX.WTF as: hubadmin" && has "$work/linke
    && has "$work/linked.txt" "Name: App Test Hub" && grep -q "links: .* is now hubadmin" "$work/hub.log"; then
   pass "a guest that signs in is linked to its account, and the admin console mounts"
 else fail "a guest's link to its account"; cat "$work/linked.txt"; grep "links:" "$work/hub.log"; fi
-# --- the shell: the hub app and nicotina's full app as catalog applications (CLIENT_UI §8.5) ---------
-# Needs an ari whose mounted applications join their relay: blocks (transfix/libcvc#1715): SHELL_ARI,
-# else this prefix's ari, which is skipped when it predates that (min_libcvc in shell_apps.ari).
-shell_ari=${SHELL_ARI:-$ari}
-shell_cred="txwtf.$(printf '%s' "${txwtf#*://}" | sed 's/[^A-Za-z0-9._-]/-/g')"
-cp "$here/shell_apps.ari" "$stage/"
-printf '{"instance": "%s", "shell": "1", "open_admin": "1"}\n' "$txwtf" >"$stage/sublevels_entry.json"
-printf '{"instance": "%s"}\n' "$txwtf" >"$stage/nicotina/shell_entry.json"
-printf 'allow %s\nallow http://127.0.0.1:%s\ncredential %s %s\n' "$txwtf" "$st" "$shell_cred" "$txwtf" >"$work/shell.policy"
-(cd "$stage" && "$shell_ari" test --net-policy "$work/shell.policy" --credential-env "$shell_cred=TXWTF_TOKEN" \
-   --relay "grpc://127.0.0.1:$st" --relay-room standup --set "test.cred=$shell_cred" \
-   --set "test.origin=$txwtf" shell_apps.ari >"$work/shell-test.log" 2>&1) && shell_ok=1 || shell_ok=0
-rm -f "$stage/sublevels_entry.json" "$stage/nicotina/shell_entry.json" "$stage/shell_apps.ari"
-if grep -qF "document requires libcvc >=" "$work/shell-test.log"; then
-  echo "app: SKIP the shell (its ari predates mounted applications' relays, libcvc#1715: set SHELL_ARI)"
-elif [[ $shell_ok == 1 ]]; then
-  pass "the shell: the hub app joins and mirrors beside nicotina's; nicotina's sign-in links it; the admin console calls through it; signing out unlinks"
-else fail "the shell (shell_apps.ari)"; cat "$work/shell-test.log"; fi
 # nicotina's sign-in events (COMPONENTS.md §3.11) drive the link: each kind (tests/app_events.ari).
 sed "s#@TXWTF@#$txwtf#" "$here/app_events.ari" >"$work/app_events.ari"
 if "$ari" test --net-policy "$work/real.policy" --credential-env txwtf=TXWTF_TOKEN \
@@ -290,6 +272,39 @@ print(r['token'], r['user']['id'])"
 read -r DM1_TOKEN _ < <(account dmone)
 read -r DM2_TOKEN dm2_id < <(account dmtwo)
 export DM1_TOKEN DM2_TOKEN
+# --- the shell: the hub app and nicotina's full app as catalog applications (CLIENT_UI §8.5) ---------
+# Needs an ari whose mounted applications join their relay: blocks (transfix/libcvc#1715): SHELL_ARI,
+# else this prefix's ari, which is skipped when it predates that (min_libcvc in shell_apps.ari).
+# Three runs: nicotina signed in as an admin (hubadmin), as a plain user (dmone), and not at all.
+shell_ari=${SHELL_ARI:-$ari}
+shell_cred="txwtf.$(printf '%s' "${txwtf#*://}" | sed 's/[^A-Za-z0-9._-]/-/g')"
+cp "$here/shell_apps.ari" "$stage/"
+printf '{"instance": "%s", "shell": "1", "open_admin": "1"}\n' "$txwtf" >"$stage/sublevels_entry.json"
+printf '{"instance": "%s"}\n' "$txwtf" >"$stage/nicotina/shell_entry.json"
+printf 'allow %s\nallow http://127.0.0.1:%s\ncredential %s %s\n' "$txwtf" "$st" "$shell_cred" "$txwtf" >"$work/shell.policy"
+shell_run() {  # shell_run ROLE [TOKEN_VAR]: shell_apps.ari as ROLE; 0 pass, 1 fail, 2 skip
+  local cred=(); [[ -n "${2:-}" ]] && cred=(--credential-env "$shell_cred=$2")
+  (cd "$stage" && "$shell_ari" test --net-policy "$work/shell.policy" "${cred[@]}" \
+     --relay "grpc://127.0.0.1:$st" --relay-room standup --set "test.cred=$shell_cred" \
+     --set "test.origin=$txwtf" --set "test.role=$1" shell_apps.ari >"$work/shell-$1.log" 2>&1) && return 0
+  grep -qF "document requires libcvc >=" "$work/shell-$1.log" && return 2
+  return 1
+}
+for run in "admin TXWTF_TOKEN" "user DM1_TOKEN" "guest"; do
+  read -r role tok <<<"$run"
+  rc=0; shell_run "$role" "$tok" || rc=$?
+  case $rc in
+    0) case $role in
+         admin) what="nicotina's sign-in links it, the admin console calls through it, signing out unlinks" ;;
+         user) what="nicotina's sign-in links it, no Hub admin offered and open_admin ignored, signing out unlinks" ;;
+         *) what="a guest, no Hub admin offered and open_admin ignored" ;;
+       esac
+       pass "the shell, as $role: the hub app joins and mirrors beside nicotina's; $what" ;;
+    2) echo "app: SKIP the shell (its ari predates mounted applications' relays, libcvc#1715: set SHELL_ARI)"; break ;;
+    *) fail "the shell, as $role (shell_apps.ari)"; cat "$work/shell-$role.log" ;;
+  esac
+done
+rm -f "$stage/sublevels_entry.json" "$stage/nicotina/shell_entry.json" "$stage/shell_apps.ari"
 # `sublevels client` (spec #113): the hub's commands from a shell, as the signed-in user, through
 # the console's own role-checked room-calls. hubadmin may; dmone, a plain user, may not.
 client_cli() {  # client_cli OUT TOKEN COMMAND...: the CLI, its session from the environment

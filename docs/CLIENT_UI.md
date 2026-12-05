@@ -430,8 +430,9 @@ once a libcvc and arigl-web release carries it.
 - the admin console's room-call working after nicotina signs in and out;
 - the Windows menu raising nicotina's Sign in window over the hub app's.
 
-**As built** (2026-12-05, against #1715's build, 647b9d9 ≡ libcvc master a576e4d, reporting
-4.0.12):
+**As built** (2026-12-05, against a build of #1715's branch, 647b9d9, whose CMakeLists says 4.0.12;
+the merge, master a576e4d, carries the same change, and master and the release with it are
+**4.0.13**. The pins and `shell_apps.ari`'s `min_libcvc` move to 4.0.13 when it is published):
 - The hub app is a catalog entry and **shares the shell's connection** (`sublevels shares …,
   mirroring sublevels`). Inside it the mirror and `relay.status` sit at its own root, so its views
   are unchanged (`sublevels.hubs.main.*`).

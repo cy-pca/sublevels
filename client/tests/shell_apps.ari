@@ -2,9 +2,11 @@
 # transfix/libcvc#1715), against a real hub with TX.WTF embedded. Run from the staged app
 # (client/web/stage.sh), with sublevels_entry.json and nicotina/shell_entry.json beside it:
 #   ari test --net-policy P --credential-env <cred>=TOKEN --relay URL --relay-room standup \
-#     --set test.cred=<cred> --set test.origin=<TX.WTF> shell_apps.ari
+#     --set test.cred=<cred> --set test.origin=<TX.WTF> --set test.role=admin|user|guest shell_apps.ari
 # <cred> is nicotina's name for that TX.WTF's session (txwtf.<host>, `:` made `-`) and TOKEN an
-# admin's, bound as nicotina binds it on its sign-in. This document has no relay: block: the host
+# admin's (test.role admin) or a plain user's (user), bound as nicotina binds it on its sign-in; a
+# guest's run binds none. sublevels_entry.json asks for open_admin in all three: only an admin's is
+# honoured. This document has no relay: block: the host
 # joins on --relay, and the hub app's own block shares that connection.
 meta: { name: sublevels in the shell, min_libcvc: 4.0.12 }
 requires: [net, net.auth]
@@ -12,34 +14,73 @@ state:
   apps:
     sublevels: { uri: app.ari, catalog: "1" }
     nicotina: { uri: nicotina/main.ari, catalog: "1" }
+functions: |
+  (defun sl-test-text (v) (if (is-null v) "" (if (is-string v) v (json-encode v))))
+  ; Wait up to 60 s for state WKEY to read WVAL (NEG "not": to read anything else); else fail, saying
+  ; what it read.
+  (defun sl-test-wait (wkey wval neg)
+    (set n 0)
+    (while (and (< n 600) (if (= neg "not") (= (sl-test-text (state-get wkey)) wval)
+                                           (!= (sl-test-text (state-get wkey)) wval)))
+      (sleep 0.1)
+      (set n (+ n 1)))
+    (assert (< n 600) (list "waited 60 s on" wkey neg wval "and read" (state-get wkey))))
 root:
   - mounts: apps
     catalog: [app.ari, nicotina/main.ari]
 tests:
   the_hub_app_joins_and_mirrors_the_hub: |
-    (while (not (= (state-get "includes.sublevels.relay.status") "joined")) (sleep 0.05))
+    (sl-test-wait "includes.sublevels.relay.status" "joined" "")
     (assert (= (state-get "apps.sublevels.status") "open") (state-get "apps.sublevels.error"))
     (assert (= (state-get "apps.nicotina.status") "open") (state-get "apps.nicotina.error"))
     (assert (is-null (state-get "includes.nicotina.relay.status")) "nicotina has no relay")
-    (while (is-null (state-get "includes.sublevels.sublevels.hubs.main.name")) (sleep 0.05))
+    (sl-test-wait "includes.sublevels.sublevels.hubs.main.name" "" "not")
     (assert (= (state-get "includes.sublevels.cfg.shell") "1") "shell mode, from sublevels_entry.json")
+  a_guest_is_offered_no_admin_console: |
+    ; no sign-in at all: once the hub has named the guest, no Hub admin (the button and the Views
+    ; item both show on me.admin), and open_admin does nothing
+    (if (= (state-get "test.role") "guest")
+      (begin
+        (sl-test-wait "includes.sublevels.me.name" "" "not")
+        (sleep 1.5)
+        (assert (!= (state-get "includes.sublevels.me.linked") "1") (state-get "includes.sublevels.me.name"))
+        (assert (!= (state-get "includes.sublevels.me.admin") "1") "a guest is offered Hub admin")
+        (assert (is-null (state-get "includes.sublevels.apps.admin.uri")) "a guest's console opened")) #f)
   nicotinas_sign_in_links_the_hub_connection: |
     ; the credential is bound (--credential-env), as nicotina's sign-in binds it: the hub app's own
     ; session copy sees it (N7b), and the hub links its connection to the account
-    (while (not (= (state-get "includes.sublevels.sessions.site.state") "in")) (sleep 0.05))
-    (while (not (= (state-get "includes.sublevels.me.linked") "1")) (sleep 0.1))
-    (while (not (= (state-get "includes.sublevels.me.admin") "1")) (sleep 0.1))
+    (if (= (state-get "test.role") "guest") (assert #t) (begin
+    (sl-test-wait "includes.sublevels.sessions.site.state" "in" "")
+    (sl-test-wait "includes.sublevels.me.linked" "1" "")
+    (if (= (state-get "test.role") "admin")
+      (sl-test-wait "includes.sublevels.me.admin" "1" "")
+      (begin
+        ; a signed-in user who is neither op nor admin (me.admin comes with me.linked, from the same
+        ; whoami): no Hub admin, and open_admin ignored
+        (sleep 1.0)
+        (assert (!= (state-get "includes.sublevels.me.admin") "1") (state-get "includes.sublevels.me.roles"))
+        (assert (is-null (state-get "includes.sublevels.apps.admin.uri")) "a user's console opened")))))
   the_admin_console_calls_through_the_hub_apps_connection: |
     ; a nested mount with no relay: block (admin_app.ari), opened as Hub admin opens it
-    ; (open_admin): its room-calls reach the hub as the linked admin
-    (while (not (= (state-get "includes.sublevels.apps.admin.status") "open")) (sleep 0.05))
-    (while (not (= (state-get "includes.sublevels.includes.admin.admin.hub.role") "admin")) (sleep 0.1))
-    (assert (= (state-get "includes.sublevels.includes.admin.admin.hub.settings.name")
-               (state-get "includes.sublevels.sublevels.hubs.main.name"))
-            (state-get "includes.sublevels.includes.admin.admin.hub.settings.name"))
+    ; (open_admin): its room-calls reach the hub as the linked admin. A user's never opens.
+    (if (= (state-get "test.role") "admin")
+      (begin
+        (sl-test-wait "includes.sublevels.apps.admin.status" "open" "")
+        (sl-test-wait "includes.sublevels.includes.admin.admin.hub.role" "admin" "")
+        (assert (= (state-get "includes.sublevels.includes.admin.admin.hub.settings.name")
+                   (state-get "includes.sublevels.sublevels.hubs.main.name"))
+                (state-get "includes.sublevels.includes.admin.admin.hub.settings.name")))
+      (assert (is-null (state-get "includes.sublevels.apps.admin.uri")) "a user's console opened"))
   signing_out_unlinks: |
+    (if (= (state-get "test.role") "guest") (assert #t) (begin
     (net-auth-forget (state-get "test.cred") (state-get "test.origin"))
-    (while (= (state-get "includes.sublevels.sessions.site.state") "in") (sleep 0.05))
-    (while (= (state-get "includes.sublevels.me.linked") "1") (sleep 0.1))
-    (while (= (state-get "includes.sublevels.me.admin") "1") (sleep 0.1))
-    (assert (= (state-get "includes.sublevels.relay.status") "joined") "still joined, as a guest")
+    ; one sleep, then the checks: a loop of short sleeps after net-auth-forget never returns in a
+    ; plain user's run (ari test, libcvc 4.0.12 at #1715), though the app has settled
+    (sleep 4.0)
+    (assert (!= (state-get "includes.sublevels.sessions.site.state") "in")
+            (state-get "includes.sublevels.sessions.site.state"))
+    (assert (= (state-get "includes.sublevels.sessions.site.event.kind") "signed_out")
+            (state-get "includes.sublevels.sessions.site.event.kind"))
+    (assert (!= (state-get "includes.sublevels.me.linked") "1") "still linked")
+    (assert (!= (state-get "includes.sublevels.me.admin") "1") "still offered Hub admin")
+    (assert (= (state-get "includes.sublevels.relay.status") "joined") "still joined, as a guest")))
