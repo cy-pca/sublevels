@@ -378,6 +378,58 @@ filed as transfix/libcvc#1683. The page recipe in 8.3 stays the target.
 Shell gaps found on arigl-web go to ws:libcvc as issues (the shell owners), not worked around in
 sublevels.
 
+### 8.5 Mounted apps get their own relay (transfix/libcvc#1715, for 0.3.8)
+
+Through 0.3.7 the hub view had to be the shell's own window. In libcvc 4.0.11 and 4.0.12 a mounted
+app can't read the relay's mirror (client/README.md). transfix/libcvc#1715, which fixes #1683,
+removes that limit. Joe chose the real shell for 0.3.8 (2026-12-04), so steps 2–4 of 8.3 go ahead
+once a libcvc and arigl-web release carries it.
+
+**What the libcvc fix provides:**
+- A `mounts:` entry or catalog app's own `relay:` block is honoured. Its mirrors are linked
+  read-only under `includes.<as>`, and `relay.status` and `relay.joins` are written at
+  `includes.<as>.relay`, which reads `not joined` after the app closes.
+- A `local` app (every catalog entry) **shares** a connection when the relay, room, CA, token or
+  credential, and its principal's network all match. Otherwise it gets its own. A sandboxed app
+  (`file:`, `remote:`) always gets its own, and `env:`, `file:` and `password:` tokens refuse its
+  mount.
+- `room-call` goes through the calling app's own connection, and answers `unavailable` while that
+  connection isn't joined. It never falls back to the host's. An app with no `relay:` block uses
+  the document's.
+- The shell's Windows menu lists a repeated mount's windows per instance ("tx.wtf: Sign in"), and
+  picking one opens and raises it.
+
+**What changes in sublevels-client:**
+- **The hub app is a catalog entry** with its own `relay:` block (room, path, origin as today). Its
+  views bind `includes.<as>.sublevels.hubs.main.*` (or the app's own scope, whichever libcvc
+  documents as what the app sees), not the document's mirror. Its "Waiting for the hub…" line keys
+  on `relay.status` in its own scope.
+- **The admin console** keeps needing room-call only. It must call through the hub app's
+  connection. Either give it the hub app's `relay:` block, so the connection is shared because
+  everything matches, or show that a nested mount with no block uses its parent app's connection
+  rather than the shell document's, which has none. Tested either way, as an admin and as a
+  non-admin.
+- **#135's workaround goes:** nicotina's windows raised for its first 3 s, and Views › TX.WTF. The
+  shell's Windows menu replaces them. nicotina's `--nicotina_app` nested mount and
+  `nicotina/shell_entry.json` go too: nicotina becomes a sibling catalog entry (8.3 step 3).
+- **Sign-in stays one:** the hub app joins as a guest. It watches `txwtf.<host>` (8.2) to link and
+  unlink, as today. Its relay block carries no credential, so it never waits for a sign-in, and
+  nicotina's sign-in never moves the hub app's connection.
+- **The pins:** the `sublevels-client` recipe and `client/web/build.sh` require the libcvc and
+  arigl-web release carrying #1715 (4.0.13 or a `+cvc` build; named when it is cut). The 4.0.11
+  `shell.ari` staging and the N7b wrapper go once that release gives catalog apps argv and
+  `--shell`.
+
+**Limits to keep in mind** (from #1715):
+- Two relays whose rooms share a name meet at `conf.rooms.<room>`.
+- When a shared link adds a namespace it redials once, which ends calls in flight on it as
+  `unavailable`. The admin console retries its first read once.
+
+**Tests:** 8.4 as written, plus:
+- `relay.status` for the hub app reaching `joined` while nicotina's entry has no relay;
+- the admin console's room-call working after nicotina signs in and out;
+- the Windows menu raising nicotina's Sign in window over the hub app's.
+
 ### 8.4 Tests
 
 - **An arigl-web smoke** against a real local hub with embedded TX.WTF (`guesthub.sh`), headless
