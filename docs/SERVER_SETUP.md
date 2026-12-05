@@ -139,7 +139,8 @@ same name, description and logos. The hub is the source of truth and sets TX.WTF
   own default image. A hub that wants its logo everywhere sets both URLs.
 - **How:** in process, through TX.WTF's own settings functions (`txwtf.core.set_site_title`,
   `set_site_description`, `set_site_logo`, `set_site_logo_small`, and the two `*_file_id`
-  setters), run as TX.WTF's system principal (`txwtf.core.cli_context`, as `txwtf group` does) on
+  setters), run as TX.WTF's system principal (a session from `txwtf.core.db.get_session(engine,
+  user_id=SYSTEM_USER_ID)`, as `txwtf group` does; `cli_context` only sets up profiling) on
   TX.WTF's database. TX.WTF gets no sublevels code and no new API (ID-D3: TX.WTF stays unaware of
   the hub).
 - **Embedded only.** A TX.WTF elsewhere (5a) is not the hub's to change. Its operator sets these
