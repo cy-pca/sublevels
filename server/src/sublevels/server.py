@@ -228,6 +228,38 @@ def hub_config(args: argparse.Namespace) -> HubConfig:
     return cfg
 
 
+def follow_hub_in_txwtf(hub, plan, txwtf_db: str, loop):
+    """TX.WTF's name, description and logos are the hub's (SERVER_SETUP §5b): an embedded one is
+    set to match and kept so (txwtf_site.SiteSync); one elsewhere is only compared, once."""
+    if plan.mode == "embedded":
+        if not txwtf_db:
+            log.warning("txwtf: no database URL (TXWTF_API_DB_URL), so its name, description and "
+                        "logos can't be set to the hub's")
+            return None
+        from .txwtf_site import SiteSync
+
+        sync = SiteSync(hub, txwtf_db)
+        sync.start(loop.call_later, loop)
+        return sync
+    if plan.mode == "external":
+        async def compare():
+            import httpx
+
+            try:
+                async with httpx.AsyncClient(timeout=10) as c:
+                    r = await c.get(plan.url.rstrip("/") + "/site/title")
+                title = r.json()  # a JSON string
+            except Exception as e:  # noqa: BLE001 - a note, nothing depends on it
+                log.info("txwtf: couldn't read %s's title (%s)", plan.url, e)
+                return
+            if isinstance(title, str) and title.strip() != hub.config.name:
+                log.warning('txwtf: %s calls itself "%s", the hub "%s": they should match, and '
+                            "only its operator can change it there (SERVER_SETUP §5a)", plan.url,
+                            title.strip(), hub.config.name)
+        loop.create_task(compare())
+    return None
+
+
 def use_txwtf_accounts(hub, plan, reserved, env=None, transport=None) -> None:
     """With TX.WTF, its accounts are the hub's (P2 §4, #112): every username a registered nick, the
     password checked by logging in to TX.WTF over HTTP (loopback when embedded). Hub-local accounts
@@ -313,6 +345,7 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
         host.loop.call_later(60.0, sweep_links)
         if hasattr(server.hub.accounts, "start"):  # read again every 5 s (the command line's)
             server.hub.accounts.start(host.loop.call_later, host.loop)
+        server.hub.site_sync = follow_hub_in_txwtf(server.hub, plan, txwtf_db, host.loop)
         if server.service.hublist is not None:
             host.loop.run_until_complete(server.service.hublist.start())
     server.service.start()
