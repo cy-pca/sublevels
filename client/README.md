@@ -22,8 +22,7 @@ for testing, admin and general chat, signed in with the hub's TX.WTF.
 | `components/sublevels/admin.ari` | the admin view: `sl_admin` (a window) and `sl_admin_view` (a group) |
 | `share/sublevels-client/admin.ari` | the admin console as an app |
 | `components/sublevels/me.ari` | who this client is in the hub's chat: a guest's name, and renaming |
-| `share/sublevels-client/app.ari` | the sublevels app: the hub view for guests and accounts, nicotina's sign-in, the admin console mounted for admins |
-| `share/sublevels-client/admin_app.ari` | the admin console as the app mounts it, over room-call |
+| `share/sublevels-client/app.ari` | the sublevels app: the hub view for guests and accounts, nicotina's sign-in, the admin console (a window of its own) for ops and admins |
 | `web/stage.sh` | lays the app out with nicotina's components (every load relative, for the browser too) |
 | `web/build.sh` | the app as a web page: the staged app beside arigl-web's page, with its config and policy |
 | `bin/sublevels-client` | the launcher |
@@ -63,9 +62,9 @@ sublevels-client app --txwtf https://thistledown.sublevels.net --relay grpcs://t
 3. **Chat.** The hub view binds what the relay mirrors (`sublevels.hubs.main.*`: the chat as lines,
    the users as names). `sublevels.say` speaks in the main chat as `[room]<name>`, through the
    room bridge.
-4. **Admin.** `sublevels.whoami` says who the hub thinks the user is. An admin gets the admin
-   console, mounted as an application (`admin_app.ari`), over room-call. Everyone else's admin
-   calls are refused by the hub.
+4. **Admin.** `sublevels.whoami` says who the hub thinks the user is. An op or an admin is
+   offered Hub admin, which opens the admin console (`components/sublevels/admin.ari`, a window of
+   the app's own) over room-call. Everyone else's admin calls are refused by the hub.
 5. **The conference.** `--conference DOC` mounts a conference application beside the hub view:
    cyprty's, once it is componentized.
 

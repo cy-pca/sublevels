@@ -430,6 +430,43 @@ once a libcvc and arigl-web release carries it.
 - the admin console's room-call working after nicotina signs in and out;
 - the Windows menu raising nicotina's Sign in window over the hub app's.
 
+**As built** (2026-12-05, against a build of #1715's branch, 647b9d9, whose CMakeLists says 4.0.12;
+the merge, master a576e4d, carries the same change, and master and the release with it are
+**4.0.13**. The pins and `shell_apps.ari`'s `min_libcvc` move to 4.0.13 when it is published):
+- The hub app is a catalog entry and **shares the shell's connection** (`sublevels shares …,
+  mirroring sublevels`). Inside it the mirror and `relay.status` sit at its own root, so its views
+  are unchanged (`sublevels.hubs.main.*`).
+- **The catalog still passes no argv**, and a mount's published `args.*` are read-only. app.ari
+  copies its effective arguments into `cfg.*`: an argument, else `sublevels_entry.json`'s
+  (`instance`, `shell`, `open_admin`). That libcvc now publishes `args:` defaults to a mount, so
+  nicotina's main.ari needed `shell_entry.json` to win whenever no argv arrives (nicotina's
+  `fix/shell-entry-argv`).
+- **The admin console** calls through the hub app's connection, which is the shell's. Tested as an
+  admin, a user and a guest (`client/tests/shell_apps.ari`). It was first a nested mount with no
+  `relay:` block (admin_app.ari); since #150 it is a window of the hub app's own (the admin
+  components), so it is no application and the menu bar has no "Hub admin" title.
+  It now opens on demand: Hub admin (header button and Views menu item) shows only for ops and
+  admins.
+- **The page's src must be a staged `shell.ari`** (`build.sh --shell-doc`). With
+  `cvc://components/shell.ari` as the src, arigl-web fetches none of the page's files, `app.policy`
+  included.
+- **A mounted app's `print` reaches the browser console** (web_smoke reads it), but not `ari
+  snapshot`'s output: shell tests use `ari test` on the mounts' state.
+- **Gone:** #135's raise workaround and Views › TX.WTF (the shell's Windows menu lists nicotina's
+  windows per site), `--nicotina_app`, the direct dm.ari load and its DM test, and the maximized
+  central window (in the shell it would cover nicotina's).
+- **The native launcher runs the shell too** (`sublevels-client app`, Joe 2026-12-05): it copies the
+  apps into a work tree, nicotina's included (its `shell_entry.json` sits beside main.ari, since a
+  document's data: files resolve beside its real path), writes the catalog and both entry files, and
+  runs the installed `PREFIX/share/libcvc/ariadne/components/shell.ari` (`--shell-doc` to name
+  another). `ari` can't open `cvc://components/shell.ari` directly.
+- **CI until 4.0.13:** no published arigl-web or libcvc carries #1715 yet (v4.0.12 is the commit
+  before it). The client job's `ARIGL_WEB` names the arigl-web; below 4.0.13 web_smoke is skipped
+  with a warning annotation, and app.sh skips the shell and launcher checks (their `ari` fails
+  shell_apps.ari's `min_libcvc`). **Green CI there doesn't mean a working page:** deployed with
+  4.0.11 or 4.0.12, the hub app gets no relay. Pinning 4.0.13 (`ARIGL_WEB`, the deps, the recipes,
+  `min_libcvc`) turns the checks back on.
+
 ### 8.4 Tests
 
 - **An arigl-web smoke** against a real local hub with embedded TX.WTF (`guesthub.sh`), headless

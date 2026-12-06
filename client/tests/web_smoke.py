@@ -1,12 +1,14 @@
-"""client/tests/web_smoke.py DEPS NICOTINA ARIGL_WEB: the app as a web page, end to end, in headless
-Chromium (CLIENT_UI §8.4).
+"""client/tests/web_smoke.py DEPS NICOTINA ARIGL_WEB SHELL_DOC: the app as a web page, end to end, in
+headless Chromium (CLIENT_UI §8.4, §8.5).
 
 It starts a hub with TX.WTF embedded (DEPS: arisrvx and a python with txwtf), builds the page with
 client/web/build.sh (NICOTINA: nicotina's share/nicotina; ARIGL_WEB: arigl-web's share/arigl-web),
 and serves the page, the relay's WebSocket and TX.WTF on one origin, as thistledown does. Then, in
 the browser, it checks that:
   - the relay joins and the hub's name arrives (the app prints "sublevels: hub: <name>");
-  - nicotina's full app is mounted beside the hub ("sublevels: nicotina: open");
+  - the page runs libcvc's shell (SHELL_DOC, its shell.ari) with the hub app and nicotina's full
+    app as its catalog's applications, the hub app joined through its own relay: block;
+  - the shell's Windows menu brings nicotina's Sign in back in front of the hub's window;
   - signing in to TX.WTF in nicotina's form links the hub app's connection to the account
     ("sublevels: you are: <user> (linked)"), with no second sign-in;
   - nicotina then loads its feed as the user (a signed-in GET /social/timeline that TX.WTF
@@ -35,10 +37,14 @@ from aiohttp import web
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 HUB_NAME = "Smoke Test Hub"
-# Where to press in an 800x600 page: the central window's chat, the Views menu, its TX.WTF item.
+# Where to press in an 800x600 page: the hub window's chat, the shell's Windows menu and its item for
+# nicotina's Sign in, and that window's Username, Password and Sign in.
 HUB_CHAT = (300, 450)
-VIEWS_MENU = (30, 10)
-VIEWS_TXWTF = (40, 102)
+WINDOWS_MENU = (WIN_X := 472, 10)
+WINDOWS_SIGNIN = (WIN_X + 80, 158)  # "<site>: Sign in to TX.WTF"
+SIGNIN_USER = (150, 186)
+SIGNIN_PASSWORD = (150, 212)
+SIGNIN_BUTTON = (55, 238)
 USER = "smoke"
 
 
@@ -154,8 +160,7 @@ async def browse(url: str, password: str, shots: str, seen: list) -> list[str]:
         page = await browser.new_page(viewport={"width": 800, "height": 600})
         page.on("console", lambda m: lines.append(m.text))
         await page.goto(url)
-        checks = [("relay: joined", 90), (f"sublevels: hub: {HUB_NAME}", 60),
-                  ("sublevels: nicotina: open", 60)]
+        checks = [("relay: joined", 90), (f"sublevels: hub: {HUB_NAME}", 60)]
         for text, seconds in checks:
             if not await until(text, seconds):
                 failures.append(f"never saw {text!r}")
@@ -178,20 +183,20 @@ async def browse(url: str, password: str, shots: str, seen: list) -> list[str]:
             # Where nicotina's sign-in window lays its fields out in an 800x600 page (arigl's own
             # fonts, so the same on every Chromium): Username, Password, then its Sign in button.
             # The central window to the front (a click on its chat), as a user would: nicotina's
-            # window goes under it. Views > TX.WTF must bring it back (CLIENT_UI §8.5).
+            # window goes under it. The shell's Windows menu must bring it back (libcvc#1715).
             await press(*HUB_CHAT)
             await page.screenshot(path=os.path.join(shots, "1b-hub-in-front.png"))
-            await press(*VIEWS_MENU)
-            await page.screenshot(path=os.path.join(shots, "1c-views-menu.png"))
-            await press(*VIEWS_TXWTF)
+            await press(*WINDOWS_MENU)
+            await page.screenshot(path=os.path.join(shots, "1c-windows-menu.png"))
+            await press(*WINDOWS_SIGNIN)
             await asyncio.sleep(0.5)
             await page.screenshot(path=os.path.join(shots, "1d-txwtf-in-front.png"))
-            await press(150, 186)
+            await press(*SIGNIN_USER)
             await page.keyboard.type(USER, delay=60)
-            await press(150, 212)
+            await press(*SIGNIN_PASSWORD)
             await page.keyboard.type(password, delay=60)
             await page.screenshot(path=os.path.join(shots, "2-form.png"))
-            await press(55, 238)
+            await press(*SIGNIN_BUTTON)
             if not await until(f"sublevels: you are: {USER} (linked)", 60):
                 failures.append(f"signing in as {USER} in nicotina didn't link the hub connection")
             end = time.time() + 60
@@ -215,10 +220,10 @@ async def browse(url: str, password: str, shots: str, seen: list) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
+    if len(argv) != 4:
         print(__doc__, file=sys.stderr)
         return 2
-    deps, nicotina, arigl_web = (os.path.abspath(a) for a in argv)
+    deps, nicotina, arigl_web, shell_doc = (os.path.abspath(a) for a in argv)
     work = tempfile.mkdtemp(prefix="web-smoke-")
     shots = os.environ.get("WEB_SMOKE_OUT", work)
     os.makedirs(shots, exist_ok=True)
@@ -231,7 +236,8 @@ def main(argv: list[str]) -> int:
         out = os.path.join(work, "web")
         subprocess.run(["bash", os.path.join(REPO, "client", "web", "build.sh"), out,
                         "--nicotina", nicotina, "--arigl-web", arigl_web, "--origin", origin,
-                        "--room", "standup"], check=True, stdout=subprocess.DEVNULL)
+                        "--room", "standup", "--shell-doc", shell_doc], check=True,
+                       stdout=subprocess.DEVNULL)
 
         async def run() -> list[str]:
             seen: list = []

@@ -174,12 +174,11 @@ out=$work/real.txt
    --relay "grpc://127.0.0.1:$st" --relay-room standup --relay-credential txwtf --frames 2400 \
    --width 220 --height 60 app.ari --instance "$txwtf" --open_admin 1 >"$out" 2>&1) || true
 # the console is a window of the app's own, not an application: the menu bar (the screen's first
-# line) has no "Hub admin" title of its own (docs/CLIENT_UI.md, the shell's menus, step 1)
-# (one awk, no pipe: `grep | head` dies of SIGPIPE on a long output, which pipefail and set -e
-# turn into the whole script stopping with no FAIL line)
+# line) has no "Hub admin" title of its own (one awk, no pipe: `grep | head` dies of SIGPIPE on a
+# long output, which pipefail and set -e turn into the whole script stopping with no FAIL line)
 bar=$(awk '!/^(ari:|relay:|")/ { print; exit }' "$out" || true)
 if has "$out" "relay: joined" && has "$out" "You are: admin" && has "$out" "Hub: App Test Hub" \
-   && [[ "$bar" != *"Hub admin"* ]]; then
+   && [[ "$bar" != *"Hub admin"* ]] && ! grep -qF "which this host does not provide" "$out"; then
   pass "a TX.WTF admin: the relay admitted the sign-in, the admin console (opened as Hub admin opens it) reads the hub over room-call, and the menu bar has no Hub admin title"
 else fail "the real hub: the admin console"; cat "$out"; tail -20 "$work/hub.log"; fi
 grep -q "identity: .* is hubadmin (admin, op)" "$work/hub.log" \
@@ -195,21 +194,10 @@ if has "$work/guest.txt" "Hub connection: joined" && has "$work/guest.txt" "You 
    && has "$work/guest.txt" "(*) Hub  ( ) Public hubs  ( ) Messages" && has "$work/guest.txt" " Views " \
    && has "$work/guest.txt" "Private messages aren't available in this client yet" \
    && ! grep -qF "waiting for credential" "$work/guest.txt" && ! grep -qF "Create an account" "$work/guest.txt" \
-   && ! grep -qF "Hub admin" "$work/guest.txt"; then
+   && ! grep -qF "Hub admin" "$work/guest.txt" \
+   && ! grep -qF "which this host does not provide" "$work/guest.txt"; then
   pass "a guest: joined at once as guest-<hex>, the chat and users in the Hub tab (Views menu), Sign in offered, no credential waited for"
 else fail "a guest"; cat "$work/guest.txt"; fi
-# nicotina's full app beside the hub (--nicotina_app, CLIENT_UI §8.2), as the web page runs it: its
-# sign-in window is drawn in front of the maximized central window (§8.5), not hidden under it,
-# even when the central window comes to the front after it (--test_front hub, as live).
-printf '{"instance": "%s"}\n' "$txwtf" >"$stage/nicotina/shell_entry.json"
-(cd "$stage" && "$ari" snapshot --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" \
-   --relay-room standup --frames 900 --width 200 --height 50 app.ari --instance "$txwtf" \
-   --nicotina_app 1 --test_front hub >"$work/nicotina-app.txt" 2>&1) || true
-rm -f "$stage/nicotina/shell_entry.json"
-if has "$work/nicotina-app.txt" "sublevels: nicotina: open" && grep -qE "┃Username: \[" "$work/nicotina-app.txt" \
-   && has "$work/nicotina-app.txt" "relay: joined" && ! grep -qF "[ Sign in ]" <(grep -v "┃" "$work/nicotina-app.txt"); then
-  pass "nicotina's full app beside the hub: its sign-in window in front of the central window, the hub's own Sign in gone"
-else fail "nicotina's app beside the hub"; cat "$work/nicotina-app.txt"; fi
 if "$ari" test --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" --relay-room standup \
      --component-path "$client" "$here/app_guest.ari" >"$work/guest-test.log" 2>&1; then
   pass "a guest renames under the hub's rules (not an online user's nick) and chats"
@@ -277,10 +265,7 @@ if "$ari" test --net-policy "$work/real.policy" --credential-env txwtf=TXWTF_TOK
      "$work/app_events.ari" >"$work/events-test.log" 2>&1; then
   pass "sign-in events: signed_in and switched link, signed_out and expired unlink, restored only when unlinked"
 else fail "sign-in events"; cat "$work/events-test.log"; fi
-# D18 §4: TX.WTF DMs in the app, nicotina's dm component under Messages' one badged list (CU-D6).
-# Two signed-in app hosts exchange a DM: dmone sends, dmtwo reads it and answers, dmone reads the
-# answer. Neither is an admin (an admin's console would cover the window in a snapshot). The
-# conversation is started through TX.WTF's API, as a profile's Message does.
+# Two plain TX.WTF accounts, for the CLI's checks below (a user's refusal) and the token check.
 account() {  # account NAME: register NAME with this run's password; prints its token and id
   local pw="Aa1#$(head -c 12 /dev/urandom | base64 | tr -dc A-Za-z0-9)"   # never echoed
   curl -fsS -o /dev/null -X POST "$txwtf/user/register" -H 'Content-Type: application/json' \
@@ -294,20 +279,40 @@ print(r['token'], r['user']['id'])"
 read -r DM1_TOKEN _ < <(account dmone)
 read -r DM2_TOKEN dm2_id < <(account dmtwo)
 export DM1_TOKEN DM2_TOKEN
-conv=$(curl -fsS -X POST "$txwtf/social/dm/conversations?other_user_id=$dm2_id" \
-  -H "Authorization: Bearer $DM1_TOKEN" | "$py" -c "import sys, json; print(json.load(sys.stdin)['id'])")
-dmhost() {  # dmhost OUT TOKEN_VAR TEST_DM: a signed-in app host that opens conversation $conv
-  (cd "$stage" && "$ari" snapshot --net-policy "$work/real.policy" --credential-env "txwtf=$2" \
-     --relay "grpc://127.0.0.1:$st" --relay-room standup --frames 2400 --width 220 --height 80 \
-     app.ari --instance "$txwtf" --test_dm "$3" >"$1" 2>&1) || true
+# --- the shell: the hub app and nicotina's full app as catalog applications (CLIENT_UI §8.5) ---------
+# Needs an ari whose mounted applications join their relay: blocks (transfix/libcvc#1715): SHELL_ARI,
+# else this prefix's ari, which is skipped when it predates that (min_libcvc in shell_apps.ari).
+# Three runs: nicotina signed in as an admin (hubadmin), as a plain user (dmone), and not at all.
+shell_ari=${SHELL_ARI:-$ari} shell_old=0
+shell_cred="txwtf.$(printf '%s' "${txwtf#*://}" | sed 's/[^A-Za-z0-9._-]/-/g')"
+cp "$here/shell_apps.ari" "$stage/"
+printf '{"instance": "%s", "shell": "1", "open_admin": "1"}\n' "$txwtf" >"$stage/sublevels_entry.json"
+printf '{"instance": "%s"}\n' "$txwtf" >"$stage/nicotina/shell_entry.json"
+printf 'allow %s\nallow http://127.0.0.1:%s\ncredential %s %s\n' "$txwtf" "$st" "$shell_cred" "$txwtf" >"$work/shell.policy"
+shell_run() {  # shell_run ROLE [TOKEN_VAR]: shell_apps.ari as ROLE; 0 pass, 1 fail, 2 skip
+  local cred=(); [[ -n "${2:-}" ]] && cred=(--credential-env "$shell_cred=$2")
+  (cd "$stage" && "$shell_ari" test --net-policy "$work/shell.policy" "${cred[@]}" \
+     --relay "grpc://127.0.0.1:$st" --relay-room standup --set "test.cred=$shell_cred" \
+     --set "test.origin=$txwtf" --set "test.role=$1" shell_apps.ari >"$work/shell-$1.log" 2>&1) && return 0
+  grep -qF "document requires libcvc >=" "$work/shell-$1.log" && return 2
+  return 1
 }
-dmhost "$work/dm-a.txt" DM1_TOKEN "$conv|hello from dmone"
-dmhost "$work/dm-b.txt" DM2_TOKEN "$conv|hello back from dmtwo"
-dmhost "$work/dm-a2.txt" DM1_TOKEN "$conv"
-if has "$work/dm-b.txt" "TX.WTF DM" && has "$work/dm-b.txt" "hello from dmone" \
-   && has "$work/dm-a2.txt" "hello back from dmtwo"; then
-  pass "two signed-in app hosts exchange a TX.WTF DM, listed with its source's badge (D18 §4)"
-else fail "a TX.WTF DM between two app hosts"; cat "$work/dm-a.txt" "$work/dm-b.txt" "$work/dm-a2.txt"; fi
+for run in "admin TXWTF_TOKEN" "user DM1_TOKEN" "guest"; do
+  read -r role tok <<<"$run"
+  rc=0; shell_run "$role" "$tok" || rc=$?
+  case $rc in
+    0) case $role in
+         admin) what="nicotina's sign-in links it, the admin console calls through it, signing out unlinks" ;;
+         user) what="nicotina's sign-in links it, no Hub admin offered and open_admin ignored, signing out unlinks" ;;
+         *) what="a guest, no Hub admin offered and open_admin ignored" ;;
+       esac
+       pass "the shell, as $role: the hub app joins and mirrors beside nicotina's; $what" ;;
+    2) echo "app: SKIP the shell (its ari predates mounted applications' relays, libcvc#1715: set SHELL_ARI)"
+       shell_old=1; break ;;
+    *) fail "the shell, as $role (shell_apps.ari)"; cat "$work/shell-$role.log" ;;
+  esac
+done
+rm -f "$stage/sublevels_entry.json" "$stage/nicotina/shell_entry.json" "$stage/shell_apps.ari"
 # `sublevels client` (spec #113): the hub's commands from a shell, as the signed-in user, through
 # the console's own role-checked room-calls. hubadmin may; dmone, a plain user, may not.
 client_cli() {  # client_cli OUT TOKEN COMMAND...: the CLI, its session from the environment
@@ -326,13 +331,23 @@ if [[ $w == 0 && $b == 0 && $f == 3 && $n == 2 ]] && grep -q '"admin"' "$work/cl
    && grep -q "forbidden" "$work/cli-set.txt" && grep -q "no credential" "$work/cli-none.txt"; then
   pass "sublevels client: an admin's whoami and bans; a user forbidden; no credential, no call"
 else fail "sublevels client ($w $b $f $n)"; cat "$work"/cli-*.txt; fi
-PATH="$prefix/bin:$PATH" bash "$client/bin/sublevels-client" app --txwtf "$txwtf" \
-  --relay "grpc://127.0.0.1:$st" --room standup --nicotina "$nicotina/share/nicotina" \
-  --credential-store "$work/launcher-store" --snapshot 600 >"$work/launcher.txt" 2>&1 || true
-if has "$work/launcher.txt" "Hub connection: joined" && has "$work/launcher.txt" "You are: visitor42" \
-   && ! grep -qF "could not be resolved" "$work/launcher.txt" && ! grep -qF "unknown unit" "$work/launcher.txt"; then
-  pass "sublevels-client app from this checkout: a guest, every import resolved"
-else fail "sublevels-client app"; cat "$work/launcher.txt"; fi
-if grep -qF -e "$TXWTF_TOKEN" -e "$DM1_TOKEN" -e "$DM2_TOKEN" "$out" "$work/hub.log" "$work"/dm-*.txt "$work"/cli-*.txt; then fail "a session token was printed"; else
+# The launcher runs the shell (both applications), so it needs the shell's ari too: SHELL_ARI's
+# directory on PATH (SHELL_DOC: its shell.ari, for an ari that isn't installed with one).
+if [[ $shell_old == 1 ]]; then
+  echo "app: SKIP sublevels-client app (the shell's ari predates libcvc#1715: set SHELL_ARI)"
+else
+  PATH="$(dirname "$shell_ari"):$prefix/bin:$PATH" bash "$client/bin/sublevels-client" app --txwtf "$txwtf" \
+    --relay "grpc://127.0.0.1:$st" --room standup --nicotina "$nicotina/share/nicotina" \
+    ${SHELL_DOC:+--shell-doc "$SHELL_DOC"} --credential-store "$work/launcher-store" --snapshot 600 \
+    ${SHELL_DOC:+-- --component-path "$(dirname "$SHELL_DOC")"} >"$work/launcher.txt" 2>&1 || true
+  # the hub app's own lines (it prints each milestone) and nicotina's sign-in at this TX.WTF; the
+  # shell's own dev/processes.ari is left to the host
+  if has "$work/launcher.txt" "sublevels shares" && has "$work/launcher.txt" "sublevels: hub: App Test Hub" \
+     && has "$work/launcher.txt" "sublevels: you are: visitor42" && has "$work/launcher.txt" "Site: < $txwtf >" \
+     && ! grep -v "processes" "$work/launcher.txt" | grep -qF -e "could not be resolved" -e "unknown unit"; then
+    pass "sublevels-client app from this checkout: the shell, the hub app as a guest beside nicotina's, every import resolved"
+  else fail "sublevels-client app"; cat "$work/launcher.txt"; fi
+fi
+if grep -qF -e "$TXWTF_TOKEN" -e "$DM1_TOKEN" -e "$DM2_TOKEN" "$out" "$work/hub.log" "$work"/cli-*.txt; then fail "a session token was printed"; else
   pass "the session token appears in no output"; fi
 exit "$failed"
