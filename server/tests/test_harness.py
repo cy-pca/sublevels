@@ -116,5 +116,5 @@ def test_the_public_user_count_series(harness, server):
     got = viewer.get(f"{hub.tree_path}.series.users")
     assert got is not None and [float(x) for x in str(got).split(",")][-2:] == [0.0, 0.0]
     admin = harness.client({"id": "joe", "name": "Joe", "roles": ["admin"]})
-    r = admin.call("sublevels.analytics", "users", "10s", "0")
+    r = admin.call("sublevels.analytics", "sessions.active", "10s", "0")
     assert r["ok"] and r["kind"] == "gauge" and len(r["points"]) >= 2

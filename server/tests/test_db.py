@@ -124,6 +124,38 @@ def test_down_and_up_again(database):
     assert database.prepare("off") == migrations.head()
 
 
+def test_0005_renames_the_stored_analytics_to_the_shared_names(database):
+    """P11 §6.2: the series shared with txwtf are stored under txwtf's names, history included."""
+    from sublevels.db.models import AnalyticsSample
+
+    t = AnalyticsSample.__table__
+
+    def metrics() -> list[str]:
+        async def go(conn):
+            return sorted(r[0] for r in await conn.execute(sa.select(t.c.metric)))
+        return database.read_sync(go)
+
+    assert database.call(migrations.downgrade, database, "0004") == "0004"
+    old = ["users", "country.GB", "country.?", "client.EiskaltDC++", "connections.nmdc",
+           "connections.nmdcs", "logins", "bytes_in", "bytes_out", "blocked.flood", "blocked.ban",
+           "refusal.flood", "refusal.banned", "refusal.location", "refusal.nick_reserved",
+           "refusals", "proto.in", "users.peak", "share"]
+    for i, m in enumerate(old):
+        database.write(t, {"hub": "main", "res": "10s", "t": 1_800_000_000.0 + i, "metric": m,
+                           "value": 1.0})
+    database.flush_sync()
+    assert database.call(migrations.upgrade, database) == migrations.head()
+    assert metrics() == sorted([
+        "sessions.active", "sessions.active{country=GB}", "sessions.active{country=ZZ}",
+        "clients{family=EiskaltDC++}", "connections.live{proto=nmdc}",
+        "connections.live{proto=nmdcs}", "logins{result=ok}", "bytes.in", "bytes.out",
+        "refusals{reason=rate_limit}", "refusals{reason=ban}", "refusals{reason=country}",
+        "refusals{reason=nick_reserved}", "refusals", "proto.in", "users.peak", "share"])
+    assert database.call(migrations.downgrade, database, "0004") == "0004"
+    assert metrics() == sorted(m for m in old if m not in ("refusal.flood", "refusal.banned"))
+    assert database.call(migrations.upgrade, database) == migrations.head()
+
+
 def test_postgres_keeps_sublevels_in_its_own_schema(database):
     if database.kind != "postgresql":
         pytest.skip("PostgreSQL only")

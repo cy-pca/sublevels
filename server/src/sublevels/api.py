@@ -81,8 +81,9 @@ def create_app(service: Service) -> FastAPI:
 
     @app.get("/stats/live")
     def stats_live() -> dict:
-        """Anyone may read: the hub's totals, its share distribution and users by country
-        (P11 §6.6). Nothing that names a user or an address."""
+        """Anyone may read: the hub's totals, its share distribution, live connections and users
+        online, and users by country with their shares (P11 §6.6; the names of txwtf's
+        /stats/public where they mean the same). Nothing that names a user or an address."""
         return service.public_live()
 
     def operator(authorization: str = Header(default="")) -> None:

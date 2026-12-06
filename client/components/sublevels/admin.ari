@@ -275,7 +275,7 @@ units:
               - { text: "Busiest hour (UTC)", bind: "admin_series.{h}.log.busiest_hour" }
               - chart: Users online and peak
                 id: "{id}_users"
-                series: [{bind: "admin_series.{h}.series.users.online", label: "online"}, {bind: "admin_series.{h}.series.users.peak", label: "peak"}]
+                series: [{bind: "admin_series.{h}.series.sessions.active", label: "online"}, {bind: "admin_series.{h}.series.users.peak", label: "peak"}]
                 height: 120
               - chart: Users by country (the five with the most)
                 id: "{id}_countries"
@@ -300,11 +300,15 @@ units:
                 height: 120
               - chart: Logins and logouts a second
                 id: "{id}_logins"
-                series: [{bind: "admin_series.{h}.series.logins", label: "logins"}, {bind: "admin_series.{h}.series.logouts", label: "logouts"}]
+                series: [{bind: "admin_series.{h}.series.logins.result.ok", label: "logins"}, {bind: "admin_series.{h}.series.logins.result.fail", label: "failed"}, {bind: "admin_series.{h}.series.logouts", label: "logouts"}]
                 height: 120
-              - chart: Blocked a second, by flood control and by bans
+              - chart: Refused a second, by flood control and by bans
                 id: "{id}_blocked"
-                series: [{bind: "admin_series.{h}.series.blocked.flood", label: "flood"}, {bind: "admin_series.{h}.series.blocked.ban", label: "bans"}]
+                series: [{bind: "admin_series.{h}.series.refusals.reason.rate_limit", label: "flood"}, {bind: "admin_series.{h}.series.refusals.reason.ban", label: "bans"}]
+                height: 120
+              - chart: Live connections by protocol
+                id: "{id}_connections"
+                series: [{bind: "admin_series.{h}.series.connections.live.proto.nmdc", label: "NMDC"}, {bind: "admin_series.{h}.series.connections.live.proto.nmdcs", label: "NMDCS"}, {bind: "admin_series.{h}.series.connections.live.proto.native", label: "native"}]
                 height: 120
               - chart: Bytes a second, in and out
                 id: "{id}_bytes"

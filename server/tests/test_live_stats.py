@@ -113,9 +113,27 @@ def test_public_and_admin_routes():
     c = TestClient(create_app(service))
     pub = c.get("/stats/live").json()
     assert pub["totals"]["users"] == 4 and "addresses" not in pub and "modes" not in pub
+    # txwtf's GET /stats/public names, where they mean the same: live and countries' shares.
+    assert pub["live"] == {"connections": 4, "users_online": 4,
+                           "connections_by_proto": {"nmdc": 4, "nmdcs": 0, "native": 0}}
+    now = pub["countries"]["now"]
+    assert now["total"] == 4 and now["at"] == pub["generated_at"]
+    assert now["countries"] == [
+        {"country": "GB", "users": 3, "share": 0.75, "share_bytes": 6 * GiB},
+        {"country": "DE", "users": 1, "share": 0.25, "share_bytes": 2 * GiB}]
+    assert now["other"] == {"users": 0, "share": 0.0}
+    assert set(pub) == {"totals", "share", "countries", "country_count", "generated_at", "live"}
     assert c.get("/admin/stats/live").status_code == 401
     got = c.get("/admin/stats/live", headers={"Authorization": "Bearer t0ken"}).json()
     assert got["clone_groups"] == 1 and got["addresses"][0]["address"] == "81.2.69.1"
+
+
+def test_an_unknown_country_is_other_on_the_public_page():
+    w = online()
+    w.login("dan", ip="10.9.9.9")  # GeoLite2 can't place it
+    now = w.hub.public_live()["countries"]["now"]
+    assert [r["country"] for r in now["countries"]] == ["GB", "DE"]
+    assert now["other"] == {"users": 1, "share": 0.2} and now["total"] == 5
 
 
 def test_the_console_tree_has_it_as_text():

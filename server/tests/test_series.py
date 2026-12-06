@@ -102,10 +102,11 @@ def test_the_named_counters(monkeypatch):
     w.hub.ops.ban("boss", "admin", "ip:203.0.113.5", "1h", "spam")
     w.connect("203.0.113.5")
     v = step(w)
-    assert v["users"] == 2 and v["users.peak"] == 3 and v["logouts"] == 1
+    assert v["sessions.active"] == 2 and v["users.peak"] == 3 and v["logouts"] == 1
     assert v["proto.mcto"] == 1 and v["proto.myinfo"] == 3
     assert v["search.active"] == 1 and v["search.passive"] == 1
-    assert v["blocked.flood"] >= 1 and v["blocked.ban"] == 1
+    assert v["refusals{reason=rate_limit}"] >= 1 and v["refusals{reason=ban}"] == 1
+    assert v["sessions.active{country=GB}"] == 1 and v["sessions.active{country=DE}"] == 1
     assert v["proto.in"] > 10 and v["proto.out"] > v["proto.in"]
     assert v["myinfo.out"] >= 3  # each newcomer's to the others, and the others' to it
     assert step(w)["users.peak"] == 3  # the peak stays
@@ -130,10 +131,12 @@ def test_history_over_windows_with_the_log(monkeypatch, database):
     assert h["window"] == "1h" and h["resolution"] == "10s" and h["kept"]
     assert set(NAMED) <= set(h["series"])
     assert h["series"]["proto.chat"]["kind"] == "rate"
-    assert max(v for _, v in h["series"]["logins"]["points"]) == pytest.approx(0.2)  # 2 in 10 s
-    assert max(v for _, v in h["series"]["users.online"]["points"]) == 2
-    gb = h["series"]["users.country.GB"]["points"]
-    assert max(v for _, v in gb) == 1 and h["series"]["users.country.DE"]["points"][-1][1] == 1
+    logins = h["series"]["logins{result=ok}"]["points"]
+    assert max(v for _, v in logins) == pytest.approx(0.2)  # 2 in 10 s
+    assert max(v for _, v in h["series"]["sessions.active"]["points"]) == 2
+    gb = h["series"]["sessions.active{country=GB}"]["points"]
+    assert max(v for _, v in gb) == 1
+    assert h["series"]["sessions.active{country=DE}"]["points"][-1][1] == 1
     log = h["log"]
     assert log["logins"] == 2 and log["sessions"]["count"] == 1
     assert log["sessions"]["median"] == pytest.approx(60.0)
@@ -141,7 +144,7 @@ def test_history_over_windows_with_the_log(monkeypatch, database):
     assert log["clients"][0]["client"] == "test" and log["clients"][0]["share"] == 1.0
     # A day is read at 1 min: the minutes closed so far.
     d = asyncio.run(w.hub.history("1d"))
-    assert d["resolution"] == "1m" and d["series"]["users.online"]["points"]
+    assert d["resolution"] == "1m" and d["series"]["sessions.active"]["points"]
     assert asyncio.run(w.hub.history("all"))["since"] <= T0
     with pytest.raises(ValueError, match="window"):
         asyncio.run(w.hub.history("1y"))
@@ -170,8 +173,12 @@ def test_the_console_view_and_the_routes(monkeypatch):
     w.send(s, myinfo("alice", share=5))
     step(w)
     t = asyncio.run(series_tree(w.hub, "1h"))
-    assert t["window"] == "1h" and t["series"]["users"]["online"] == "0,1"  # before, and after
+    assert t["window"] == "1h" and t["series"]["sessions"]["active"] == "0,1"  # before, and after
     assert t["series"]["proto"]["in"] and t["series"]["bytes"]["out"]
+    assert t["series"]["connections"]["live"]["proto"] == {"nmdc": "0,1", "nmdcs": "0,0",
+                                                           "native": "0,0"}
+    assert t["series"]["logins"]["result"]["ok"] and t["series"]["refusals"]["reason"]["ban"]
+    assert set(t["series"]["users"]) == {"peak"}  # by country: country_rank and countries
     assert t["country_names"] == "1: GB" and t["country_rank"]["0"].endswith("1")
     assert t["countries"][0] == {"country": "GB", "peak": "1", "mean": "0.0", "last": "1"}  # 10 s of an hour
     assert t["log"]["logins"] == "1" and t["log"]["busiest_hour"] == "8"

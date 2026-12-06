@@ -306,6 +306,7 @@ class Hub:
         # Fan-out groups (see _regroup): every member, and the members on the hub's own loop,
         # which it writes to itself. Members on an engine get one broadcast() for the group.
         self.members: dict[str, set[Session]] = {g: set() for g in GROUPS}
+        self.member_protocols: dict[str, Counter[str]] = {g: Counter() for g in GROUPS}
         self.loop_members: dict[str, set[Session]] = {g: set() for g in GROUPS}
         self.engines: list = []  # the transports with groups of their own (the native engine)
         # Hub-list pingers online (P9 §2): not users, so in no count, list or group; and their
@@ -339,6 +340,7 @@ class Hub:
             return
         s.bytes_out += len(data)
         self.counters.add("bytes_out", len(data))
+        self.counters.add(f"bytes_out.{s.protocol}", len(data))
         self.counters.add("messages_out", data.count(b"|"))
         s.conn.write(data)
 
@@ -369,11 +371,13 @@ class Hub:
         want = self._want_groups(s) if s.state == ONLINE else set()
         for g in s.groups - want:
             self.members[g].discard(s)
+            self.member_protocols[g][s.protocol] -= 1
             self.loop_members[g].discard(s)
             if s.fanout is not None:
                 s.fanout.leave(s, g)
         for g in want - s.groups:
             self.members[g].add(s)
+            self.member_protocols[g][s.protocol] += 1
             if s.fanout is None:
                 self.loop_members[g].add(s)
             else:
@@ -395,6 +399,11 @@ class Hub:
                 u.conn.write(data)
         self.counters.add("bytes_out", len(data) * n)
         self.counters.add("messages_out", data.count(b"|") * n)
+        skip = exclude.protocol if exclude is not None and exclude in members else None
+        for proto, k in self.member_protocols[group].items():  # bytes.out{proto} (analytics)
+            k -= proto == skip
+            if k > 0:
+                self.counters.add(f"bytes_out.{proto}", len(data) * k)
         return n
 
     def broadcast(self, text: str, exclude: Session | None = None) -> int:
@@ -614,6 +623,7 @@ class Hub:
         """Count ``n`` bytes read from ``s``; False (and ``s`` closed) past the online limit."""
         s.bytes_in += n
         self.counters.add("bytes_in", n)
+        self.counters.add(f"bytes_in.{s.protocol}", n)
         if s.online:
             now = self.clock()
             cut = now - self.limits.received_window
@@ -847,6 +857,13 @@ class Hub:
                 self._password_checked(s, ok)
         task.add_done_callback(done)
 
+    def _login_method(self, s: Session) -> str:
+        """logins{method} (analytics): ``guest`` without an account, else the accounts' kind
+        (``password`` for the hub's own, ``txwtf`` for TX.WTF's)."""
+        if not s.account and s.state != PASS:
+            return "guest"
+        return "txwtf" if getattr(self.accounts, "source", "") == "txwtf" else "password"
+
     def _password_checked(self, s: Session, ok) -> None:
         """``ok``: True, or a TX.WTF login's session (kept on ``s``); false, perhaps with a bot line
         to say first (TX.WTF's two-factor)."""
@@ -857,6 +874,7 @@ class Hub:
                                                              self.limits.bad_password_window))
             w.hit(self.clock())
             self.send(s, "$BadPass|")
+            self.counters.add(f"login_fail.{self._login_method(s)}")
             self._refused(s, "bad_password")
             self.close(s, "wrong password")
             return
@@ -982,6 +1000,7 @@ class Hub:
         self.users[s.key] = s
         self._regroup(s)
         self.counters.add("logins")
+        self.counters.add(f"login.{self._login_method(s)}")
         if s.is_op:
             self.send(s, f"$LogedIn {s.nick}|")
         self._send_user_list(s)
@@ -1051,6 +1070,7 @@ class Hub:
             del self.users[s.key]
             self._regroup(s)  # a pinger: out of every group
             self.counters.add("logins", -1)
+            self.counters.add(f"login.{self._login_method(s)}", -1)
             self.broadcast(f"$Quit {s.nick}|")
             if self.bridge is not None:
                 self.bridge.offline(s)
@@ -1233,6 +1253,42 @@ class Hub:
         """Whether the operator installed an ASN database (P11 §6.5)."""
         return getattr(self.geo, "asn", None) is not None
 
+    def connections_live(self) -> dict[str, int]:
+        """connections.live by proto (analytics, txwtf's name): the open NMDC and NMDCS
+        connections, pingers and logins in progress included, and the relay's native
+        participants."""
+        live = Counter(s.protocol for s in self.sessions.values() if s.state != CLOSED)
+        return {"nmdc": live.get("nmdc", 0), "nmdcs": live.get("nmdcs", 0),
+                "native": len(self.participants)}
+
+    def public_live(self) -> dict:
+        """GET /stats/live (P11 §6.6): :meth:`live_stats`' public part, and the figures txwtf's
+        ``GET /stats/public`` has too, under its names: ``live`` (connections and users online)
+        and ``countries`` with each one's share of the users online. Countries are listed as
+        they are (P11 §6.6), with an unknown one (``ZZ``) in ``other`` as txwtf has it."""
+        from .analytics import UNKNOWN_COUNTRY
+
+        out = self.live_stats(private=False)
+        by_proto = self.connections_live()
+        total = out["totals"]["users"]
+
+        def share(n: int) -> float:
+            return n / total if total else 0.0
+
+        rows = [r for r in out.pop("countries") if r["key"] and r["key"] != UNKNOWN_COUNTRY]
+        listed = [{"country": r["key"], "users": r["users"], "share": share(r["users"]),
+                   "share_bytes": r["share"]} for r in rows]
+        other = total - sum(r["users"] for r in listed)
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        out.update({
+            "generated_at": now,
+            "live": {"connections": sum(by_proto.values()), "users_online": total,
+                     "connections_by_proto": by_proto},
+            "countries": {"now": {"at": now, "total": total, "countries": listed,
+                                  "other": {"users": other, "share": share(other)}}},
+        })
+        return out
+
     def live_stats(self, private: bool = True, top: int = 50) -> dict:
         """P11 §6.1's live snapshots, from the users online now. ``private`` adds what only
         operators and admins see (§6.6): modes, region, city, ASN, and addresses with their clone
@@ -1293,9 +1349,10 @@ class Hub:
 
     async def history(self, window: str = "1h") -> dict:
         """P11 §6.2 and §6.3 over a console window (analytics.WINDOWS): the named series, the
-        users online by country (``users.country.<cc>``, the top 20 and ``other``), and from the
+        users online by country (``sessions.active{country=<cc>}``, the top 20 and ``other``), and
+        from the
         connection log, logins by day and hour, session lengths, the client mix and refusals."""
-        from .analytics import RESOLUTIONS
+        from .analytics import RESOLUTIONS, key
         from .logstats import summarise
 
         got = await self.analytics.series(window)
@@ -1311,8 +1368,8 @@ class Hub:
         log = summarise(rows, since, until, RESOLUTIONS[got["resolution"]])
         series = got["series"]
         for cc, values in log.pop("countries").items():
-            series[f"users.country.{cc}"] = {"kind": "gauge",
-                                            "points": [list(p) for p in zip(log["times"], values)]}
+            series[key("sessions.active", country=cc)] = {
+                "kind": "gauge", "points": [list(p) for p in zip(log["times"], values)]}
         log.pop("times")
         return {**got, "since": since, "series": series, "log": log,
                 "kept": self.connlog is not None}
