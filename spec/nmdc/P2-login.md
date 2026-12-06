@@ -235,7 +235,9 @@ hub     the user list (§6), $HubTopic, the message of the day (§7)
   A missing or unparsable tag is allowed. The user's mode is then "unknown", treated as active for
   forwarding (P4, P5).
 - **The flag byte** is read as bits [NMDC] §4.4.25: 0x01 normal, 0x02 away, 0x04 server, 0x08
-  fireball, 0x10 TLS, 0x20 TLS upload, 0x40 IPv4, 0x80 IPv6. The hub only reads it.
+  fireball, 0x10 TLS, 0x20 NAT traversal (as EiskaltDC++ and AirDC++ use it; [NMDC] §4.4.25's
+  older reading is "TLS upload", P8 §2.6), 0x40 IPv4, 0x80 IPv6. The hub only reads it, and never
+  infers TLS from 0x20.
 - **Kept verbatim.** The hub keeps the exact bytes of the user's latest `$MyINFO` and sends those
   bytes to others, so nothing a client wrote is changed by passing through the hub. The one
   exception is hub policy that rewrites a field.
