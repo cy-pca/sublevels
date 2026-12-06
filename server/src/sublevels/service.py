@@ -77,10 +77,11 @@ class Service:
         return out
 
     def public_live(self) -> dict:
-        """P11 §6.6's public snapshots: the totals, the share distribution and by country."""
+        """P11 §6.6's public snapshots: the totals, the share distribution and by country, with
+        txwtf's /stats/public names where they mean the same (Hub.public_live)."""
         if self.hub is None:
             return {}
-        return self.hub.live_stats(private=False)
+        return self.hub.public_live()
 
     def admin_stats(self) -> dict:
         """The D14 counters and live values, for operators."""
@@ -122,15 +123,16 @@ class Service:
         return a.query_live(metric, resolution, since, until)
 
     async def admin_console(self, *, connections_offset: int = 0, connections_limit: int = 50,
-                      metrics: tuple[str, ...] = ("users", "chat", "search", "bytes_out")) -> dict:
+                            metrics: dict[str, str] | None = None) -> dict:
         """The admin console's subtree, admin.<h> in spec/client/STATE.md's shape, in one reply:
         rows as lists of dicts with text fields, times as UTC ISO 8601, D14's series as the comma
         text a chart: reads. The client writes it with one state-set-tree (a document's programs
         have a step budget; this keeps the mapping here, in Python)."""
-        from .nmdc.console import console_tree
+        from .nmdc.console import LIVE_CHARTS, console_tree
 
         return await console_tree(self, connections_offset=connections_offset,
-                            connections_limit=connections_limit, metrics=metrics)
+                                  connections_limit=connections_limit,
+                                  metrics=LIVE_CHARTS if metrics is None else metrics)
 
     def operator_call(self, principal: dict, action: str, *args) -> dict:
         """A native operator's room-call (P6 §6): the caller is an op or an admin (the export

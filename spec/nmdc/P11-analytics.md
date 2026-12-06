@@ -84,21 +84,40 @@ All of §1's rows, from the online set. The geographic ones are in `admin_geo.<h
 - they are stored in D17's database;
 - the console draws them with libcvc's `chart:` over a chosen window (1 hour, 1 day, 1 week, 1
   month, all);
-- the series names are `proto.in`, `proto.out`, `proto.chat`, `proto.pm`, `proto.search`,
-  `proto.myinfo`, `proto.ctm`, `proto.sr`, `proto.mcto`, `blocked.flood` and `blocked.ban`, each a
-  rate a second.
+- a counter is drawn as a rate a second, a gauge as its value.
 
-§3's stored history is covered the same way, at better resolution, with these series:
-- `users.online` and `users.peak`;
-- `share.total`;
-- `search.active` and `search.passive`;
-- `logins` and `logouts`;
-- `myinfo.in` and `myinfo.out`;
-- `bytes.in` and `bytes.out`.
+**Names (Joe, 2026-12-05).** sublevels and TX.WTF's traffic analytics share one list of series
+names, and it is TX.WTF's: section 2 of cy-pca/txwtf `docs/roadmap/TRAFFIC_ANALYTICS.md`. A
+series that means what one of TX.WTF's means has its name and label style,
+`name{label=value}`; the rest are sublevels' own. A stored series carries at most one label, so
+`refusals{reason=ban}` is one part of `refusals`, and `refusals` is the total where it is kept.
+Stored history from before the change was renamed by migration 0005.
 
-**Geography replaces zones.** Per-country series, `users.country.<cc>`, are kept for the countries
-the hub has seen in the window, with everything past the top 20 summed under `other`. They come from
-the connection log (D13), so they can be rebuilt for any past window.
+Shared with TX.WTF:
+
+| Series | Labels (sublevels' values) | What it is here | Was |
+|---|---|---|---|
+| `connections.live` (gauge) | `proto` (`nmdc`, `nmdcs`, `native`) | open NMDC and NMDCS connections, pingers and logins in progress included, and the relay's native participants; NMDCS is the TLS one, so there is no `tls` label | `connections.<proto>` |
+| `sessions.active` (gauge) | `country` (ISO 3166-1 alpha-2, `ZZ` unknown; the top 20) | users online | `users.online`, `users.country.<cc>` |
+| `logins` | `result` (`ok`, `fail`), `method` (`password`: a hub account, `txwtf`: a TX.WTF account, `guest`: none) | logins, and wrong passwords | `logins` (ok only) |
+| `refusals` | `reason` (`flood`, `ban`, `country`, and the hub's other reasons as they are: `full`, `bad_password`, `nick_reserved`, ...) | refused connections; `flood` also counts flood control's dropped messages | `blocked.flood`, `blocked.ban`, `refusal.<reason>` |
+| `bytes.in`, `bytes.out` | `proto` (`nmdc`, `nmdcs`) | bytes read and written; native clients' go through the relay and are not counted | the same names |
+| `clients` (gauge) | `family` (the client's tag, the top 20) | users online by client | `client.<tag>` |
+
+`country` is TX.WTF's D12 country policy's reason (sublevels' location policy, D12); `ban` and the
+`sessions.active` `country` label are sublevels' additions to TX.WTF's list.
+
+sublevels' own, with no TX.WTF equivalent:
+- §2's protocol counters: `proto.in`, `proto.out`, `proto.chat`, `proto.pm`, `proto.search`,
+  `proto.myinfo`, `proto.ctm`, `proto.sr` and `proto.mcto`;
+- §3's stored history: `users.peak`, `share.total`, `search.active` and `search.passive`,
+  `logouts`, `myinfo.in` and `myinfo.out`;
+- and, for operators over the admin API: pingers, bans in force, TLS connections, logins in
+  progress, fan-outs, pinger visits and operator actions.
+
+**Geography replaces zones.** Per-country series, `sessions.active{country=<cc>}`, are kept for the
+countries the hub has seen in the window, with everything past the top 20 summed under `other`.
+They come from the connection log (D13), so they can be rebuilt for any past window.
 
 ### 6.3 From the connection log
 
@@ -130,7 +149,12 @@ guessed.
 ### 6.6 Who sees what
 
 - **Everyone:** the hub totals, the share distribution and the by-country breakdown (§1's
-  "everyone" rows), as the fork does.
+  "everyone" rows), as the fork does, at `GET /stats/live`. Where a figure means what one of
+  TX.WTF's `GET /stats/public` does, it has that name, so one page can show both: `live`
+  (`connections`, `users_online`, and `connections_by_proto`), and `countries.now` (`total`, rows
+  of `country, users, share` with `share` the fraction of the users online and `share_bytes` the
+  DC share, and `other`). An unknown country is in `other`. Countries are listed whatever their
+  count, as the fork does; TX.WTF lists one only past a number of distinct clients.
 - **Operators and admins:** everything else, including addresses.
 - Every view an operator opens of a person's history (§6.4) is recorded in the operator log (P6 §7).
 

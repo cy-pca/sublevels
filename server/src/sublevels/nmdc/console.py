@@ -14,6 +14,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from .analytics import UNKNOWN_COUNTRY, split
+
 
 def iso(ts) -> str:
     if not ts:
@@ -69,8 +71,13 @@ def live_tree(hub) -> dict[str, Any]:
     return out
 
 
+# admin.<h>.stats' live charts: the tree's name for each, and the series it draws.
+LIVE_CHARTS = {"users": "sessions.active", "chat": "chat", "search": "search",
+               "bytes_out": "bytes.out"}
+
+
 async def console_tree(service, *, connections_offset: int = 0, connections_limit: int = 50,
-                 metrics=("users", "chat", "search", "bytes_out")) -> dict[str, Any]:
+                       metrics: dict[str, str] = LIVE_CHARTS) -> dict[str, Any]:
     hub = service.hub
     s = hub.settings()
     policy = s.pop("policy")
@@ -111,9 +118,9 @@ async def console_tree(service, *, connections_offset: int = 0, connections_limi
                        "client_id": u.identity})
     online.sort(key=lambda r: r["nick"].casefold())
     stats = {}
-    for m in metrics:
+    for name, m in metrics.items():
         pts = (await hub.analytics.query(m, "10s", since=now - 3600))["points"]
-        stats[m] = ",".join(f"{v:g}" for _, v in pts)
+        stats[name] = ",".join(f"{v:g}" for _, v in pts)
     stats["live"] = live_tree(hub)
     return {
         "role": "admin",
@@ -241,23 +248,41 @@ def _duration(seconds) -> str:
     return f"{s // 86400}d {s % 86400 // 3600:02d}h"
 
 
+def series_path(metric: str) -> list[str]:
+    """A series' place under ``series``: its name's parts, then each label and value
+    (``connections.live{proto=nmdc}`` at ``connections.live.proto.nmdc``)."""
+    name, labels = split(metric)
+    return name.split(".") + [p for kv in sorted(labels.items()) for p in kv]
+
+
 async def series_tree(hub, window: str = "1h") -> dict[str, Any]:
     """admin_series.<h> (P11 §6.2, §6.3): the named series over a window, each as the comma-
-    separated values a chart binds, nested by name (``proto.in`` at ``series.proto.in``); the
-    users online by country, the top five also as ``country_rank.<i>``; and the connection
-    log's analytics."""
+    separated values a chart binds, nested by name and labels (:func:`series_path`; a total that
+    has parts below it is ``total``); the users online by country, the top five also as
+    ``country_rank.<i>``; and the connection log's analytics."""
     got = await hub.history(window)
     series: dict[str, Any] = {}
+    ranked = []
     for name, s in got["series"].items():
+        values = [v for _, v in s["points"]]
+        base, labels = split(name)
+        if base == "sessions.active" and "country" in labels:
+            ranked.append((labels["country"], values))
+            continue
         node = series
-        *parents, leaf = name.split(".")
+        *parents, leaf = series_path(name)
         for p in parents:
-            node = node.setdefault(p, {})
-        node[leaf] = ",".join(f"{v:.4g}" for _, v in s["points"])
-    ranked = [(cc, [v for _, v in s["points"]]) for name, s in got["series"].items()
-              if name.startswith("users.country.") and (cc := name[len("users.country."):])]
+            child = node.setdefault(p, {})
+            if not isinstance(child, dict):
+                child = node[p] = {"total": child}
+            node = child
+        joined = ",".join(f"{v:.4g}" for v in values)
+        if isinstance(node.get(leaf), dict):
+            node[leaf]["total"] = joined
+        else:
+            node[leaf] = joined
     ranked.sort(key=lambda kv: (kv[0] == "other", -sum(kv[1])))
-    named = [("(unknown)" if cc == "?" else cc, vs) for cc, vs in ranked]
+    named = [("(unknown)" if cc == UNKNOWN_COUNTRY else cc, vs) for cc, vs in ranked]
     log = got["log"]
     return {
         "window": window, "resolution": got["resolution"], "since": iso(got["since"]),

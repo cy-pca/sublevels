@@ -187,8 +187,8 @@ client id). An account's machines are its client ids. Operators and admins both 
 | `admin.<h>.stats.live.{countries, regions, cities, asns}` (rows) | `key, users, share`; an unknown key is `(unknown)`; `asns` is absent without the ASN database |
 | `admin.<h>.stats.live.addresses` (rows) | `address, users, nicks, clone` (`clone` or empty) |
 
-The hub serves the public part (totals, share, countries, country_count) at `GET /stats/live`, and
-the full set to operators at `GET /admin/stats/live`. The ASN database is set with
+The hub serves the public part (totals, share, country_count, and `live` and `countries` in TX.WTF's
+`/stats/public` shape, P11 §6.6) at `GET /stats/live`, and the full set to operators at `GET /admin/stats/live`. The ASN database is set with
 `--geoip-asn-db` / `SUBLEVELS_GEOIP_ASN_DB`.
 
 Actions: `people h TEXT` (search), `person h KEY` (`account:`, `id:`, `ip:` or `nick:`),

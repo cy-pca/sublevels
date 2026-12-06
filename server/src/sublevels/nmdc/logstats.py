@@ -1,7 +1,8 @@
 """P11 §6.2 and §6.3, from the connection log (D13): what any past window can be rebuilt from.
 
-- ``users.country.<cc>``: users online in each step of the window, per country, for the countries
-  with the most user-time, the rest summed as ``other`` (geography in place of the fork's zones);
+- ``sessions.active{country=<cc>}``: users online in each step of the window, per country (``ZZ``
+  where unknown), for the countries with the most user-time, the rest summed as ``other``
+  (geography in place of the fork's zones);
 - logins per day and per hour of the day (UTC);
 - session length, median and 90th percentile, of the sessions that ended in the window;
 - the client mix: client and version, by share of the window's logins;
@@ -61,7 +62,7 @@ def summarise(rows: Iterable[dict], since: float, until: float, step: float,
         end = until if off is None else min(off, until)
         if end < since or on > until:
             continue
-        cc = r.get("country") or "?"
+        cc = r.get("country") or "ZZ"
         slots = per_country.setdefault(cc, [0] * n)
         first = min(n - 1, max(0, int((max(on, start) - start) // step)))
         last = min(n - 1, int((end - start) // step))
