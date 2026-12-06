@@ -5,8 +5,9 @@
 #     contract, docs/COMPONENTS.md 3 there): the user signs in to the hub's own TX.WTF;
 #   - the hub's main chat and its users (components/sublevels/hub.ari, a minimal C2), from what the
 #     hub publishes and the relay mirrors;
-#   - the admin console, mounted as an application (admin_app.ari) when an op or an admin opens it
-#     (Hub admin, offered once the hub says the user is one: sublevels.whoami; an op sees the
+#   - the admin console, a window of this app's own (components/sublevels/admin.ari, not an
+#     application of its own, so the menu bar gets no "Hub admin" title), opened when an op or an
+#     admin opens it (Hub admin, offered once the hub says the user is one: sublevels.whoami; an op sees the
 #     settings read-only); the hub refuses everyone else's calls itself;
 #   - a conference application (cyprty's, once it is componentized), mounted when --conference
 #     names one;
@@ -41,6 +42,8 @@ requires: [room-call, net, net.auth, json-parse, state-set-tree]
 
 import:
   - components/sublevels/hub.ari
+  - components/sublevels/act.ari
+  - components/sublevels/admin.ari
   - components/sublevels/me.ari
   - components/sublevels/hublists.ari
 
@@ -66,21 +69,12 @@ functions: |
       (state-set (str-concat "cfg." k)
                  (if (!= v "") v
                    (sl-me-text (try (state-get (str-concat "data.entry.json." k)) (catch (e) "")))))))
-  ; Hub admin: the admin console (admin_app.ari) as an application of this one, opened on demand
-  ; (CLIENT_UI §8.5); picked again, its window opens and comes to the front.
+  ; Hub admin: the admin console's window, opened (and brought to the front) on demand.
   (defun sl-app-admin-open ()
-    (if (is-null (state-get "apps.admin.uri"))
-      (begin (state-set "apps.admin.args.link" (sl-me-text (state-get "me.link_secret")))
-             (state-set "apps.admin.uri" "admin_app.ari")
-             (state-set "apps.admin.catalog" "1"))
-      (begin (state-set "includes.admin.tree.admin.open" "1")
-             (state-set "includes.admin.tree.admin.raise" "1")))
+    (state-set "ui.admin_open" "1")
+    (state-set "tree.admin.open" "1")
+    (state-set "tree.admin.raise" "1")
     #t)
-  ; Print "sublevels: WHAT: TEXT" when TEXT changes and isn't empty.
-  (defun sl-app-say (what text)
-    (if (and (!= text "") (!= text (sl-me-text (state-get (str-concat "said." what)))))
-      (begin (state-set (str-concat "said." what) text)
-             (print (str-concat "sublevels: " what ": " text))) #f))
   ; Ops and admins get the admin console (P11 §6.6: an op sees it all, the settings read-only).
   (defun sl-app-admin? (roles)
     (set yes #f)
@@ -110,6 +104,11 @@ init: |
   (state-set "me.event_seq" "")
   (state-set "me.link_count" "0")
   (state-set "me.admin" "")
+  ; the admin console's state (components/sublevels/admin.ari, over room-call: admin_rpc.ari)
+  (state-set "ui.admin_open" "")
+  (state-set "rpc.link" "")
+  (state-set "adapters.hub" "rpc")
+  (state-set "admin.next_refresh" "0")
   (state-set "sessions.site.cmd" "resume")
   (if (!= (state-get "args.fake_roles") "") (state-set "me.roles" (state-get "args.fake_roles")))
   (if (!= (state-get "cfg.conference") "")
@@ -136,10 +135,22 @@ on_tick: |
           (state-set "me.roles" (string.join (get-attr who "roles") ", "))
           (sl-me-hello)
           (state-set "me.admin" (if (sl-app-admin? (get-attr who "roles")) "1" ""))))))
-  ; tests only (args.open_admin): the console opened as soon as it is offered, as a pick does.
+  ; tests only (open_admin): the console opened as soon as it is offered, as a pick does. While it
+  ; is open for an op or an admin, its calls carry the link secret (links.py) and it refreshes
+  ; every 15 s, every 2 s until the hub answers (as admin_app.ari did).
   (if (and (= (state-get "cfg.open_admin") "1") (= (state-get "me.admin") "1")
-           (is-null (state-get "apps.admin.uri")))
+           (!= (state-get "ui.admin_open") "1"))
     (sl-app-admin-open) #f)
+  (if (and (= (state-get "me.admin") "1") (= (state-get "ui.admin_open") "1"))
+    (begin
+      (state-set "rpc.link" (sl-me-text (state-get "me.link_secret")))
+      (if (and (= (state-get "adapters.hub.state") "online") (is-null (state-get "admin_series.hub.window")))
+        (sublevels-act "series" "hub" "1h") #f)  ; the Analytics tab's first window
+      (if (> (time-now) (float (state-get "admin.next_refresh")))
+        (begin
+          (set ok (if (= (state-get "adapters.hub.state") "online") (sl-admin-rpc-refresh "hub")
+                    (sl-admin-rpc-connect "hub")))
+          (state-set "admin.next_refresh" (str (+ (time-now) (if ok 15.0 2.0))))) #f)) #f)
   ; nicotina's sign-in events (COMPONENTS.md §3.11) drive the link of this guest connection to the
   ; account (links.py, an interim until libcvc re-authenticates a joined relay connection): a
   ; sign-in or a switch links, a sign-out or an expired session unlinks, a restored session links
@@ -245,6 +256,17 @@ windows:
           session: {to: sessions.site, mode: rw}
           nav: {to: nav.site, mode: rw}
           ui: {to: ui.site_signin, mode: rw}
+
+  # The admin console (P11 §6.6), for ops and admins, when opened: a window of this app's own.
+  - window: Hub admin
+    id: admin
+    pos: [60, 40]
+    size: [860, 600]
+    closable: true
+    visible_when: (and (= (state-get "me.admin") "1") (= (state-get "ui.admin_open") "1"))
+    children:
+      - include: sl_admin_view
+        args: { h: hub, id: admin }
 
 root:
   - mounts: apps

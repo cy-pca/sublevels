@@ -173,8 +173,13 @@ out=$work/real.txt
 (cd "$stage" && "$ari" snapshot --net-policy "$work/real.policy" --credential-env txwtf=TXWTF_TOKEN \
    --relay "grpc://127.0.0.1:$st" --relay-room standup --relay-credential txwtf --frames 2400 \
    --width 220 --height 60 app.ari --instance "$txwtf" --open_admin 1 >"$out" 2>&1) || true
-if has "$out" "relay: joined" && has "$out" "You are: admin" && has "$out" "Hub: App Test Hub"; then
-  pass "a TX.WTF admin: the relay admitted the sign-in, and the admin console, opened as Hub admin opens it, reads the hub over room-call"
+# the console is a window of the app's own, not an application: the menu bar (the screen's first
+# line) has no "Hub admin" title of its own (one awk, no pipe: `grep | head` dies of SIGPIPE on a
+# long output, which pipefail and set -e turn into the whole script stopping with no FAIL line)
+bar=$(awk '!/^(ari:|relay:|")/ { print; exit }' "$out" || true)
+if has "$out" "relay: joined" && has "$out" "You are: admin" && has "$out" "Hub: App Test Hub" \
+   && [[ "$bar" != *"Hub admin"* ]]; then
+  pass "a TX.WTF admin: the relay admitted the sign-in, the admin console (opened as Hub admin opens it) reads the hub over room-call, and the menu bar has no Hub admin title"
 else fail "the real hub: the admin console"; cat "$out"; tail -20 "$work/hub.log"; fi
 grep -q "identity: .* is hubadmin (admin, op)" "$work/hub.log" \
   && pass "the hub's hook made the app's connection hubadmin (admin, op)" || fail "the hook's verdict"
@@ -188,7 +193,8 @@ if has "$work/guest.txt" "Hub connection: joined" && has "$work/guest.txt" "You 
    && has "$work/guest.txt" "[ Sign in ]" && has "$work/guest.txt" "ncuser" \
    && has "$work/guest.txt" "(*) Hub  ( ) Public hubs  ( ) Messages" && has "$work/guest.txt" " Views " \
    && has "$work/guest.txt" "Private messages aren't available in this client yet" \
-   && ! grep -qF "waiting for credential" "$work/guest.txt" && ! grep -qF "Create an account" "$work/guest.txt"; then
+   && ! grep -qF "waiting for credential" "$work/guest.txt" && ! grep -qF "Create an account" "$work/guest.txt" \
+   && ! grep -qF "Hub admin" "$work/guest.txt"; then
   pass "a guest: joined at once as guest-<hex>, the chat and users in the Hub tab (Views menu), Sign in offered, no credential waited for"
 else fail "a guest"; cat "$work/guest.txt"; fi
 if "$ari" test --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" --relay-room standup \

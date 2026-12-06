@@ -441,8 +441,10 @@ the merge, master a576e4d, carries the same change, and master and the release w
   (`instance`, `shell`, `open_admin`). That libcvc now publishes `args:` defaults to a mount, so
   nicotina's main.ari needed `shell_entry.json` to win whenever no argv arrives (nicotina's
   `fix/shell-entry-argv`).
-- **The admin console** (admin_app.ari, a nested mount with no `relay:` block) calls through the
-  hub app's connection, which is the shell's. Tested as an admin; `client/tests/shell_apps.ari`.
+- **The admin console** calls through the hub app's connection, which is the shell's. Tested as an
+  admin, a user and a guest (`client/tests/shell_apps.ari`). It was first a nested mount with no
+  `relay:` block (admin_app.ari); since #150 it is a window of the hub app's own (the admin
+  components), so it is no application and the menu bar has no "Hub admin" title.
   It now opens on demand: Hub admin (header button and Views menu item) shows only for ops and
   admins.
 - **The page's src must be a staged `shell.ari`** (`build.sh --shell-doc`). With

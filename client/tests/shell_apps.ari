@@ -45,7 +45,7 @@ tests:
         (sleep 1.5)
         (assert (!= (state-get "includes.sublevels.me.linked") "1") (state-get "includes.sublevels.me.name"))
         (assert (!= (state-get "includes.sublevels.me.admin") "1") "a guest is offered Hub admin")
-        (assert (is-null (state-get "includes.sublevels.apps.admin.uri")) "a guest's console opened")) #f)
+        (assert (!= (state-get "includes.sublevels.ui.admin_open") "1") "a guest's console opened")) #f)
   nicotinas_sign_in_links_the_hub_connection: |
     ; the credential is bound (--credential-env), as nicotina's sign-in binds it: the hub app's own
     ; session copy sees it (N7b), and the hub links its connection to the account
@@ -59,18 +59,19 @@ tests:
         ; whoami): no Hub admin, and open_admin ignored
         (sleep 1.0)
         (assert (!= (state-get "includes.sublevels.me.admin") "1") (state-get "includes.sublevels.me.roles"))
-        (assert (is-null (state-get "includes.sublevels.apps.admin.uri")) "a user's console opened")))))
+        (assert (!= (state-get "includes.sublevels.ui.admin_open") "1") "a user's console opened")))))
   the_admin_console_calls_through_the_hub_apps_connection: |
-    ; a nested mount with no relay: block (admin_app.ari), opened as Hub admin opens it
-    ; (open_admin): its room-calls reach the hub as the linked admin. A user's never opens.
+    ; the admin console (a window of the hub app's own, since #150), opened as Hub admin opens it
+    ; (open_admin): its room-calls go through the hub app's connection as the linked admin. A
+    ; user's never opens.
     (if (= (state-get "test.role") "admin")
       (begin
-        (sl-test-wait "includes.sublevels.apps.admin.status" "open" "")
-        (sl-test-wait "includes.sublevels.includes.admin.admin.hub.role" "admin" "")
-        (assert (= (state-get "includes.sublevels.includes.admin.admin.hub.settings.name")
+        (sl-test-wait "includes.sublevels.ui.admin_open" "1" "")
+        (sl-test-wait "includes.sublevels.admin.hub.role" "admin" "")
+        (assert (= (state-get "includes.sublevels.admin.hub.settings.name")
                    (state-get "includes.sublevels.sublevels.hubs.main.name"))
-                (state-get "includes.sublevels.includes.admin.admin.hub.settings.name")))
-      (assert (is-null (state-get "includes.sublevels.apps.admin.uri")) "a user's console opened"))
+                (state-get "includes.sublevels.admin.hub.settings.name")))
+      (assert (!= (state-get "includes.sublevels.ui.admin_open") "1") "a user's console opened"))
   signing_out_unlinks: |
     (if (= (state-get "test.role") "guest") (assert #t) (begin
     (net-auth-forget (state-get "test.cred") (state-get "test.origin"))

@@ -100,7 +100,7 @@ install -m 0644 "$shell_doc" "$out/shell.ari"
 src=shell.ari
 
 # Every document the page may load: the shell's catalog and its applications', the components
-# they load, and the entries (admin_app.ari is mounted by URI, so nothing names it).
+# they load, and the entries.
 preload=$(cd "$out" && { find . -name '*.ari' ! -path ./shell.ari -printf '%P\n'
                          printf '%s\n' apps.json sublevels_entry.json nicotina/shell_entry.json; } | sort)
 "${PYTHON:-python3}" - "$out" "$path" "$room" "$cred" "$src" "$base" "$relay" "$signin" $preload <<'EOF'
