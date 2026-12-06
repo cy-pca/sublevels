@@ -100,11 +100,12 @@ Shared with TX.WTF:
 | `connections.live` (gauge) | `proto` (`nmdc`, `nmdcs`, `native`) | open NMDC and NMDCS connections, pingers and logins in progress included, and the relay's native participants; NMDCS is the TLS one, so there is no `tls` label | `connections.<proto>` |
 | `sessions.active` (gauge) | `country` (ISO 3166-1 alpha-2, `ZZ` unknown; the top 20) | users online | `users.online`, `users.country.<cc>` |
 | `logins` | `result` (`ok`, `fail`), `method` (`password`: a hub account, `txwtf`: a TX.WTF account, `guest`: none) | logins, and wrong passwords | `logins` (ok only) |
-| `refusals` | `reason` (`flood`, `ban`, `country`, and the hub's other reasons as they are: `full`, `bad_password`, `nick_reserved`, ...) | refused connections; `flood` also counts flood control's dropped messages | `blocked.flood`, `blocked.ban`, `refusal.<reason>` |
+| `refusals` | `reason` (`rate_limit`: flood control, `ban`, `country`, and the hub's other reasons as they are: `full`, `bad_password`, `nick_reserved`, ...) | refused connections; `rate_limit` also counts flood control's dropped messages | `blocked.flood`, `blocked.ban`, `refusal.<reason>` |
 | `bytes.in`, `bytes.out` | `proto` (`nmdc`, `nmdcs`) | bytes read and written; native clients' go through the relay and are not counted | the same names |
 | `clients` (gauge) | `family` (the client's tag, the top 20) | users online by client | `client.<tag>` |
 
-`country` is TX.WTF's D12 country policy's reason (sublevels' location policy, D12); `ban` and the
+`rate_limit` and `country` are TX.WTF's reasons for its rate limiter and its country policy (sublevels'
+flood control and location policy, D12); `ban` and the
 `sessions.active` `country` label are sublevels' additions to TX.WTF's list.
 
 sublevels' own, with no TX.WTF equivalent:

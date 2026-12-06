@@ -45,7 +45,7 @@ TOP = 20  # countries and clients kept as series of their own
 PROTOCOLS = ("nmdc", "nmdcs", "native")  # connections.live's proto: NMDC, NMDCS, the relay's
 LOGIN_METHODS = ("password", "txwtf", "guest")  # a hub account's, a TX.WTF account's, no account
 UNKNOWN_COUNTRY = "ZZ"  # txwtf's code for an address GeoLite2 cannot place
-REASONS = {"banned": "ban", "location": "country"}  # the hub's refusal reasons, as series labels
+REASONS = {"flood": "rate_limit", "banned": "ban", "location": "country"}  # the hub's refusal reasons, as series labels
 
 
 def key(name: str, **labels: str) -> str:
@@ -64,7 +64,7 @@ def split(metric: str) -> tuple[str, dict[str, str]]:
 
 
 # Flood control's blocks: the messages dropped for their rate, and the connections closed for
-# sending too much, as refusals{reason=flood}.
+# sending too much, as refusals{reason=rate_limit} (txwtf's reason for its rate limiter).
 FLOOD_DROPS = ("chat_rate", "pm_rate", "search_rate", "ctm_rate", "native_chat_rate")
 _LOGIN_FAILS = tuple(f"login_fail.{m}" for m in LOGIN_METHODS)
 COUNTERS = {  # series name -> the hub counters it sums (totals, or "refusal.<reason>")
@@ -77,7 +77,7 @@ COUNTERS = {  # series name -> the hub counters it sums (totals, or "refusal.<re
     "bytes.out": ("bytes_out",),
     **{key(f"bytes.{d}", proto=p): (f"bytes_{d}.{p}",) for d in ("in", "out")
        for p in ("nmdc", "nmdcs")},
-    "refusals{reason=flood}": tuple(f"drop.{d}" for d in FLOOD_DROPS) + ("refusal.flood",),
+    "refusals{reason=rate_limit}": tuple(f"drop.{d}" for d in FLOOD_DROPS) + ("refusal.flood",),
     "refusals{reason=ban}": ("refusal.banned",),
     # sublevels' own
     "chat": ("chat",),
@@ -107,7 +107,7 @@ ALIASES = {"share.total": "share", "proto.chat": "chat", "proto.pm": "pm",
 SHARED = ("sessions.active", *(key("connections.live", proto=p) for p in PROTOCOLS),
           "logins{result=ok}", "logins{result=fail}",
           *(key("logins", method=m) for m in LOGIN_METHODS),
-          "refusals{reason=flood}", "refusals{reason=ban}", "bytes.in", "bytes.out")
+          "refusals{reason=rate_limit}", "refusals{reason=ban}", "bytes.in", "bytes.out")
 NAMED = SHARED + ("users.peak", "share.total", "proto.in", "proto.out", "proto.chat", "proto.pm",
                   "proto.search", "proto.myinfo", "proto.ctm", "proto.sr", "proto.mcto",
                   "search.active", "search.passive", "logouts", "myinfo.in", "myinfo.out")
@@ -187,7 +187,7 @@ class Analytics:
         for k in [k for k in flat if k.startswith("refusal.")]:
             reason = k[len("refusal."):]
             name = key("refusals", reason=REASONS.get(reason, reason))
-            if name not in COUNTERS:  # those are counted above (flood's with its drops)
+            if name not in COUNTERS:  # those are counted above (rate_limit's with its drops)
                 out[name] = flat[k] - prev.get(k, 0)
         out["refusals"] = sum(v for m, v in out.items() if m.startswith("refusals{"))
         out["op_actions"] = flat["op_actions"] - prev.get("op_actions", 0)

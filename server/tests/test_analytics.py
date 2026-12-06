@@ -80,7 +80,7 @@ def test_bans_and_the_location_policy_have_txwtfs_reasons():
     w.hub.counters.refuse("flood")
     v = step(w)
     assert v["refusals{reason=ban}"] == 1 and v["refusals{reason=country}"] == 1
-    assert v["refusals{reason=flood}"] == 3  # flood control's dropped messages and its refusal
+    assert v["refusals{reason=rate_limit}"] == 3  # flood control's dropped messages and refusal
     assert "refusals{reason=banned}" not in v and v["refusals"] == 5
 
 

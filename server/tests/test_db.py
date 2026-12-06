@@ -149,7 +149,7 @@ def test_0005_renames_the_stored_analytics_to_the_shared_names(database):
         "sessions.active", "sessions.active{country=GB}", "sessions.active{country=ZZ}",
         "clients{family=EiskaltDC++}", "connections.live{proto=nmdc}",
         "connections.live{proto=nmdcs}", "logins{result=ok}", "bytes.in", "bytes.out",
-        "refusals{reason=flood}", "refusals{reason=ban}", "refusals{reason=country}",
+        "refusals{reason=rate_limit}", "refusals{reason=ban}", "refusals{reason=country}",
         "refusals{reason=nick_reserved}", "refusals", "proto.in", "users.peak", "share"])
     assert database.call(migrations.downgrade, database, "0004") == "0004"
     assert metrics() == sorted(m for m in old if m not in ("refusal.flood", "refusal.banned"))

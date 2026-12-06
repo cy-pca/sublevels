@@ -242,7 +242,7 @@ def test_an_op_acts_over_room_call_under_p6s_rules(server, harness):
     two_days = op.call("sublevels.ban", "ip:198.51.100.78", "2d", "too long")
     assert two_days["ok"] is False and "at most" in two_days["error"]
     # P11 §6.6: the console and analytics are an op's to read; the settings stay an admin's.
-    assert op.call("sublevels.analytics", "users", "10s")["ok"]
+    assert op.call("sublevels.analytics", "sessions.active", "10s")["ok"]
     tree = op.call("sublevels.console")["tree"]
     assert tree["role"] == "op" and "settings" in tree
     from pycvc.ariadne.testing import CallError

@@ -304,7 +304,7 @@ units:
                 height: 120
               - chart: Refused a second, by flood control and by bans
                 id: "{id}_blocked"
-                series: [{bind: "admin_series.{h}.series.refusals.reason.flood", label: "flood"}, {bind: "admin_series.{h}.series.refusals.reason.ban", label: "bans"}]
+                series: [{bind: "admin_series.{h}.series.refusals.reason.rate_limit", label: "flood"}, {bind: "admin_series.{h}.series.refusals.reason.ban", label: "bans"}]
                 height: 120
               - chart: Live connections by protocol
                 id: "{id}_connections"

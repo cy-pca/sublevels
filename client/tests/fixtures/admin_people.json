@@ -408,7 +408,7 @@
    "refusals": {
     "reason": {
      "ban": "0,0,0,0,0.1",
-     "flood": "0,0,0,0,0"
+     "rate_limit": "0,0,0,0,0"
     }
    },
    "search": {

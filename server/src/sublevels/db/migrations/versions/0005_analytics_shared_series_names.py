@@ -8,7 +8,7 @@ The stored samples are renamed, so history reads under the new names:
 users -> sessions.active, country.<cc> -> sessions.active{country=<cc>} (? -> ZZ),
 client.<tag> -> clients{family=<tag>}, connections.<proto> -> connections.live{proto=<proto>},
 logins -> logins{result=ok}, bytes_in/bytes_out -> bytes.in/bytes.out,
-blocked.flood/blocked.ban -> refusals{reason=flood|ban}, refusal.<reason> ->
+blocked.flood/blocked.ban -> refusals{reason=rate_limit|ban}, refusal.<reason> ->
 refusals{reason=<reason>} (banned -> ban, location -> country). refusal.flood and refusal.banned
 are dropped: blocked.flood held them (with flood control's dropped messages), and blocked.ban was
 refusal.banned. Data only; the schema is unchanged.
@@ -30,11 +30,11 @@ RENAMED = {
     'logins': 'logins{result=ok}',
     'bytes_in': 'bytes.in',
     'bytes_out': 'bytes.out',
-    'blocked.flood': 'refusals{reason=flood}',
+    'blocked.flood': 'refusals{reason=rate_limit}',
     'blocked.ban': 'refusals{reason=ban}',
 }
 DROPPED = ('refusal.flood', 'refusal.banned')
-REASONS = {'banned': 'ban', 'location': 'country'}
+REASONS = {'flood': 'rate_limit', 'banned': 'ban', 'location': 'country'}
 
 analytics = sa.table('analytics', sa.column('metric', sa.String))
 

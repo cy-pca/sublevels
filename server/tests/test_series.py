@@ -105,7 +105,7 @@ def test_the_named_counters(monkeypatch):
     assert v["sessions.active"] == 2 and v["users.peak"] == 3 and v["logouts"] == 1
     assert v["proto.mcto"] == 1 and v["proto.myinfo"] == 3
     assert v["search.active"] == 1 and v["search.passive"] == 1
-    assert v["refusals{reason=flood}"] >= 1 and v["refusals{reason=ban}"] == 1
+    assert v["refusals{reason=rate_limit}"] >= 1 and v["refusals{reason=ban}"] == 1
     assert v["sessions.active{country=GB}"] == 1 and v["sessions.active{country=DE}"] == 1
     assert v["proto.in"] > 10 and v["proto.out"] > v["proto.in"]
     assert v["myinfo.out"] >= 3  # each newcomer's to the others, and the others' to it
