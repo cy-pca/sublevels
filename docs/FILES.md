@@ -1,6 +1,7 @@
 # Files: sharing, search and transfers (D20)
 
-> **Status:** Proposed, scoping (Joe, 2026-12-06). Decisions still open are marked **Q**.
+> **Status:** Decided (Joe, 2026-12-06): the recommendations on Q1-Q5 are taken, with Q2 widened
+> (§2.6). The decisions are listed in §5.
 > **Roadmap:** D20 in [ROADMAP.md](ROADMAP.md). This supersedes D2's browser gateway "for chat and
 > search first" for transfers, and makes D6 (relay mode) concrete.
 
@@ -158,12 +159,25 @@ Between sublevels clients, the bytes go client to client over the relay in every
 - **TX.WTF stores it** as an indexed per-file content hash, `{algo: tth, value}`, readable by the
   owner and by the owner's proxy. Publishing a TTH is inherent to DC sharing: it reveals which file
   this is, not its bytes.
-- **Q2, what can be shared from encrypted storage:**
-  - **(a)** end-to-end only, so the client must be connected while sharing and serves every range
-    through the relay;
-  - **(b)** a per-folder choice, where a folder marked "share" is server-readable (encrypted at rest
-    with a server key) and the proxy serves it with the client idle;
-  - **recommendation:** (b), with E2E the default for everything that isn't a share root.
+- **Sharing from encrypted storage (Q2, decided):** each share root has a mode.
+  - **Server-readable** (the default for share roots): the file is stored readable by the hub,
+    protected by TX.WTF's access control as private files are today. The proxy reads ranges from
+    storage itself. The user must still be in the hub, since a proxy exists only while its client's
+    session does, but the client doesn't take part in transfers.
+  - **End-to-end encrypted** (available on request): the file is stored as ciphertext, and the hub
+    can't read it.
+    - **Caveat: the client must stay connected and serve every request.** Each range an NMDC peer
+      asks for is decrypted by the client and streamed to the proxy over the relay. So the app has
+      to stay open and connected for as long as the folder is shared, and every upload uses the
+      client's own bandwidth as well as the hub's.
+    - If the client goes away mid-transfer, the proxy answers the peer `$MaxedOut` (or `$Error`),
+      and the peer tries again later as with any busy DC user.
+    - The client says this when a user picks the mode for a share root.
+  - **Downloads** go to the download location's own mode. A server-readable location is written in
+    the clear. An encrypted one is written with a per-file key sealed to the user (§2.5).
+  - **TTH and names** of an encrypted share root reach the hub only as the share index the client
+    publishes while connected, which is needed for search and file lists. They aren't stored in
+    clear in TX.WTF.
 
 ## 3. What each project needs
 
@@ -222,16 +236,12 @@ Between sublevels clients, the bytes go client to client over the relay in every
 6. **In parallel, TX.WTF:** virtual paths, Range/streaming and content hashes first (they unblock
    F1/F2), then the attachment encryption phases.
 
-## 5. Open questions
+## 5. Decisions (Joe, 2026-12-06)
 
-- **Q1.** Native clients and NMDC peers: always through the proxy (one implementation, server
-  bandwidth), or direct from the client once libcvc N4/N5 exist (no server bandwidth, but P8 also
-  has to exist in libcvc/C++ or a client-side runtime)? **Recommendation:** proxy for everyone
-  first, then direct as an opt-in for native clients.
-- **Q2.** Sharing from encrypted storage (2.6). **Recommendation:** per-folder, with share roots
-  server-readable.
-- **Q3.** Real folders in TX.WTF (`UserFile.path`), or tags only? **Recommendation:** a path.
-- **Q4.** Proxy bandwidth and quotas: limits per account, and whether a hub operator can turn the
-  proxy off or cap it. **Recommendation:** on for accounts, off for guests, with operator caps.
-- **Q5.** Federated users, whose storage is on their home TX.WTF: the proxy needs a delegated token
-  there. **Recommendation:** local accounts first, federated after D19's OIDC sign-in.
+| # | Question | Decided |
+|---|---|---|
+| Q1 | How native clients reach NMDC peers | Through the proxy for every client first. Direct mode comes later, as an opt-in for native clients (libcvc N4/N5). |
+| Q2 | Sharing from encrypted storage | Each share root has a mode: server-readable (the default; the proxy reads storage) or end-to-end encrypted (available, with the documented caveat that the client must stay connected and serve every request), §2.6. |
+| Q3 | Folders in TX.WTF | A real virtual path on `UserFile`: an indexed `path`, with list-by-prefix and move. |
+| Q4 | Proxy policy | On for accounts, off for guests, with caps the hub operator can set: bandwidth, slots, and on/off. |
+| Q5 | Federated users | Local accounts first. Federated users follow once D19's OIDC sign-in exists, with a delegated token at their home TX.WTF. |
