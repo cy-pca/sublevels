@@ -35,7 +35,8 @@ the D-items in docs/ROADMAP.md (D1, M2's deployment); [CAP-ncdc-1.23.1], [CAP-ai
 
 - A client that listed `TLS` in `$Supports` may send `$ConnectToMe` with an `S` after the port,
   meaning its listener speaks TLS [NMDC] §4.6.19. The hub keeps the suffix (P5 §1).
-- The `$MyINFO` flag bits 0x10 and 0x20 say the user supports TLS (P2 §5). The hub only reads them.
+- The `$MyINFO` flag bit 0x10 says the user supports TLS between clients (P2 §5). 0x20 is NAT
+  traversal in current clients, not TLS (P8 §2.6). The hub only reads them.
 - The hub's own `$Supports` lists `TLS` once it has checked that clients do not need the hub to do
   anything else for client TLS.
 

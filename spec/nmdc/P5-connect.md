@@ -59,13 +59,74 @@ The ACTM extension [NMDC] §4.6.10 replaces these commands with `$CTM` and `$RCT
 request id. Clients that use it must still answer the classic commands. The hub does not
 advertise or forward ACTM in M1.
 
-## 6. Native users
+## 6. Native users: the DC proxy and relay mode (D20, docs/FILES.md)
 
-- Native users have no NMDC listener until the vanilla client path exists (M4). In the NMDC view
-  they are passive (P2 §8).
-- Between two native users, a transfer may be direct, passive, or relayed through arisrvx inside an
-  end-to-end encrypted channel, where neither learns the other's address [D-6]. That signalling
-  is not NMDC and is specified with relay mode (M3).
+**Status:** Draft (F0, 2026-12-06).
+
+### 6.1 How NMDC users see a native user
+
+- **Accounts:** a signed-in native user (a relay participant linked to an account, ID-D6) has a
+  **DC proxy** on the hub (FILES §2.3). In `$MyINFO` (P2 §5) the user is **active**:
+  - tag `M:A`;
+  - its slots, from the client's settings;
+  - its share size, from its share index;
+  - the TLS bit when the hub's proxy listener has TLS.
+- **Guests, or proxy off** (Q4): passive with share 0, as before (P2 §8).
+- **`$UserIP`** for a native user gives the hub's public address (`listed_address`), never the
+  client's.
+
+### 6.2 Signals to a native user
+
+| From an NMDC user | The hub does |
+|---|---|
+| `$ConnectToMe <native> <ip>:<port>[S]` | Hands it to the native user's proxy. The proxy connects out to `<ip>:<port>`, over TLS with `S`, and speaks P8 as that user. The address has already been rewritten to the sender's IP (§1). The proxy never connects to private, loopback or link-local ranges, nor to metadata addresses. |
+| `$RevConnectToMe <nmdc> <native>` | Answers on the native user's behalf: `$ConnectToMe <nmdc> <hub public address>:<proxy port>[S]`. The NMDC user connects in, and the proxy listener routes the connection (§6.3). |
+| `$SR … <native>` (a result for a native user's search) | Passed to the native user's proxy, which forwards it to the client. |
+| `$Search` | The native user's proxy is in the search groups. It answers from the client's share index: passive `$SR` through the hub, and active `$SR` over UDP from the hub's address. |
+
+Limits (§3) apply to signals to and from a proxy as to any user. A proxy also has a per-account
+connection cap and bandwidth cap that the operator can set (Q4).
+
+### 6.3 Signals from a native user
+
+- **The client asks its proxy, over the relay, for a download** (a TTH and a size, plus the source
+  nick or several).
+- **The proxy chooses how to connect**, per source:
+  - **Passive source:** send `$ConnectToMe <source> <hub public address>:<proxy port>[S]`, and the
+    source connects in.
+  - **Active source:** send `$RevConnectToMe <native> <source>`, and connect out to the address in
+    the `$ConnectToMe` that comes back. Or send `$ConnectToMe` to the proxy port as for a passive
+    source. Both are allowed; prefer the first.
+- **The client's own searches** go out as the proxy's passive `$Search`.
+
+### 6.4 The proxy listener
+
+- **One TCP listener for every proxy, with TLS detected from the first byte (P7).** The port is
+  configured, for example `SUBLEVELS_DC_PROXY_PORT`, default 412.
+- **Routing an inbound connection to its proxy:**
+  - read the remote's `$MyNick <nick>` (P8 §2);
+  - match it against the `$ConnectToMe` the hub sent for a proxy to that nick in the last 60 s;
+  - a proxy's pending request to a nick blocks a second proxy's request to the same nick until it
+    is matched or expires, so a match is never ambiguous;
+  - no match means the connection is closed after `$MyNick`.
+- **Bytes:**
+  - between the proxy and the client: over relay streams (libcvc X8);
+  - between the proxy and TX.WTF storage, for server-readable locations: directly (FILES §2.5).
+
+### 6.5 Between sublevels clients: relay mode
+
+These are room-calls through the hub (relay mode, D6). The hub routes them and never carries the
+bytes.
+
+| Call | From | Args | The hub does |
+|---|---|---|---|
+| `sublevels.files.search` | client | `{query, type, size, tth?}` | Routes it to every online participant who shares, through that participant's proxy index, and to NMDC users as the proxy's passive `$Search`. Results come back as `sublevels.files.results` events to the caller. |
+| `sublevels.files.list` | client | `{user, base?}` | From a participant: their `files.xml.bz2` from the share index. From an NMDC user: fetched by the proxy (P8 `list`). |
+| `sublevels.files.offer` | client | `{to, tth, start, length}` | Asks the holder for a stream. The holder answers with a relay stream id. Under §2.7, a direct offer is `{candidates, keyprint}`, address candidates for a TLS connection keyed to the device. |
+| `sublevels.files.queue` | client | `{op, …}` | Downloads that the proxy runs (NMDC sources). |
+
+**End-to-end encryption.** Each stream is end-to-end encrypted (X9). The key comes from the two
+device keys, through the registry (ARISRV_IDENTITY ID1), and the hub never holds it.
 
 ## Captured in M1
 
