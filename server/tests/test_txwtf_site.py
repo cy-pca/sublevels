@@ -209,7 +209,10 @@ def test_only_an_embedded_txwtf_with_a_database_is_followed(caplog):
     assert "no database URL" in caplog.text
     sync = follow_hub_in_txwtf(h, TxwtfPlan("embedded", "http://127.0.0.1:8086"),
                                "sqlite+aiosqlite:///x", loop)
-    assert isinstance(sync, SiteSync) and len(loop.tasks) == 1  # its first step, at once
+    assert isinstance(sync, SiteSync) and not loop.tasks  # its first step after a few seconds
+    assert loop.later[-1][0] == sync.first
+    loop.later[-1][1]()
+    assert len(loop.tasks) == 1
     assert follow_hub_in_txwtf(h, TxwtfPlan("off"), "", loop) is None
     assert follow_hub_in_txwtf(h, TxwtfPlan("external", "https://tx.example"), "", loop) is None
     assert len(loop.tasks) == 2  # the external one is only compared, once

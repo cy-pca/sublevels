@@ -45,9 +45,9 @@ class SiteSync:
     """Keeps an embedded TX.WTF's site settings equal to the hub's (see the module)."""
 
     def __init__(self, hub, db_url: str, *, check: float = 2.0, every: float = 300.0,
-                 clock=time.monotonic, core=None, db=None):
+                 first: float = 5.0, clock=time.monotonic, core=None, db=None):
         self.hub, self.db_url = hub, db_url
-        self.check, self.every, self.clock = check, every, clock
+        self.check, self.every, self.first, self.clock = check, every, first, clock
         self._core, self._db = core, db  # txwtf.core and txwtf.core.db (tests: stand-ins)
         self._engine = None
         self.pushed: dict[str, str] | None = None  # the hub's values last written
@@ -67,8 +67,19 @@ class SiteSync:
     def _session(self):
         core, db = self._modules()
         if self._engine is None:
-            self._engine = db.get_engine(self.db_url)
+            self._engine = self._make_engine(db)
         return db.get_session(self._engine, user_id=db.SYSTEM_USER_ID)
+
+    def _make_engine(self, db):
+        """TX.WTF's engine, except on SQLite: there TX.WTF's own sets `journal_mode=WAL` on every
+        new connection before its busy timeout, and a second process-local engine doing that while
+        TX.WTF's serves a request can fail the request with "database is locked". This one only
+        waits (a 30 s busy timeout at connect); TX.WTF's has made the file WAL already."""
+        if not self.db_url.startswith("sqlite"):
+            return db.get_engine(self.db_url)
+        from sqlalchemy.ext.asyncio import create_async_engine
+
+        return create_async_engine(self.db_url, connect_args={"timeout": 30})
 
     def _default(self, name: str) -> str:
         """TX.WTF's own value for NAME when it has none set (its getter's default)."""
@@ -135,12 +146,13 @@ class SiteSync:
         return sorted(diff)
 
     def start(self, call_later, loop) -> None:
-        """Run :meth:`step` every ``check`` seconds on LOOP, the first at once."""
+        """Run :meth:`step` every ``check`` seconds on LOOP, the first after ``first`` seconds, once
+        TX.WTF (served on the same loop) has started and taken its first requests."""
         def tick():
             loop.create_task(self._tick())
 
         self._schedule = (call_later, tick)
-        tick()
+        call_later(self.first, tick)
 
     async def _tick(self) -> None:
         try:
