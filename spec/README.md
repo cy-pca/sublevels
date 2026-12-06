@@ -49,14 +49,14 @@ errors; where this spec departs from it, the item says why.
 | P2 | [nmdc/P2-login.md](nmdc/P2-login.md): login, the user list, `$MyINFO` | Draft (M0) |
 | P3 | [nmdc/P3-chat.md](nmdc/P3-chat.md): main chat and private messages | Draft (M0) |
 | P4 | [nmdc/P4-search.md](nmdc/P4-search.md): search and results | Draft (M0) |
-| P5 | [nmdc/P5-connect.md](nmdc/P5-connect.md): connection signalling | Draft (M0) |
+| P5 | [nmdc/P5-connect.md](nmdc/P5-connect.md): connection signalling; §6 the DC proxy and relay mode (D20) | Draft (M0; §6 F0) |
 | P6 | [nmdc/P6-operators.md](nmdc/P6-operators.md): operators: kicks, bans, redirects, hub commands, menus | Draft (M2) |
 | P7 | [nmdc/P7-transport.md](nmdc/P7-transport.md): TLS (M0); ZLIB (M2) | Draft (M0, TLS part) |
 | P8 | The client-to-client protocol: handshake, `$ADCGET`/`$ADCSND`, file lists, slots, segments, TLS, UDP `$SR` (docs/FILES.md, D20) | F0 |
 | P9 | [nmdc/P9-hublists-hub.md](nmdc/P9-hublists-hub.md): hub lists, the hub's side: push registration and pingers | Draft (M2) |
 | P10 | [nmdc/P10-hublist-server.md](nmdc/P10-hublist-server.md): the hub list's side: registrations, the pinger, the XML list | Draft (M2b) |
 | P11 | [nmdc/P11-analytics.md](nmdc/P11-analytics.md): hub analytics for operators: the fork's set, and what sublevels provides | Draft (M2) |
-| P12 | Tiger, THEX and the Tiger Tree Hash, from the public papers; implemented with librhash (0BSD) (docs/FILES.md, D20) | F0 |
+| P12 | [nmdc/P12-tth.md](nmdc/P12-tth.md): Tiger, THEX and the Tiger Tree Hash, from the public papers; implemented with librhash (docs/FILES.md, D20) | Draft (F0) |
 
 ## Client items
 
