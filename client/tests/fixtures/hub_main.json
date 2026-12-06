@@ -82,10 +82,10 @@
     "share": "0 B",
     "share_exact": "0",
     "slots": "0",
-    "software": "sublevels 0.3.7",
-    "tag": "<sublevels V:0.3.7,M:A,H:0/0/1,S:0>",
+    "software": "sublevels 0.3.8",
+    "tag": "<sublevels V:0.3.8,M:A,H:0/0/1,S:0>",
     "tls": "",
-    "version": "0.3.7"
+    "version": "0.3.8"
    },
    {
     "client": "test",
