@@ -1,0 +1,237 @@
+# Files: sharing, search and transfers (D20)
+
+> **Status:** Proposed, scoping (Joe, 2026-12-06). Decisions still open are marked **Q**.
+> **Roadmap:** D20 in [ROADMAP.md](ROADMAP.md). This supersedes D2's browser gateway "for chat and
+> search first" for transfers, and makes D6 (relay mode) concrete.
+
+Joe (2026-12-06):
+
+> "The sublevels client should be a pure ariadne client ideally. It should communicate with
+> discovered sublevels clients natively. For nmdc clients, I want to just build the client from
+> the ground up using an eiskaltdcpp-py cleanroom, but in particular the web clients should lean
+> on the relay to communicate with nmdc clients and for nmdc clients that dont support relay
+> transfers, the sublevels server should instantiate a proxy for each client to handle
+> connecttome requests for passive connection requests for download. As far as the client
+> download and share locations, they should be settings. for both native and web clients we
+> should lean on storage provided by tx.wtf but for native clients we should allow
+> saving/reading to/from the local filesystem."
+
+## 1. Where things stand (2026-12-06, main 5d94104)
+
+- **The hub only relays signals between NMDC users.** It relays `$Search`, `$SR`, `$ConnectToMe`
+  and `$RevConnectToMe` (P4, P5), and interop CI downloads between ncdc, AirDC++ and EiskaltDC++.
+- **Native (relay) users look passive to NMDC users, with no share.** They are listed with `M:P`,
+  share 0 and no address. An NMDC user's `$ConnectToMe`, `$RevConnectToMe` or `$SR` to a native user
+  is dropped silently (hub.py `_remote`, `_sr`), and no search reaches them.
+- **The client has no search, transfer, share or file-list code.**
+- **P8, the client-to-client protocol, is reserved but not written.** Neither is the relay-mode
+  signalling that P5 §6 promises. Tiger/TTH exists only in GPL code: eiskaltdcpp and AirDC++.
+- **libcvc has some of the pieces.** It has the net engine's server side from Python (`host.net`:
+  listeners, TLS, `raw(n)` framing), room-call carrying bytes (1 MiB results), and `file-pick`,
+  `http-upload` (resumable) and `save-url`, all of which work in the browser. It lacks relay byte
+  streams (X8), in-host stream E2EE (X9), host-held folders and writes at offsets (X5, X7), TTH
+  (X6), outbound TCP and UDP (net engine N4), and a folder picker (U6).
+- **TX.WTF stores files as `UserFile` rows.**
+  - It has filesystem/S3/SFTP backends, resumable uploads, a per-user quota, a SHA-256 checksum,
+    and HMAC-signed `/uploads` URLs for private files.
+  - It has **no folders**, no streaming storage API and no Range on `/files/{id}/content`.
+  - Its encryption is opt-in: the encrypted media store seals a per-file CEK to each user's identity
+    key, with a 25 MiB single-shot AEAD limit, and it is used only in locked DMs. Plaintext files
+    are not encrypted at rest.
+
+## 2. The design
+
+### 2.1 One client, three kinds of peer
+
+| Peer | How a sublevels client reaches it |
+|---|---|
+| **Another sublevels client** (native or web) | **Relay mode (D6).** Signalling is room-calls through the hub. Bytes go over a relay stream between the two clients, end-to-end encrypted, and neither side learns the other's address. No NMDC is involved. |
+| **An NMDC client** (EiskaltDC++, DC++, AirDC++, ncdc…) | **Through the client's DC proxy on the hub (2.3).** The proxy speaks NMDC client-to-client (P8) to the peer and relays the bytes to and from the client over the relay. |
+| **Native client, later (Q1)** | Direct NMDC from the client, once libcvc has outbound TCP (N4/N5): the client runs P8 itself, and the proxy is only a fallback. |
+
+The client stays a pure Ariadne document. Every peer protocol runs either in the hub (Python, the
+proxy) or in libcvc host features. Nothing NMDC-specific runs in the document.
+
+### 2.2 The clean room for NMDC client-to-client (P8)
+
+We use the same rule as for the hub (CLEANROOM.md).
+- **The spec writer** reads eiskaltdcpp and eiskaltdcpp-py (GPL), observes them as black boxes
+  (captures against `eiskaltdcpp-daemon`, ncdc and AirDC++ in interop CI), and writes the spec.
+- **Implementers** code only from spec/. eiskaltdcpp-py's feature areas are the coverage checklist,
+  not the code to copy: search, queue and segments, file lists, share and hashing, slots, connection
+  modes, and TLS.
+
+New spec items:
+- **P8 `spec/nmdc/P8-client.md`:**
+  - the handshake: `$MyNick`, `$Lock`/`$Key`, `$Supports`, `$Direction` with its random number
+    and tie-break;
+  - `$ADCGET`/`$ADCSND` for `file` (by TTH), `tthl` and `list`, with ZL1;
+  - the legacy `$Get`, `$MaxedOut` and `$Error`;
+  - `files.xml.bz2`;
+  - slots, mini-slots and segments;
+  - client-to-client TLS and keyprints;
+  - active and passive `$SR` over UDP.
+- **P12 `spec/nmdc/P12-tth.md`:** Tiger, THEX and the Tiger Tree Hash (1024-byte leaves, base32).
+  This comes from the public Tiger paper and the THEX draft, not from GPL code.
+  - The implementation is **RHash's librhash** (0BSD: `tth.c` and `tiger.c`), packaged for cvcpkg.
+    It is C, so the same code serves the hub (Python, through a binding) and libcvc (X6, native and
+    wasm). That gives the browser TTH as well.
+- **P5 §6, filled in:** relay-mode signalling between sublevels clients:
+  - search and results as room-calls;
+  - a request names a TTH and a range;
+  - the relay stream id;
+  - the stream's E2EE handshake.
+
+### 2.3 The DC proxy: a hub-side NMDC peer for each sublevels client
+
+For every signed-in sublevels client (accounts only, as ID-D6 says), the hub runs a **DC proxy**
+object. To NMDC users, the client looks like an active DC client: `$MyINFO` with `M:A`, its slots
+and share size, and the TLS flag. The proxy does everything the client can't do from a browser.
+
+- **Listening.** One TCP+TLS listener serves every proxy: `host.net.listen`, a configured port,
+  for example 412. An inbound connection is routed to its proxy by the remote's `$MyNick` and the
+  `$ConnectToMe` the hub just sent for that client.
+  - While a request to one remote nick is pending, a second proxy's request to the same nick waits,
+    so the routing is never ambiguous.
+  - A per-proxy port remains an option if this proves fragile.
+- **Downloads from an NMDC peer P:**
+  - **P is passive** (Joe's case): the hub sends P `$ConnectToMe <P> <hub public address>:<port>[S]`
+    for the client, and P connects in.
+  - **P is active:** the same, or the proxy sends `$RevConnectToMe` and connects out to P's address.
+    Outbound connects use asyncio until net engine N4 exists.
+  - The proxy requests the file by TTH, segmented, and writes it to the client's download location
+    (2.4). That is either the client's TX.WTF storage directly, or the client itself over the relay
+    (native local downloads).
+- **Uploads to an NMDC peer P:**
+  - P sends `$ConnectToMe`: the proxy connects out to P.
+  - P sends `$RevConnectToMe`: the hub answers with a `$ConnectToMe` to the proxy's address.
+  - The proxy serves `$ADCGET list` (a `files.xml.bz2` built from the client's share index), `tthl`
+    and file ranges. It reads them from TX.WTF storage, or from the client over the relay (2.5).
+- **Search:**
+  - The proxy joins the hub's search groups for its client and answers from the client's share
+    index: passive `$SR` through the hub, active `$SR` over UDP from the proxy.
+  - The client's own searches go out as the proxy's passive searches, and results come back to the
+    client over the relay.
+- **Safety:**
+  - Outbound connects go only to addresses the hub itself rewrote to the sender's IP (P5). They
+    never go to private, loopback or metadata ranges, and the #92 SSRF rules apply.
+  - Rate, slot and bandwidth limits are per account. A proxy lives only while its client's hub
+    session does.
+  - It isn't a general TCP tunnel. It speaks only P8.
+- **Analytics (D14):** the bytes go into `bytes.relay` with `mode=proxy`, plus transfers and
+  failures.
+
+Everything the proxy speaks is P8, written once in Python in the hub. The same code is the test
+peer for interop CI against eiskaltdcpp, ncdc and AirDC++, both ways and in both modes.
+
+### 2.4 Download and share locations are settings
+
+- **`downloads.location` and `share.roots[]`.** Each is a **location**:
+  - `{kind: txwtf, folder: <path>}`: the user's TX.WTF storage. This works for every client.
+  - `{kind: local, path: <host-held folder>}`: **native clients only.** It needs libcvc X5/X7 and
+    the U6 folder picker, and the document never sees the path.
+- **Defaults:** `txwtf:/Downloads` and no share. On a native client, the first run offers a local
+  Downloads folder.
+- **TX.WTF has no folders today.** sublevels needs a generic **virtual path** on `UserFile`: an
+  indexed `path`, with list-by-prefix and move. That is useful to the SPA and to nicotina too (Q3).
+- **The share index** is per client: names, sizes and TTH for every file under `share.roots`.
+  - It is kept on the hub, in the proxy's memory and in the hub database, for search and the file
+    list. It is never the file contents.
+  - It is rebuilt when a root changes. For TX.WTF roots, TTH is stored per file (2.6).
+
+### 2.5 Where the bytes come from and go to
+
+| Client's location | NMDC peer downloads (an upload from us) | We download from an NMDC peer |
+|---|---|---|
+| TX.WTF, server-readable | The proxy reads ranges from TX.WTF storage. The client may be idle. | The proxy writes into TX.WTF storage. |
+| TX.WTF, end-to-end encrypted (2.6) | The client decrypts and streams the requested ranges to the proxy over the relay. | The proxy encrypts as it writes, with a fresh per-file key **sealed to the user's public key**. The hub sees plaintext only in transit. |
+| Local (native) | The client streams the ranges to the proxy over the relay. Direct mode later (Q1). | The proxy streams to the client over the relay, which writes at offsets (X7). |
+
+Between sublevels clients, the bytes go client to client over the relay in every case.
+
+### 2.6 TTH and encrypted storage
+
+- **TTH** is computed over the plaintext.
+  - For server-readable TX.WTF files, the hub computes it when it indexes the share.
+  - For encrypted and local files, the client computes it with libcvc X6 (librhash, native and
+    wasm).
+- **TX.WTF stores it** as an indexed per-file content hash, `{algo: tth, value}`, readable by the
+  owner and by the owner's proxy. Publishing a TTH is inherent to DC sharing: it reveals which file
+  this is, not its bytes.
+- **Q2, what can be shared from encrypted storage:**
+  - **(a)** end-to-end only, so the client must be connected while sharing and serves every range
+    through the relay;
+  - **(b)** a per-folder choice, where a folder marked "share" is server-readable (encrypted at rest
+    with a server key) and the proxy serves it with the client idle;
+  - **recommendation:** (b), with E2E the default for everything that isn't a share root.
+
+## 3. What each project needs
+
+**sublevels:**
+- the P8, P12 and P5 §6 specs (above), and a DC-proxy section in P5;
+- the hub:
+  - the proxy;
+  - participants' `$MyINFO` showing `M:A`, slots and share;
+  - `_remote` and `_sr` resolving participants;
+  - participants joining the search groups;
+  - the share-index tables;
+  - relay-mode room-calls;
+- the client:
+  - search, queue, transfers, finished and file lists (LAYOUT §4-8, STATE);
+  - the location settings;
+  - the share manager.
+
+**libcvc:**
+- X8, relay byte streams addressed by participant, with backpressure and resume;
+- X9, stream E2EE, including in the browser (libsodium in wasm);
+- X6, TTH (librhash);
+- the U6 folder picker;
+- X5/X7, host-held folders and writes at offsets;
+- a range read of a host-held or picked file;
+- later, N4/N5 for direct mode.
+
+**TX.WTF** (generic features; nothing in TX.WTF knows about sublevels):
+- `UserFile.path` (virtual folders);
+- a streaming storage API, and Range on `/files/{id}/content` and the encrypted endpoints;
+- a per-file content-hash table;
+- scoped delegated access for the hub, so a proxy can read and write a user's files:
+  - an OIDC client with files scopes (ID-D8);
+  - for federated users, at their home server, which comes later;
+- the attachment encryption roadmap (TX.WTF `docs/roadmap/ENCRYPTED_ATTACHMENTS.md`).
+
+**cvcpkg:** a `rhash` recipe (0BSD) with Python bindings.
+
+## 4. Phases
+
+1. **F0, specs:** P8, P12 and P5 §6 plus the proxy, from captures and the eiskaltdcpp checklist.
+   Also the TX.WTF requirements as issues there.
+2. **F1, downloads from NMDC peers into TX.WTF storage, for every client:**
+   - the proxy (download side, active and passive peers);
+   - search out;
+   - the client's search, queue and transfers;
+   - `txwtf` download locations;
+   - interop CI (eiskaltdcpp, ncdc, AirDC++).
+3. **F2, sharing from TX.WTF storage:**
+   - TTH (librhash);
+   - the share index, file lists and the proxy's upload side;
+   - search answers;
+   - `$MyINFO` share and slots.
+4. **F3, sublevels to sublevels over the relay** (libcvc X8/X9, P5 §6).
+5. **F4, native local folders** (X5/X7/U6, range reads), then **direct mode** for native clients
+   (N4/N5, Q1).
+6. **In parallel, TX.WTF:** virtual paths, Range/streaming and content hashes first (they unblock
+   F1/F2), then the attachment encryption phases.
+
+## 5. Open questions
+
+- **Q1.** Native clients and NMDC peers: always through the proxy (one implementation, server
+  bandwidth), or direct from the client once libcvc N4/N5 exist (no server bandwidth, but P8 also
+  has to exist in libcvc/C++ or a client-side runtime)? **Recommendation:** proxy for everyone
+  first, then direct as an opt-in for native clients.
+- **Q2.** Sharing from encrypted storage (2.6). **Recommendation:** per-folder, with share roots
+  server-readable.
+- **Q3.** Real folders in TX.WTF (`UserFile.path`), or tags only? **Recommendation:** a path.
+- **Q4.** Proxy bandwidth and quotas: limits per account, and whether a hub operator can turn the
+  proxy off or cap it. **Recommendation:** on for accounts, off for guests, with operator caps.
+- **Q5.** Federated users, whose storage is on their home TX.WTF: the proxy needs a delegated token
+  there. **Recommendation:** local accounts first, federated after D19's OIDC sign-in.
