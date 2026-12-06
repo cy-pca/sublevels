@@ -103,6 +103,8 @@ the account root: sign-in, accounts and roles (IDENTITY.md).
      the other;
    - `TXWTF_API_JWT_SECRET` and `TXWTF_JWT_SECRET`: one random secret;
    - `TXWTF_LOCAL_DOMAIN=HOST`;
+   - `TXWTF_FEDERATION_ENABLED=1` for a hub whose TX.WTF joins a federation ring (5c); leave it
+     unset otherwise;
    - `TXWTF_STORAGE_PATH` under the hub's state directory (the unit's file system is read-only
      elsewhere).
 2. **Its schema**, once, as the service user, from a directory under its state directory:
@@ -154,6 +156,33 @@ same name, description and logos. The hub is the source of truth and sets TX.WTF
   - Changing the logo setting moves `/site/logo` and clears an uploaded logo file.
   - A title set through TX.WTF's admin API is put back by the next pass (the pass can be run on
     demand in tests).
+
+### 5c. Joining a federation ring (D19)
+
+A hub's embedded TX.WTF can be a member of a TX.WTF federation ring, such as ring 0 with tx.wtf and
+social.sublevels.net (cy-pca/txwtf-fleet `fleet.yaml`, cy-pca/provisioning TXWTF-FLEET.md §5). It
+is set up like any member, with TX.WTF's own admin API. Nothing in it is sublevels-specific.
+
+1. **Discovery:** Apache must pass `/.well-known/` to TX.WTF, except `acme-challenge` (§8). Peers
+   read `/.well-known/txwtf`, and federated sign-in reads `/.well-known/openid-configuration` and
+   its keys. `/federation/*`, `/oauth/*` and `/auth/*` already reach TX.WTF through §8's catch-all.
+2. **Enable:** set `TXWTF_FEDERATION_ENABLED=1` (§5) and restart. Then, as TX.WTF's admin:
+   - `PUT /admin/federation/settings` with the local domain, `enabled: true` and an `allowlist`
+     peering policy;
+   - `PUT /admin/federation/auth/settings` with `enabled: true`, `provisioning: auto` and
+     `subject_format: federated`. Do this **before** registering any OIDC client, the hub's own
+     (ID-D8) included.
+3. **Peer** with every ring member, in both directions, and add each one as a federated-auth
+   provider. Use txwtf-fleet's `configure-federation.sh` once it can reach a member over HTTP that
+   isn't on the fleet's LXD hosts (in progress). Record the hub in `fleet.yaml`'s ring and in
+   TXWTF-FLEET.md.
+4. **Check:**
+   - `/.well-known/txwtf` answers from outside;
+   - `GET /auth/federated/providers` lists the ring;
+   - a peer lists the hub as an active peer.
+
+Posts between members, federated sign-in in nicotina and the app, and federated NMDC login are
+D19's later steps. Joining the ring alone gives none of them.
 
 ### 5a. A TX.WTF elsewhere
 
@@ -228,7 +257,7 @@ In the HTTPS vhost, in this order (the first match wins):
 ```apache
 ProxyPreserveHost On
 RequestHeader set X-Forwarded-Proto "https"
-ProxyPass        /.well-known !
+ProxyPass        /.well-known/acme-challenge !
 ProxyPassMatch   "^/$" !
 ProxyPass        /index.html !
 ProxyPassMatch   "^/(app\.ari|admin\.ari|admin_app\.ari|app\.policy|ariadne\.config\.json|cvc-audio-worklet\.js|hub\.html|LICENSE|THIRD_PARTY_NOTICES\.md)$" !

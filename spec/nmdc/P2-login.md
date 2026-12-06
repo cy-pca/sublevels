@@ -122,6 +122,22 @@ hub     the user list (§6), $HubTopic, the message of the day (§7)
     the hub logs a warning.
   - **Nicks taken earlier.** A guest who held a nick before its account was created keeps it until
     they disconnect. An op can kick them (P6).
+- **`@` is for accounts from federated servers** (Joe, 2026-12-05, D19). TX.WTF names the local
+  account it creates for someone who signs in from a peer server `<user>@<home domain>` (a
+  shadow account). So `tfx@social.sublevels.net` must never be a name anyone can take.
+  - **Refused:** a nick containing `@` that isn't a registered nick. That covers a guest's
+    `$ValidateNick` and rename, an app guest's `sublevels.nick`, and a hub-local `!reg` (P6). It
+    gets one bot line, `Nicks with @ are for accounts from federated servers. Choose another
+    nick.`, then `$ValidateDenide <nick>|` and the close (on the app, the same text as the call's
+    error). A refusal is logged like a reserved-nick refusal.
+  - **A shadow account's name** is a registered nick like any other TX.WTF username, so only its
+    owner may use it. On NMDC its login still ends in `$BadPass` (§4: TX.WTF takes no password for a
+    shadow account) until federated NMDC login exists (D19). In the app it is reached through
+    federated sign-in at the hub's TX.WTF (D19).
+  - **The list of usernames** (above) is also refreshed when the embedded TX.WTF creates a shadow
+    account: a successful `GET /federation/auth/callback` (TX.WTF 0.6.0's federated sign-in redirect)
+    or `POST /user/login/oidc`, as well as `/user*`
+    writes.
 - **Taken by a live connection:** if the nick belongs to a registered account, and the newcomer
   gives the right password, the hub closes the old connection (the user reconnecting) and lets the
   new one in. Otherwise the newcomer is refused with `$ValidateDenide`.
