@@ -17,7 +17,7 @@ import: [core.ari, admin_common.ari]
 
 functions: |
   ; room-call with ARGS (a list of up to three), so each verb below can pass its own.
-  ; A linked guest connection's calls carry its link secret last (rpc.link: admin_app.ari).
+  ; A linked guest connection's calls carry its link secret last (rpc.link: set by app.ari).
   (defun sl-rpc-call (name a)
     (set key (state-get "rpc.link"))
     (set args (slice a 0 (length a)))

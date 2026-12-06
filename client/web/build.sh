@@ -81,8 +81,8 @@ inst_origin=$(printf '%s' "$instance" | sed -E 's#^(https?://[^/]+).*#\1#')
 "${PYTHON:-python3}" -c 'import json, sys; json.dump({"instance": sys.argv[1]}, open(sys.argv[2], "w"))' \
   "$instance" "$out/nicotina/shell_entry.json"
 
-# Every document the page may load: the app's (admin_app.ari is mounted by URI, so nothing names
-# it), its components and nicotina's, with nicotina's entry, fetched with the page.
+# Every document the page may load: the app's, its components and nicotina's, with nicotina's
+# entry, fetched with the page.
 preload=$(cd "$out" && { find . -name '*.ari' ! -path ./app.ari -printf '%P\n'; printf '%s\n' nicotina/shell_entry.json; } | sort)
 "${PYTHON:-python3}" - "$out" "$path" "$room" "$cred" "$instance" "$origin" "$base" "$relay" "$signin" $preload <<'EOF'
 import json, sys

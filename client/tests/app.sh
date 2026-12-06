@@ -64,22 +64,23 @@ for backend in ftxui tvision; do
   (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
      --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
      app.ari --instance "$stub" --fake_roles "admin, op" >"$admin" 2>&1) || true
-  if has "$admin" "Signed in to TX.WTF as: ada" && has "$admin" "Hub admin" && ! grep -qF "Create an account" "$admin"; then
-    pass "signed in as an admin ($backend): the session, and the admin console mounted"
+  if has "$admin" "Signed in to TX.WTF as: ada" && has "$admin" "[ Hub admin ]" && ! grep -qF "Bans" "$admin" \
+     && ! grep -qF "Create an account" "$admin"; then
+    pass "signed in as an admin ($backend): the session, Hub admin offered, the console not opened by itself"
   else fail "signed in as an admin ($backend)"; cat "$admin"; fi
   op=$work/op-$backend.txt
   (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
      --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
      app.ari --instance "$stub" --fake_roles "op" >"$op" 2>&1) || true
-  if has "$op" "Signed in to TX.WTF as: ada" && has "$op" "Hub admin"; then
-    pass "signed in as an op ($backend): the admin console mounted (P11 §6.6)"
+  if has "$op" "Signed in to TX.WTF as: ada" && has "$op" "[ Hub admin ]" && ! grep -qF "Bans" "$op"; then
+    pass "signed in as an op ($backend): Hub admin offered (P11 §6.6), not opened"
   else fail "signed in as an op ($backend)"; cat "$op"; fi
   user=$work/user-$backend.txt
   (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
      --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
      app.ari --instance "$stub" --fake_roles "user" >"$user" 2>&1) || true
   if has "$user" "Signed in to TX.WTF as: ada" && ! grep -qF "Hub admin" "$user"; then
-    pass "signed in, neither op nor admin ($backend): no admin console"
+    pass "signed in, neither op nor admin ($backend): no Hub admin, no console"
   else fail "signed in, neither op nor admin ($backend)"; cat "$user"; fi
 done
 
@@ -171,9 +172,15 @@ printf 'allow %s\nallow http://127.0.0.1:%s\ncredential txwtf %s\ncredential txw
 out=$work/real.txt
 (cd "$stage" && "$ari" snapshot --net-policy "$work/real.policy" --credential-env txwtf=TXWTF_TOKEN \
    --relay "grpc://127.0.0.1:$st" --relay-room standup --relay-credential txwtf --frames 2400 \
-   --width 220 --height 60 app.ari --instance "$txwtf" >"$out" 2>&1) || true
-if has "$out" "relay: joined" && has "$out" "You are: admin" && has "$out" "Hub: App Test Hub"; then
-  pass "a TX.WTF admin: the relay admitted the sign-in, and the admin console reads the hub over room-call"
+   --width 220 --height 60 app.ari --instance "$txwtf" --open_admin 1 >"$out" 2>&1) || true
+# the console is a window of the app's own, not an application: the menu bar (the screen's first
+# line) has no "Hub admin" title of its own (docs/CLIENT_UI.md, the shell's menus, step 1)
+# (one awk, no pipe: `grep | head` dies of SIGPIPE on a long output, which pipefail and set -e
+# turn into the whole script stopping with no FAIL line)
+bar=$(awk '!/^(ari:|relay:|")/ { print; exit }' "$out" || true)
+if has "$out" "relay: joined" && has "$out" "You are: admin" && has "$out" "Hub: App Test Hub" \
+   && [[ "$bar" != *"Hub admin"* ]]; then
+  pass "a TX.WTF admin: the relay admitted the sign-in, the admin console (opened as Hub admin opens it) reads the hub over room-call, and the menu bar has no Hub admin title"
 else fail "the real hub: the admin console"; cat "$out"; tail -20 "$work/hub.log"; fi
 grep -q "identity: .* is hubadmin (admin, op)" "$work/hub.log" \
   && pass "the hub's hook made the app's connection hubadmin (admin, op)" || fail "the hook's verdict"
@@ -187,7 +194,8 @@ if has "$work/guest.txt" "Hub connection: joined" && has "$work/guest.txt" "You 
    && has "$work/guest.txt" "[ Sign in ]" && has "$work/guest.txt" "ncuser" \
    && has "$work/guest.txt" "(*) Hub  ( ) Public hubs  ( ) Messages" && has "$work/guest.txt" " Views " \
    && has "$work/guest.txt" "Private messages aren't available in this client yet" \
-   && ! grep -qF "waiting for credential" "$work/guest.txt" && ! grep -qF "Create an account" "$work/guest.txt"; then
+   && ! grep -qF "waiting for credential" "$work/guest.txt" && ! grep -qF "Create an account" "$work/guest.txt" \
+   && ! grep -qF "Hub admin" "$work/guest.txt"; then
   pass "a guest: joined at once as guest-<hex>, the chat and users in the Hub tab (Views menu), Sign in offered, no credential waited for"
 else fail "a guest"; cat "$work/guest.txt"; fi
 # nicotina's full app beside the hub (--nicotina_app, CLIENT_UI §8.2), as the web page runs it: its
@@ -257,7 +265,7 @@ else fail "a second run: the guest's name and line"; cat "$work/guest2.txt"; fi
 # console mounts with no --relay-credential and reads the hub (its calls carry the link secret).
 (cd "$stage" && "$ari" snapshot --net-policy "$work/real.policy" --credential-env txwtf=TXWTF_TOKEN \
    --relay "grpc://127.0.0.1:$st" --relay-room standup --frames 2400 --width 220 --height 60 \
-   app.ari --instance "$txwtf" >"$work/linked.txt" 2>&1) || true
+   app.ari --instance "$txwtf" --open_admin 1 >"$work/linked.txt" 2>&1) || true
 if has "$work/linked.txt" "Signed in to TX.WTF as: hubadmin" && has "$work/linked.txt" "Hub admin" \
    && has "$work/linked.txt" "Name: App Test Hub" && grep -q "links: .* is now hubadmin" "$work/hub.log"; then
   pass "a guest that signs in is linked to its account, and the admin console mounts"
