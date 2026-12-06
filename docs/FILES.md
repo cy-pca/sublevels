@@ -48,7 +48,7 @@ Joe (2026-12-06):
 |---|---|
 | **Another sublevels client** (native or web) | **Relay mode (D6).** Signalling is room-calls through the hub. Bytes go over a relay stream between the two clients, end-to-end encrypted, and neither side learns the other's address. No NMDC is involved. |
 | **An NMDC client** (EiskaltDC++, DC++, AirDC++, ncdc…) | **Through the client's DC proxy on the hub (2.3).** The proxy speaks NMDC client-to-client (P8) to the peer and relays the bytes to and from the client over the relay. |
-| **Native client, later (Q1)** | Direct NMDC from the client, once libcvc has outbound TCP (N4/N5): the client runs P8 itself, and the proxy is only a fallback. |
+| **Directly, peer to peer, encrypted (§2.7)** | The way DC++ does it. A native client speaks P8 itself, over TLS between clients, to NMDC peers. Sublevels clients connect to each other directly: native clients over TLS, and web clients over WebRTC data channels. The bytes never pass through the hub. The proxy and the relay are the fallback when a direct connection can't be made. |
 
 The client stays a pure Ariadne document. Every peer protocol runs either in the hub (Python, the
 proxy) or in libcvc host features. Nothing NMDC-specific runs in the document.
@@ -146,7 +146,7 @@ peer for interop CI against eiskaltdcpp, ncdc and AirDC++, both ways and in both
 |---|---|---|
 | TX.WTF, server-readable | The proxy reads ranges from TX.WTF storage. The client may be idle. | The proxy writes into TX.WTF storage. |
 | TX.WTF, end-to-end encrypted (2.6) | The client decrypts and streams the requested ranges to the proxy over the relay. | The proxy encrypts as it writes, with a fresh per-file key **sealed to the user's public key**. The hub sees plaintext only in transit. |
-| Local (native) | The client streams the ranges to the proxy over the relay. Direct mode later (Q1). | The proxy streams to the client over the relay, which writes at offsets (X7). |
+| Local (native) | Directly to the peer over TLS (§2.7). Otherwise the client streams the ranges to the proxy over the relay. | The proxy streams to the client over the relay, which writes at offsets (X7). |
 
 Between sublevels clients, the bytes go client to client over the relay in every case.
 
@@ -166,10 +166,11 @@ Between sublevels clients, the bytes go client to client over the relay in every
     session does, but the client doesn't take part in transfers.
   - **End-to-end encrypted** (available on request): the file is stored as ciphertext, and the hub
     can't read it.
-    - **Caveat: the client must stay connected and serve every request.** Each range an NMDC peer
-      asks for is decrypted by the client and streamed to the proxy over the relay. So the app has
-      to stay open and connected for as long as the folder is shared, and every upload uses the
-      client's own bandwidth as well as the hub's.
+    - **Caveat: the client must stay connected and serve every request.** Each range a peer asks
+      for is decrypted by the client. In a direct transfer (§2.7) the client sends it straight to
+      the peer, as any DC++ client does. When it has to go through the proxy (web clients to NMDC
+      peers, or no direct path), it is streamed to the proxy over the relay, so it uses the
+      client's bandwidth and the hub's.
     - If the client goes away mid-transfer, the proxy answers the peer `$MaxedOut` (or `$Error`),
       and the peer tries again later as with any busy DC user.
     - The client says this when a user picks the mode for a share root.
@@ -178,6 +179,48 @@ Between sublevels clients, the bytes go client to client over the relay in every
   - **TTH and names** of an encrypted share root reach the hub only as the share index the client
     publishes while connected, which is needed for search and file lists. They aren't stored in
     clear in TX.WTF.
+
+### 2.7 Direct encrypted peer-to-peer transfers (Joe, 2026-12-06)
+
+"We still want to also support encrypted p2p transfers like traditional DC++ nmdc clients."
+
+The proxy and the relay make every client work everywhere, but every byte goes through the hub. So
+transfers also go **directly between peers and encrypted**, as in DC++, wherever the two ends can
+connect:
+
+- **Native client ↔ NMDC peer: P8 over TLS between clients, from the client itself.**
+  - It follows DC++: the `S` suffix on `$ConnectToMe` addresses, the TLS flag in `$MyINFO`, and
+    keyprints (P7 §2).
+  - The client is active when it can listen (a configured port, UPnP/NAT-PMP later) and passive
+    otherwise, exactly as NMDC defines.
+  - It needs libcvc's net engine N4/N5 for outbound TCP and client TLS, listeners, UDP `$SR`
+    (`--net-allow tcp,udp`), plus X5–X7 for local folders.
+  - **P8 is implemented once, in Python, in the hub**, for the proxy and as the interop CI peer.
+    The native client needs it in libcvc's host instead: C++, written from the same spec (P8, P12)
+    under the same clean-room rule. Q1 now has two parts: the proxy first, then the native
+    implementation.
+- **Sublevels ↔ sublevels: a direct connection, end-to-end encrypted, keyed to the device.**
+  - **Native ↔ native:** TCP + TLS, authenticated with each side's Ed25519 device key (ARISRV_IDENTITY
+    ID1), not with certificate authorities. The relay carries the offer (address candidates and
+    keyprint), as `$ConnectToMe` does for NMDC.
+  - **Web ↔ anything sublevels:** WebRTC data channels, which are DTLS-encrypted and are the only
+    direct path a browser has. The relay is the signalling channel, with STUN for address discovery
+    and the relay as the TURN-like fallback. The DTLS fingerprint is bound to the device key so the
+    hub can't sit in the middle.
+  - **If no direct path works** (both behind symmetric NATs, or no WebRTC), relay mode (D6) carries
+    the stream, still end-to-end encrypted.
+- **End-to-end encrypted share roots (§2.6) work best this way.** The client decrypts and sends
+  directly to the peer, so the hub carries nothing. Staying connected while sharing is then the same
+  condition every DC++ user already lives with. The extra hub bandwidth applies only when the proxy
+  or relay is used.
+- **What the hub still does:** signalling (`$ConnectToMe`/`$RevConnectToMe`, relay offers), search
+  routing, and the fallback paths. It never sees the bytes or keys of a direct transfer.
+- **The order a client tries:**
+  1. a direct encrypted connection;
+  2. then, for NMDC peers, the proxy, and for sublevels peers, the relay.
+
+  A setting lets a user forbid the fallbacks ("direct only") or prefer them, for privacy of the
+  user's address.
 
 ## 3. What each project needs
 
@@ -202,7 +245,12 @@ Between sublevels clients, the bytes go client to client over the relay in every
 - the U6 folder picker;
 - X5/X7, host-held folders and writes at offsets;
 - a range read of a host-held or picked file;
-- later, N4/N5 for direct mode.
+- for direct transfers (§2.7):
+  - N4/N5: outbound TCP, client TLS, listeners and UDP from documents (`--net-allow`);
+  - P8 and P12 in the host (C++, clean room from the spec);
+  - TLS authenticated by device key;
+  - WebRTC data channels in arigl-web, with the DTLS fingerprint bound to the device key and the
+    relay for signalling.
 
 **TX.WTF** (generic features; nothing in TX.WTF knows about sublevels):
 - `UserFile.path` (virtual folders);
@@ -231,16 +279,21 @@ Between sublevels clients, the bytes go client to client over the relay in every
    - search answers;
    - `$MyINFO` share and slots.
 4. **F3, sublevels to sublevels over the relay** (libcvc X8/X9, P5 §6).
-5. **F4, native local folders** (X5/X7/U6, range reads), then **direct mode** for native clients
-   (N4/N5, Q1).
-6. **In parallel, TX.WTF:** virtual paths, Range/streaming and content hashes first (they unblock
+5. **F4, native local folders** (X5/X7/U6, range reads).
+6. **F5, direct encrypted peer-to-peer (§2.7):**
+   - P8 over TLS between clients in libcvc's host for native clients (N4/N5);
+   - direct sublevels↔sublevels connections: TLS keyed to the device for native clients, WebRTC data
+     channels for web clients;
+   - fallback to the proxy and relay;
+   - the "direct only" setting.
+7. **In parallel, TX.WTF:** virtual paths, Range/streaming and content hashes first (they unblock
    F1/F2), then the attachment encryption phases.
 
 ## 5. Decisions (Joe, 2026-12-06)
 
 | # | Question | Decided |
 |---|---|---|
-| Q1 | How native clients reach NMDC peers | Through the proxy for every client first. Direct mode comes later, as an opt-in for native clients (libcvc N4/N5). |
+| Q1 | How clients reach peers | The proxy (NMDC) and the relay (sublevels) first, so every client works. Then **direct encrypted peer-to-peer** (§2.7, Joe 2026-12-06): native clients do P8 over TLS between clients themselves; sublevels clients connect directly over TLS (native) or WebRTC (web), keyed to device keys. The proxy and relay become fallbacks. |
 | Q2 | Sharing from encrypted storage | Each share root has a mode: server-readable (the default; the proxy reads storage) or end-to-end encrypted (available, with the documented caveat that the client must stay connected and serve every request), §2.6. |
 | Q3 | Folders in TX.WTF | A real virtual path on `UserFile`: an indexed `path`, with list-by-prefix and move. |
 | Q4 | Proxy policy | On for accounts, off for guests, with caps the hub operator can set: bandwidth, slots, and on/off. |
