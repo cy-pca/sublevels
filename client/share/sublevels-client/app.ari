@@ -75,6 +75,11 @@ functions: |
     (state-set "tree.admin.open" "1")
     (state-set "tree.admin.raise" "1")
     #t)
+  ; Print "sublevels: WHAT: TEXT" when TEXT changes and isn't empty.
+  (defun sl-app-say (what text)
+    (if (and (!= text "") (!= text (sl-me-text (state-get (str-concat "said." what)))))
+      (begin (state-set (str-concat "said." what) text)
+             (print (str-concat "sublevels: " what ": " text))) #f))
   ; Ops and admins get the admin console (P11 §6.6: an op sees it all, the settings read-only).
   (defun sl-app-admin? (roles)
     (set yes #f)
