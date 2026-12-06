@@ -5,9 +5,10 @@
 #     contract, docs/COMPONENTS.md 3 there): the user signs in to the hub's own TX.WTF;
 #   - the hub's main chat and its users (components/sublevels/hub.ari, a minimal C2), from what the
 #     hub publishes and the relay mirrors;
-#   - the admin console, mounted as an application (admin_app.ari) once the hub says the user is an
-#     op or an admin (sublevels.whoami; an op sees the settings read-only); the hub refuses
-#     everyone else's calls itself;
+#   - the admin console, a window of this app's own (components/sublevels/admin.ari, not an
+#     application of its own, so the menu bar gets no "Hub admin" title), opened on demand from
+#     Hub admin, which is offered once the hub says the user is an op or an admin
+#     (sublevels.whoami; an op sees the settings read-only); the hub refuses everyone else's calls;
 #   - a conference application (cyprty's, once it is componentized), mounted when --conference
 #     names one;
 #   - for a signed-in user, Messages: one list of conversations with a badge for each one's source
@@ -35,6 +36,8 @@ requires: [room-call, net, net.auth, json-parse, state-set-tree]
 
 import:
   - components/sublevels/hub.ari
+  - components/sublevels/act.ari
+  - components/sublevels/admin.ari
   - components/sublevels/me.ari
   - components/sublevels/hublists.ari
   - components/sublevels/conversations.ari
@@ -45,7 +48,8 @@ args:
   instance: { type: string, required: true, help: "the hub's TX.WTF, https://host" }
   conference: { type: string, default: "", help: "a conference application's document, mounted beside" }
   nicotina_app: { type: string, default: "", help: "1: nicotina's full app (nicotina/main.ari) beside the hub: TX.WTF's sign-in, feed and DMs there" }
-  fake_roles: { type: string, default: "", help: "tests only: these roles, with no hub to ask (the admin console mounts for admin)" }
+  fake_roles: { type: string, default: "", help: "tests only: these roles, with no hub to ask (Hub admin is offered for op and admin)" }
+  open_admin: { type: string, default: "", help: "tests only: 1: open the admin console once Hub admin is offered, as picking it does" }
   test_front: { type: string, default: "", help: "tests only: hub: bring the central window to the front 1 s after nicotina opens, as a slow maximize does" }
   test_dm: { type: string, default: "", help: "tests only: ID or ID|TEXT: open TX.WTF conversation ID in Messages once signed in, and send TEXT there" }
 
@@ -79,6 +83,12 @@ functions: |
     (if (and (!= text "") (!= text (sl-me-text (state-get (str-concat "said." what)))))
       (begin (state-set (str-concat "said." what) text)
              (print (str-concat "sublevels: " what ": " text))) #f))
+  ; Hub admin: the admin console's window, opened (and brought to the front) on demand.
+  (defun sl-app-admin-open ()
+    (state-set "ui.admin_open" "1")
+    (state-set "tree.admin.open" "1")
+    (state-set "tree.admin.raise" "1")
+    #t)
   ; Ops and admins get the admin console (P11 §6.6: an op sees it all, the settings read-only).
   (defun sl-app-admin? (roles)
     (set yes #f)
@@ -112,6 +122,12 @@ init: |
   (state-set "dms.site.head" "")
   (state-set "me.test_dm" "")
   (state-set "sessions.site.cmd" "resume")
+  ; the admin console's state (components/sublevels/admin.ari, over room-call: admin_rpc.ari)
+  (state-set "me.admin" "")
+  (state-set "ui.admin_open" "")
+  (state-set "rpc.link" "")
+  (state-set "adapters.hub" "rpc")
+  (state-set "admin.next_refresh" "0")
   ; nicotina's full app as an application beside this one (CLIENT_UI §8.2), as the `local`
   ; principal, so the TX.WTF credential it binds is this app's too, and this app's own session
   ; copy (nicotina N7b) turns its sign-in into events here. It takes its arguments from
@@ -124,13 +140,12 @@ init: |
     (begin (state-set "apps.conference.uri" (state-get "args.conference"))
            (state-set "apps.conference.catalog" "1")))
 
-# Once the relay has admitted the signed-in user, ask the hub who that is; an admin gets the
-# admin console. Asked again every 30 s (a role can change), and every 3 s until it answers.
+# Once the relay has admitted the signed-in user, ask the hub who that is; an op or an admin is
+# offered the admin console (Hub admin). Asked again every 30 s (a role can change), and every 3 s
+# until it answers.
 on_tick: |
-  (if (and (!= (state-get "args.fake_roles") "") (is-null (state-get "apps.admin.uri"))
-           (sl-app-admin? (string.split (state-get "args.fake_roles") ", ")))
-    (begin (state-set "apps.admin.uri" "admin_app.ari")
-           (state-set "apps.admin.catalog" "1")))
+  (if (!= (state-get "args.fake_roles") "")
+    (state-set "me.admin" (if (sl-app-admin? (string.split (state-get "args.fake_roles") ", ")) "1" "")) #f)
   (if (and (= (state-get "args.fake_roles") "") (= (state-get "relay.status") "joined")
            (> (time-now) (float (state-get "me.next_whoami"))))
     (begin
@@ -145,10 +160,22 @@ on_tick: |
             (state-set "me.name" (sl-me-text (get-attr who "name"))))
           (state-set "me.roles" (string.join (get-attr who "roles") ", "))
           (sl-me-hello)
-          (if (and (sl-app-admin? (get-attr who "roles")) (is-null (state-get "apps.admin.uri")))
-            (begin (state-set "apps.admin.args.link" (sl-me-text (state-get "me.link_secret")))
-                   (state-set "apps.admin.uri" "admin_app.ari")
-                   (state-set "apps.admin.catalog" "1")))))))
+          (state-set "me.admin" (if (sl-app-admin? (get-attr who "roles")) "1" ""))))))
+  ; The admin console, while it is open for an op or an admin: its calls carry the link secret
+  ; (links.py) and it refreshes every 15 s, every 2 s until the hub answers (as admin_app.ari did).
+  (if (and (= (state-get "args.open_admin") "1") (= (state-get "me.admin") "1")
+           (!= (state-get "ui.admin_open") "1"))
+    (sl-app-admin-open) #f)
+  (if (and (= (state-get "me.admin") "1") (= (state-get "ui.admin_open") "1"))
+    (begin
+      (state-set "rpc.link" (sl-me-text (state-get "me.link_secret")))
+      (if (and (= (state-get "adapters.hub.state") "online") (is-null (state-get "admin_series.hub.window")))
+        (sublevels-act "series" "hub" "1h") #f)  ; the Analytics tab's first window
+      (if (> (time-now) (float (state-get "admin.next_refresh")))
+        (begin
+          (set ok (if (= (state-get "adapters.hub.state") "online") (sl-admin-rpc-refresh "hub")
+                    (sl-admin-rpc-connect "hub")))
+          (state-set "admin.next_refresh" (str (+ (time-now) (if ok 15.0 2.0))))) #f)) #f)
   ; nicotina's sign-in events (COMPONENTS.md §3.11) drive the link of this guest connection to the
   ; account (links.py, an interim until libcvc re-authenticates a joined relay connection): a
   ; sign-in or a switch links, a sign-out or an expired session unlinks, a restored session links
@@ -226,8 +253,8 @@ menubar:
         on: (sl-app-raise "nicotina")
         enabled_when: (= (state-get "apps.nicotina.status") "open")
       - menu_item: Hub admin
-        on: (sl-app-raise "admin")
-        enabled_when: (= (state-get "apps.admin.status") "open")
+        visible_when: (= (state-get "me.admin") "1")
+        on: (sl-app-admin-open)
 
 windows:
   - load: nicotina/components/session.ari
@@ -254,6 +281,9 @@ windows:
             on: (sl-me-rename (state-get "edit.name"))
           - button: Public hubs
             on: (begin (state-set "ui.view" "Public hubs") (sl-lists-load))
+          - button: Hub admin
+            visible_when: (= (state-get "me.admin") "1")
+            on: (sl-app-admin-open)
           - button: Sign in
             visible_when: (and (!= (state-get "args.nicotina_app") "1") (!= (state-get "sessions.site.state") "in"))
             on: (state-set "ui.signin_open" (if (= (state-get "ui.signin_open") "1") "" "1"))
@@ -318,6 +348,17 @@ windows:
           session: {to: sessions.site, mode: rw}
           nav: {to: nav.site, mode: rw}
           ui: {to: ui.site_signin, mode: rw}
+
+  # The admin console (P11 §6.6), for ops and admins, when opened: a window of this app's own.
+  - window: Hub admin
+    id: admin
+    pos: [60, 40]
+    size: [860, 600]
+    closable: true
+    visible_when: (and (= (state-get "me.admin") "1") (= (state-get "ui.admin_open") "1"))
+    children:
+      - include: sl_admin_view
+        args: { h: hub, id: admin }
 
 root:
   - mounts: apps

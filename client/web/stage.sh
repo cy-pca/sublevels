@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # client/web/stage.sh OUT NICOTINA_SHARE: lay the sublevels app (share/sublevels-client/app.ari) out
 # in OUT as it loads, for arigl-web's page, for ari and arigl, and for the tests:
-#   OUT/app.ari, OUT/admin_app.ari, ...       the app's documents
+#   OUT/app.ari, ...                          the app's documents
 #   OUT/components/sublevels/*.ari            the sublevels components they load
 #   OUT/nicotina/                             nicotina's share/nicotina (its components, ui, site.ari)
 # Every load is relative, so the same tree works from disk and over https (a browser resolves no
