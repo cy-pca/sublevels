@@ -135,7 +135,8 @@ hub     the user list (§6), $HubTopic, the message of the day (§7)
     shadow account) until federated NMDC login exists (D19). In the app it is reached through
     federated sign-in at the hub's TX.WTF (D19).
   - **The list of usernames** (above) is also refreshed when the embedded TX.WTF creates a shadow
-    account: a successful `/auth/federated/callback` or `/user/login/oidc`, as well as `/user*`
+    account: a successful `GET /federation/auth/callback` (TX.WTF 0.6.0's federated sign-in redirect)
+    or `POST /user/login/oidc`, as well as `/user*`
     writes.
 - **Taken by a live connection:** if the nick belongs to a registered account, and the newcomer
   gives the right password, the hub closes the old connection (the user reconnecting) and lets the
