@@ -395,6 +395,9 @@ class Operators:
         why = self.hub.nick_problem(nick, relay=False)
         if why and why != "taken":
             return f"{nick!r} can't be a nick ({why})."
+        from ..reserved import AT_REFUSAL, federated_shape
+        if federated_shape(nick):  # P2 §3 (D19): only TX.WTF makes such accounts
+            return AT_REFUSAL
         if _key(nick) in self.hub.accounts.accounts:
             return f"{nick} is registered already: !setrole changes its role."
         return ""
