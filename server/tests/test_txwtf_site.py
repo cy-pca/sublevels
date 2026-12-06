@@ -216,3 +216,52 @@ def test_only_an_embedded_txwtf_with_a_database_is_followed(caplog):
     assert follow_hub_in_txwtf(h, TxwtfPlan("off"), "", loop) is None
     assert follow_hub_in_txwtf(h, TxwtfPlan("external", "https://tx.example"), "", loop) is None
     assert len(loop.tasks) == 2  # the external one is only compared, once
+
+
+def test_nothing_is_written_before_txwtf_answers(txwtf):
+    base, db = txwtf
+    import socket as sk
+
+    with sk.socket() as s:  # a port nothing listens on: a TX.WTF still starting
+        s.bind(("127.0.0.1", 0))
+        down = f"http://127.0.0.1:{s.getsockname()[1]}"
+    h = hub()
+    sync = SiteSync(h, db, clock=Clock(), ready_url=down)
+
+    async def go():
+        assert await sync.step() == [] and sync.pushed is None  # not up: nothing written
+        sync.ready_url = base  # it has started
+        assert "site_title" in await sync.step()
+        await sync.close()
+
+    asyncio.run(go())
+    assert site(base, "title") == "Site Hub"
+
+
+def test_a_locked_sqlite_database_is_logged_once_and_retried(txwtf, caplog):
+    base, db = txwtf
+    import sqlite3
+
+    path = db.split("///", 1)[1]
+    lock = sqlite3.connect(path, timeout=10, isolation_level=None)  # waits out TX.WTF's own jobs
+    lock.execute("BEGIN EXCLUSIVE")  # another writer holds the file, as TX.WTF's startup can
+    clock = Clock()
+    sync = SiteSync(hub(), db, clock=clock, busy_timeout=0.2)
+
+    async def go():
+        with caplog.at_level(logging.WARNING, logger="sublevels"):
+            assert await sync.step() == []
+            clock.t += 301
+            assert await sync.step() == []
+        assert caplog.text.count("could not set its name, description and logos") == 1
+        assert "locked" in caplog.text
+        lock.execute("ROLLBACK")  # the other writer is done
+        clock.t += 301
+        assert "site_title" in await sync.step()  # retried on the next pass
+        await sync.close()
+
+    try:
+        asyncio.run(go())
+    finally:
+        lock.close()
+    assert site(base, "title") == "Site Hub"

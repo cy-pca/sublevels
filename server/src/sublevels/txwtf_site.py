@@ -45,9 +45,14 @@ class SiteSync:
     """Keeps an embedded TX.WTF's site settings equal to the hub's (see the module)."""
 
     def __init__(self, hub, db_url: str, *, check: float = 2.0, every: float = 300.0,
-                 first: float = 5.0, clock=time.monotonic, core=None, db=None):
+                 first: float = 5.0, ready_url: str = "", busy_timeout: float = 30.0,
+                 clock=time.monotonic, core=None, db=None):
         self.hub, self.db_url = hub, db_url
         self.check, self.every, self.first, self.clock = check, every, first, clock
+        # TX.WTF's loopback base: nothing is written until it answers GET /site/title, so the
+        # first write never meets TX.WTF's own startup on its database ("" when there's none)
+        self.ready_url, self.ready = ready_url.rstrip("/"), not ready_url
+        self.busy_timeout = busy_timeout
         self._core, self._db = core, db  # txwtf.core and txwtf.core.db (tests: stand-ins)
         self._engine = None
         self.pushed: dict[str, str] | None = None  # the hub's values last written
@@ -79,7 +84,7 @@ class SiteSync:
             return db.get_engine(self.db_url)
         from sqlalchemy.ext.asyncio import create_async_engine
 
-        return create_async_engine(self.db_url, connect_args={"timeout": 30})
+        return create_async_engine(self.db_url, connect_args={"timeout": self.busy_timeout})
 
     def _default(self, name: str) -> str:
         """TX.WTF's own value for NAME when it has none set (its getter's default)."""
@@ -111,9 +116,25 @@ class SiteSync:
 
     # -- the passes --------------------------------------------------------------------------------
 
+    async def wait_ready(self) -> bool:
+        """Whether TX.WTF has finished starting: it answers GET /site/title (checked until it does)."""
+        if self.ready:
+            return True
+        import httpx
+
+        try:
+            async with httpx.AsyncClient(timeout=5) as c:
+                r = await c.get(self.ready_url + "/site/title")
+            self.ready = r.status_code == 200
+        except httpx.HTTPError:
+            self.ready = False
+        return self.ready
+
     async def step(self) -> list[str]:
         """One check: write what changed on the hub's side; on a pass, also read TX.WTF back and put
-        right what differs. Returns the settings written."""
+        right what differs. Returns the settings written. Nothing is written before TX.WTF is up."""
+        if not await self.wait_ready():
+            return []
         want = wanted(self.hub)
         full = self.clock() >= self.next_pass
         if want == self.pushed and not full:
@@ -130,7 +151,9 @@ class SiteSync:
             if diff:
                 await self.write(diff)
         except Exception as e:  # noqa: BLE001 - logged, retried on the next pass
-            text = f"{type(e).__name__}: {e}"
+            # its first line only: a database error goes on with the statement and its parameters,
+            # which differ from one attempt to the next
+            text = f"{type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}"
             if text != self.failing:
                 log.warning("txwtf: could not set its name, description and logos to the hub's "
                             "(%s); retried every %.0f s", text, self.every)

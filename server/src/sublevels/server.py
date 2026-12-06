@@ -238,7 +238,9 @@ def follow_hub_in_txwtf(hub, plan, txwtf_db: str, loop):
             return None
         from .txwtf_site import SiteSync
 
-        sync = SiteSync(hub, txwtf_db)
+        from .identity import local_url
+
+        sync = SiteSync(hub, txwtf_db, ready_url=local_url(plan.url))
         sync.start(loop.call_later, loop)
         return sync
     if plan.mode == "external":
