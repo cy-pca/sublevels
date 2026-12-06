@@ -2,7 +2,8 @@ name: publish-sublevels
 
 # Publish a recipe of this repository to cvcpkg.org, under the cy-pca organisation: sublevels (the
 # server) or sublevels-client (the client's documents and launcher), the `recipe` input. Started by
-# hand, on main only: bump upstream_version in recipes/<recipe>/recipe.yaml (and, for sublevels,
+# hand, on main only (from main's head, or from the `sha` input: an earlier commit on main, for a
+# release commit main has already moved past): bump upstream_version in recipes/<recipe>/recipe.yaml (and, for sublevels,
 # server/src/sublevels/__init__.py; cvc_revision for a packaging-only change), merge, then run this.
 # Both are Python or documents (platform any, arch noarch), so one GitHub-hosted runner packs the
 # one bundle every platform installs.
@@ -20,6 +21,10 @@ on:
         type: choice
         options: [sublevels, sublevels-client]
         default: sublevels
+      sha:
+        description: "a commit on main to publish from (default: main's head), e.g. a release commit main has moved past"
+        type: string
+        default: ""
 
 concurrency:
   group: sublevels-publish
@@ -38,6 +43,22 @@ jobs:
       RECIPE: ${{ inputs.recipe }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # An earlier commit on main, when asked for: it must be main's own (an ancestor of main's
+      # head), so nothing from another branch or a fork is ever published.
+      - name: Check out the release commit
+        if: inputs.sha != ''
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{7,40}$ ]] || { echo "::error::sha must be a hex commit id"; exit 1; }
+          full=$(git rev-parse --verify "$SHA^{commit}")
+          git merge-base --is-ancestor "$full" origin/main \
+            || { echo "::error::$full is not on main; publishing nothing"; exit 1; }
+          git checkout --detach "$full"
+          echo "publishing from $full"
       - uses: ./.github/actions/setup-cvcpkg
 
       # The bundle, packed from a prefix the recipe was built into.
