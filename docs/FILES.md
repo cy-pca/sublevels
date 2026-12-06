@@ -48,7 +48,7 @@ Joe (2026-12-06):
 |---|---|
 | **Another sublevels client** (native or web) | **Relay mode (D6).** Signalling is room-calls through the hub. Bytes go over a relay stream between the two clients, end-to-end encrypted, and neither side learns the other's address. No NMDC is involved. |
 | **An NMDC client** (EiskaltDC++, DC++, AirDC++, ncdc…) | **Through the client's DC proxy on the hub (2.3).** The proxy speaks NMDC client-to-client (P8) to the peer and relays the bytes to and from the client over the relay. |
-| **Directly, peer to peer, encrypted (§2.7)** | The way DC++ does it. A native client speaks P8 itself, over TLS between clients, to NMDC peers. Sublevels clients connect to each other directly: native clients over TLS, and web clients over WebRTC data channels. The bytes never pass through the hub. The proxy and the relay are the fallback when a direct connection can't be made. |
+| **Directly, peer to peer, encrypted (§2.7): native clients only** | The way DC++ does it. A native client speaks P8 itself, over TLS between clients, to NMDC peers, and connects directly over TLS to other native sublevels clients. The bytes never pass through the hub. On the web this isn't an option: web clients always use the proxy and the relay. |
 
 The client stays a pure Ariadne document. Every peer protocol runs either in the hub (Python, the
 proxy) or in libcvc host features. Nothing NMDC-specific runs in the document.
@@ -199,18 +199,17 @@ connect:
     The native client needs it in libcvc's host instead: C++, written from the same spec (P8, P12)
     under the same clean-room rule. Q1 now has two parts: the proxy first, then the native
     implementation.
-- **Sublevels ↔ sublevels: a direct connection, end-to-end encrypted, keyed to the device.**
-  - **Native ↔ native:** TCP + TLS, authenticated with each side's Ed25519 device key (ARISRV_IDENTITY
-    ID1), not with certificate authorities. The relay carries the offer (address candidates and
-    keyprint), as `$ConnectToMe` does for NMDC.
-  - **Web ↔ anything sublevels:** WebRTC data channels, which are DTLS-encrypted and are the only
-    direct path a browser has. The relay is the signalling channel, with STUN for address discovery
-    and the relay as the TURN-like fallback. The DTLS fingerprint is bound to the device key so the
-    hub can't sit in the middle.
-  - **If no direct path works** (both behind symmetric NATs, or no WebRTC), relay mode (D6) carries
-    the stream, still end-to-end encrypted.
-- **End-to-end encrypted share roots (§2.6) work best this way.** The client decrypts and sends
-  directly to the peer, so the hub carries nothing. Staying connected while sharing is then the same
+- **Native sublevels ↔ native sublevels: a direct connection, end-to-end encrypted, keyed to the
+  device.**
+  - TCP + TLS, authenticated with each side's Ed25519 device key (ARISRV_IDENTITY ID1), not with
+    certificate authorities.
+  - The relay carries the offer (address candidates and keyprint), as `$ConnectToMe` does for NMDC.
+  - If no direct path works (both ends unable to accept a connection), relay mode (D6) carries the
+    stream, still end-to-end encrypted.
+- **Web clients: not an option** (Joe, 2026-12-06). A browser has no TCP, so a web client always
+  transfers through the relay (to sublevels peers) or its proxy (to NMDC peers).
+- **End-to-end encrypted share roots (§2.6) work best this way, on native clients.** The client
+  decrypts and sends directly to the peer, so the hub carries nothing. Staying connected while sharing is then the same
   condition every DC++ user already lives with. The extra hub bandwidth applies only when the proxy
   or relay is used.
 - **What the hub still does:** signalling (`$ConnectToMe`/`$RevConnectToMe`, relay offers), search
@@ -248,9 +247,7 @@ connect:
 - for direct transfers (§2.7):
   - N4/N5: outbound TCP, client TLS, listeners and UDP from documents (`--net-allow`);
   - P8 and P12 in the host (C++, clean room from the spec);
-  - TLS authenticated by device key;
-  - WebRTC data channels in arigl-web, with the DTLS fingerprint bound to the device key and the
-    relay for signalling.
+  - TLS authenticated by device key.
 
 **TX.WTF** (generic features; nothing in TX.WTF knows about sublevels):
 - `UserFile.path` (virtual folders);
@@ -282,8 +279,7 @@ connect:
 5. **F4, native local folders** (X5/X7/U6, range reads).
 6. **F5, direct encrypted peer-to-peer (§2.7):**
    - P8 over TLS between clients in libcvc's host for native clients (N4/N5);
-   - direct sublevels↔sublevels connections: TLS keyed to the device for native clients, WebRTC data
-     channels for web clients;
+   - direct native sublevels↔sublevels connections over TLS keyed to the device;
    - fallback to the proxy and relay;
    - the "direct only" setting.
 7. **In parallel, TX.WTF:** virtual paths, Range/streaming and content hashes first (they unblock
@@ -293,7 +289,7 @@ connect:
 
 | # | Question | Decided |
 |---|---|---|
-| Q1 | How clients reach peers | The proxy (NMDC) and the relay (sublevels) first, so every client works. Then **direct encrypted peer-to-peer** (§2.7, Joe 2026-12-06): native clients do P8 over TLS between clients themselves; sublevels clients connect directly over TLS (native) or WebRTC (web), keyed to device keys. The proxy and relay become fallbacks. |
+| Q1 | How clients reach peers | The proxy (NMDC) and the relay (sublevels) first, so every client works. Then **direct encrypted peer-to-peer for native clients** (§2.7, Joe 2026-12-06): P8 over TLS between clients to NMDC peers, and device-keyed TLS to other native sublevels clients, with the proxy and relay as fallbacks. Not on the web: web clients always use the proxy and relay. |
 | Q2 | Sharing from encrypted storage | Each share root has a mode: server-readable (the default; the proxy reads storage) or end-to-end encrypted (available, with the documented caveat that the client must stay connected and serve every request), §2.6. |
 | Q3 | Folders in TX.WTF | A real virtual path on `UserFile`: an indexed `path`, with list-by-prefix and move. |
 | Q4 | Proxy policy | On for accounts, off for guests, with caps the hub operator can set: bandwidth, slots, and on/off. |
