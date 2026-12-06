@@ -175,7 +175,9 @@ out=$work/real.txt
    --width 220 --height 60 app.ari --instance "$txwtf" --open_admin 1 >"$out" 2>&1) || true
 # the console is a window of the app's own, not an application: the menu bar (the screen's first
 # line) has no "Hub admin" title of its own (docs/CLIENT_UI.md, the shell's menus, step 1)
-bar=$(grep -v "^ari:\|^relay:\|^\"" "$out" | head -1)
+# (one awk, no pipe: `grep | head` dies of SIGPIPE on a long output, which pipefail and set -e
+# turn into the whole script stopping with no FAIL line)
+bar=$(awk '!/^(ari:|relay:|")/ { print; exit }' "$out" || true)
 if has "$out" "relay: joined" && has "$out" "You are: admin" && has "$out" "Hub: App Test Hub" \
    && [[ "$bar" != *"Hub admin"* ]]; then
   pass "a TX.WTF admin: the relay admitted the sign-in, the admin console (opened as Hub admin opens it) reads the hub over room-call, and the menu bar has no Hub admin title"
