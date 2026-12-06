@@ -761,6 +761,15 @@ class Hub:
             self.close(s, f"nick refused ({why})")
             return
         registered = self.accounts.is_registered(nick)
+        from ..reserved import AT_REFUSAL, federated_shape
+        if federated_shape(nick) and not s.pinger and not self.name_owned(nick):
+            # P2 §3 (D19): `@` is for a federated server's account (a TX.WTF shadow account, which
+            # name_owned counts as registered); no guest may take such a nick.
+            self.bot_say(s, AT_REFUSAL)
+            self.send(s, f"$ValidateDenide {nick}|")
+            self._refused(s, "nick_at")
+            self.close(s, "nick of a federated account's shape")
+            return
         if not registered and not s.pinger and self.reserved is not None \
                 and self.reserved.holds(nick):
             # P2 §3: a TX.WTF account's username, which no guest may take. Until hub passwords
@@ -2039,6 +2048,9 @@ class Hub:
         why = self.nick_problem(wanted, relay=False) if len(wanted) <= 32 else "length"
         if why == "taken" or k in {nick_key(u.nick) for u in self.users.values()}:
             why = "taken by a user online"
+        elif not why and "@" in wanted and not self.name_owned(wanted):
+            from ..reserved import AT_REFUSAL
+            return "", AT_REFUSAL  # P2 §3 (D19): `@` is for a federated server's account
         elif not why and self.reserved is not None and self.reserved.holds(wanted):
             from ..reserved import refusal
             return "", refusal(wanted)  # P2 §3: a TX.WTF account's username (its accounts, #112)

@@ -35,6 +35,16 @@ def fold(name: str) -> str:
     return unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", name).casefold())
 
 
+# P2 §3 (D19): `@` names a federated server's account here (TX.WTF's shadow accounts,
+# `<user>@<home domain>`), so no one else may take such a nick.
+AT_REFUSAL = "Nicks with @ are for accounts from federated servers. Choose another nick."
+
+
+def federated_shape(nick: str) -> bool:
+    """Whether NICK has the shape of a federated server's account (it contains `@`)."""
+    return "@" in nick
+
+
 def refusal(nick: str) -> str:
     return (f"The nick {nick} belongs to a registered account. Choose another nick, or sign in on "
             "the sublevels app.")
@@ -124,12 +134,18 @@ def txwtf_loader(db_url: str) -> Callable[[], Awaitable[list[str]]]:
 
 
 def install_refresh_hook(app, reserved: ReservedNames) -> None:
-    """On the embedded TX.WTF's app: a change to an account (a write to its ``/user`` routes that
-    succeeds: a registration, a rename) reads the list again soon."""
+    """On the embedded TX.WTF's app: a change to an account reads the list again soon. That is a
+    write to its ``/user`` routes that succeeds (a registration, a rename, and ``POST
+    /user/login/oidc``, which can create a federated server's shadow account), or a federated
+    sign-in completing at ``GET /federation/auth/callback`` (TX.WTF 0.6.0's route; it answers with
+    a redirect), which creates one (P2 §3, D19)."""
     @app.middleware("http")
     async def reserved_names_refresh(request, call_next):
         response = await call_next(request)
-        if (request.method in ("POST", "PUT", "PATCH") and request.url.path.startswith("/user")
-                and response.status_code < 300):
+        path = request.url.path
+        if ((request.method in ("POST", "PUT", "PATCH") and path.startswith("/user")
+             and response.status_code < 300)
+                or (request.method == "GET" and path == "/federation/auth/callback"
+                    and response.status_code < 400)):
             reserved.soon()
         return response
