@@ -142,6 +142,8 @@ async def run(airdcppd: str, ncdc_bin: str, tls: bool, out: str, p8_capture: boo
     stats_path = os.path.join(out, "hub-stats.json")
     hub_log = open(os.path.join(out, "hub.log"), "w")
     relay = ["--p8-relay", os.path.join(out, "p8")] if p8_capture else []
+    if p8_capture and os.environ.get("P8_RELAY_ASK_CERT"):
+        relay.append("--p8-relay-ask-cert")
     hub = subprocess.Popen([sys.executable, os.path.join(SERVER, "tools", "run_hub.py"),
                             "--stats", stats_path, *relay], env=env, stdout=hub_log,
                            stderr=subprocess.STDOUT)

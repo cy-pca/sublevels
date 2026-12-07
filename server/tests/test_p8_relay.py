@@ -94,3 +94,34 @@ def test_the_hook_passes_nat_traversal_on():
     cy.take()
     w.send(x, "$ConnectToMe b 10.0.0.1:3000NS|")
     assert cy.take() == ["$ConnectToMe b 10.0.0.1:3000NS|"]
+
+
+def test_asking_for_a_client_certificate(tmp_path):
+    """ask_cert: a client that presents its certificate fails verification there (logged as
+    presented); one that presents none goes through (logged as none)."""
+    async def go():
+        cert = tls.ensure_cert(str(tmp_path / "tls"))
+        other = tls.ensure_cert(str(tmp_path / "other"))  # a client's own, unverifiable
+        relay = Relay(str(tmp_path / "p8"), *cert, ask_cert=True)
+        await relay.start()
+        try:
+            for nick, with_cert in (("withcert", True), ("nocert", False)):
+                relay.expect(nick, "127.0.0.1", 1, False)  # nothing listens: the end is moot
+                up = Uploader(nick=nick)
+                try:
+                    await asyncio.wait_for(connect_to(
+                        up, relay.port, tls=True, cert=other[0] if with_cert else None,
+                        key=other[1] if with_cert else None), 10)
+                except (OSError, asyncio.TimeoutError, EOFError):
+                    pass
+            for _ in range(100):
+                text = "".join(f.read_text() for f in (tmp_path / "p8").glob("*.log"))
+                if "presented a certificate" in text and "none presented" in text:
+                    break
+                await asyncio.sleep(0.05)
+        finally:
+            await relay.close()
+        assert "# client certificate: presented a certificate when asked" in text
+        assert "# client certificate: none presented when asked" in text
+
+    asyncio.run(asyncio.wait_for(go(), 60))
