@@ -78,6 +78,7 @@ class Config:
     encoding: str = "utf-8"  # the hub's code page (P1 §2), for $MyNick
     hub_ref: str = ""  # "<host>:<port>", appended to Pk= on the connecting side (§3.4)
     zl1_files: bool = False  # ask for ZL1 on file data too (§4.5)
+    capture_dir: str = ""  # P8 captures (§9.1, capture.py), when set
 
     def __post_init__(self):
         self.cp = code_page(self.encoding)
@@ -294,13 +295,27 @@ async def _handshake(stream, config, side, want_download, peer_nick, is_online, 
     kp = T.keyprint(ssl_obj.getpeercert(binary_form=True)) if ssl_obj is not None else ""
     peer = Peer(s, nick, role, sup, tls=ssl_obj is not None, keyprint=kp, key_ok=bool(key_ok),
                 config=config)
+    if s.capture is not None:
+        s.capture.note(f"handshake done with {nick}: this side {role}s; it supports "
+                       f"{' '.join(sorted(sup))}{'' if peer.key_ok else '; wrong $Key'}")
     log.info("dc: %s %s, %s%s", "downloading from" if role == "download" else "uploading to",
              nick, f"TLS {kp}" if peer.tls else "plain", "" if peer.key_ok else ", wrong $Key")
     return peer
 
 
-def _stream(reader, writer, stats: Stats | None) -> Stream:
-    return Stream(reader, writer, stats=stats)
+def _capture(config: Config, side: str, writer):
+    if not config.capture_dir:
+        return None
+    from .capture import P8Capture, tls_note
+    cap = P8Capture(config.capture_dir, side, writer.get_extra_info("peername"))
+    cap.note(tls_note(writer))
+    return cap
+
+
+def _stream(reader, writer, stats: Stats | None, config: Config | None = None,
+            side: str = "connecting") -> Stream:
+    cap = _capture(config, side, writer) if config is not None else None
+    return Stream(reader, writer, stats=stats, capture=cap)
 
 
 async def connect(host: str, port: int, secure: bool, config: Config, *, want_download: bool,
@@ -319,7 +334,7 @@ async def connect(host: str, port: int, secure: bool, config: Config, *, want_do
             limit=2 * 16 * 1024), timeout + (T.HANDSHAKE if secure else 0))
     except (OSError, TimeoutError, ssl.SSLError) as e:
         raise PeerError(f"connecting to {host}:{port}: {e or type(e).__name__}") from None
-    s = _stream(reader, writer, stats)
+    s = _stream(reader, writer, stats, config, "connecting")
     return await handshake(s, config, side="connecting", want_download=want_download,
                            is_online=is_online, number=number)
 
@@ -471,7 +486,8 @@ class Listener:
                 lambda: proto, conn, ssl=self.config.server_ctx() if secure else None,
                 ssl_handshake_timeout=T.HANDSHAKE if secure else None)
             writer = asyncio.StreamWriter(transport, proto, reader, loop)
-            stream = Stream(reader, writer, stats=self.stats)
+            stream = Stream(reader, writer, stats=self.stats,
+                            capture=_capture(self.config, "accepting", writer))
             cmd, args = await stream.message(self.first_wait)
             if cmd != b"MyNick":
                 self.stats.add("inbound_refused:first_not_mynick")

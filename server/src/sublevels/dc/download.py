@@ -58,6 +58,7 @@ class Outcome:
     bytes: int = 0
     failed: dict[str, str] = field(default_factory=dict)
     tree: bool = False
+    peers: dict[str, dict] = field(default_factory=dict)  # each source's connection, as opened
 
     RETRY = ("maxedout", "connect", "protocol")
 
@@ -138,7 +139,10 @@ async def download(root: bytes, size: int, path: str, sources: list[Source], *,
 
 async def _open(src: Source, out: Outcome) -> Peer | None:
     try:
-        return await src.open()
+        peer = await src.open()
+        out.peers[src.nick] = {"tls": peer.tls, "keyprint": peer.keyprint,
+                               "supports": sorted(peer.supports), "key_ok": peer.key_ok}
+        return peer
     except (MaxedOut, TooOld) as e:
         out.failed[src.nick] = _why(e)
     except Exception:  # noqa: BLE001 - no connection, or no handshake: retried later

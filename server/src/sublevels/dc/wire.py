@@ -149,8 +149,9 @@ class Stream:
     def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *,
                  max_message: int = MAX_MESSAGE, no_data: float = NO_DATA,
                  malformed_per_minute: int = MALFORMED_PER_MINUTE, clock=time.monotonic,
-                 stats: Stats | None = None):
+                 stats: Stats | None = None, capture=None):
         self.reader, self.writer = reader, writer
+        self.capture = capture  # capture.P8Capture, when the hub captures (P8 §9.1)
         self.max_message, self.no_data = max_message, no_data
         self.malformed_per_minute, self.clock = malformed_per_minute, clock
         self.stats = stats if stats is not None else Stats()
@@ -164,6 +165,9 @@ class Stream:
         return (a[0], a[1]) if a else None
 
     def write(self, *messages: bytes) -> None:
+        if self.capture is not None:
+            for m in messages:
+                self.capture.sent(m)
         self.writer.write(b"".join(messages))
 
     async def drain(self) -> None:
@@ -182,6 +186,8 @@ class Stream:
         except TimeoutError:
             raise ProtocolError(f"nothing for {timeout:.0f} s") from None
         msg = raw[:-1]
+        if self.capture is not None:
+            self.capture.received(raw)
         if len(msg) > self.max_message:
             raise ProtocolError(f"a message over {self.max_message} bytes")
         if len(msg) < 2 or not msg.startswith(b"$"):
@@ -210,6 +216,8 @@ class Stream:
 
     async def data(self, count: int, sink) -> None:
         """Exactly COUNT raw bytes, handed to SINK in pieces as they arrive."""
+        if self.capture is not None:
+            self.capture.data_in(count, False)
         left = count
         while left:
             data = await self._chunk(min(left, CHUNK))
@@ -220,6 +228,8 @@ class Stream:
         """One zlib stream (RFC 1950) that inflates to exactly COUNT bytes, handed to SINK as it
         inflates. Fewer or more bytes, or anything after the stream's end, is a ProtocolError
         (§4.5): the uploader sends nothing more until the next request."""
+        if self.capture is not None:
+            self.capture.data_in(count, True)
         z = zlib.decompressobj()
         out = 0
         while not z.eof:
@@ -240,10 +250,12 @@ class Stream:
         if out != count:
             raise ProtocolError(f"ZL1 data inflates to {out} bytes, not {count}")
 
-    async def close(self) -> None:
+    async def close(self, reason: str = "") -> None:
         if self.closed:
             return
         self.closed = True
+        if self.capture is not None:
+            self.capture.close(reason)
         try:
             self.writer.close()
             await asyncio.wait_for(self.writer.wait_closed(), 5)
