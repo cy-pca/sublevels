@@ -98,7 +98,7 @@ class World:
         return CP.decode(lock_to_key(lock))
 
     def login(self, nick, *, ip="10.0.0.1", supports=ALL, mode="A", share=1000, tls=False,
-              description="", client="test", tag=None, email=""):
+              description="", client="test", tag=None, email="", flag="\x01"):
         s, conn = self.connect(ip, tls)
         self.send(s, f"$Supports {supports}|", f"$Key {self.key_for(conn)}|",
                   f"$ValidateNick {nick}|")
@@ -107,7 +107,7 @@ class World:
         self.send(s, "$Version 1,0091|", "$GetNickList|", myinfo(nick, mode=mode, share=share,
                                                                     description=description,
                                                                     client=client, tag=tag,
-                                                                    email=email))
+                                                                    email=email, flag=flag))
         return s, conn
 
 

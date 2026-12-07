@@ -110,8 +110,11 @@ class _File:
 
 
 async def download(root: bytes, size: int, path: str, sources: list[Source], *,
-                   max_sources: int = MAX_SOURCES, clock=time.monotonic) -> Outcome:
-    """Fetch the file with TTH ROOT and SIZE bytes into PATH from SOURCES (tried in order)."""
+                   max_sources: int = MAX_SOURCES, clock=time.monotonic,
+                   on_data=None) -> Outcome:
+    """Fetch the file with TTH ROOT and SIZE bytes into PATH from SOURCES (tried in order).
+    ON_DATA, when given, is awaited with each piece's length as it arrives (counting, and a
+    bandwidth cap)."""
     out = Outcome(False)
     f = _File(path, size)
     try:
@@ -120,11 +123,11 @@ async def download(root: bytes, size: int, path: str, sources: list[Source], *,
         if size > TREE_ABOVE:
             leaves, block, first_peer = await _tree(root, size, pending, out)
         if leaves is None:
-            await _whole(root, size, f, first_peer, pending, out)
+            await _whole(root, size, f, first_peer, pending, out, on_data)
         else:
             out.tree = True
             await _segmented(leaves, block, size, f, first_peer, pending, out, max_sources,
-                             clock)
+                             clock, on_data)
     finally:
         f.close()
     if not out.complete:
@@ -181,7 +184,7 @@ async def _tree(root, size, pending: deque, out: Outcome):
     return None, None, keep
 
 
-async def _whole(root, size, f: _File, first, pending: deque, out: Outcome) -> None:
+async def _whole(root, size, f: _File, first, pending: deque, out: Outcome, on_data) -> None:
     ident = "TTH/" + T.base32(root)
     while first is not None or pending:
         if first is not None:
@@ -195,11 +198,13 @@ async def _whole(root, size, f: _File, first, pending: deque, out: Outcome) -> N
         tree = T.Tree()
         pos = 0
 
-        def sink(data: bytes):
+        async def sink(data: bytes):
             nonlocal pos
             f.write(pos, data)
             tree.update(data)
             pos += len(data)
+            if on_data is not None:
+                await on_data(len(data))
 
         try:
             await peer.get("file", ident, 0, size, sink, zl1=peer.config.zl1_files)
@@ -216,7 +221,7 @@ async def _whole(root, size, f: _File, first, pending: deque, out: Outcome) -> N
 
 
 async def _segmented(leaves, block, size, f: _File, first, pending: deque, out: Outcome,
-                     max_sources: int, clock) -> None:
+                     max_sources: int, clock, on_data) -> None:
     n = len(leaves)
     state = bytearray(n)  # 0 free, 1 claimed, 2 done
     ident = "TTH/" + T.base32(T.combine(leaves))
@@ -250,7 +255,9 @@ async def _segmented(leaves, block, size, f: _File, first, pending: deque, out: 
                 end = min(size, (i + k) * block)
                 cur = [i, T.Tree(block), start]  # the block being filled, its hash, the offset
 
-                def sink(data: bytes):
+                async def sink(data: bytes):
+                    if on_data is not None:
+                        await on_data(len(data))
                     mv = memoryview(data)
                     while mv:
                         j, t, off = cur

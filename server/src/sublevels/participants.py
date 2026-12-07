@@ -58,6 +58,12 @@ class Participant:
     version: str = ""
     client_id: str = ""  # the relay registry's
     username: str = ""  # the relay's name for it
+    # A signed-in account's DC proxy (D20, P5 §6.1): listed active (M:A) with its slots and share,
+    # and the TLS bit when the proxy listener has TLS. Not from the registry: the hub's own.
+    proxy: bool = False
+    slots: int = 0
+    share: int = 0
+    tls: bool = False
 
 
 def nick_safe(name: str) -> str:
