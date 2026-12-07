@@ -1096,6 +1096,51 @@ They do show, indirectly, that the flows this item describes work between the ta
   - Both had TLS, so their client connections used it (§2.4).
   - The driver turns compression off, so no `ZL1` (§4.5).
 
+### Captured through the P8 relay (D20 F1, 2026-12-07)
+
+These come from `tools/p8_relay.py` (#164), which ends TLS on both sides and logs both directions
+with file data reduced to its length. They were recorded in CI run 47779738467, as artifacts
+`transfers-nmdc-asyncio` and `interop-eiskaltdcpp-nmdc-asyncio` under `relayed/p8/`. The clients
+were EiskaltDC++ 2.6.4 ([CAP-eiskaltdcpp-2.6.2]'s driver), AirDC++ web 2.14.0 and ncdc 1.23.1, all
+on loopback through the sublevels hub over plain NMDC.
+
+- **TLS (§2.4).** Every connection used TLS 1.3 with `TLS_AES_256_GCM_SHA384`. Each accepting side
+  presented a self-signed certificate. The relay didn't ask for client certificates, so whether a
+  connecting side presents one is not shown here (§2.4's AirDC++ requirement stays [OBS-AIR]).
+- **`$Lock` (§3.3).** The `Ref=` part is sent only by the connecting side, and its form differs:
+  - EiskaltDC++ and AirDC++: `$Lock EXTENDEDPROTOCOLABCABCABCABCABCABC Pk=DCPLUSPLUS<version>Ref=<hub
+    ip>:<port>|`, with **no separator** between the version and `Ref=`;
+  - ncdc: `$Lock EXTENDEDPROTOCOL/wut? Pk=ncdc-1.23.1,Ref=<hub ip>:<port>|`, with a comma;
+  - the accepting side's `$Lock` has no `Ref=`.
+
+  So a reader of `Pk=` takes everything up to `Ref=`, or up to a comma. A P8 sender writes
+  `Pk=sublevels<version>` followed by `Ref=` only when connecting.
+- **`$Supports` (§3.4).** The features sent:
+  - EiskaltDC++ 2.6.4: `MiniSlots XmlBZList ADCGet TTHL TTHF`, with a **trailing space** before `|`;
+  - AirDC++ 2.14.0: `MiniSlots XmlBZList ADCGet TTHL TTHF ZLIG`, also with a trailing space;
+  - ncdc 1.23.1: `MiniSlots XmlBZList ADCGet TTHL TTHF`, without the trailing space.
+
+  So a reader must ignore empty tokens.
+- **Order (§3.2).** It matches §3.2: the connecting side sends `$MyNick` and `$Lock`, the accepting
+  side answers with its own, then each side sends `$Supports`, `$Direction` and `$Key`. In these
+  runs the downloader's three came first, about 40 ms after the locks.
+- **`$Direction` (§3.5).**
+  - An uploader with nothing to fetch sent `Upload <n>`. ncdc's `<n>` was `0`, and the DC++ family
+    sent a random number.
+  - The downloader sent `Download <n>` with a random number.
+- **Requests (§4).** Every request was `$ADCGET file TTH/<root> <start> <bytes>` or `tthl … 0 -1`.
+  No legacy `$Get` was sent, and no `ZL1` appeared, even between two peers that both list `ZLIG`
+  (not captured yet).
+  - **EiskaltDC++ as the downloader:** `tthl` first, then segments of 64 KiB, 64 KiB, 128 KiB,
+    256 KiB and 384 KiB, each about twice the last and capped by what remained, back to back.
+  - **AirDC++ as the downloader:** `tthl` first, then the whole 1 MiB file in one request.
+  - **ncdc as the downloader:** no `tthl` in these runs (the tree came from an earlier connection),
+    then 256 KiB, 256 KiB and 512 KiB, about 0.5 s apart.
+- **`tthl` (P12 §3).** For a 1 MiB file, every uploader answered with **384 bytes**, which is 16
+  hashes. That is a 64 KiB block size, P12's minimum.
+- **Ending.** The downloader closed the connection when it had nothing more to fetch, and the uploader
+  closed in turn. No `$MaxedOut` or `$Error` happened in these runs.
+
 ## To capture
 
 **How to capture.** Client connections need their own captures. Two ways work as a black box:

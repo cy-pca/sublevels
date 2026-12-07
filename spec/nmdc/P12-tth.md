@@ -66,6 +66,11 @@ No GPL source is needed or used.
 - **Hashing large files:** stream them. Never read the whole file. Keep a cache keyed by path,
   size and mtime (native clients) or by TX.WTF file id and checksum (TX.WTF storage).
 
+## Captured
+
+- **For a 1 MiB file,** EiskaltDC++ 2.6.4, AirDC++ 2.14.0 and ncdc 1.23.1 each answered `tthl` with 384
+  bytes, 16 hashes, so 64 KiB blocks (P8 "Captured through the P8 relay").
+
 ## To capture
 
 - The `tthl` block size and hash count that EiskaltDC++, AirDC++ and ncdc send for files of 0 B,
