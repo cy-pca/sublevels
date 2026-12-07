@@ -1,7 +1,7 @@
 """End-to-end file transfers through the hub, with real clients as black boxes (M1): users see
 each other and download each other's files, over plain NMDC or over NMDCS.
 
-    python interop/transfers.py --airdcppd PATH [--ncdc PATH] [--tls] [--out DIR]
+    python interop/transfers.py --airdcppd PATH [--ncdc PATH] [--tls] [--p8-capture] [--out DIR]
 
 The hub runs alone (tools/run_hub.py) with a plain and a TLS listener and its capture on. Three
 users share one file each (1 MiB of random bytes, named after them):
@@ -22,6 +22,9 @@ NMDC. Checks:
        ncdcA   <- ncdcC   (active <- passive)
   3. with --tls: AirDC++ refuses a wrong keyprint (keyprint_mismatch), and a plain AirDC++ session
      is redirected by $ForceMove and follows it to NMDCS.
+
+With --p8-capture every client-to-client connection goes through the hub's logging relay
+(tools/p8_relay.py), which writes them, decrypted, to OUT/p8 for P8's "To capture".
 """
 
 from __future__ import annotations
@@ -120,7 +123,7 @@ def dc_download(dc: Airdcpp, name: str) -> str:
     return json.dumps(out)[:120]
 
 
-async def run(airdcppd: str, ncdc_bin: str, tls: bool, out: str) -> int:
+async def run(airdcppd: str, ncdc_bin: str, tls: bool, out: str, p8_capture: bool = False) -> int:
     root = tempfile.mkdtemp(prefix="sublevels-transfers-")
     cap = os.path.join(out, "capture")
     os.makedirs(cap, exist_ok=True)
@@ -138,8 +141,9 @@ async def run(airdcppd: str, ncdc_bin: str, tls: bool, out: str) -> int:
         env["SUBLEVELS_TLS_REQUIRED"] = "1"
     stats_path = os.path.join(out, "hub-stats.json")
     hub_log = open(os.path.join(out, "hub.log"), "w")
+    relay = ["--p8-relay", os.path.join(out, "p8")] if p8_capture else []
     hub = subprocess.Popen([sys.executable, os.path.join(SERVER, "tools", "run_hub.py"),
-                            "--stats", stats_path], env=env, stdout=hub_log,
+                            "--stats", stats_path, *relay], env=env, stdout=hub_log,
                            stderr=subprocess.STDOUT)
     clients: list[Ncdc] = []
     dc = None
@@ -324,7 +328,9 @@ if __name__ == "__main__":
     p.add_argument("--airdcppd", required=True)
     p.add_argument("--ncdc", default=shutil.which("ncdc") or "ncdc")
     p.add_argument("--tls", action="store_true", help="every client over NMDCS; the hub TLS-only")
+    p.add_argument("--p8-capture", action="store_true",
+                   help="client-to-client connections through the hub's logging relay")
     p.add_argument("--out", default="transfers-out")
     a = p.parse_args()
     os.makedirs(a.out, exist_ok=True)
-    sys.exit(asyncio.run(run(a.airdcppd, a.ncdc, a.tls, os.path.abspath(a.out))))
+    sys.exit(asyncio.run(run(a.airdcppd, a.ncdc, a.tls, os.path.abspath(a.out), a.p8_capture)))
