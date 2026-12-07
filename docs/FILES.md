@@ -141,6 +141,29 @@ peer for interop CI against eiskaltdcpp, ncdc and AirDC++, both ways and in both
     list. It is never the file contents.
   - It is rebuilt when a root changes. For TX.WTF roots, TTH is stored per file (2.6).
 
+### 2.4a Interim, until TX.WTF has folders, streaming and content hashes (F2, 2026-12-07)
+
+Until cy-pca/txwtf#43 (`UserFile.path`), #44 (streaming and Range) and #45 (content hashes) land:
+
+- **A TX.WTF share root is a tag:** `{kind: txwtf, tag: <TX.WTF tag>}`, plus `sublevels:downloads`
+  if the user shares their downloads.
+  - A file's place under the root is the path in its `blob_metadata` if it has one (sublevels'
+    downloads do), otherwise `<root>/<original name>`. Names are de-duplicated as in P8 §6.2.
+- **Sharing rules:**
+  - **Opt-in only:** nothing is shared unless the user names it as a share root. The client says
+    that shared files become downloadable by anyone on the hub.
+  - **Only the account's own files** (`UserFile.user_id`), never group-shared or global files owned
+    by others.
+  - **Never soft-deleted or encrypted files.** End-to-end share roots (§2.6) come later. Both are
+    checked when the index is built and again when serving, so a file deleted in TX.WTF stops being
+    served at once.
+- **Range reads:**
+  - On the filesystem backend, files are read in place at offsets. The resolved path must stay under
+    the storage base, and is opened read-only.
+  - Other backends read the whole file, with a 64 MiB cap and a small cache per proxy. Above the cap
+    the file is answered "File Not Available" (P8 §4.6).
+- **TTH cache:** in the hub's database, keyed by (user id, file id, sha256).
+
 ### 2.5 Where the bytes come from and go to
 
 | Client's location | NMDC peer downloads (an upload from us) | We download from an NMDC peer |
