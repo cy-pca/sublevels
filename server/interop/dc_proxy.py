@@ -16,8 +16,8 @@ its tree, in segments:
 
 For each, the proxy downloads the file: the hub sends the client ``$ConnectToMe proxied
 <proxy>:<port>S`` and the client connects in over TLS, active or passive. Checks:
-  1. an active client's file is found by the proxy's search for its TTH (a passive client never
-     answers a passive search, P8 §7.1: its file is downloaded by TTH alone);
+  1. every client's file is found by the proxy's search for its TTH: the proxy searches actively
+     (P5 §6.3), so passive clients answer too, by UDP to the proxy's port;
   2. the download completes, over TLS, with the tree (tthl) and every block checked against it;
   3. the file's SHA-256 and TTH equal the source's.
 findings.md says, per client, what the P8 captures show (the handshake, the features, the
@@ -290,8 +290,8 @@ def run(airdcppd: str, ncdc_bin: str, eiskalt: str, out: str) -> int:
         os.makedirs(dl)
         for label, nick, data, active in sources:
             path = os.path.join(dl, f"{nick}.bin")
-            got = hub.fetch(nick, T.tth(data), len(data), path, search=active)
-            judge(label, nick, data, path, got, active)
+            got = hub.fetch(nick, T.tth(data), len(data), path, search=True)
+            judge(label, nick, data, path, got, True)
     finally:
         for d in drivers:
             d.quit()

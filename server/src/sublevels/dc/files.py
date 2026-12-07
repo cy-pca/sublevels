@@ -2,8 +2,8 @@
 rpc.py exports them as ``sublevels.files.search``, ``sublevels.files.results`` and
 ``sublevels.files.queue``. Each answers ``{"ok": True, …}`` or ``{"ok": False, "error": …}``.
 
-- **search** sends the caller's search as its proxy's passive ``$Search`` (P4 §1) and returns the
-  search's id.
+- **search** sends the caller's search as its proxy's active ``$Search`` (P4 §1, P5 §6.3) and
+  returns the search's id.
 - **results** gives that search's file results so far, one row per TTH with every user who has it
   (so a download can use them all as sources), largest number of sources first.
 - **queue** lists, adds (``{tth, size, name, sources, folder}``), removes and retries downloads

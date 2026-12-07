@@ -21,9 +21,11 @@ all of them:
   metadata address. ``$RevConnectToMe``: the hub answers ``$ConnectToMe`` with the proxy's address.
   Either way the handshake decides who downloads (P8 §3.6); a proxy that ends up uploading has
   nothing shared yet (F2) and serves an empty list (serve.py).
-- **Search.** :meth:`Proxy.search` sends the client's search as the proxy's passive ``$Search``;
-  ``$SR`` for the proxy comes back through the hub (:meth:`ProxyManager.sr`), under the hub's
-  per-target limits, and is kept for the client to read.
+- **Search** (P5 §6.3). :meth:`Proxy.search` sends the client's search as the proxy's active
+  ``$Search <proxy address> …``, to passive users too. ``$SR`` comes by UDP to the proxy's port
+  (the TCP listener's number; :meth:`ProxyManager.udp_sr`), each to every proxy whose search in the
+  last 30 s it answers by TTH or terms, or through the hub (:meth:`ProxyManager.sr`), under the
+  hub's per-responder limits, and is kept for the client to read.
 - **Caps** per account (Q4, P8 §8): ``dc_proxy_downloads`` files at once, ``dc_proxy_connects``
   connection requests a minute (more wait), ``dc_proxy_rate`` bytes a second downloaded.
 - **Analytics** (D14): ``bytes_relay.proxy`` (``bytes.relay{mode=proxy}``), transfers, refusals
@@ -115,7 +117,8 @@ class Proxy:
                                 now=manager.clock())
         self.last_search = -1e9
         self.search_id = 0
-        self.sr_sent: dict[str, int] = {}
+        self.searches: deque[tuple[int, float, list[str], str]] = deque(maxlen=16)
+        self.sr_sent: dict[tuple[int, str], int] = {}  # (search, responder) -> results kept
         self.results: deque[tuple[int, S.Result]] = deque(maxlen=RESULTS)
         self.tasks: set[asyncio.Task] = set()
         self.stats = Stats()
@@ -186,7 +189,8 @@ class Proxy:
 
     def search(self, terms: str = "", *, type_: str | int = "any", size: int = 0,
                max_size: bool = False, tth: str = "") -> int:
-        """Send the client's search as the proxy's passive ``$Search`` (P4 §1); returns its id,
+        """Send the client's search as the proxy's active ``$Search <proxy address> …`` (P4 §1,
+        P5 §6.3): results come by UDP to the proxy's port, or through the hub. Returns its id,
         which its results carry. Raises ValueError for a bad query or too many searches."""
         q = S.query(terms, type_=type_, size=size, max_size=max_size, tth=tth)
         now = self.manager.clock()
@@ -194,9 +198,29 @@ class Proxy:
             raise ValueError("searching too often")
         self.search_id += 1
         self.last_search = now
-        self.sr_sent.clear()
+        terms, want = S.terms_of(q)
+        self.searches.append((self.search_id, now, terms, want))
+        self.sr_sent = {k: v for k, v in self.sr_sent.items()
+                        if any(k[0] == s[0] for s in self.searches)}
         self.manager.hub.proxy_search(self, q)
         return self.search_id
+
+    def take(self, r: S.Result) -> int:
+        """Keep R for each of this proxy's searches in the last 30 s that it answers, at most
+        ``sr_per_target`` from one responder each (P4 §2's limits); returns how many kept it."""
+        lim = self.manager.hub.limits
+        now = self.manager.clock()
+        kept = 0
+        for sid, t, terms, tth in self.searches:
+            if now - t > lim.sr_window or not S.answers(r, terms, tth):
+                continue
+            k = (sid, r.nick.casefold())
+            if self.sr_sent.get(k, 0) >= lim.sr_per_target:
+                continue
+            self.sr_sent[k] = self.sr_sent.get(k, 0) + 1
+            self.results.append((sid, r))
+            kept += 1
+        return kept
 
     def results_since(self, after: int = 0) -> list[S.Result]:
         return [r for sid, r in self.results if sid > after]
@@ -229,6 +253,7 @@ class ProxyManager:
         self.port = 0
         self.tls = bool(cert)
         self._sweeper: asyncio.Task | None = None
+        self._udp = None
         self.store = None  # storage.TxwtfStore: the embedded TX.WTF's, when there is one
         self.partial_dir = ""  # where partial downloads are written (the state directory)
 
@@ -247,6 +272,12 @@ class ProxyManager:
                                    check_address=c.dc_proxy_check_address, stats=self.stats)
         self.port = await self.listener.start(host, port)
         self.address = self._public_address()
+        try:  # $SR for the proxies' searches, by UDP on the same port number (P5 §6.3)
+            self._udp, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+                lambda: _Udp(self), local_addr=(host, self.port))
+        except OSError as e:
+            log.warning("dc proxy: no UDP on port %d (%s): search results come through the hub "
+                        "only", self.port, e)
         self._sweeper = asyncio.get_running_loop().create_task(self._sweep_loop())
         if not self.address:
             log.warning("dc proxy: no public address (dc_proxy_address, or public_address's "
@@ -281,6 +312,8 @@ class ProxyManager:
     async def close(self) -> None:
         if self._sweeper is not None:
             self._sweeper.cancel()
+        if self._udp is not None:
+            self._udp.close()
         for p in list(self.proxies.values()):
             self.drop(p, "the hub is stopping", refresh=False)
         if self.listener is not None:
@@ -496,24 +529,55 @@ class ProxyManager:
         self.hub.send(s, f"$ConnectToMe {s.nick} {self.address}{'S' if secure else ''}|")
 
     def sr(self, p: Proxy, s, text: str) -> bool:
-        """A passive search result for P from the NMDC user S (the target removed). False when it
-        is dropped (late, over the limit, or unreadable)."""
-        lim = self.hub.limits
-        if self.clock() - p.last_search > lim.sr_window:
-            self.hub.counters.drop("sr_late")
-            return False
-        sent = p.sr_sent.get(s.key, 0)
-        if sent >= lim.sr_per_target:
-            self.hub.counters.drop("sr_limit")
-            return False
-        p.sr_sent[s.key] = sent + 1
+        """A search result for P from the NMDC user S through the hub (the target removed).
+        False when it is dropped (unreadable, late, unasked for, or over the limit)."""
         r = S.parse_sr(text)
         if r is None or r.nick != s.nick:
             self.hub.counters.drop("proxy_sr_bad")
             return False
-        p.results.append((p.search_id, r))
+        if not p.take(r):
+            self.hub.counters.drop("sr_late")
+            return False
         self.hub.counters.add("sr")
         return True
+
+    def udp_sr(self, data: bytes, addr) -> int:
+        """``$SR`` datagrams to the proxy port (P5 §6.3): each result goes to every proxy whose
+        search in the last 30 s it answers. The responder must be online; with the address check
+        on, the datagram must come from its hub address. Returns the results kept."""
+        kept = 0
+        for raw in data.split(b"|")[:8]:
+            if not raw.startswith(b"$SR "):
+                continue
+            r = S.parse_sr(self.hub.codepage.decode(raw[4:]))
+            if r is None:
+                self.hub.counters.drop("proxy_sr_bad")
+                continue
+            u = self.hub.users.get(self._nick_key(r.nick))
+            if u is None:
+                self.hub.counters.drop("proxy_sr_offline")
+                continue
+            if self.hub.config.dc_proxy_check_address and addr and addr[0] != u.ip:
+                self.hub.counters.drop("proxy_sr_address")
+                continue
+            n = sum(p.take(r) for p in self.proxies.values())
+            if not n:
+                self.hub.counters.drop("proxy_sr_unasked")
+            kept += n
+        if kept:
+            self.hub.counters.add("sr_udp", kept)
+        return kept
+
+
+class _Udp(asyncio.DatagramProtocol):
+    def __init__(self, manager: ProxyManager):
+        self.manager = manager
+
+    def datagram_received(self, data: bytes, addr) -> None:
+        try:
+            self.manager.udp_sr(data[:16384], addr)
+        except Exception:  # noqa: BLE001 - one bad datagram never stops the endpoint
+            log.exception("dc proxy: a UDP $SR failed")
 
 
 def cert_for(hub, state_dir: str) -> tuple[str, str]:
