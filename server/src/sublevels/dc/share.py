@@ -19,16 +19,20 @@ files it shares, where each sits in its share, and each one's Tiger Tree Hash.
 from __future__ import annotations
 
 import asyncio
+import bz2
 import logging
 import re
 import time
 from dataclasses import dataclass, field
+from xml.sax.saxutils import escape as _xml_escape
 
+from .. import __version__
 from . import tth as T
 
 log = logging.getLogger("sublevels.dc")
 
 MAX_WHOLE = 64 << 20  # a file read whole (not on the filesystem backend) is at most this big
+RE1_MAX = 100_000  # a partial list with RE1 is cut off here (P8 §6.4)
 _BAD = re.compile(r"[/\\|\x00-\x1f\x7f]")
 
 
@@ -71,6 +75,76 @@ class ShareIndex:
     def __post_init__(self):
         self.by_tth = {e.tth: e for e in self.entries}
         self.by_path = {e.path.casefold(): e for e in self.entries}
+        self._xml: dict[str, bytes] = {}
+        # the directory tree: "a/b" (casefolded) -> ([subdirectory names], [entries]); "" is the top
+        self.dirs: dict[str, tuple[list[str], list[Entry]]] = {"": ([], [])}
+        for e in self.entries:
+            parts = e.path.split("/")
+            for i in range(len(parts) - 1):
+                parent = "/".join(parts[:i]).casefold()
+                key = "/".join(parts[:i + 1]).casefold()
+                if key not in self.dirs:
+                    self.dirs[key] = ([], [])
+                    self.dirs[parent][0].append(parts[i])
+            self.dirs["/".join(parts[:-1]).casefold()][1].append(e)
+
+    def drop(self, e: Entry) -> None:
+        """Take E out (it is no longer shared: the serve-time check found so); lists rebuild."""
+        if self.by_tth.get(e.tth) is e:
+            del self.by_tth[e.tth]
+        self.by_path.pop(e.path.casefold(), None)
+        if e in self.entries:
+            self.entries.remove(e)
+        d = self.dirs.get("/".join(e.path.split("/")[:-1]).casefold())
+        if d is not None and e in d[1]:
+            d[1].remove(e)
+        self._xml.clear()
+
+    # -- file lists (P8 §6.1, §6.2, §6.4) ---------------------------------------------------------
+
+    def _write(self, out: list[str], key: str, depth: int, recursive: bool, budget: list[int]):
+        subs, files = self.dirs.get(key, ([], []))
+        pad = "\t" * depth
+        for e in files:
+            out.append(f'{pad}<File Name={_attr(e.name)} Size="{e.size}" TTH="{e.tth}"/>\r\n')
+            budget[0] -= 1
+        for name in subs:
+            sub = f"{key}/{name.casefold()}" if key else name.casefold()
+            has = bool(self.dirs[sub][0] or self.dirs[sub][1])
+            budget[0] -= 1
+            if not recursive or not has:
+                out.append(f'{pad}<Directory Name={_attr(name)}'
+                           f'{" Incomplete=\"1\"" if has else ""}/>\r\n')
+            elif budget[0] <= 0:
+                out.append(f'{pad}<Directory Name={_attr(name)} Incomplete="1"/>\r\n')
+            else:
+                out.append(f"{pad}<Directory Name={_attr(name)}>\r\n")
+                self._write(out, sub, depth + 1, recursive, budget)
+                out.append(f"{pad}</Directory>\r\n")
+
+    def listing(self, cid: str, base: str = "/", recursive: bool = True) -> bytes | None:
+        """The XML list of BASE (``/`` for all, else ``/dir/…/``), or None when BASE isn't a
+        directory of the share. ``/`` with RECURSIVE is the full list (files.xml)."""
+        key = "/".join(p for p in base.strip("/").split("/") if p).casefold()
+        if key not in self.dirs:
+            return None
+        cache = f"{key}\x00{recursive}\x00{cid}"
+        if cache in self._xml:
+            return self._xml[cache]
+        out = ['<?xml version="1.0" encoding="utf-8" standalone="yes"?>\r\n',
+               f'<FileListing Version="1" CID={_attr(cid)} Base={_attr(base)} '
+               f'Generator="sublevels {__version__}">\r\n']
+        self._write(out, key, 1, recursive, [RE1_MAX if key or not recursive else 1 << 62])
+        out.append("</FileListing>\r\n")
+        data = "".join(out).encode("utf-8")
+        self._xml[cache] = data
+        return data
+
+    def files_xml_bz2(self, cid: str) -> bytes:
+        k = f"bz2\x00{cid}"
+        if k not in self._xml:
+            self._xml[k] = bz2.compress(self.listing(cid))
+        return self._xml[k]
 
     @property
     def size(self) -> int:
@@ -78,6 +152,10 @@ class ShareIndex:
 
     def skip(self, why: str) -> None:
         self.skipped[why] = self.skipped.get(why, 0) + 1
+
+
+def _attr(v: str) -> str:
+    return '"' + _xml_escape(v, {'"': "&quot;", "'": "&apos;"}) + '"'
 
 
 def clean(name: str) -> str:

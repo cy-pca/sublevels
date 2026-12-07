@@ -64,7 +64,8 @@ async def serve_empty(peer: Peer, cid: str, *, idle: float = IDLE) -> int:
                 continue
             zl = "ZL1" in p[4:] and type_ != "file" or (ident == "files.xml" and "ZL1" in p[4:])
             head = f"$ADCSND {type_} {adc_escape(ident)} 0 {len(data)}{' ZL1' if zl else ''}|"
-            s.write(head.encode("utf-8"), zlib.compress(data) if zl else data)
+            s.write(head.encode("utf-8"))
+            s.write_data(zlib.compress(data) if zl else data)
             await s.drain()
             served += 1
     finally:
