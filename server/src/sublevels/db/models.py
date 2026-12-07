@@ -174,6 +174,21 @@ class HublistPing(Model, table=True):
     ok: bool
 
 
+# -- the share index (D20 F2, docs/FILES.md §2.4, §2.6) ------------------------------------------
+
+class ShareFile(Model, table=True):
+    """A shared TX.WTF file's Tiger Tree Hash (P12), cached per file and content: the hub hashes a
+    server-readable file once, and again only when its SHA-256 changes. Until TX.WTF keeps content
+    hashes itself (cy-pca/txwtf#45), they are kept here."""
+    __tablename__ = "share_files"
+    user_id: int = Field(sa_column=sa.Column(sa.BigInteger, primary_key=True, autoincrement=False))
+    file_id: int = Field(sa_column=sa.Column(sa.BigInteger, primary_key=True, autoincrement=False))
+    sha256: str = Field(max_length=64)
+    size: int = Field(sa_type=sa.BigInteger)
+    tth: str = Field(max_length=39, index=True)
+    hashed_at: float = Field(sa_type=Time)
+
+
 # -- bookkeeping ----------------------------------------------------------------------------------
 
 class Meta(Model, table=True):
@@ -185,4 +200,4 @@ class Meta(Model, table=True):
 
 TABLES = {m.__tablename__: m.__table__ for m in (Connection, OperatorAction, AnalyticsSample,
                                                   Account, Ban, Document, HublistEntry,
-                                                  HublistPing, Meta)}
+                                                  HublistPing, ShareFile, Meta)}
