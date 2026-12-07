@@ -108,7 +108,8 @@ for backend in ftxui tvision; do
   missing=()
   for w in "01 Speak to Me.flac" "22.0 MiB" "alice, bob" "[ Download ]" "Transfers" \
            "02 Breathe.flac" "1.0 MiB of 28.6 MiB" "waiting (60 s)" "Finished" \
-           "/Downloads/Music/04 Time.flac" "nobody has it" "[ Retry ]"; do
+           "/Downloads/Music/04 Time.flac" "nobody has it" "[ Retry ]" "Sharing" \
+           "downloaded by anyone on this hub" "sharing 12 files, 340.0 MiB" "[ Share ]"; do
     grep -qF -- "$w" "$out" || missing+=("$w")
   done
   if grep -q "warning" "$out"; then missing+=("(a warning)"); fi

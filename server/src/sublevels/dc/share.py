@@ -33,6 +33,14 @@ log = logging.getLogger("sublevels.dc")
 
 MAX_WHOLE = 64 << 20  # a file read whole (not on the filesystem backend) is at most this big
 RE1_MAX = 100_000  # a partial list with RE1 is cut off here (P8 §6.4)
+# P8 §7.1's search types 2-7, by extension
+TYPE_EXTENSIONS = {t: frozenset(v.split()) for t, v in {
+    2: "mp3 mp2 m4a aac flac alac ape ogg oga opus wav wma aif aiff mid midi mod s3m xm it",
+    3: "zip rar 7z tar gz tgz bz2 xz zst ace arj lha lzh cab",
+    4: "txt nfo pdf doc docx odt rtf htm html xls xlsx ods ppt pptx odp epub chm md",
+    5: "exe com msi bat cmd sh apk deb rpm dmg",
+    6: "jpg jpeg png gif bmp tif tiff webp svg ico psd heic",
+    7: "avi mkv mp4 m4v mov wmv flv webm mpg mpeg vob ogm ts m2ts 3gp"}.items()}
 _BAD = re.compile(r"[/\\|\x00-\x1f\x7f]")
 
 
@@ -139,6 +147,69 @@ class ShareIndex:
         data = "".join(out).encode("utf-8")
         self._xml[cache] = data
         return data
+
+    # -- answering searches (P8 §7.1) -------------------------------------------------------------
+
+    def search(self, query: str, limit: int) -> list[tuple[str, int | None, str]]:
+        """P4 §1's QUERY against the share: up to LIMIT (path, size or None for a directory,
+        TTH or "") results. A term matches when it falls within one name of the path (the file's,
+        or a directory's above it), case-insensitively; every term must match. Directories match
+        by their own path; a minimum size leaves them out. Types 2-7 keep files by extension, 8
+        directories only, 9 the file whose TTH is the pattern."""
+        fields = query.split("?", 4)
+        if len(fields) != 5:
+            return []
+        sizelimit, ismax, size_s, type_s, pattern = fields
+        try:
+            size, type_ = int(size_s), int(type_s)
+        except ValueError:
+            return []
+        if type_ == 9:
+            e = self.by_tth.get(pattern[4:].upper()) if pattern.startswith("TTH:") else None
+            return [(e.path, e.size, e.tth)] if e is not None else []
+        terms = [t.casefold() for t in pattern.split("$") if t]
+        if not terms:
+            return []
+        exts = TYPE_EXTENSIONS.get(type_)
+
+        def names_match(parts: list[str]) -> bool:
+            low = [p.casefold() for p in parts]
+            return all(any(t in n for n in low) for t in terms)
+
+        def size_ok(n: int) -> bool:
+            if sizelimit != "T":
+                return True
+            return n <= size if ismax == "T" else n >= size
+
+        out: list[tuple[str, int | None, str]] = []
+        if type_ in (1, 8) and not (sizelimit == "T" and ismax == "F"):
+            for key, (subs, files) in self.dirs.items():
+                if not key:
+                    continue
+                path = self._dir_path(key)
+                if names_match(path.split("/")):
+                    out.append((path, None, ""))
+                    if len(out) >= limit:
+                        return out
+        if type_ == 8:
+            return out
+        for e in self.entries:
+            if exts is not None and e.name.rsplit(".", 1)[-1].casefold() not in exts:
+                continue
+            if size_ok(e.size) and names_match(e.path.split("/")):
+                out.append((e.path, e.size, e.tth))
+                if len(out) >= limit:
+                    break
+        return out
+
+    def _dir_path(self, key: str) -> str:
+        """A directory's path as shared (its names' own case), from its casefolded key."""
+        parts, cur = [], ""
+        for low in key.split("/"):
+            name = next(n for n in self.dirs[cur][0] if n.casefold() == low)
+            parts.append(name)
+            cur = f"{cur}/{low}" if cur else low
+        return "/".join(parts)
 
     def files_xml_bz2(self, cid: str) -> bytes:
         k = f"bz2\x00{cid}"

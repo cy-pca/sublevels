@@ -1991,6 +1991,11 @@ class Hub:
         s.sr_sent.clear()
         n = self.group_send(group, self._enc(out), s)
         self.counters.add("search_fanout", n)
+        if self.dc is not None:  # the DC proxies' shares answer too (F2, P8 §7)
+            if addr.startswith("Hub:"):
+                self.dc.search_in(query, reply_to=s)
+            else:
+                self.dc.search_in(query, address=(s.ip, int(port)))
 
     def _sr(self, s: Session, text: str) -> None:
         rest = text[len("$SR "):-1]
@@ -2039,6 +2044,7 @@ class Hub:
             raise ValueError("a malformed search")
         self.counters.add("search_active")
         n = self.group_send(SEARCH, self._enc(f"$Search {self.dc.address} {query}|"))
+        self.dc.search_in(query, searcher_proxy=proxy)
         self.counters.add("search_fanout", n)
         return n
 
