@@ -228,7 +228,7 @@ jobs:
           python-version: '3.12'
       - uses: ./.github/actions/setup-cvcpkg
         if: matrix.transport == 'engine'
-      - name: The engine (pycvc 4.0.11 from cvcpkg; the hub runs on its python)
+      - name: The engine (pycvc 4.0.13 from cvcpkg; the hub runs on its python)
         if: matrix.transport == 'engine'
         run: |
           bash server/ci/install.sh ~/sublevels-ci
@@ -278,7 +278,7 @@ jobs:
           python-version: '3.12'
       - uses: ./.github/actions/setup-cvcpkg
         if: matrix.transport == 'engine'
-      - name: The engine (pycvc 4.0.11 from cvcpkg; the hub runs on its python)
+      - name: The engine (pycvc 4.0.13 from cvcpkg; the hub runs on its python)
         if: matrix.transport == 'engine'
         run: |
           bash server/ci/install.sh ~/sublevels-ci
@@ -348,7 +348,7 @@ jobs:
         with:
           python-version: '3.12'
       - uses: ./.github/actions/setup-cvcpkg
-      - name: The engine (pycvc 4.0.11 from cvcpkg; the hub runs on its python)
+      - name: The engine (pycvc 4.0.13 from cvcpkg; the hub runs on its python)
         if: matrix.transport == 'engine'
         run: |
           bash server/ci/install.sh ~/sublevels-ci
@@ -410,7 +410,7 @@ jobs:
         with:
           python-version: '3.12'
       - uses: ./.github/actions/setup-cvcpkg
-      - name: The engine (pycvc 4.0.11 from cvcpkg; the hub runs on its python)
+      - name: The engine (pycvc 4.0.13 from cvcpkg; the hub runs on its python)
         run: |
           bash server/ci/install.sh ~/sublevels-ci
           echo "PY=$HOME/sublevels-ci/deps/bin/python3.12" >> "$GITHUB_ENV"
@@ -491,7 +491,7 @@ jobs:
           python-version: '3.12'
       - uses: ./.github/actions/setup-cvcpkg
         if: matrix.transport == 'engine'
-      - name: The engine (pycvc 4.0.11 from cvcpkg; the hub runs on its python)
+      - name: The engine (pycvc 4.0.13 from cvcpkg; the hub runs on its python)
         if: matrix.transport == 'engine'
         run: |
           bash server/ci/install.sh ~/sublevels-ci
@@ -612,7 +612,7 @@ jobs:
           python-version: '3.12'
       - uses: ./.github/actions/setup-cvcpkg
         if: matrix.transport == 'engine'
-      - name: The engine (pycvc 4.0.11 from cvcpkg; the hub runs on its python)
+      - name: The engine (pycvc 4.0.13 from cvcpkg; the hub runs on its python)
         if: matrix.transport == 'engine'
         run: |
           bash server/ci/install.sh ~/sublevels-ci
@@ -635,8 +635,8 @@ jobs:
 
   bridge-e2e:
     # The room bridge through libcvc's real host code (server/interop/bridge_e2e.py): `sublevels
-    # serve` (arisrvx 4.0.11, the bridged-users API) with an NMDC client "zed", and an Ariadne client
-    # (arigl 4.0.11 in conference mode running server/interop/bridge_client.ari, under cvcpkg's Xvfb
+    # serve` (arisrvx 4.0.13, the bridged-users API) with an NMDC client "zed", and an Ariadne client
+    # (arigl 4.0.13 in conference mode running server/interop/bridge_client.ari, under cvcpkg's Xvfb
     # and Mesa) in the same room: the room lists zed, chat goes both ways, and a direct message
     # gets its reply.
     name: bridge-e2e (${{ matrix.transport }})
@@ -649,7 +649,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-cvcpkg
-      - name: Install arisrvx, pycvc and arigl 4.0.11, Xvfb and Mesa (cvcpkg)
+      - name: Install arisrvx, pycvc and arigl 4.0.13, Xvfb and Mesa (cvcpkg)
         run: ARIGL=1 bash server/ci/install.sh ~/sublevels-ci
       - name: Xvfb
         run: |
@@ -683,7 +683,7 @@ jobs:
     timeout-minutes: 30
     env:
       # arigl-web for the web page; 4.0.13 (libcvc#1715) runs the shell page's hub app (web_smoke).
-      ARIGL_WEB: "4.0.11+cvc.1"
+      ARIGL_WEB: "4.0.13+cvc.1"
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-cvcpkg

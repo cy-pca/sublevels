@@ -32,9 +32,9 @@ depends:
   build: []
   runtime:
     - name: ari
-      version: ">=4.0.11"
+      version: ">=4.0.13"
     - name: arigl  # the window form (--window); the terminal needs only ari
-      version: ">=4.0.11"
+      version: ">=4.0.13"
   host_tools: []
 
 build:
