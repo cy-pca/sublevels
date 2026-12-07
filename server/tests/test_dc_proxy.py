@@ -260,6 +260,7 @@ def test_a_download_through_the_proxy(cert, tmp_path):
             p, why = m.open(JOE)
             assert why == ""
             answered = []
+            clients = []  # the loop holds tasks weakly: kept here, or a GC can destroy one
 
             async def client():  # src's client: answer each $ConnectToMe by connecting
                 while True:
@@ -267,8 +268,8 @@ def test_a_download_through_the_proxy(cert, tmp_path):
                         if msg.startswith("$ConnectToMe src "):
                             answered.append(msg)
                             assert msg == f"$ConnectToMe src 127.0.0.1:{m.port}S|"
-                            asyncio.get_running_loop().create_task(connect_to(
-                                up, m.port, tls=True, cert=cert[0], key=cert[1]))
+                            clients.append(asyncio.get_running_loop().create_task(connect_to(
+                                up, m.port, tls=True, cert=cert[0], key=cert[1])))
                     await asyncio.sleep(0.02)
 
             ct = asyncio.get_running_loop().create_task(client())
