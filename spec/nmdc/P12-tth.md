@@ -56,8 +56,8 @@ No GPL source is needed or used.
 
 ## 4. Implementation
 
-- **The library:** RHash's **librhash**, which has Tiger and TTH. Its licence is to be confirmed
-  as BSD Zero-Clause (0BSD) before it is packaged.
+- **The library:** RHash's **librhash**, which has Tiger and TTH. Its licence is the BSD
+  Zero-Clause Licence (0BSD), as stated in its COPYING and confirmed on 2026-12-07.
   - One C library for the hub (Python, through ctypes or a small binding) and for libcvc (X6,
     native and wasm).
   - A cvcpkg recipe `rhash`.
