@@ -33,6 +33,14 @@ log = logging.getLogger("sublevels.dc")
 
 MAX_WHOLE = 64 << 20  # a file read whole (not on the filesystem backend) is at most this big
 RE1_MAX = 100_000  # a partial list with RE1 is cut off here (P8 §6.4)
+# P8 §7.1's search types 2-7, by extension
+TYPE_EXTENSIONS = {t: frozenset(v.split()) for t, v in {
+    2: "mp3 mp2 m4a aac flac alac ape ogg oga opus wav wma aif aiff mid midi mod s3m xm it",
+    3: "zip rar 7z tar gz tgz bz2 xz zst ace arj lha lzh cab",
+    4: "txt nfo pdf doc docx odt rtf htm html xls xlsx ods ppt pptx odp epub chm md",
+    5: "exe com msi bat cmd sh apk deb rpm dmg",
+    6: "jpg jpeg png gif bmp tif tiff webp svg ico psd heic",
+    7: "avi mkv mp4 m4v mov wmv flv webm mpg mpeg vob ogm ts m2ts 3gp"}.items()}
 _BAD = re.compile(r"[/\\|\x00-\x1f\x7f]")
 
 
@@ -60,6 +68,11 @@ class Entry:
     size: int
     tth: str  # base32
     storage_key: str
+    # the tthl leaves, kept here only when the hub has no database (else in share_files)
+    leaves: bytes | None = None
+    # the SHA-256 the TTH was computed from: TX.WTF can replace a file's bytes in place under the
+    # same storage key (StorageBackend.update), so the serve-time check compares it (FILES §2.4a)
+    sha256: str = ""
 
     @property
     def name(self) -> str:
@@ -140,6 +153,69 @@ class ShareIndex:
         self._xml[cache] = data
         return data
 
+    # -- answering searches (P8 §7.1) -------------------------------------------------------------
+
+    def search(self, query: str, limit: int) -> list[tuple[str, int | None, str]]:
+        """P4 §1's QUERY against the share: up to LIMIT (path, size or None for a directory,
+        TTH or "") results. A term matches when it falls within one name of the path (the file's,
+        or a directory's above it), case-insensitively; every term must match. Directories match
+        by their own path; a minimum size leaves them out. Types 2-7 keep files by extension, 8
+        directories only, 9 the file whose TTH is the pattern."""
+        fields = query.split("?", 4)
+        if len(fields) != 5:
+            return []
+        sizelimit, ismax, size_s, type_s, pattern = fields
+        try:
+            size, type_ = int(size_s), int(type_s)
+        except ValueError:
+            return []
+        if type_ == 9:
+            e = self.by_tth.get(pattern[4:].upper()) if pattern.startswith("TTH:") else None
+            return [(e.path, e.size, e.tth)] if e is not None else []
+        terms = [t.casefold() for t in pattern.split("$") if t]
+        if not terms:
+            return []
+        exts = TYPE_EXTENSIONS.get(type_)
+
+        def names_match(parts: list[str]) -> bool:
+            low = [p.casefold() for p in parts]
+            return all(any(t in n for n in low) for t in terms)
+
+        def size_ok(n: int) -> bool:
+            if sizelimit != "T":
+                return True
+            return n <= size if ismax == "T" else n >= size
+
+        out: list[tuple[str, int | None, str]] = []
+        if type_ in (1, 8) and not (sizelimit == "T" and ismax == "F"):
+            for key, (subs, files) in self.dirs.items():
+                if not key:
+                    continue
+                path = self._dir_path(key)
+                if names_match(path.split("/")):
+                    out.append((path, None, ""))
+                    if len(out) >= limit:
+                        return out
+        if type_ == 8:
+            return out
+        for e in self.entries:
+            if exts is not None and e.name.rsplit(".", 1)[-1].casefold() not in exts:
+                continue
+            if size_ok(e.size) and names_match(e.path.split("/")):
+                out.append((e.path, e.size, e.tth))
+                if len(out) >= limit:
+                    break
+        return out
+
+    def _dir_path(self, key: str) -> str:
+        """A directory's path as shared (its names' own case), from its casefolded key."""
+        parts, cur = [], ""
+        for low in key.split("/"):
+            name = next(n for n in self.dirs[cur][0] if n.casefold() == low)
+            parts.append(name)
+            cur = f"{cur}/{low}" if cur else low
+        return "/".join(parts)
+
     def files_xml_bz2(self, cid: str) -> bytes:
         k = f"bz2\x00{cid}"
         if k not in self._xml:
@@ -214,26 +290,45 @@ async def _hash(files, f: dict, block_for=T.block_size_for) -> T.Tree:
     return await asyncio.to_thread(go)
 
 
-async def _cached(db, user_id: int) -> dict[int, tuple[str, int, str]]:
-    """file id -> (sha256, size, tth) from the hub's database."""
+async def _cached(db, user_id: int) -> dict[int, tuple[str, int, str, bool]]:
+    """file id -> (sha256, size, tth, whether its leaves are stored) from the hub's database."""
     if db is None:
         return {}
+    import sqlalchemy as sa
+
     from ..db.models import ShareFile
     t = ShareFile.__table__
 
     async def go(conn):
-        rows = (await conn.execute(t.select().where(t.c.user_id == user_id))).mappings().all()
-        return {r["file_id"]: (r["sha256"], r["size"], r["tth"]) for r in rows}
+        rows = (await conn.execute(sa.select(
+            t.c.file_id, t.c.sha256, t.c.size, t.c.tth, t.c.leaves.isnot(None).label("has"))
+            .where(t.c.user_id == user_id))).mappings().all()
+        return {r["file_id"]: (r["sha256"], r["size"], r["tth"], bool(r["has"])) for r in rows}
     return await db.read(go)
 
 
-def _remember(db, user_id: int, f: dict, tth: str, clock) -> None:
+async def stored_leaves(db, user_id: int, e: Entry) -> bytes | None:
+    """E's tthl leaves as indexed: from the entry (no database) or share_files, for its TTH."""
+    if e.leaves is not None or db is None:
+        return e.leaves
+    import sqlalchemy as sa
+
+    from ..db.models import ShareFile
+    t = ShareFile.__table__
+
+    async def go(conn):
+        return (await conn.execute(sa.select(t.c.leaves).where(
+            t.c.user_id == user_id, t.c.file_id == e.file_id, t.c.tth == e.tth))).scalar()
+    return await db.read(go)
+
+
+def _remember(db, user_id: int, f: dict, tth: str, leaves: bytes, clock) -> None:
     if db is None:
         return
     from ..db.models import ShareFile
     t = ShareFile.__table__
     row = {"user_id": user_id, "file_id": f["file_id"], "sha256": f["sha256"],
-           "size": f["size"], "tth": tth, "hashed_at": clock()}
+           "size": f["size"], "tth": tth, "leaves": leaves, "hashed_at": clock()}
 
     async def put(conn):
         await conn.execute(t.delete().where(t.c.user_id == user_id,
@@ -258,7 +353,9 @@ async def build(files, user_id: int, roots: list[Root], *, db=None,
                 idx.skip("name")
                 continue
             c = cache.get(f["file_id"])
-            if c is not None and c[0] == f["sha256"] and c[1] == f["size"] and f["sha256"]:
+            leaves = None
+            if c is not None and c[0] == f["sha256"] and c[1] == f["size"] and f["sha256"] \
+                    and c[3]:
                 tth = c[2]
             else:
                 try:
@@ -269,12 +366,14 @@ async def build(files, user_id: int, roots: list[Root], *, db=None,
                     idx.skip("unreadable")
                     continue
                 tth = T.base32(tree.root)
+                leaves = b"".join(tree.leaves)
                 idx.hashed += 1
-                _remember(db, user_id, f, tth, clock)
+                _remember(db, user_id, f, tth, leaves, clock)
             parent = "/".join(comps[:-1]).casefold()
             names = taken.setdefault(parent, set())
             leaf = _unique(comps[-1], names)
             names.add(leaf.casefold())
             entries.append(Entry(f["file_id"], "/".join(comps[:-1] + [leaf]), f["size"], tth,
-                                 f["storage_key"]))
+                                 f["storage_key"], leaves if db is None else None,
+                                 f["sha256"]))
     return ShareIndex(entries, idx.skipped, idx.hashed)

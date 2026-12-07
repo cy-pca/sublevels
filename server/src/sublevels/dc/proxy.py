@@ -182,7 +182,7 @@ class Proxy:
         if self.manager.store is None or self.user_id is None:
             return False
         return await SharedFilesFor(self.manager).still_shared(
-            self.user_id, entry.file_id, [r.tag for r in self.roots])
+            self.user_id, entry.file_id, [r.tag for r in self.roots], entry.sha256)
 
     def upload_share(self):
         """What a peer downloading from this proxy is served (upload.Share), or None."""
@@ -192,7 +192,11 @@ class Proxy:
         if self.reader is None:
             self.reader = Reader(SharedFilesFor(self.manager))
         return Share(self.index, recheck=self.recheck, reader=self.reader, slots=self.up_slots,
-                     cid=self.cid, on_sent=self._on_sent)
+                     cid=self.cid, leaves=self._leaves, on_sent=self._on_sent)
+
+    async def _leaves(self, entry):
+        from .share import stored_leaves
+        return await stored_leaves(self.manager.hub.db, self.user_id, entry)
 
     async def _on_sent(self, n: int) -> None:
         self.manager.hub.counters.add("bytes_relay.proxy_up", n)
@@ -607,6 +611,47 @@ class ProxyManager:
             return False
         self.hub.counters.add("sr")
         return True
+
+    def search_in(self, query: str, *, reply_to=None, address: tuple[str, int] | None = None,
+                  searcher_proxy=None) -> int:
+        """Answer a search from each proxy's share (P8 §7, F2): to REPLY_TO (an NMDC session, a
+        passive search: through the hub, at most 5 each) or by UDP to ADDRESS (an active one,
+        the searcher's address as the hub sees it: at most 10 each, one $SR a datagram). A proxy
+        never answers its own search (SEARCHER_PROXY). Returns the results sent."""
+        hub = self.hub
+        hub_addr = hub.listed_address() or ""
+        sent = 0
+        for p in self.proxies.values():
+            if p is searcher_proxy or p.index is None or not p.index.entries:
+                continue
+            if hub.users.get(self._nick_key(p.nick)) is not None:
+                # an NMDC user holds the nick, so the proxy isn't listed: a result under that nick
+                # would send the searcher's $ConnectToMe to that user, whatever the answer's path
+                continue
+            limit = 5 if reply_to is not None else 10
+            free, total = p.up_slots.free, p.up_slots.slots
+            for path, size, tth in p.index.search(query, limit):
+                shown = path.replace("/", "\\")
+                if size is None:
+                    body = f"{shown} {free}/{total}\x05TTH:{S.ZERO_TTH}"
+                else:
+                    body = f"{shown}\x05{size} {free}/{total}\x05TTH:{tth}"
+                sr = f"$SR {p.nick} {body} ({hub_addr})|"
+                if searcher_proxy is not None:  # one proxy to another: kept at once, no UDP
+                    r = S.parse_sr(sr[4:-1])
+                    if r is not None and searcher_proxy.take(r):
+                        sent += 1
+                    continue
+                if address is not None:
+                    if self._udp is None:
+                        break
+                    self._udp.sendto(hub._enc(sr), address)
+                else:
+                    hub.send(reply_to, sr)
+                sent += 1
+        if sent:
+            hub.counters.add("proxy_sr_out", sent)
+        return sent
 
     def udp_sr(self, data: bytes, addr) -> int:
         """``$SR`` datagrams to the proxy port (P5 §6.3): each result goes to every proxy whose

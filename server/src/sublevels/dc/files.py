@@ -8,6 +8,8 @@ rpc.py exports them as ``sublevels.files.search``, ``sublevels.files.results`` a
   (so a download can use them all as sources), largest number of sources first.
 - **queue** lists, adds (``{tth, size, name, sources, folder}``), removes and retries downloads
   into the caller's TX.WTF storage (queue.py).
+- **share** gets or sets the caller's share roots (F2, FILES §2.4): TX.WTF tags whose files NMDC
+  users may then browse and download. Nothing is shared until the user names a tag here.
 
 Only signed-in TX.WTF accounts on a hub with the DC proxy and the embedded TX.WTF can download;
 :func:`available` says whether, and why not, for the client to show.
@@ -71,6 +73,42 @@ def results(hub, principal, search_id: int = 0) -> dict:
             row["free"] += r.free
     out = sorted(rows.values(), key=lambda x: (-len(x["sources"]), -x["free"], x["name"]))
     return {"ok": True, "id": sid, "results": out}
+
+
+MAX_ROOTS = 16
+
+
+def share(hub, principal, op: str = "get", roots=None) -> dict:
+    """The caller's share roots: ``get``, or ``set`` with ``[{tag, name?}, …]`` (``[]`` shares
+    nothing). Returns them, with the index's files, bytes, what was left out, and whether it is
+    being built."""
+    from .share import Root
+
+    p, why = _proxy(hub, principal)
+    if p is None:
+        return {"ok": False, "error": why}
+    if op == "set":
+        if not available(hub, principal)["download"]:
+            return {"ok": False, "error": available(hub, principal)["why"]}
+        items = roots if isinstance(roots, (list, tuple)) else []
+        if len(items) > MAX_ROOTS:
+            return {"ok": False, "error": f"at most {MAX_ROOTS} share roots"}
+        try:
+            parsed = [Root.parse(r if isinstance(r, dict) else {"tag": str(r)}) for r in items]
+            names = [r.name.casefold() for r in parsed]
+            if len(set(names)) != len(names):
+                raise ValueError("two share roots with one name")
+            p.set_roots(parsed)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+    elif op != "get":
+        return {"ok": False, "error": f"no share operation {op!r}"}
+    idx = p.index
+    return {"ok": True, "roots": [{"tag": r.tag, "name": r.name} for r in p.roots],
+            "files": len(idx.entries) if idx is not None else 0,
+            "size": idx.size if idx is not None else 0,
+            "skipped": dict(idx.skipped) if idx is not None else {},
+            "building": bool(p.building is not None and not p.building.done())}
 
 
 def queue(hub, principal, op: str = "list", arg=None) -> dict:

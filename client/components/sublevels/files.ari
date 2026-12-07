@@ -18,7 +18,10 @@
 #   (sl-files-load)            the queue into files.active and files.finished
 #   (sl-files-remove ID) (sl-files-retry ID)
 #   (sl-files-folder-save)     the download folder, kept with the client's settings
-#   (sl-files-prefs-load)      the download folder back from them
+#   (sl-files-prefs-load)      the download folder and share roots back from them
+#   (sl-files-share-set TEXT)  share the TX.WTF tags in TEXT ("music, photos=My Photos"; "" for
+#                              none), kept with the client's settings (prefs.share_roots)
+#   (sl-files-share-load)      what the hub shares for this account now
 #   (sl-files-tick)            from the app's on_tick: results while a search is fresh, the queue
 
 meta: { name: sublevels files, min_libcvc: 4.0.11 }
@@ -142,11 +145,60 @@ functions: |
                   (catch (e) ""))
              ""))
     (if (!= (sl-files-text f) "") (state-set "edit.files.folder" (sl-files-text f)) #f)
+    (set sr (if (and r (get-attr r "ok"))
+              (try (get-attr (get-attr (get-attr r "settings") "prefs") "share_roots")
+                   (catch (e) ""))
+              ""))
+    (state-set "edit.files.share" (sl-files-text sr))
     (state-set "files.prefs_loaded" "1")
     #t)
+  ; Sharing (F2): TX.WTF tags whose files NMDC users may browse and download; nothing until the
+  ; user names one. "tag" or "tag=Name", comma separated.
+  (defun sl-files-roots (text)
+    (set roots (list))
+    (for part (string.split (sl-files-text text) ",")
+      (set p (string.trim part))
+      (if (!= p "")
+        (begin
+          (set kv (string.split p "="))
+          (append roots (if (> (length kv) 1)
+                          (dict "tag" (string.trim (nth kv 0)) "name" (string.trim (nth kv 1)))
+                          (dict "tag" p))))
+        #f))
+    roots)
+  (defun sl-files-share-show (r)
+    (if (not (get-attr r "ok"))
+      (return (state-set "files.share_status" (sl-files-text (get-attr r "error")))))
+    (set n (length (get-attr r "roots")))
+    (state-set "files.share_status"
+      (if (= n 0) "nothing is shared"
+        (if (get-attr r "building") "indexing your shared files…"
+          (str-concat "sharing " (str (get-attr r "files")) " files, "
+                      (sl-files-size (get-attr r "size"))))))
+    #t)
+  (defun sl-files-share-set (text)
+    (set r (try (room-call "sublevels.files.share" "set" (sl-files-roots text))
+             (catch (e) (dict "ok" #f "error" (sl-files-text (get-attr e "message"))))))
+    (sl-files-share-show r)
+    (if (and (get-attr r "ok") (!= (sl-files-text (state-get "me.client_id")) ""))
+      (try (room-call "sublevels.guest_settings_set" (state-get "me.client_id")
+                      (dict "prefs" (dict "share_roots" (sl-files-text text))))
+           (catch (e) #f))
+      #f)
+    (state-set "files.share_sent" "1")
+    (get-attr r "ok"))
+  (defun sl-files-share-load ()
+    (set r (try (room-call "sublevels.files.share" "get") (catch (e) #f)))
+    (if r (sl-files-share-show r) #f))
   ; From the app's on_tick: a fresh search's results every 2 s (for 30 s), and the queue every 3 s
   ; while something is downloading, else every 15 s, while the Files view is open.
   (defun sl-files-tick ()
+    ; the share roots kept with the client's settings go to the hub once a session (its proxy
+    ; forgets them when it goes)
+    (if (and (= (state-get "files.can_download") "1") (= (state-get "files.prefs_loaded") "1")
+             (!= (state-get "files.share_sent") "1")
+             (!= (sl-files-text (state-get "edit.files.share")) ""))
+      (sl-files-share-set (state-get "edit.files.share")) #f)
     (if (!= (state-get "ui.view") "Files") (return #f))
     (set now (time-now))
     (if (and (!= (sl-files-text (state-get "files.search_id")) "")
@@ -158,6 +210,7 @@ functions: |
              (> now (float (if (= (sl-files-text (state-get "files.next_load")) "") "0"
                              (state-get "files.next_load")))))
       (begin (sl-files-load)
+             (if (= (state-get "files.can_download") "1") (sl-files-share-load) #f)
              (state-set "files.next_load" (str (+ now (if (= (state-get "files.busy") "1") 3.0 15.0)))))
       #f))
 
@@ -207,6 +260,18 @@ units:
           - { text: "", bind: "files.active.{i}.state" }
           - { text: "", bind: "files.active.{i}.progress" }
           - { text: "", bind: "files.active.{i}.who" }
+      - text: "Sharing"
+        visible_when: (= (state-get "files.can_download") "1")
+      - text: "Files under the TX.WTF tags you name here can be browsed and downloaded by anyone on this hub."
+        visible_when: (= (state-get "files.can_download") "1")
+      - type: group
+        layout: { kind: horizontal }
+        visible_when: (= (state-get "files.can_download") "1")
+        children:
+          - { input_text: "Share tags (music, photos=My Photos)", bind: edit.files.share }
+          - button: Share
+            on: (sl-files-share-set (state-get "edit.files.share"))
+      - { text: "", bind: files.share_status, visible_when: (= (state-get "files.can_download") "1") }
       - text: "Finished"
       - type: table
         id: "{id}_finished"

@@ -9,6 +9,9 @@ on_tick: |
     (begin
       (state-set "files.searched" "pink floyd")
       (state-set "edit.files.folder" "/Downloads/Music")
+      (state-set "files.can_download" "1")
+      (state-set "edit.files.share" "music, photos=My Photos")
+      (state-set "files.share_status" "sharing 12 files, 340.0 MiB")
       (state-set-tree "files.results"
         (list (dict "tth" "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCLNQ" "name" "01 Speak to Me.flac"
                     "path" "Music/Pink Floyd/01 Speak to Me.flac" "size" "23170049"
@@ -30,6 +33,13 @@ windows:
       - include: sl_files_view
         args: { id: files }
 tests:
+  share_roots: |
+    (set r (sl-files-roots "music, photos = My Photos ,, "))
+    (assert (= (length r) 2) (json-encode r))
+    (assert (= (get-attr (nth r 0) "tag") "music"))
+    (assert (= (get-attr (nth r 1) "tag") "photos"))
+    (assert (= (get-attr (nth r 1) "name") "My Photos"))
+    (assert (= (length (sl-files-roots "")) 0))
   sizes: |
     (assert (= (sl-files-size 512) "512 B"))
     (assert (= (sl-files-size 1536) "1.5 KiB"))

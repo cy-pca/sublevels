@@ -40,7 +40,8 @@ ACCOUNTS = ("sublevels.accounts", "sublevels.account_add", "sublevels.account_re
             "sublevels.account_role")
 # NMDC users' files through the caller's DC proxy (D20, P5 §6.5): search, its results, and the
 # download queue into the caller's TX.WTF storage. Signed-in accounts only (Q4).
-FILES = ("sublevels.files.search", "sublevels.files.results", "sublevels.files.queue")
+FILES = ("sublevels.files.search", "sublevels.files.results", "sublevels.files.queue",
+         "sublevels.files.share")
 # Who has been here, and from where (D13), for ops as well as admins (Joe, 2026-11-30).
 PEOPLE = ("sublevels.people", "sublevels.person", "sublevels.geo", "sublevels.console_people",
           "sublevels.console_person", "sublevels.console_geo", "sublevels.series",
@@ -427,6 +428,14 @@ def register(service: Service) -> list[str]:
         folder}, remove <id>, retry <id>."""
         from .dc import files
         return files.queue(service.hub, await acting(service, ctx), str(op or "list"), arg)
+
+    @export(name=FILES[3], clients=True, timeout=10)
+    @with_link
+    async def files_share(ctx, op="get", roots=None):
+        """The caller's share roots (TX.WTF tags; nothing is shared until it names one): get, or
+        set [{tag, name}, …]."""
+        from .dc import files
+        return files.share(service.hub, await acting(service, ctx), str(op or "get"), roots)
 
     @op("sublevels.register_lists")
     async def register_lists(ctx):

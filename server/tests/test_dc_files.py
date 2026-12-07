@@ -159,3 +159,122 @@ def test_a_dropped_proxy_cancels_its_downloads():
 def test_queue_without_a_proxy(op):
     w, m = world(dc_proxy=False)
     assert F.queue(w.hub, JOE, op, 1)["ok"] is False
+
+
+# -- F2: search answers from a share, and the share roots ---------------------------------------
+
+def _index():
+    from sublevels.dc.share import Entry, ShareIndex
+    return ShareIndex([Entry(1, "Music/Pink Floyd/01 Speak.flac", 900, A, "k1"),
+                       Entry(2, "Music/notes.txt", 10, B, "k2"),
+                       Entry(3, "Video/floyd live.mkv", 5000, "C" * 39, "k3")])
+
+
+def test_matching_a_search_against_a_share():
+    idx = _index()
+    q = lambda *a: [(p, s) for p, s, _ in idx.search(*a)]  # noqa: E731
+    assert q("F?F?0?1?floyd", 10) == [("Music/Pink Floyd", None),
+                                     ("Music/Pink Floyd/01 Speak.flac", 900),
+                                     ("Video/floyd live.mkv", 5000)]
+    assert q("F?F?0?2?floyd", 10) == [("Music/Pink Floyd/01 Speak.flac", 900)]  # audio only
+    assert q("F?F?0?8?floyd", 10) == [("Music/Pink Floyd", None)]  # folders only
+    assert q("T?T?1000?1?floyd", 10) == [("Music/Pink Floyd", None),
+                                        ("Music/Pink Floyd/01 Speak.flac", 900)]  # at most 1000
+    assert q("T?F?1000?1?floyd", 10) == [("Video/floyd live.mkv", 5000)]  # at least: no dirs
+    assert q("F?F?0?1?music$speak", 10) == [("Music/Pink Floyd/01 Speak.flac", 900)]
+    assert q("F?F?0?1?pink floyd/speak", 10) == []  # a term never spans names
+    assert q(f"F?T?0?9?TTH:{B}", 10) == [("Music/notes.txt", 10)]
+    assert q("F?F?0?1?floyd", 1) == [("Music/Pink Floyd", None)]  # the limit
+    assert q("garbage", 10) == []
+
+
+def test_proxies_answer_searches():
+    w, m = world()
+    p, _ = m.open(JOE)
+    p.index = _index()
+    sent = []
+
+    class Udp:
+        def sendto(self, data, addr):
+            sent.append((data, addr))
+    m._udp = Udp()
+    a, ca = w.login("alice", ip="10.0.0.1", mode="P")
+    b, cb = w.login("bob", ip="10.0.0.2")
+    ca.take(), cb.take()
+    w.send(a, "$Search Hub:alice F?F?0?2?floyd|")  # passive: through the hub, to alice
+    got = [x for x in ca.take() if x.startswith("$SR joe ")]
+    assert got == [f"$SR joe Music\\Pink Floyd\\01 Speak.flac\x05900 3/3\x05TTH:{A} "
+                   "(203.0.113.5:411)|"]
+    w.send(b, "$Search 10.0.0.2:4000 F?F?0?8?floyd|")  # active: by UDP, to bob's address
+    assert sent == [(b"$SR joe Music\\Pink Floyd 3/3\x05TTH:" + b"A" * 39 + b" (203.0.113.5:411)|",
+                     ("10.0.0.2", 4000))]
+    # another proxy's search: answered straight into it, not by UDP
+    q, _ = m.open({"id": "txwtf:7", "account": "7", "name": "olive"})
+    sid = q.search("floyd")
+    assert {r.path for r in q.results_of(sid)} == {"Music/Pink Floyd",
+                                                   "Music/Pink Floyd/01 Speak.flac",
+                                                   "Video/floyd live.mkv"}
+    assert len(sent) == 1 and p.results_of(p.search_id) == []  # nobody answers its own
+
+
+def test_the_share_roots_call():
+    async def go():
+        w, m = world()
+        m.store = object()
+        built = []
+
+        async def fake_build(files, user_id, roots, db=None):
+            built.append((user_id, [r.tag for r in roots]))
+            return _index()
+
+        import sublevels.dc.share as SH
+        orig, SH.build = SH.build, fake_build
+        try:
+            assert F.share(w.hub, JOE) == {"ok": True, "roots": [], "files": 0, "size": 0,
+                                           "skipped": {}, "building": False}
+            got = F.share(w.hub, JOE, "set", [{"tag": "Music", "name": "My Music"}, "photos"])
+            assert got["ok"] and got["roots"] == [{"tag": "music", "name": "My Music"},
+                                                  {"tag": "photos", "name": "photos"}]
+            p = m.get("joe")
+            await p.building
+            assert built == [(42, ["music", "photos"])]
+            got = F.share(w.hub, JOE)
+            assert got["files"] == 3 and got["size"] == 5910 and not got["building"]
+            assert F.share(w.hub, JOE, "set", [{"tag": "a", "name": "x"},
+                                               {"tag": "b", "name": "X"}])["ok"] is False
+            assert F.share(w.hub, JOE, "set", [{"tag": f"t{i}"} for i in range(17)])["ok"] is False
+            assert F.share(w.hub, {"id": "account:olive", "name": "olive"}, "set",
+                           [{"tag": "x"}])["ok"] is False
+            assert F.share(w.hub, JOE, "frob")["ok"] is False
+        finally:
+            SH.build = orig
+
+    asyncio.run(asyncio.wait_for(go(), 30))
+
+
+def test_a_proxy_whose_nick_an_nmdc_user_holds_never_answers():
+    """Unlisted (an NMDC user holds its nick), a proxy answers no search by any path: a result
+    under that nick would send the searcher's $ConnectToMe to the NMDC user instead."""
+    w, m = world()
+    j, _ = w.login("joe", ip="10.0.0.9")  # online first: holds the nick the proxy would take
+    assert j.state != "closed"
+    got, why = m.open(JOE)
+    assert got is None and "online over NMDC" in why
+    p = m.get("joe")  # it exists, unlisted
+    p.index = _index()
+    sent = []
+
+    class Udp:
+        def sendto(self, data, addr):
+            sent.append((data, addr))
+    m._udp = Udp()
+    a, ca = w.login("alice", ip="10.0.0.1", mode="P")
+    b, cb = w.login("bob", ip="10.0.0.2")
+    ca.take(), cb.take()
+    w.send(b, "$Search 10.0.0.2:4000 F?F?0?1?floyd|")  # active: no UDP $SR from the proxy
+    w.send(a, "$Search Hub:alice F?F?0?1?floyd|")  # passive: none through the hub
+    q, _ = m.open({"id": "txwtf:7", "account": "7", "name": "olive"})
+    sid = q.search("floyd")  # proxy to proxy: none either
+    assert sent == []
+    assert not [x for x in ca.take() if x.startswith("$SR joe ")]
+    assert q.results_of(sid) == []
