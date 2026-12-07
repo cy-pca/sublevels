@@ -281,7 +281,8 @@ read -r DM2_TOKEN dm2_id < <(account dmtwo)
 export DM1_TOKEN DM2_TOKEN
 # --- the shell: the hub app and nicotina's full app as catalog applications (CLIENT_UI §8.5) ---------
 # Needs an ari whose mounted applications join their relay: blocks (transfix/libcvc#1715): SHELL_ARI,
-# else this prefix's ari, which is skipped when it predates that (min_libcvc in shell_apps.ari).
+# else this prefix's ari, which is skipped when it predates that (min_libcvc in shell_apps.ari),
+# unless REQUIRE_SHELL is set (CI, on the pinned 4.0.13): then that is a failure.
 # Three runs: nicotina signed in as an admin (hubadmin), as a plain user (dmone), and not at all.
 shell_ari=${SHELL_ARI:-$ari} shell_old=0
 shell_cred="txwtf.$(printf '%s' "${txwtf#*://}" | sed 's/[^A-Za-z0-9._-]/-/g')"
@@ -307,7 +308,11 @@ for run in "admin TXWTF_TOKEN" "user DM1_TOKEN" "guest"; do
          *) what="a guest, no Hub admin offered and open_admin ignored" ;;
        esac
        pass "the shell, as $role: the hub app joins and mirrors beside nicotina's; $what" ;;
-    2) echo "app: SKIP the shell (its ari predates mounted applications' relays, libcvc#1715: set SHELL_ARI)"
+    2) if [[ -n "${REQUIRE_SHELL:-}" ]]; then  # CI: the pinned ari has them, so a skip is a failure
+         fail "the shell: its ari predates mounted applications' relays (libcvc#1715)"
+         cat "$work/shell-$role.log"; break
+       fi
+       echo "app: SKIP the shell (its ari predates mounted applications' relays, libcvc#1715: set SHELL_ARI)"
        shell_old=1; break ;;
     *) fail "the shell, as $role (shell_apps.ari)"; cat "$work/shell-$role.log" ;;
   esac

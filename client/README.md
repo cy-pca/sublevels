@@ -93,7 +93,7 @@ when the relay can't be reached (a browser page joins from its frames and says s
 ## In a browser
 
 ```sh
-cvcpkg install arigl-web --platform wasm --prefix W      # 4.0.11+
+cvcpkg install arigl-web --platform wasm --prefix W      # 4.0.13+
 sublevels-client web OUT --nicotina NICOTINA/share/nicotina --arigl-web W/share/arigl-web \
   --origin https://thistledown.sublevels.net --room thistledown   # serve OUT at /apps/sublevels/
 ```

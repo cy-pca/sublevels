@@ -38,7 +38,7 @@
 # Files beside it: components/sublevels/ (this repo's client/components/sublevels) and nicotina/
 # (nicotina's share/nicotina), as client/web/stage.sh lays them out.
 
-meta: { name: sublevels, min_libcvc: 4.0.11 }
+meta: { name: sublevels, min_libcvc: 4.0.13 }
 
 requires: [room-call, net, net.auth, json-parse, state-set-tree]
 
