@@ -46,7 +46,7 @@ depends:
     - name: aiosqlite-cp312  #   and the async drivers: SQLite,
     - name: asyncpg-cp312  #   PostgreSQL,
     - name: aiomysql-cp312  #   MySQL and MariaDB
-    - name: cryptography-cp312  #   (MySQL 8's caching_sha2_password)
+    - name: cryptography-cp312  #   (MySQL 8's caching_sha2_password; P8's TLS certificate)
     - name: maxminddb-cp312  # geolocation (D11)
     - name: python312
   host_tools: []
