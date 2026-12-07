@@ -1166,6 +1166,21 @@ These come from CI run 47780111271 (#162's `dc-proxy` job, artifact `dc-proxy`) 
 - **All proxy downloads succeeded:** active and passive sources, over TLS 1.3, `tthl` then file
   ranges, every block TTH-checked and matched by SHA-256.
 
+### Captured by the proxy's probes (#169, CI run 47796542718)
+
+- **`ZL1` (§4.5).**
+  - AirDC++ 2.14.0, which lists `ZLIG`, answered `$ADCGET list / 0 -1 ZL1` with `$ADCSND list / 0
+    <n> ZL1` and a compressed body. It answered a `file` range asked with `ZL1` the same way,
+    compressed.
+  - ncdc 1.23.1 and EiskaltDC++ (its interop driver turns compression off) don't list `ZLIG`. The
+    proxy didn't ask them for `ZL1`, and they answered uncompressed.
+  - So a P8 downloader asks `ZL1` only of peers listing `ZLIG`, and must accept `ZL1` on any
+    `$ADCSND` it asked it for.
+- **Active search (P5 §6.3, #165).** The proxy's active `$Search` for a TTH found every source,
+  passive ones included (ncdc and EiskaltDC++ in passive mode).
+- **`$MaxedOut`:** not captured yet. The probe's attempt to set AirDC++ to 0 upload slots didn't
+  take.
+
 ## To capture
 
 **How to capture.** Client connections need their own captures. Two ways work as a black box:
