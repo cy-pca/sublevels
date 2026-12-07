@@ -54,7 +54,11 @@ def make_share(tmp_path, local=True, slots=3):
     for i, (path, data) in enumerate(files.items()):
         key = f"k{i}"
         (tmp_path / key).write_bytes(data)
-        entries.append(Entry(i + 1, path, len(data), T.base32(T.tth(data)), key))
+        t = T.Tree(T.block_size_for(len(data)))  # the leaves stored at index time
+        t.update(data)
+        t.done()
+        entries.append(Entry(i + 1, path, len(data), T.base32(T.tth(data)), key,
+                             b"".join(t.leaves)))
     shared = {e.file_id for e in entries}
 
     async def recheck(e):
@@ -211,6 +215,42 @@ def test_slots_and_refusals(cert, tmp_path):
             bad = await downloader(cert, box[0], "bad", expected)
             with pytest.raises(P.Refused, match="Invalid request"):
                 await bad.get("file", big, -5, 10, lambda b: None)
+        finally:
+            await lst.close()
+
+    run(go())
+
+
+def test_tthl_never_reads_the_file(cert, tmp_path):
+    """tthl is answered from the leaves stored at index time: with the stored bytes gone it is
+    still answered, and with no leaves stored it is File Not Available, never a re-hash."""
+    async def go():
+        share, files, _ = make_share(tmp_path)
+        for i in range(3):
+            os.unlink(tmp_path / f"k{i}")  # nothing left to read
+        reads = []
+        orig = share.reader.chunks
+
+        def counting(*a, **k):
+            reads.append(a)
+            return orig(*a, **k)
+        share.reader.chunks = counting
+        box = []
+        lst, expected = await uploader(cert, share, box)
+        try:
+            peer = await downloader(cert, box[0], expected=expected)
+            d = files["Music/Album/01 Intro.flac"]
+            root = T.base32(T.tth(d))
+            leaves = await peer.fetch("tthl", "TTH/" + root)
+            assert T.check_leaves(leaves, len(d), T.from_base32(root)) == 64 * KIB
+            e = share.index.by_tth[root]
+            share.index.entries[share.index.entries.index(e)] = bare = Entry(
+                e.file_id, e.path, e.size, e.tth, e.storage_key)  # no leaves stored
+            share.index.by_tth[root] = bare
+            with pytest.raises(P.NotAvailable):
+                await peer.fetch("tthl", "TTH/" + root)
+            assert reads == []
+            await peer.close()
         finally:
             await lst.close()
 

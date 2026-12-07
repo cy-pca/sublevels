@@ -68,6 +68,8 @@ class Entry:
     size: int
     tth: str  # base32
     storage_key: str
+    # the tthl leaves, kept here only when the hub has no database (else in share_files)
+    leaves: bytes | None = None
 
     @property
     def name(self) -> str:
@@ -285,26 +287,45 @@ async def _hash(files, f: dict, block_for=T.block_size_for) -> T.Tree:
     return await asyncio.to_thread(go)
 
 
-async def _cached(db, user_id: int) -> dict[int, tuple[str, int, str]]:
-    """file id -> (sha256, size, tth) from the hub's database."""
+async def _cached(db, user_id: int) -> dict[int, tuple[str, int, str, bool]]:
+    """file id -> (sha256, size, tth, whether its leaves are stored) from the hub's database."""
     if db is None:
         return {}
+    import sqlalchemy as sa
+
     from ..db.models import ShareFile
     t = ShareFile.__table__
 
     async def go(conn):
-        rows = (await conn.execute(t.select().where(t.c.user_id == user_id))).mappings().all()
-        return {r["file_id"]: (r["sha256"], r["size"], r["tth"]) for r in rows}
+        rows = (await conn.execute(sa.select(
+            t.c.file_id, t.c.sha256, t.c.size, t.c.tth, t.c.leaves.isnot(None).label("has"))
+            .where(t.c.user_id == user_id))).mappings().all()
+        return {r["file_id"]: (r["sha256"], r["size"], r["tth"], bool(r["has"])) for r in rows}
     return await db.read(go)
 
 
-def _remember(db, user_id: int, f: dict, tth: str, clock) -> None:
+async def stored_leaves(db, user_id: int, e: Entry) -> bytes | None:
+    """E's tthl leaves as indexed: from the entry (no database) or share_files, for its TTH."""
+    if e.leaves is not None or db is None:
+        return e.leaves
+    import sqlalchemy as sa
+
+    from ..db.models import ShareFile
+    t = ShareFile.__table__
+
+    async def go(conn):
+        return (await conn.execute(sa.select(t.c.leaves).where(
+            t.c.user_id == user_id, t.c.file_id == e.file_id, t.c.tth == e.tth))).scalar()
+    return await db.read(go)
+
+
+def _remember(db, user_id: int, f: dict, tth: str, leaves: bytes, clock) -> None:
     if db is None:
         return
     from ..db.models import ShareFile
     t = ShareFile.__table__
     row = {"user_id": user_id, "file_id": f["file_id"], "sha256": f["sha256"],
-           "size": f["size"], "tth": tth, "hashed_at": clock()}
+           "size": f["size"], "tth": tth, "leaves": leaves, "hashed_at": clock()}
 
     async def put(conn):
         await conn.execute(t.delete().where(t.c.user_id == user_id,
@@ -329,7 +350,9 @@ async def build(files, user_id: int, roots: list[Root], *, db=None,
                 idx.skip("name")
                 continue
             c = cache.get(f["file_id"])
-            if c is not None and c[0] == f["sha256"] and c[1] == f["size"] and f["sha256"]:
+            leaves = None
+            if c is not None and c[0] == f["sha256"] and c[1] == f["size"] and f["sha256"] \
+                    and c[3]:
                 tth = c[2]
             else:
                 try:
@@ -340,12 +363,13 @@ async def build(files, user_id: int, roots: list[Root], *, db=None,
                     idx.skip("unreadable")
                     continue
                 tth = T.base32(tree.root)
+                leaves = b"".join(tree.leaves)
                 idx.hashed += 1
-                _remember(db, user_id, f, tth, clock)
+                _remember(db, user_id, f, tth, leaves, clock)
             parent = "/".join(comps[:-1]).casefold()
             names = taken.setdefault(parent, set())
             leaf = _unique(comps[-1], names)
             names.add(leaf.casefold())
             entries.append(Entry(f["file_id"], "/".join(comps[:-1] + [leaf]), f["size"], tth,
-                                 f["storage_key"]))
+                                 f["storage_key"], leaves if db is None else None))
     return ShareIndex(entries, idx.skipped, idx.hashed)

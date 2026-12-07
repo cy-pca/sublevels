@@ -59,6 +59,12 @@ def test_roots_names_and_tths(tmp_path, database):
         assert paths == ["Downloads/Sub/got.bin", "Music/Song.flac", "Music/song (2).FLAC"]
         assert idx.skipped == {"name": 1} and idx.hashed == 3
         assert idx.by_path["music/song.flac"].tth == T.base32(T.tth(a))
+        # the tthl leaves are stored with the TTH (share_files.leaves), not kept in the index
+        e = idx.by_path["music/song.flac"]
+        assert e.leaves is None
+        await database.flush()
+        stored = await SH.stored_leaves(database, 5, e)
+        assert T.check_leaves(stored, len(a), T.tth(a)) == 64 * 1024
         assert idx.by_tth[T.base32(T.tth(b))].size == 5000
         assert idx.size == len(a) + len(b) + len(c)
         await database.flush()

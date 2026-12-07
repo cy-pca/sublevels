@@ -186,6 +186,9 @@ class ShareFile(Model, table=True):
     sha256: str = Field(max_length=64)
     size: int = Field(sa_type=sa.BigInteger)
     tth: str = Field(max_length=39, index=True)
+    # the tree's level at tth.block_size_for(size), 24 bytes a leaf (a tthl answer, P8 §4.3): kept
+    # so that tthl never hashes the file again (at most 512 leaves, 12 KiB)
+    leaves: Optional[bytes] = Field(default=None, sa_type=sa.LargeBinary)
     hashed_at: float = Field(sa_type=Time)
 
 

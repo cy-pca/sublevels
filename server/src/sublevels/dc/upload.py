@@ -34,7 +34,6 @@ import zlib
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 
-from . import tth as T
 from .peer import Peer
 from .share import MAX_WHOLE, Entry, ShareIndex
 from .wire import ProtocolError, adc_escape, adc_unescape, split_params
@@ -91,7 +90,8 @@ class Slots:
 
 
 class Reader:
-    """Stored bytes (storage.SharedFiles), and each file's tthl leaves."""
+    """Stored bytes (storage.SharedFiles), by range. Never a whole file's hash: tthl is answered
+    from the leaves stored at index time (Share.leaves)."""
 
     def __init__(self, files, *, cache_bytes: int = 128 << 20):
         self.files = files
@@ -134,23 +134,6 @@ class Reader:
         for off in range(start, start + count, CHUNK):
             yield data[off:min(off + CHUNK, start + count)]
 
-    async def leaves(self, e: Entry) -> bytes:
-        """The file's tthl answer: its leaves at the block it would send (P8 §4.3, P12 §3)."""
-        if e.tth in self._leaves:
-            self._leaves.move_to_end(e.tth)
-            return self._leaves[e.tth]
-        tree = T.Tree(T.block_size_for(e.size))
-        async for piece in self.chunks(e, 0, e.size):
-            await asyncio.to_thread(tree.update, piece)
-        tree.done()
-        if T.base32(tree.root) != e.tth:
-            raise FileNotFoundError("the stored file no longer matches its TTH")
-        data = b"".join(tree.leaves)
-        self._leaves[e.tth] = data
-        while len(self._leaves) > 64:
-            self._leaves.popitem(last=False)
-        return data
-
 
 class Share:
     """What :func:`serve` serves for one proxy: its index, the serve-time check, its reader and
@@ -158,9 +141,15 @@ class Share:
 
     def __init__(self, index: ShareIndex, *, recheck: Callable[[Entry], Awaitable[bool]],
                  reader: Reader, slots: Slots, cid: str,
+                 leaves: Callable[[Entry], Awaitable[bytes | None]] | None = None,
                  on_sent: Callable[[int], Awaitable[None]] | None = None):
         self.index, self.recheck, self.reader = index, recheck, reader
         self.slots, self.cid, self.on_sent = slots, cid, on_sent
+        self.leaves = leaves or (lambda e: _entry_leaves(e))
+
+
+async def _entry_leaves(e: Entry) -> bytes | None:
+    return e.leaves
 
 
 def _entry(index: ShareIndex, ident: str) -> Entry | None:
@@ -293,7 +282,12 @@ async def _answer(peer, share: Share, type_, ident, start, count, zl1, re1, mini
         return 0
     try:
         if type_ == "tthl":
-            data = await share.reader.leaves(entry)
+            # the leaves stored at index time: a tthl never hashes or reads the file
+            data = await share.leaves(entry)
+            if not data:
+                refuse()
+                await s.drain()
+                return 0
             s.write(f"$ADCSND tthl {adc_escape(ident)} 0 {len(data)}|".encode("utf-8"))
             s.write_data(data)
             await s.drain()

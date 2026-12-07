@@ -192,7 +192,11 @@ class Proxy:
         if self.reader is None:
             self.reader = Reader(SharedFilesFor(self.manager))
         return Share(self.index, recheck=self.recheck, reader=self.reader, slots=self.up_slots,
-                     cid=self.cid, on_sent=self._on_sent)
+                     cid=self.cid, leaves=self._leaves, on_sent=self._on_sent)
+
+    async def _leaves(self, entry):
+        from .share import stored_leaves
+        return await stored_leaves(self.manager.hub.db, self.user_id, entry)
 
     async def _on_sent(self, n: int) -> None:
         self.manager.hub.counters.add("bytes_relay.proxy_up", n)
