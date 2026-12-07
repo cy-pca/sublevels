@@ -109,3 +109,75 @@ def test_root_and_name_rules():
     assert SH.place(r, "x.flac", '{"path": "/Downloads/x.flac"}') == ["Music", "x.flac"]
     assert SH.place(r, "x.flac", "not json") == ["Music", "x.flac"]
     assert SH.place(r, "a|b", None) is None  # a name that can't be shared
+
+
+def test_an_nmdc_user_downloads_from_a_proxys_share(tmp_path):
+    """End to end (F2): the account shares a tag; the proxy's $MyINFO shows the share; a passive
+    NMDC user asks for a connection ($RevConnectToMe), connects in, reads the list and downloads a
+    file, TTH-checked; a file untagged in TX.WTF meanwhile is refused at serve time."""
+    import time
+
+    from nmdc_fakes import World
+
+    from sublevels.dc import download as D
+    from sublevels.dc import filelist as FL
+    from sublevels.dc import peer as P
+    from sublevels.dc import proxy as X
+    from sublevels.dc import tls
+    from sublevels.nmdc import HubConfig
+
+    async def go():
+        store, engine = await _txwtf(tmp_path, limit=1 << 30, max_file=1 << 30)
+        data = random.Random(9).randbytes(150 * 1024)
+        fid = await _add(store, tmp_path, "Track.flac", data, ["music"])
+        cert = tls.ensure_cert(str(tmp_path / "tls"))
+        w = World(HubConfig(public_address="127.0.0.1:411", dc_proxy_listen="127.0.0.1:0",
+                            dc_proxy_allow_private=True))
+        m = X.ProxyManager(w.hub, cert=cert[0], key=cert[1], clock=time.monotonic)
+        m.store = store
+        await m.start()
+        w.hub.dc = m
+        try:
+            eve, ce = w.login("eve", ip="127.0.0.1", mode="P", flag="\x11")
+            p, why = m.open({"id": "txwtf:5", "account": "5", "name": "joe"})
+            assert why == ""
+            p.set_roots([SH.Root("Music", "music")])
+            await p.building
+            assert len(p.index.entries) == 1
+            assert any(x.startswith("$MyINFO $ALL joe ") and x.endswith(f"${len(data)}$|")
+                       for x in ce.take())  # the share size, to NMDC users
+            w.send(eve, "$RevConnectToMe eve joe|")
+            ctm = [x for x in ce.take() if x.startswith("$ConnectToMe eve ")]
+            assert ctm == [f"$ConnectToMe eve 127.0.0.1:{m.port}S|"]
+            cfg = P.Config(nick="eve", cert=cert[0], key=cert[1])
+
+            class Src:
+                nick = "joe"
+
+                async def open(self):
+                    return await P.connect("127.0.0.1", m.port, True, cfg, want_download=True)
+
+            peer = await Src().open()
+            lst = FL.parse(await peer.fetch("file", "files.xml.bz2"))
+            assert [(path, f.size) for path, f in lst.files()] == [("Music/Track.flac",
+                                                                    len(data))]
+            await peer.close()
+            w.send(eve, "$RevConnectToMe eve joe|")
+            out = await D.download(T.tth(data), len(data), str(tmp_path / "got"), [Src()])
+            assert out.complete and (tmp_path / "got").read_bytes() == data
+            # untagged in TX.WTF: refused at serve time, and out of the index
+            from txwtf.core import blob_store
+            import txwtf.core.db as db
+            async with db.get_session(engine, user_id=5) as s:
+                await blob_store.set_file_tags(s, user_file_id=fid, owner_user_id=5, tags=[])
+            w.send(eve, "$RevConnectToMe eve joe|")
+            peer = await Src().open()
+            with pytest.raises(P.NotAvailable):
+                await peer.fetch("file", "TTH/" + T.base32(T.tth(data)))
+            assert p.index.entries == []
+            await peer.close()
+        finally:
+            await m.close()
+            await engine.dispose()
+
+    asyncio.run(asyncio.wait_for(go(), 120))

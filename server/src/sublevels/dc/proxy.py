@@ -57,6 +57,7 @@ from .wire import Stats
 log = logging.getLogger("sublevels.dc")
 
 IDLE = 90.0  # a proxy whose client hasn't called for this long is dropped
+REBUILD = 300.0  # a shared index is rebuilt at least this often (FILES §2.4)
 WAIT = 60.0  # for a source to connect in after $ConnectToMe (P8 §2.2's expected connection)
 TLS_FLAG = 0x10
 RESULTS = 500  # search results kept per proxy
@@ -105,6 +106,14 @@ class Proxy:
         self.manager, self.account, self.pid, self.version = manager, account, pid, version
         self.nick = nick_safe(account)
         self.user_id: int | None = None  # its TX.WTF user, for downloads into its storage
+        # its share (F2): roots (TX.WTF tags), the index built from them, and its upload slots
+        self.roots: list = []
+        self.index = None  # share.ShareIndex, once built
+        self.built_at = 0.0
+        self.building: asyncio.Task | None = None
+        from .upload import Slots
+        self.up_slots = Slots(manager.hub.config.dc_proxy_slots, clock=manager.clock)
+        self.reader = None  # upload.Reader, made with the first share
         hub = manager.hub
         self.last_seen = manager.clock()
         self.cid = base64.b32encode(secrets.token_bytes(24)).decode().rstrip("=")  # P8 §6.2
@@ -135,8 +144,58 @@ class Proxy:
 
     def participant(self) -> Participant:
         return Participant(self.nick, f"proxy:{self.account}", "sublevels", self.version,
-                           proxy=True, slots=self.manager.hub.config.dc_proxy_slots, share=0,
+                           proxy=True, slots=self.manager.hub.config.dc_proxy_slots,
+                           share=self.index.size if self.index is not None else 0,
                            tls=self.manager.tls)
+
+    # -- sharing (F2) ------------------------------------------------------------------------------
+
+    def set_roots(self, roots: list) -> None:
+        """Share the files under ROOTS (share.Root; the user's explicit choice, FILES §2.4):
+        the index is rebuilt now, and again every ``REBUILD`` seconds."""
+        if self.manager.store is None or self.user_id is None:
+            raise ValueError("sharing needs a TX.WTF account on a hub with TX.WTF storage")
+        self.roots = list(roots)
+        self.rebuild()
+
+    def rebuild(self) -> None:
+        if self.building is not None and not self.building.done():
+            return
+        self.building = self.spawn(self._rebuild())
+
+    async def _rebuild(self) -> None:
+        from .share import ShareIndex, build
+        try:
+            idx = (await build(SharedFilesFor(self.manager), self.user_id, self.roots,
+                               db=self.manager.hub.db) if self.roots else ShareIndex())
+        except Exception as e:  # noqa: BLE001 - the last index stays; tried again next time
+            log.warning("dc share: %s's index not rebuilt: %s", self.nick, e)
+            return
+        finally:
+            self.built_at = self.manager.clock()
+        self.index = idx
+        log.info("dc share: %s shares %d files, %d bytes%s", self.nick, len(idx.entries),
+                 idx.size, f" (left out: {idx.skipped})" if idx.skipped else "")
+        self.manager.refresh()
+
+    async def recheck(self, entry) -> bool:
+        if self.manager.store is None or self.user_id is None:
+            return False
+        return await SharedFilesFor(self.manager).still_shared(
+            self.user_id, entry.file_id, [r.tag for r in self.roots])
+
+    def upload_share(self):
+        """What a peer downloading from this proxy is served (upload.Share), or None."""
+        if self.index is None or self.manager.store is None:
+            return None
+        from .upload import Reader, Share
+        if self.reader is None:
+            self.reader = Reader(SharedFilesFor(self.manager))
+        return Share(self.index, recheck=self.recheck, reader=self.reader, slots=self.up_slots,
+                     cid=self.cid, on_sent=self._on_sent)
+
+    async def _on_sent(self, n: int) -> None:
+        self.manager.hub.counters.add("bytes_relay.proxy_up", n)
 
     def spawn(self, coro) -> asyncio.Task:
         t = asyncio.get_running_loop().create_task(coro)
@@ -335,6 +394,7 @@ class ProxyManager:
         c = self.hub.config
         for p in self.proxies.values():
             p.bucket.rate = c.dc_proxy_rate
+            p.up_slots.slots = c.dc_proxy_slots
             p.connects.count = c.dc_proxy_connects
             p.downloading = asyncio.Semaphore(max(1, c.dc_proxy_downloads))
         self.sweep()
@@ -388,6 +448,8 @@ class ProxyManager:
                 self.drop(p, "its client is gone")
             else:
                 p.queue.pump()  # downloads whose retry is due
+                if p.roots and now - p.built_at > REBUILD:
+                    p.rebuild()  # files added or removed in TX.WTF meanwhile
 
     def drop(self, p: Proxy, why: str, refresh: bool = True) -> None:
         if self.proxies.get(p.key) is not p:
@@ -486,9 +548,14 @@ class ProxyManager:
         if peer.role == "download" and fut is not None and not fut.done():
             fut.set_result(peer)
             return
-        # the peer downloads from us: nothing is shared until F2
+        # the peer downloads from us: the share, or an empty one before the user picks roots
         self.hub.counters.add("proxy_uploads")
-        await serve_empty(peer, p.cid)
+        share = p.upload_share()
+        if share is None:
+            await serve_empty(peer, p.cid)
+            return
+        from .upload import serve
+        await serve(peer, share)
 
     # -- signals from NMDC users (the hub calls these) ---------------------------------------------
 
@@ -578,6 +645,15 @@ class _Udp(asyncio.DatagramProtocol):
             self.manager.udp_sr(data[:16384], addr)
         except Exception:  # noqa: BLE001 - one bad datagram never stops the endpoint
             log.exception("dc proxy: a UDP $SR failed")
+
+
+def SharedFilesFor(manager):  # noqa: N802 - a factory, named for what it makes
+    """The reading side of the manager's TX.WTF storage (storage.SharedFiles)."""
+    from .storage import SharedFiles
+    if getattr(manager, "_shared_files", None) is None or manager._shared_files.store is not \
+            manager.store:
+        manager._shared_files = SharedFiles(manager.store)
+    return manager._shared_files
 
 
 def cert_for(hub, state_dir: str) -> tuple[str, str]:

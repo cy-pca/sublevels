@@ -170,6 +170,12 @@ class Stream:
                 self.capture.sent(m)
         self.writer.write(b"".join(messages))
 
+    def write_data(self, data: bytes) -> None:
+        """File data after an ``$ADCSND``: captured by its length only."""
+        if self.capture is not None:
+            self.capture.data_out(len(data))
+        self.writer.write(data)
+
     async def drain(self) -> None:
         await self.writer.drain()
 

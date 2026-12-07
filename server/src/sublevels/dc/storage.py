@@ -192,6 +192,21 @@ class SharedFiles:
             d["tags"].append(tag)
         return list(out.values())
 
+    async def still_shared(self, user_id: int, file_id: int, tags: list[str]) -> bool:
+        """The serve-time check (FILES §2.4): the file is still the account's own, not deleted,
+        not encrypted, and still carries one of TAGS."""
+        from sqlmodel import select
+        from txwtf.core.model import UserFile, UserFileTag
+
+        async with self.store._session(user_id) as session:
+            uf = (await session.exec(select(UserFile).where(UserFile.id == file_id))).first()
+            if uf is None or uf.user_id != user_id or uf.deleted or uf.is_encrypted:
+                return False
+            tag = (await session.exec(select(UserFileTag.tag).where(
+                UserFileTag.user_file_id == file_id, UserFileTag.owner_user_id == user_id,
+                UserFileTag.tag.in_(tags)))).first()
+        return tag is not None
+
     def local_path(self, storage_key: str) -> str | None:
         """The file's path when the backend is TX.WTF's filesystem one (read in place, at offsets,
         until TX.WTF streams, cy-pca/txwtf#44); None for any other backend."""

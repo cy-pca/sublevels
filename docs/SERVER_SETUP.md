@@ -280,6 +280,13 @@ for them. Guests never get one.
   against the account's TX.WTF storage limit and TX.WTF's file size limit.
 - **A proxy lives** while its client calls the hub, and goes 90 s after the last call, its
   downloads with it.
+- **Sharing** (F2) is opt-in per account: only files under the share roots the user picks (TX.WTF
+  tags, until TX.WTF has folders) are listed, and only the account's own, server-readable,
+  undeleted files. Each is checked again in TX.WTF before every transfer. TTHs are cached in the
+  hub's database (`share_files`), so each file is hashed once per content.
+- **Storage backends.** TX.WTF's filesystem backend is read in place at offsets. Any other
+  backend is read whole for each file, so a shared file there is limited to **64 MiB** (larger
+  ones are answered "File Not Available" and logged) until TX.WTF streams (cy-pca/txwtf#44).
 
 ## 8. Apache and the browser app
 

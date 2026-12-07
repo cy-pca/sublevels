@@ -49,6 +49,11 @@ class P8Capture:
             self.file.write(f"{self._t()} < {msg!r}\n")
             self.file.flush()
 
+    def data_out(self, count: int) -> None:
+        if self.file is not None:
+            self.file.write(f"{self._t()} > [data: {count} bytes]\n")
+            self.file.flush()
+
     def data_in(self, count: int, zl1: bool) -> None:
         if self.file is not None:
             self.file.write(f"{self._t()} < [data: {count} bytes{', ZL1' if zl1 else ''}]\n")
