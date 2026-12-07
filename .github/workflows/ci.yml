@@ -748,7 +748,7 @@ jobs:
           # needs libcvc 4.0.13 (transfix/libcvc#1715), which ARIGL_WEB names: it always runs.
           # Chromium 137+ (arigl-web needs JSPI): Playwright 1.55's.
           python3 -m venv "$RUNNER_TEMP/smoke-venv"
-          "$RUNNER_TEMP/smoke-venv/bin/pip" install -q "playwright==1.55.0" "aiohttp==3.14.5"
+          "$RUNNER_TEMP/smoke-venv/bin/pip" install -q "playwright==1.55.0" "aiohttp==3.14.5" "pillow==11.3.0"
           "$RUNNER_TEMP/smoke-venv/bin/playwright" install --with-deps chromium-headless-shell
           WEB_SMOKE_OUT="$RUNNER_TEMP/client/web-smoke" "$RUNNER_TEMP/smoke-venv/bin/python" \
             client/tests/web_smoke.py ~/sublevels-ci/deps nicotina/share/nicotina \

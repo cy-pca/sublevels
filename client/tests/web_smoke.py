@@ -37,11 +37,16 @@ from aiohttp import web
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 HUB_NAME = "Smoke Test Hub"
-# Where to press in an 800x600 page: the hub window's chat, the shell's Windows menu and its item for
-# nicotina's Sign in, and that window's Username, Password and Sign in.
+# Where to press in an 800x600 page: the hub window's chat, the shell's Windows menu, and nicotina's
+# sign-in window's Username, Password and Sign in. The Windows menu's entries are not at fixed rows:
+# their order is the shell's and each application's, and it changes between libcvc releases (4.0.13
+# added rows above nicotina's). The test walks the menu's rows instead (MENU_FIRST, MENU_ROW, at most
+# MENU_ROWS) until the sign-in window is in front again: its title bar (SIGNIN_TITLE) looks as it did
+# when the page started, with that window in front.
 HUB_CHAT = (300, 450)
 WINDOWS_MENU = (WIN_X := 472, 10)
-WINDOWS_SIGNIN = (WIN_X + 80, 158)  # "<site>: Sign in to TX.WTF"
+MENU_X, MENU_FIRST, MENU_ROW, MENU_ROWS = WIN_X + 80, 38, 20, 24
+SIGNIN_TITLE = (20, 57, 340, 74)  # left, top, right, bottom: "Sign in to <site>"
 SIGNIN_USER = (150, 186)
 SIGNIN_PASSWORD = (150, 212)
 SIGNIN_BUTTON = (55, 238)
@@ -173,6 +178,20 @@ async def browse(url: str, password: str, shots: str, seen: list) -> list[str]:
             await asyncio.sleep(6)
             await page.screenshot(path=os.path.join(shots, "1-start.png"))
 
+            async def title_bar():
+                from io import BytesIO
+
+                from PIL import Image
+                left, top, right, bottom = SIGNIN_TITLE
+                png = await page.screenshot(clip={"x": left, "y": top, "width": right - left,
+                                                  "height": bottom - top})
+                return Image.open(BytesIO(png)).convert("RGB")
+
+            def same(a, b) -> bool:
+                """Whether two crops show the same thing (a small tolerance for anti-aliasing)."""
+                from PIL import ImageChops, ImageStat
+                return max(ImageStat.Stat(ImageChops.difference(a, b)).mean) < 6
+
             async def press(x, y):
                 await page.mouse.move(x, y)
                 await page.mouse.down()
@@ -184,13 +203,27 @@ async def browse(url: str, password: str, shots: str, seen: list) -> list[str]:
             # fonts, so the same on every Chromium): Username, Password, then its Sign in button.
             # The central window to the front (a click on its chat), as a user would: nicotina's
             # window goes under it. The shell's Windows menu must bring it back (libcvc#1715).
+            reference = await title_bar()
             await press(*HUB_CHAT)
             await page.screenshot(path=os.path.join(shots, "1b-hub-in-front.png"))
-            await press(*WINDOWS_MENU)
-            await page.screenshot(path=os.path.join(shots, "1c-windows-menu.png"))
-            await press(*WINDOWS_SIGNIN)
-            await asyncio.sleep(0.5)
+            if same(await title_bar(), reference):
+                failures.append("the hub's window didn't come in front of nicotina's sign-in")
+            row = None
+            for i in range(MENU_ROWS):
+                await press(*WINDOWS_MENU)
+                if i == 0:
+                    await page.screenshot(path=os.path.join(shots, "1c-windows-menu.png"))
+                await press(MENU_X, MENU_FIRST + i * MENU_ROW)
+                await asyncio.sleep(0.5)
+                if same(await title_bar(), reference):
+                    row = i
+                    break
+                await page.keyboard.press("Escape")  # a menu left open, or a window it opened
             await page.screenshot(path=os.path.join(shots, "1d-txwtf-in-front.png"))
+            if row is None:
+                failures.append("no Windows menu entry brought nicotina's sign-in back in front")
+            else:
+                print(f"  the Windows menu's row {row} brought nicotina's sign-in back in front")
             await press(*SIGNIN_USER)
             await page.keyboard.type(USER, delay=60)
             await press(*SIGNIN_PASSWORD)
