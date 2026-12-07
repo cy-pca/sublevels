@@ -7,7 +7,7 @@
     {
      "asn": "64500",
      "asn_org": "Example Net",
-     "bytes": "587 B",
+     "bytes": "589 B",
      "client_ids": "1",
      "logins": "1",
      "people": "1"
@@ -15,7 +15,7 @@
    ],
    "cities": [
     {
-     "bytes": "658 B",
+     "bytes": "660 B",
      "city": "",
      "client_ids": "2",
      "country": "",
@@ -24,7 +24,7 @@
      "region": ""
     },
     {
-     "bytes": "587 B",
+     "bytes": "589 B",
      "city": "London",
      "client_ids": "1",
      "country": "GB",
@@ -36,14 +36,14 @@
    "client_ids": "3",
    "countries": [
     {
-     "bytes": "658 B",
+     "bytes": "660 B",
      "client_ids": "2",
      "country": "",
      "logins": "2",
      "people": "2"
     },
     {
-     "bytes": "587 B",
+     "bytes": "589 B",
      "client_ids": "1",
      "country": "GB",
      "logins": "1",
@@ -54,7 +54,7 @@
    "people": "3",
    "regions": [
     {
-     "bytes": "658 B",
+     "bytes": "660 B",
      "client_ids": "2",
      "country": "",
      "logins": "2",
@@ -62,7 +62,7 @@
      "region": ""
     },
     {
-     "bytes": "587 B",
+     "bytes": "589 B",
      "client_ids": "1",
      "country": "GB",
      "logins": "1",
@@ -367,7 +367,7 @@
   "series": {
    "bytes": {
     "in": "0,0,0,0,0",
-    "out": "0,177.6,74.6,93.1,154.9"
+    "out": "0,178.2,74.8,93.3,155.1"
    },
    "connections": {
     "live": {

@@ -164,6 +164,25 @@ class HubConfig:
     # takes it. zpipe_min: the smallest list compressed.
     zpipe: str = "on"
     zpipe_min: int = 4096
+    # The DC proxy (D20, P5 §6, FILES §2.3, Q4): a hub-side NMDC peer for each signed-in account,
+    # so NMDC users see it as active and it downloads for it. Guests never get one.
+    # dc_proxy: the operator's switch. dc_proxy_listen: the one listener for every proxy (plain
+    # and TLS, by the first byte), "off" for none. dc_proxy_address: the ip:port NMDC users are
+    # told to connect to ("" is public_address's host, resolved, and the listener's port).
+    # p2p_tls: "require" (TLS both ways, P8 §2.4) or "prefer". dc_proxy_check_address: an
+    # inbound connection must come from its nick's hub address (P8 §2.2). The rest are per
+    # account: upload slots shown in $MyINFO, files downloaded at once, connection requests a
+    # minute (P8 §8), and bytes a second downloaded (0: no cap).
+    dc_proxy: bool = True
+    dc_proxy_listen: str = "0.0.0.0:412"
+    dc_proxy_address: str = ""
+    p2p_tls: str = "require"
+    dc_proxy_check_address: bool = True
+    dc_proxy_allow_private: bool = False  # tests and interop runs on one host only
+    dc_proxy_slots: int = 3
+    dc_proxy_downloads: int = 3
+    dc_proxy_connects: int = 10
+    dc_proxy_rate: int = 0
     limits: Limits = field(default_factory=Limits)
 
     def with_(self, **kw) -> "HubConfig":
@@ -194,7 +213,9 @@ class HubConfig:
                 "SUBLEVELS_ACCOUNTS_FILE": "accounts_file", "SUBLEVELS_ZPIPE": "zpipe",
                 "SUBLEVELS_IDENTITY_SALT_FILE": "identity_salt_file",
                 "SUBLEVELS_DB_URL": "db_url", "SUBLEVELS_DB_SCHEMA": "db_schema",
-                "SUBLEVELS_DB_UPGRADE": "db_upgrade"}
+                "SUBLEVELS_DB_UPGRADE": "db_upgrade",
+                "SUBLEVELS_DC_PROXY_LISTEN": "dc_proxy_listen",
+                "SUBLEVELS_DC_PROXY_ADDRESS": "dc_proxy_address", "SUBLEVELS_P2P_TLS": "p2p_tls"}
         for var, name in text.items():
             if env.get(var):
                 kw[name] = env[var]
@@ -257,6 +278,14 @@ class HubConfig:
             kw["hublist_interval"] = float(env["SUBLEVELS_HUBLIST_INTERVAL"])
         if env.get("SUBLEVELS_DETECT_TLS_MS"):
             kw["detect_tls_ms"] = int(env["SUBLEVELS_DETECT_TLS_MS"])
+        for var, name in {"SUBLEVELS_DC_PROXY_SLOTS": "dc_proxy_slots",
+                          "SUBLEVELS_DC_PROXY_DOWNLOADS": "dc_proxy_downloads",
+                          "SUBLEVELS_DC_PROXY_CONNECTS": "dc_proxy_connects",
+                          "SUBLEVELS_DC_PROXY_RATE": "dc_proxy_rate"}.items():
+            if env.get(var):
+                kw[name] = int(env[var])
+        if kw.get("p2p_tls", "require") not in ("require", "prefer"):
+            raise ValueError(f"SUBLEVELS_P2P_TLS {kw['p2p_tls']!r}: require or prefer")
         if env.get("SUBLEVELS_ZPIPE_MIN"):
             kw["zpipe_min"] = int(env["SUBLEVELS_ZPIPE_MIN"])
         if env.get("SUBLEVELS_MAX_USERS"):
@@ -271,7 +300,10 @@ class HubConfig:
                           "SUBLEVELS_KICK_NOTICE_ALL": "kick_notice_all",
                           "SUBLEVELS_PASSWORD_REQUIRES_TLS": "password_requires_tls",
                           "SUBLEVELS_ALLOW_GUESTS": "allow_guests",
-                          "SUBLEVELS_DETECT_TLS": "detect_tls"}.items():
+                          "SUBLEVELS_DETECT_TLS": "detect_tls",
+                          "SUBLEVELS_DC_PROXY": "dc_proxy",
+                          "SUBLEVELS_DC_PROXY_CHECK_ADDRESS": "dc_proxy_check_address",
+                          "SUBLEVELS_DC_PROXY_ALLOW_PRIVATE": "dc_proxy_allow_private"}.items():
             if env.get(var):
                 kw[name] = env[var].strip().lower() in ("1", "true", "yes", "on")
         if env.get("SUBLEVELS_RESERVED_NICKS"):

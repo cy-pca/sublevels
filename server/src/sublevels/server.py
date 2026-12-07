@@ -323,7 +323,7 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
     server.service.txwtf = plan.as_tree()
     authenticate(server, plan)
     host = server.host
-    listeners = None
+    listeners = dc = None
     if not getattr(host, "checking", False):  # arisrvx check binds nothing
         # The loop is not running yet (host.run() runs it), so this binds before the relay listens,
         # and a port that cannot be bound stops the program here, with its traceback.
@@ -332,6 +332,7 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
         engine = pick_transport(server.hub.config) == "engine"
         net = getattr(host, "net", None) if engine else None
         listeners = host.loop.run_until_complete(start_listeners(server.hub, net=net))
+        dc = start_dc_proxy(server.hub, host.loop)
         server.service.hublists.start(host.loop)
         server.hub.analytics.start(host.loop.call_later)
         # The relay's clients, in the NMDC user list (D18); under plain python there are none.
@@ -361,6 +362,8 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
         if listeners is not None and not host.loop.is_closed():
             host.loop.run_until_complete(server.service.hublists.close())
             host.loop.run_until_complete(listeners.close(server.hub))
+            if dc is not None:
+                host.loop.run_until_complete(dc.close())
         server.hub.analytics.stop()
         if server.service.hublist is not None and not host.loop.is_closed():
             host.loop.run_until_complete(server.service.hublist.close())
@@ -369,6 +372,30 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
         server.service.stop()
         if server.db is not None:  # last: what the hub queued while closing is written
             server.db.close()
+
+
+def start_dc_proxy(hub, loop):
+    """The DC proxy (D20, P5 §6): its listener, and its certificate (the hub's NMDCS one, else
+    one made in the data directory, else for the run). Off (``dc_proxy`` false, or
+    ``dc_proxy_listen`` off) or failing to start, the hub runs without it."""
+    c = hub.config
+    if not c.dc_proxy or c.dc_proxy_listen == "off":
+        log.info("dc proxy: off")
+        return None
+    import tempfile
+
+    from .dc.proxy import ProxyManager, cert_for
+    try:
+        state = (os.path.join(c.data_dir, "dc") if c.data_dir
+                 else tempfile.mkdtemp(prefix="sublevels-dc-"))
+        cert, key = cert_for(hub, state)
+        dc = ProxyManager(hub, cert=cert, key=key)
+        loop.run_until_complete(dc.start())
+    except Exception as e:  # noqa: BLE001 - the hub runs on without it
+        log.warning("dc proxy: not started (%s)", e)
+        return None
+    hub.dc = dc
+    return dc
 
 
 def main(argv: Sequence[str] | None = None) -> int:

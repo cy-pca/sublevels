@@ -1,0 +1,487 @@
+"""The DC proxy (D20, P5 §6, FILES §2.3, P8 §9.1): a hub-side NMDC peer for each signed-in account.
+
+To NMDC users a proxied account is an active user: ``$MyINFO`` with ``M:A``, its slots, its share
+and the TLS bit (``Hub._participant_info``). The :class:`ProxyManager` is the hub's one object for
+all of them:
+
+- **Accounts only** (Q4): :meth:`ProxyManager.open` refuses guests, and everything while the
+  operator's switch (``dc_proxy``) is off. A proxy is listed under its account's username, unless
+  an NMDC user is online with that nick (who wins, as over any relay client). It lives while its
+  client calls the hub (:meth:`touch`; the app's ``whoami`` comes every 30 s) and is dropped
+  ``IDLE`` seconds after the last call, its downloads with it.
+- **One listener** for every proxy, plain and TLS on one port (``dc_proxy_listen``), routing each
+  inbound connection by its ``$MyNick`` against the ``$ConnectToMe`` the hub sent for a proxy in the
+  last 60 s. While one proxy waits on a nick, another's request to it waits (P5 §6.4).
+- **Downloads** (:meth:`Proxy.download`): for each source the hub sends ``$ConnectToMe <source>
+  <proxy address>[S]`` and the source connects in, active or passive (P8 §9.1: no outbound
+  connects to download). ``S`` exactly when the source's ``$MyINFO`` flag has 0x10; under
+  ``p2p_tls = require`` a source without it can't be used.
+- **Signals to a proxy.** ``$ConnectToMe`` from an NMDC user: the proxy connects out, only to the
+  address the hub rewrote to that user's (P5 §1), never to a private, loopback, link-local or
+  metadata address. ``$RevConnectToMe``: the hub answers ``$ConnectToMe`` with the proxy's address.
+  Either way the handshake decides who downloads (P8 §3.6); a proxy that ends up uploading has
+  nothing shared yet (F2) and serves an empty list (serve.py).
+- **Search.** :meth:`Proxy.search` sends the client's search as the proxy's passive ``$Search``;
+  ``$SR`` for the proxy comes back through the hub (:meth:`ProxyManager.sr`), under the hub's
+  per-target limits, and is kept for the client to read.
+- **Caps** per account (Q4, P8 §8): ``dc_proxy_downloads`` files at once, ``dc_proxy_connects``
+  connection requests a minute (more wait), ``dc_proxy_rate`` bytes a second downloaded.
+- **Analytics** (D14): ``bytes_relay.proxy`` (``bytes.relay{mode=proxy}``), transfers, refusals
+  and handshake failures, in the hub's counters.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import ipaddress
+import logging
+import secrets
+import socket
+import time
+from collections import deque
+from dataclasses import dataclass, field
+
+from ..identity import signed_in
+from ..nmdc.limits import Rate, Window
+from ..participants import Participant, nick_safe
+from . import download as D
+from . import peer as P
+from . import search as S
+from . import tls as T
+from .serve import serve_empty
+from .wire import Stats
+
+log = logging.getLogger("sublevels.dc")
+
+IDLE = 90.0  # a proxy whose client hasn't called for this long is dropped
+WAIT = 60.0  # for a source to connect in after $ConnectToMe (P8 §2.2's expected connection)
+TLS_FLAG = 0x10
+RESULTS = 500  # search results kept per proxy
+METADATA = (ipaddress.ip_network("169.254.0.0/16"), ipaddress.ip_network("100.100.100.200/32"),
+            ipaddress.ip_network("fd00:ec2::254/128"))
+
+
+def outbound_ok(ip: str, allow_private: bool = False) -> bool:
+    """Whether a proxy may connect to IP: a global unicast address, never a private, loopback,
+    link-local, multicast, reserved or cloud metadata one (#92). ALLOW_PRIVATE (tests and interop
+    runs on one host) lets private and loopback through, never metadata."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    if any(a in n for n in METADATA if n.version == a.version):
+        return False
+    if allow_private and (a.is_private or a.is_loopback):
+        return True
+    return a.is_global and not a.is_multicast
+
+
+@dataclass
+class Bucket:
+    """A byte-rate cap: ``rate`` bytes a second (0: none), with a second's burst."""
+
+    rate: int
+    clock: object = time.monotonic
+    tokens: float = 0.0
+    at: float = field(default_factory=time.monotonic)
+
+    async def take(self, n: int) -> None:
+        if self.rate <= 0:
+            return
+        now = self.clock()
+        self.tokens = min(float(self.rate), self.tokens + (now - self.at) * self.rate) - n
+        self.at = now
+        if self.tokens < 0:
+            await asyncio.sleep(-self.tokens / self.rate)
+
+
+class Proxy:
+    """One account's DC proxy."""
+
+    def __init__(self, manager: ProxyManager, account: str, pid: str, version: str = ""):
+        self.manager, self.account, self.pid, self.version = manager, account, pid, version
+        self.nick = nick_safe(account)
+        hub = manager.hub
+        self.last_seen = manager.clock()
+        self.cid = base64.b32encode(secrets.token_bytes(24)).decode().rstrip("=")  # P8 §6.2
+        self.wants: dict[str, asyncio.Future] = {}  # source nick -> its connection, once in
+        self.connects = Window(hub.config.dc_proxy_connects, 60.0)
+        self.downloading = asyncio.Semaphore(max(1, hub.config.dc_proxy_downloads))
+        self.bucket = Bucket(hub.config.dc_proxy_rate)
+        lim = hub.limits
+        self.search_rate = Rate(lim.search_count, lim.search_window, lim.search_burst,
+                                now=manager.clock())
+        self.last_search = -1e9
+        self.search_id = 0
+        self.sr_sent: dict[str, int] = {}
+        self.results: deque[tuple[int, S.Result]] = deque(maxlen=RESULTS)
+        self.tasks: set[asyncio.Task] = set()
+        self.stats = Stats()
+        self.config = P.Config(nick=self.nick, cert=manager.cert, key=manager.key,
+                               p2p_tls=hub.config.p2p_tls, encoding=hub.config.codepage,
+                               hub_ref=hub.listed_address() or "")
+
+    @property
+    def key(self) -> str:
+        return self.nick.casefold()
+
+    def participant(self) -> Participant:
+        return Participant(self.nick, f"proxy:{self.account}", "sublevels", self.version,
+                           proxy=True, slots=self.manager.hub.config.dc_proxy_slots, share=0,
+                           tls=self.manager.tls)
+
+    def spawn(self, coro) -> asyncio.Task:
+        t = asyncio.get_running_loop().create_task(coro)
+        self.tasks.add(t)
+        t.add_done_callback(self.tasks.discard)
+        return t
+
+    # -- downloads ---------------------------------------------------------------------------------
+
+    async def download(self, root: bytes, size: int, path: str, sources: list[str],
+                       *, max_sources: int = D.MAX_SOURCES) -> D.Outcome:
+        """One file by TTH into PATH, from the NMDC users SOURCES (nicks), at most
+        ``dc_proxy_downloads`` at once for this account (more wait their turn)."""
+        async with self.downloading:
+            srcs = [Source(self, n) for n in dict.fromkeys(sources)]
+            out = await D.download(root, size, path, srcs, max_sources=max_sources,
+                                   on_data=self._on_data)
+        c = self.manager.hub.counters
+        c.add("proxy_transfers" if out.complete else "proxy_transfers_failed")
+        for why in out.failed.values():
+            c.add(f"proxy_source_failed.{why}")
+        return out
+
+    async def _on_data(self, n: int) -> None:
+        self.manager.hub.counters.add("bytes_relay.proxy", n)
+        await self.bucket.take(n)
+
+    # -- search ------------------------------------------------------------------------------------
+
+    def search(self, terms: str = "", *, type_: str | int = "any", size: int = 0,
+               max_size: bool = False, tth: str = "") -> int:
+        """Send the client's search as the proxy's passive ``$Search`` (P4 §1); returns its id,
+        which its results carry. Raises ValueError for a bad query or too many searches."""
+        q = S.query(terms, type_=type_, size=size, max_size=max_size, tth=tth)
+        now = self.manager.clock()
+        if not self.search_rate.allow(now):
+            raise ValueError("searching too often")
+        self.search_id += 1
+        self.last_search = now
+        self.sr_sent.clear()
+        self.manager.hub.proxy_search(self, q)
+        return self.search_id
+
+    def results_since(self, after: int = 0) -> list[S.Result]:
+        return [r for sid, r in self.results if sid > after]
+
+
+class Source:
+    """A download source: an NMDC user, asked through the hub to connect in."""
+
+    def __init__(self, proxy: Proxy, nick: str):
+        self.proxy, self.nick = proxy, nick
+
+    async def open(self) -> P.Peer:
+        return await self.proxy.manager.connect_source(self.proxy, self.nick)
+
+
+class ProxyManager:
+    """Every account's DC proxy, and their one listener (see the module)."""
+
+    def __init__(self, hub, *, cert: str, key: str, clock=time.monotonic):
+        self.hub, self.cert, self.key, self.clock = hub, cert, key, clock
+        self.proxies: dict[str, Proxy] = {}  # nick key -> proxy
+        self.by_pid: dict[str, Proxy] = {}
+        self.expected = P.Expected(clock=clock)
+        self.stats = Stats()
+        self.listener: P.Listener | None = None
+        self.address = ""  # ip:port, as $ConnectToMe gives it
+        self.port = 0
+        self.tls = bool(cert)
+        self._sweeper: asyncio.Task | None = None
+
+    # -- running -----------------------------------------------------------------------------------
+
+    async def start(self) -> None:
+        c = self.hub.config
+        if c.dc_proxy_listen == "off":
+            log.info("dc proxy: no listener (dc_proxy_listen off)")
+            return
+        from ..nmdc.listener import split_listen
+        host, port = split_listen(c.dc_proxy_listen)
+        cfg = P.Config(nick="", cert=self.cert, key=self.key, p2p_tls=c.p2p_tls,
+                       encoding=c.codepage)
+        self.listener = P.Listener(cfg, self.expected, self._inbound, p2p_tls=c.p2p_tls,
+                                   check_address=c.dc_proxy_check_address, stats=self.stats)
+        self.port = await self.listener.start(host, port)
+        self.address = self._public_address()
+        self._sweeper = asyncio.get_running_loop().create_task(self._sweep_loop())
+        if not self.address:
+            log.warning("dc proxy: no public address (dc_proxy_address, or public_address's "
+                        "host): NMDC users can't be asked to connect, so no proxies")
+        else:
+            log.info("dc proxy: listening on %s:%d, given to NMDC users as %s (%s)", host,
+                     self.port, self.address, "TLS required" if c.p2p_tls == "require"
+                     else "TLS preferred")
+
+    def _public_address(self) -> str:
+        c = self.hub.config
+        if c.dc_proxy_address:
+            return c.dc_proxy_address
+        pub = c.public_address.strip()
+        if not pub:
+            return ""
+        host = pub.split("://", 1)[-1].rsplit(":", 1)[0].strip("[]") if ":" in pub.split(
+            "://", 1)[-1] else pub.split("://", 1)[-1]
+        try:
+            ip = str(ipaddress.ip_address(host))
+        except ValueError:
+            try:
+                ip = socket.getaddrinfo(host, None, socket.AF_INET)[0][4][0]
+            except OSError:
+                return ""
+        return f"[{ip}]:{self.port}" if ":" in ip else f"{ip}:{self.port}"
+
+    @property
+    def on(self) -> bool:
+        return bool(self.hub.config.dc_proxy and self.listener is not None and self.address)
+
+    async def close(self) -> None:
+        if self._sweeper is not None:
+            self._sweeper.cancel()
+        for p in list(self.proxies.values()):
+            self.drop(p, "the hub is stopping", refresh=False)
+        if self.listener is not None:
+            await self.listener.close()
+
+    async def _sweep_loop(self, every: float = 10.0) -> None:
+        while True:
+            await asyncio.sleep(every)
+            try:
+                self.sweep()
+            except Exception:  # noqa: BLE001 - logged; the next sweep tries again
+                log.exception("dc proxy: sweep failed")
+
+    def settings_changed(self) -> None:
+        """An operator changed a dc_proxy setting: the caps for new requests and downloads, the
+        slots NMDC users see, and the switch (off drops every proxy)."""
+        c = self.hub.config
+        for p in self.proxies.values():
+            p.bucket.rate = c.dc_proxy_rate
+            p.connects.count = c.dc_proxy_connects
+            p.downloading = asyncio.Semaphore(max(1, c.dc_proxy_downloads))
+        self.sweep()
+        self.refresh()
+
+    # -- proxies -----------------------------------------------------------------------------------
+
+    def open(self, principal: dict) -> tuple[Proxy | None, str]:
+        """The caller's proxy, made on first use: (proxy, "") or (None, why not)."""
+        pid = str((principal or {}).get("id") or "")
+        if not signed_in(pid):
+            return None, "only signed-in accounts have a DC proxy: sign in first"
+        if not self.on:
+            return None, "this hub's DC proxy is off"
+        p = self.by_pid.get(pid)
+        if p is None:
+            account = str(principal.get("name") or "")
+            if not account:
+                return None, "no account name"
+            k = nick_safe(account).casefold()
+            if k in self.proxies:  # the same account from another principal id
+                p = self.proxies[k]
+            else:
+                p = Proxy(self, account, pid)
+                self.proxies[p.key] = p
+                log.info("dc proxy: %s's proxy started", p.nick)
+                self.hub.counters.add("proxies_started")
+                self.refresh()
+            self.by_pid[pid] = p
+        p.last_seen = self.clock()
+        if self.hub.users.get(self._nick_key(p.nick)) is not None:
+            return None, (f"{p.nick} is online over NMDC: NMDC users reach that connection, "
+                          "not this proxy")
+        return p, ""
+
+    def touch(self, principal: dict) -> None:
+        p = self.by_pid.get(str((principal or {}).get("id") or ""))
+        if p is not None:
+            p.last_seen = self.clock()
+
+    def sweep(self) -> None:
+        """Drop proxies idle past IDLE, and all of them while the switch is off."""
+        now = self.clock()
+        for p in list(self.proxies.values()):
+            if not self.on:
+                self.drop(p, "the DC proxy was switched off")
+            elif now - p.last_seen > IDLE:
+                self.drop(p, "its client is gone")
+
+    def drop(self, p: Proxy, why: str, refresh: bool = True) -> None:
+        if self.proxies.get(p.key) is not p:
+            return
+        del self.proxies[p.key]
+        for pid in [k for k, v in self.by_pid.items() if v is p]:
+            del self.by_pid[pid]
+        self.expected.drop(p)
+        for fut in p.wants.values():
+            if not fut.done():
+                fut.set_exception(P.PeerError("the proxy is gone"))
+        for t in list(p.tasks):
+            t.cancel()
+        log.info("dc proxy: %s's proxy stopped (%s)", p.nick, why)
+        if refresh:
+            self.refresh()
+
+    def refresh(self) -> None:
+        self.hub.refresh_participants()
+
+    def participants(self) -> list[Participant]:
+        return [p.participant() for p in self.proxies.values()] if self.on else []
+
+    def get(self, nick: str) -> Proxy | None:
+        return self.proxies.get(nick.casefold())
+
+    @staticmethod
+    def _nick_key(nick: str) -> str:
+        from ..nmdc.hub import nick_key
+        return nick_key(nick)
+
+    # -- connecting to a source --------------------------------------------------------------------
+
+    async def _room(self, p: Proxy, deadline: float) -> None:
+        """Wait for room in the account's connection requests a minute (P8 §8: queued)."""
+        while not p.connects.allow(self.clock()):
+            if self.clock() >= deadline:
+                raise P.PeerError("too many connection requests a minute")
+            await asyncio.sleep(1.0)
+
+    async def connect_source(self, p: Proxy, nick: str) -> P.Peer:
+        """Ask the NMDC user NICK, through the hub, to connect in to P; the handshaken
+        connection, once it does (P8 §2.1-2.2)."""
+        u = self.hub.users.get(self._nick_key(nick))
+        if u is None:
+            raise P.PeerError(f"{nick} isn't online")
+        nick = u.nick
+        flag = u.info.flag if u.info is not None else 0
+        secure = bool(flag & TLS_FLAG)
+        if not secure and self.hub.config.p2p_tls == "require":
+            p.stats.add("source_no_tls")
+            raise P.PeerError(f"{nick} has no TLS, and this hub's proxy requires it")
+        deadline = self.clock() + WAIT
+        await self._room(p, deadline)
+        check = self.hub.config.dc_proxy_check_address
+        while not self.expected.add(nick, p, address=u.ip if check else None):
+            if self.clock() >= deadline:  # another proxy waits on this nick (P5 §6.4)
+                raise P.PeerError(f"another proxy is waiting for {nick}")
+            await asyncio.sleep(0.5)
+        fut = asyncio.get_running_loop().create_future()
+        p.wants[nick] = fut
+        try:
+            self.hub.counters.add("proxy_ctm")
+            self.hub.send(u, f"$ConnectToMe {nick} {self.address}{'S' if secure else ''}|")
+            return await asyncio.wait_for(fut, WAIT)
+        except TimeoutError:
+            p.stats.add("source_timeout")
+            raise P.PeerError(f"connecting: {nick} didn't connect within {WAIT:.0f} s") from None
+        finally:
+            if p.wants.get(nick) is fut:
+                del p.wants[nick]
+            e = self.expected.pending(nick)
+            if e is not None and e.owner is p:
+                self.expected.take(nick)
+
+    async def _inbound(self, inb: P.Inbound) -> None:
+        """A connection the listener matched to a proxy's request."""
+        p: Proxy = inb.expect.owner
+        if self.proxies.get(p.key) is not p:
+            await inb.stream.close()
+            return
+        fut = p.wants.get(inb.expect.nick)
+        await self._handshaken(p, inb.expect.nick, fut, P.handshake(
+            inb.stream, p.config, side="accepting", want_download=fut is not None,
+            peer_nick=inb.expect.nick))
+
+    async def _handshaken(self, p: Proxy, nick: str, fut, handshake) -> None:
+        try:
+            peer = await handshake
+        except P.PeerError as e:
+            self.hub.counters.add("proxy_handshake_failed")
+            if fut is not None and not fut.done():
+                fut.set_exception(e)
+            return
+        if peer.role == "download" and fut is not None and not fut.done():
+            fut.set_result(peer)
+            return
+        # the peer downloads from us: nothing is shared until F2
+        self.hub.counters.add("proxy_uploads")
+        await serve_empty(peer, p.cid)
+
+    # -- signals from NMDC users (the hub calls these) ---------------------------------------------
+
+    def ctm(self, s, p: Proxy, ip: str, port: int, secure: bool) -> None:
+        """``$ConnectToMe <proxy> <ip>:<port>[S]`` from the NMDC user S, its address already the
+        one the hub sees for S: connect out, only to a public address."""
+        c = self.hub.config
+        if not outbound_ok(ip, c.dc_proxy_allow_private):
+            self.hub.counters.drop("proxy_ctm_address")
+            return
+        if not secure and c.p2p_tls == "require":
+            self.hub.counters.drop("proxy_ctm_plain")
+            return
+        if not p.connects.allow(self.clock()):
+            self.hub.counters.drop("proxy_ctm_rate")
+            return
+        fut = p.wants.get(s.nick)
+        self.hub.counters.add("proxy_ctm_in")
+        p.spawn(self._handshaken(p, s.nick, fut, P.connect(
+            ip, port, secure, p.config, want_download=fut is not None,
+            is_online=lambda n, k=self._nick_key(s.nick): self._nick_key(n) == k)))
+
+    def rctm(self, s, p: Proxy) -> None:
+        """``$RevConnectToMe <s> <proxy>`` from the passive NMDC user S: the hub answers with the
+        proxy's address, and S connects in (P5 §6.2)."""
+        c = self.hub.config
+        secure = bool(((s.info.flag if s.info is not None else 0) & TLS_FLAG))
+        if not secure and c.p2p_tls == "require":
+            self.hub.counters.drop("proxy_rctm_plain")
+            return
+        if not p.connects.allow(self.clock()):
+            self.hub.counters.drop("proxy_rctm_rate")
+            return
+        if not self.expected.add(s.nick, p, address=s.ip if c.dc_proxy_check_address else None):
+            self.hub.counters.drop("proxy_rctm_busy")
+            return
+        self.hub.counters.add("proxy_rctm_in")
+        self.hub.send(s, f"$ConnectToMe {s.nick} {self.address}{'S' if secure else ''}|")
+
+    def sr(self, p: Proxy, s, text: str) -> bool:
+        """A passive search result for P from the NMDC user S (the target removed). False when it
+        is dropped (late, over the limit, or unreadable)."""
+        lim = self.hub.limits
+        if self.clock() - p.last_search > lim.sr_window:
+            self.hub.counters.drop("sr_late")
+            return False
+        sent = p.sr_sent.get(s.key, 0)
+        if sent >= lim.sr_per_target:
+            self.hub.counters.drop("sr_limit")
+            return False
+        p.sr_sent[s.key] = sent + 1
+        r = S.parse_sr(text)
+        if r is None or r.nick != s.nick:
+            self.hub.counters.drop("proxy_sr_bad")
+            return False
+        p.results.append((p.search_id, r))
+        self.hub.counters.add("sr")
+        return True
+
+
+def cert_for(hub, state_dir: str) -> tuple[str, str]:
+    """The certificate a proxy presents (P8 §2.4): the hub's NMDCS one when it has one, else a
+    self-signed one made once in STATE_DIR."""
+    c = hub.config
+    if c.tls_cert and c.tls_key:
+        return c.tls_cert, c.tls_key
+    return T.ensure_cert(state_dir, "dc-proxy")

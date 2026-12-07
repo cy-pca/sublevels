@@ -299,6 +299,8 @@ class Hub:
         self.participants: dict[str, "Participant"] = {}
         self.participant_bytes: dict[str, bytes] = {}
         self.participant_pids: dict[str, "Participant"] = {}  # the same, by participant id
+        self._relay_participants: list["Participant"] = []  # the last relay list, without proxies
+        self.dc = None  # the DC proxies (D20, sublevels.dc.proxy.ProxyManager), when running
         self.declared: dict[str, tuple[str, str]] = {}
         self._impostors: set[tuple[str, str]] = set()  # logged: (client id, folded name)
         if hasattr(self.accounts, "on_change"):
@@ -1487,6 +1489,8 @@ class Hub:
         "hub_icon_url": "image_url", "hub_logo_url": "image_url", "hub_category": "category",
         "location_policy": str, "location_countries": "list", "location_unknown": str,
         "location_exempt": "list", "location_exempt_accounts": "list",
+        "dc_proxy": "bool", "dc_proxy_slots": "int", "dc_proxy_downloads": "int",
+        "dc_proxy_rate": "int",
     }
 
     def settings(self) -> dict:
@@ -1517,6 +1521,12 @@ class Hub:
                        "exempt_roles": sorted(p.exempt_roles),
                        "exempt_accounts": sorted(c.location_exempt_accounts),
                        "geo": self.geo.status()},
+            "dc_proxy": {"on": c.dc_proxy, "running": bool(self.dc is not None and self.dc.on),
+                         "address": self.dc.address if self.dc is not None else "",
+                         "p2p_tls": c.p2p_tls, "slots": c.dc_proxy_slots,
+                         "downloads": c.dc_proxy_downloads, "connects": c.dc_proxy_connects,
+                         "rate": c.dc_proxy_rate,
+                         "proxies": len(self.dc.proxies) if self.dc is not None else 0},
             "settable": sorted(self.SETTABLE),
         }
 
@@ -1542,6 +1552,13 @@ class Hub:
         elif kind == "category":
             from .config import check_category
             v = check_category(str(value))
+        elif kind == "int":
+            try:
+                v = int(value)
+            except (TypeError, ValueError):
+                raise ValueError(f"{key}: a whole number") from None
+            if v < 0 or (key in ("dc_proxy_slots", "dc_proxy_downloads") and v < 1):
+                raise ValueError(f"{key}: {v} is out of range")
         else:
             v = str(value)
         if kind == "bot":
@@ -1557,6 +1574,8 @@ class Hub:
                 self.policy = policy
             self.config = cfg
             self._dirty()
+            if key.startswith("dc_proxy") and self.dc is not None:
+                self.dc.settings_changed()
         self.oplog("set", by or "admin", key, json_text(v))
         return self.settings()
 
@@ -1983,6 +2002,10 @@ class Hub:
         target = rest[cut + 1:]
         u = self.users.get(nick_key(target))
         if u is None:
+            proxy = self._proxy(target)
+            if proxy is not None:  # a result for a DC proxy's search (P5 §6.2)
+                self.dc.sr(proxy, s, rest[:cut])
+                return
             self.counters.drop("sr_offline")
             return
         if self.clock() - u.last_search > self.limits.sr_window:
@@ -1997,6 +2020,23 @@ class Hub:
         self.send(u, f"$SR {rest[:cut]}|")
 
     # -- connection signalling (P5) ----------------------------------------------------------------
+
+    def _proxy(self, nick: str):
+        """The listed DC proxy (P5 §6) with this nick, if any."""
+        if self.dc is None:
+            return None
+        p = self.participants.get(nick_key(nick))
+        return self.dc.get(p.name) if p is not None and p.proxy else None
+
+    def proxy_search(self, proxy, query: str) -> int:
+        """A DC proxy's passive search for its client (P5 §6.3, P4 §1), to the users who can
+        answer one; returns how many it went to."""
+        if not self.query_ok(query):
+            raise ValueError("a malformed search")
+        self.counters.add("search_passive")
+        n = self.group_send(SEARCH_ACTIVE, self._enc(f"$Search Hub:{proxy.nick} {query}|"))
+        self.counters.add("search_fanout", n)
+        return n
 
     def _remote(self, s: Session, nick: str) -> Session | None:
         k = nick_key(nick)
@@ -2034,7 +2074,8 @@ class Hub:
             self._malformed(s, "bad_ctm")
             return
         remote = self._remote(s, remote_nick)
-        if remote is None:
+        proxy = self._proxy(remote_nick) if remote is None else None
+        if remote is None and proxy is None:
             self.counters.drop("ctm_remote")
             return
         _, colon, portpart = addr.rpartition(":")
@@ -2042,7 +2083,16 @@ class Hub:
         if m is None or not 1 <= int(m.group(1)) <= 65535:
             self.counters.drop("ctm_port")
             return
-        if not self._ctm_allowed(s, remote):
+        if not self._ctm_allowed(s, remote or proxy):
+            return
+        if proxy is not None:
+            # to a DC proxy: it connects out to the address the hub sees for S (P5 §6.2); the
+            # NAT-traversal suffixes N and R are ignored (P8 §2.6)
+            if m.group(2) not in ("", "S"):
+                self.counters.drop("ctm_suffix")
+                return
+            self.counters.add("ctm")
+            self.dc.ctm(s, proxy, s.ip, int(m.group(1)), m.group(2) == "S")
             return
         where = _address(s.ip, m.group(1)) + m.group(2)
         head = f"$ConnectToMe {sender} " if sender else "$ConnectToMe "
@@ -2056,7 +2106,13 @@ class Hub:
             return
         remote = self._remote(s, parts[1])
         if remote is None:
-            self.counters.drop("rctm_remote")
+            proxy = self._proxy(parts[1])
+            if proxy is not None and self._ctm_allowed(s, proxy):
+                self.counters.add("rctm")
+                self.dc.rctm(s, proxy)  # the hub answers for it (P5 §6.2)
+                return
+            if proxy is None:
+                self.counters.drop("rctm_remote")
             return
         if s.passive and remote.passive:
             # NAT traversal between two passive users is To capture (P5 §2): not forwarded yet.
@@ -2166,19 +2222,32 @@ class Hub:
 
     @staticmethod
     def _participant_tag(p: Participant) -> str:
+        if p.proxy:  # a DC proxy (P5 §6.1): active, with its slots
+            return f"<{p.label} V:{p.version or '0'},M:A,H:1/0/0,S:{p.slots}>"
         return f"<{p.label} V:{p.version or '0'},M:P,H:1/0/0,S:0>"
 
     def _participant_info(self, p: Participant) -> str:
         """A relay client's $MyINFO, written by the hub (P2 §5): the label as its description's
-        end and as its tag's client, passive, no share."""
+        end and as its tag's client, passive, no share. A signed-in account's DC proxy (P5 §6.1)
+        is active, with its slots, its share, and the TLS bit (0x10) when the proxy has TLS."""
         tag = self._participant_tag(p)
         description = f"[{p.label}]{tag}" if self.config.client_labels else tag
-        return f"$MyINFO $ALL {p.name} {description}$ $Ariadne\x01$$0$|"
+        flag = chr(0x01 | (0x10 if p.proxy and p.tls else 0))
+        share = p.share if p.proxy else 0
+        return f"$MyINFO $ALL {p.name} {description}$ $Ariadne{flag}$${share}$|"
+
+    def refresh_participants(self) -> None:
+        """List the DC proxies again (one started, stopped, or its settings changed)."""
+        self.set_participants(self._relay_participants)
 
     def set_participants(self, got: list[Participant]) -> None:
         """The relay's clients now (participants.Sync): each new one gets $Hello and its $MyINFO
         to NMDC users, a changed one its new $MyINFO, and one gone (or renamed) $Quit. An online
-        NMDC user's nick wins over a relay client of the same name."""
+        NMDC user's nick wins over a relay client of the same name. The DC proxies (P5 §6) are
+        listed with them, ahead of a relay client of the same name."""
+        self._relay_participants = [p for p in got if not p.proxy]
+        if self.dc is not None:
+            got = self.dc.participants() + self._relay_participants
         new: dict[str, Participant] = {}
         for p in got:
             k = nick_key(p.name)

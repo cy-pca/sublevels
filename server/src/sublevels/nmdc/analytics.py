@@ -96,6 +96,11 @@ COUNTERS = {  # series name -> the hub counters it sums (totals, or "refusal.<re
     "search.passive": ("search_passive",),
     "logouts": ("logouts",),
     "myinfo.out": ("myinfo_out",),
+    # the DC proxy (D20, FILES §2.3): bytes it downloaded for its clients, and its transfers
+    "bytes.relay": ("bytes_relay.proxy",),
+    "bytes.relay{mode=proxy}": ("bytes_relay.proxy",),
+    "transfers{mode=proxy}": ("proxy_transfers",),
+    "transfers_failed{mode=proxy}": ("proxy_transfers_failed",),
 }
 # Counters by name, whatever their labels (refusals{reason=...} come from the hub's reasons).
 COUNTER_NAMES = frozenset(split(m)[0] for m in COUNTERS) | {"refusals", "op_actions"}

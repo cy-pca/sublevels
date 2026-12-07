@@ -210,6 +210,17 @@
   "bot_description": "the hub",
   "bot_nick": "sublevels",
   "client_labels": "true",
+  "dc_proxy": {
+   "address": "",
+   "connects": "10",
+   "downloads": "3",
+   "on": "true",
+   "p2p_tls": "require",
+   "proxies": "0",
+   "rate": "0",
+   "running": "false",
+   "slots": "3"
+  },
   "description": "a hub for the console's fixture",
   "encoding": "CP1252",
   "hub_category": "Example Network",
@@ -234,7 +245,7 @@
   "name_warning": "",
   "public_address": "hub.example.org",
   "public_lists": "",
-  "settable": "allow_guests, bot_description, bot_nick, description, hub_category, hub_icon_url, hub_logo_url, kick_notice_all, location_countries, location_exempt, location_exempt_accounts, location_policy, location_unknown, name, public_lists, topic",
+  "settable": "allow_guests, bot_description, bot_nick, dc_proxy, dc_proxy_downloads, dc_proxy_rate, dc_proxy_slots, description, hub_category, hub_icon_url, hub_logo_url, kick_notice_all, location_countries, location_exempt, location_exempt_accounts, location_policy, location_unknown, name, public_lists, topic",
   "tls": {
    "keyprint": "",
    "nmdcs_address": "",
@@ -246,7 +257,7 @@
   "zpipe": "on"
  },
  "stats": {
-  "bytes_out": "0,1776,746,931,1549",
+  "bytes_out": "0,1782,748,933,1551",
   "chat": "0,0,0,0,0",
   "live": {
    "addresses": [
