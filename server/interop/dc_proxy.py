@@ -126,6 +126,40 @@ class HubThread:
         got["seconds"] = round(time.monotonic() - t0, 2)
         return got
 
+    async def _probe(self, nick: str, root: bytes, size: int, length: int = 65536) -> dict:
+        """One more connection to NICK (P8 "To capture"): ``list /`` and a file range of LENGTH,
+        each with ZL1 when it lists ZLIG; what came back (ZL1 or not, sizes, or the refusal).
+        Over a mini-slot's size (64 KiB; AirDC++'s 65,792 bytes), a range needs a normal slot."""
+        from sublevels.dc import peer as P
+        from sublevels.dc.proxy import Source
+
+        out: dict = {}
+        try:
+            peer = await Source(self.proxy, nick).open()
+        except Exception as e:  # noqa: BLE001 - a finding
+            return {"connect": f"{type(e).__name__}: {e}"}
+        out["zlig"] = peer.has("ZLIG")
+        for what, args in (("list /", ("list", "/", 0, -1)),
+                           (f"file 0+{min(length, size)}", ("file", "TTH/" + T.base32(root), 0,
+                                                            min(length, size)))):
+            got = bytearray()
+            try:
+                snd = await peer.get(*args, got.extend, zl1=True)
+                out[what] = f"$ADCSND {snd.count} bytes{' ZL1' if snd.zl1 else ' (no ZL1)'}"
+            except P.NotAvailable as e:
+                out[what] = f"$Error {e}"
+            except P.MaxedOut as e:
+                out[what] = f"$MaxedOut{' ' + str(e.position) if e.position else ''}"
+                break
+            except P.PeerError as e:
+                out[what] = f"{type(e).__name__}: {e}"
+                break
+        await peer.close()
+        return out
+
+    def probe(self, nick: str, root: bytes, size: int, length: int = 65536) -> dict:
+        return self.call(self._probe(nick, root, size, length), 200)
+
     def fetch(self, nick: str, root: bytes, size: int, path: str, search: bool) -> dict:
         return self.call(self._fetch(nick, root, size, path, search), 400)
 
@@ -226,6 +260,7 @@ def run(airdcppd: str, ncdc_bin: str, eiskalt: str, out: str) -> int:
     dc = None
     drivers = []
     sources = []  # (label, nick, data, active)
+    probes: list[tuple[str, dict]] = []  # (what, outcome), for findings.md
     try:
         # ncdc, active and passive
         for name, active in (("ncdcA", True), ("ncdcC", False)):
@@ -292,6 +327,25 @@ def run(airdcppd: str, ncdc_bin: str, eiskalt: str, out: str) -> int:
             path = os.path.join(dl, f"{nick}.bin")
             got = hub.fetch(nick, T.tth(data), len(data), path, search=True)
             judge(label, nick, data, path, got, True)
+
+        # ZL1 (P8 §4.5): what each source answers to list / and a file range asked with ZL1
+        for label, nick, data, _ in sources:
+            probes.append((f"{label} ({nick}), ZL1 asked", hub.probe(nick, T.tth(data), len(data))))
+        # $MaxedOut (P8 §4.6, §5): AirDC++ with no upload slots left, asked for a file range
+        if dc is not None and any(nick == "airdcpp" for _, nick, _, _ in sources):
+            key = ""
+            for k in ("upload_slots", "slots"):
+                try:
+                    dc.api("POST", "/settings/set", {k: 0})
+                    key = k
+                    break
+                except Exception:  # noqa: BLE001 - try the other name
+                    continue
+            time.sleep(2)
+            data = next(d for _, n, d, _ in sources if n == "airdcpp")
+            res = hub.probe("airdcpp", T.tth(data), len(data), length=1 << 20)
+            res["slots setting"] = f"{key} = 0" if key else "(neither upload_slots nor slots took)"
+            probes.append(("AirDC++ with 0 upload slots", res))
     finally:
         for d in drivers:
             d.quit()
@@ -310,7 +364,9 @@ def run(airdcppd: str, ncdc_bin: str, eiskalt: str, out: str) -> int:
     lines = ["# DC proxy interop: downloads from NMDC clients through the hub's proxy", "",
              "What each client's P8 connection with the proxy showed (P8's \"To capture\"). The",
              "proxy is the accepting side and the downloader; the client connected in over TLS.", "",
-             *p8_findings(cap), "## Checks", ""]
+             *p8_findings(cap), "## Probes (ZL1, $MaxedOut)", "",
+             *[f"- {what}: " + "; ".join(f"{k}: {v}" for k, v in res.items())
+               for what, res in probes], "", "## Checks", ""]
     lines += [f"- {'PASS' if ok else 'FAIL'} {name}{': ' + detail if detail else ''}"
               for name, ok, detail in results]
     with open(os.path.join(out, "findings.md"), "w") as f:
