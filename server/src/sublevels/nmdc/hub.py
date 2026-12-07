@@ -301,6 +301,9 @@ class Hub:
         self.participant_pids: dict[str, "Participant"] = {}  # the same, by participant id
         self._relay_participants: list["Participant"] = []  # the last relay list, without proxies
         self.dc = None  # the DC proxies (D20, sublevels.dc.proxy.ProxyManager), when running
+        # Interop captures only (tools/p8_relay.py): called as (sender, remote, ip, port, suffix)
+        # for each $ConnectToMe between NMDC users; an address it returns replaces the request's.
+        self.ctm_hook = None
         self.declared: dict[str, tuple[str, str]] = {}
         self._impostors: set[tuple[str, str]] = set()  # logged: (client id, folded name)
         if hasattr(self.accounts, "on_change"):
@@ -2095,6 +2098,8 @@ class Hub:
             self.dc.ctm(s, proxy, s.ip, int(m.group(1)), m.group(2) == "S")
             return
         where = _address(s.ip, m.group(1)) + m.group(2)
+        if self.ctm_hook is not None:
+            where = self.ctm_hook(s, remote, s.ip, int(m.group(1)), m.group(2)) or where
         head = f"$ConnectToMe {sender} " if sender else "$ConnectToMe "
         self.counters.add("ctm")
         self.send(remote, f"{head}{remote_nick} {where}|")

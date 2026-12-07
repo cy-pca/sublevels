@@ -191,7 +191,7 @@ async def operator(port: int, tls: bool, password: str):
     return op
 
 
-async def run(driver: str, tls: bool, out: str) -> int:
+async def run(driver: str, tls: bool, out: str, p8_capture: bool = False) -> int:
     root = tempfile.mkdtemp(prefix="sublevels-eiskalt-")
     cap = os.path.join(out, "capture")
     os.makedirs(cap, exist_ok=True)
@@ -215,8 +215,9 @@ async def run(driver: str, tls: bool, out: str) -> int:
         env["SUBLEVELS_PASSWORD_REQUIRES_TLS"] = "0"
     stats_path = os.path.join(out, "hub-stats.json")
     hub_log = open(os.path.join(out, "hub.log"), "w")
+    relay = ["--p8-relay", os.path.join(out, "p8")] if p8_capture else []
     hub = subprocess.Popen([sys.executable, os.path.join(SERVER, "tools", "run_hub.py"),
-                            "--stats", stats_path], env=env, stdout=hub_log,
+                            "--stats", stats_path, *relay], env=env, stdout=hub_log,
                            stderr=subprocess.STDOUT)
     drivers: list[Driver] = []
     findings = ["# EiskaltDC++ interop: what the client showed", "",
@@ -392,7 +393,10 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--driver", required=True, help="the eiskaltdcpp-interop command")
     ap.add_argument("--tls", action="store_true", help="connect over NMDCS with the keyprint")
+    ap.add_argument("--p8-capture", action="store_true",
+                    help="client-to-client connections through the hub's logging relay "
+                         "(tools/p8_relay.py), written to OUT/p8")
     ap.add_argument("--out", default="eiskaltdcpp-out")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
-    sys.exit(asyncio.run(run(a.driver, a.tls, os.path.abspath(a.out))))
+    sys.exit(asyncio.run(run(a.driver, a.tls, os.path.abspath(a.out), a.p8_capture)))
