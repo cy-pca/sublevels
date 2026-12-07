@@ -111,7 +111,8 @@ and share size, and the TLS flag. The proxy does everything the client can't do 
 - **Search:**
   - The proxy joins the hub's search groups for its client and answers from the client's share
     index: passive `$SR` through the hub, active `$SR` over UDP from the proxy.
-  - The client's own searches go out as the proxy's passive searches, and results come back to the
+  - The client's own searches go out as the proxy's **active** searches (`$Search <proxy
+    address>:<port> …`, with results by UDP to the proxy's port; P5 §6.3), and results come back to the
     client over the relay.
 - **Safety:**
   - Outbound connects go only to addresses the hub itself rewrote to the sender's IP (P5). They

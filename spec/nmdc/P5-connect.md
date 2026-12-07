@@ -102,7 +102,20 @@ connection cap and bandwidth cap that the operator can set (Q4).
     `public_address`, resolved.
   - Outbound connects happen only to answer an NMDC user's `$ConnectToMe` (§6.2), and only to
     addresses the hub rewrote.
-- **The client's own searches** go out as the proxy's passive `$Search`.
+- **The client's own searches** go out as the proxy's **active** `$Search <proxy address>:<port>
+  <query>` (decided 2026-12-07). A passive search would reach only active users: a passive responder
+  never answers a passive search (P8 §7.1), and P4 sends passive searches only to active users. The
+  proxy is active, so it searches actively and finds files held by passive users too.
+  - **Results:** active users and passive users both send `$SR` by UDP to the proxy's address and
+    port, the **same port number as the TCP listener** (`SUBLEVELS_DC_PROXY_LISTEN`), and the proxy
+    listens there for UDP. Results that come through the hub (a passive responder that sends via
+    the hub) are accepted too.
+  - **Routing a UDP `$SR` to its proxy:** match the result to the proxy that searched for those
+    terms in the last 30 s, by the query and the responder's nick. If two proxies searched the same
+    terms, both get it.
+  - **Ops:** the proxy's port must be open for **UDP** as well as TCP on the hub's host.
+  - **The hub's rewrite** (P4) doesn't apply to the proxy's own searches: their address is the
+    proxy's.
 
 ### 6.4 The proxy listener
 
@@ -137,7 +150,7 @@ bytes.
 
 | Call | From | Args | The hub does |
 |---|---|---|---|
-| `sublevels.files.search` | client | `{query, type, size, tth?}` | Routes it to every online participant who shares, through that participant's proxy index, and to NMDC users as the proxy's passive `$Search`. Results come back as `sublevels.files.results` events to the caller. |
+| `sublevels.files.search` | client | `{query, type, size, tth?}` | Routes it to every online participant who shares, through that participant's proxy index, and to NMDC users as the proxy's active `$Search` (§6.3). Results come back as `sublevels.files.results` events to the caller. |
 | `sublevels.files.list` | client | `{user, base?}` | From a participant: their `files.xml.bz2` from the share index. From an NMDC user: fetched by the proxy (P8 `list`). |
 | `sublevels.files.offer` | client | `{to, tth, start, length}` | Asks the holder for a stream. The holder answers with a relay stream id. Under §2.7, a direct offer is `{candidates, keyprint}`, address candidates for a TLS connection keyed to the device. |
 | `sublevels.files.queue` | client | `{op, …}` | Downloads that the proxy runs (NMDC sources). |
