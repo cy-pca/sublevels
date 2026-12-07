@@ -175,7 +175,7 @@ def txwtf_user(principal: dict) -> int | None:
 
 async def fetch_into_txwtf(proxy, store: TxwtfStore, user_id: int, *, tth: str, size: int,
                            name: str, sources: list[str], partial_dir: str,
-                           folder: str = DEFAULT_FOLDER) -> dict:
+                           folder: str = DEFAULT_FOLDER, progress=None) -> dict:
     """One file by TTH from NMDC SOURCES, through PROXY, into the account's TX.WTF storage.
     Returns ``{"ok": True, file_id, name, path, size, sha256, tth, url}`` or ``{"ok": False,
     "error": …, "failed": {nick: why}}``; StorageError when it can't start (no room)."""
@@ -190,7 +190,7 @@ async def fetch_into_txwtf(proxy, store: TxwtfStore, user_id: int, *, tth: str, 
         raise StorageError("the hub has no disk space for this file now")
     part = os.path.join(partial_dir, f"{tth}-{secrets.token_hex(4)}.part")
     try:
-        out = await proxy.download(root, size, part, sources)
+        out = await proxy.download(root, size, part, sources, progress=progress)
         if not out.complete:
             return {"ok": False, "error": "no source delivered the file", "failed": out.failed}
         info = await store.put(user_id, part, name, folder=folder, tth=tth, sources=sources)

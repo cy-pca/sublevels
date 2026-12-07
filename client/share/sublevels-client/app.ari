@@ -5,6 +5,8 @@
 #     contract, docs/COMPONENTS.md 3 there): the user signs in to the hub's own TX.WTF;
 #   - the hub's main chat and its users (components/sublevels/hub.ari, a minimal C2), from what the
 #     hub publishes and the relay mirrors;
+#   - Files (components/sublevels/files.ari): NMDC users' files, searched and downloaded into the
+#     user's TX.WTF storage through the hub's DC proxy (D20), for signed-in accounts;
 #   - the admin console, a window of this app's own (components/sublevels/admin.ari, not an
 #     application of its own, so the menu bar gets no "Hub admin" title), opened when an op or an
 #     admin opens it (Hub admin, offered once the hub says the user is one: sublevels.whoami; an op sees the
@@ -46,6 +48,7 @@ import:
   - components/sublevels/admin.ari
   - components/sublevels/me.ari
   - components/sublevels/hublists.ari
+  - components/sublevels/files.ari
 
 relay: { room: standup, subscribe: [sublevels] }
 
@@ -109,6 +112,11 @@ init: |
   (state-set "me.event_seq" "")
   (state-set "me.link_count" "0")
   (state-set "me.admin" "")
+  ; Files (files.ari): what the hub lets this user do, and where downloads go
+  (state-set "files.can_search" "")
+  (state-set "files.can_download" "")
+  (state-set "files.why" "")
+  (state-set "edit.files.folder" "/Downloads")
   ; the admin console's state (components/sublevels/admin.ari, over room-call: admin_rpc.ari)
   (state-set "ui.admin_open" "")
   (state-set "rpc.link" "")
@@ -139,6 +147,7 @@ on_tick: |
             (state-set "me.name" (sl-me-text (get-attr who "name"))))
           (state-set "me.roles" (string.join (get-attr who "roles") ", "))
           (sl-me-hello)
+          (sl-files-whoami who)
           (state-set "me.admin" (if (sl-app-admin? (get-attr who "roles")) "1" ""))))))
   ; tests only (open_admin): the console opened as soon as it is offered, as a pick does. While it
   ; is open for an op or an admin, its calls carry the link secret (links.py) and it refreshes
@@ -171,9 +180,13 @@ on_tick: |
   ; This device's favorite hubs, once the relay has told the app its client id (hublists.ari).
   (if (and (!= (sl-me-text (state-get "me.client_id")) "") (is-null (state-get "favorites.loaded")))
     (sl-fav-load) #f)
+  (if (and (!= (sl-me-text (state-get "me.client_id")) "") (is-null (state-get "files.prefs_loaded")))
+    (sl-files-prefs-load) #f)
+  ; Files: a fresh search's results, and the download queue, while the view is open.
+  (sl-files-tick)
 
 # The layout (CLIENT_UI §8.5, LAYOUT §1): one central window shows one view at a time. The views
-# (the hub, Public hubs, Messages) are tabs at ui.view, switched there, from the header's buttons,
+# (the hub, Public hubs, Files, Messages) are tabs at ui.view, switched there, from the header's buttons,
 # or from the Views menu. Applications (the admin console, and in the shell nicotina's) keep
 # windows of their own, which the shell's Windows menu lists and brings to the front (libcvc#1715).
 # The central window doesn't open maximized: in the shell that would cover nicotina's window.
@@ -184,6 +197,8 @@ menubar:
         on: (state-set "ui.view" "Hub")
       - menu_item: Public hubs
         on: (begin (state-set "ui.view" "Public hubs") (sl-lists-load))
+      - menu_item: Files
+        on: (begin (state-set "ui.view" "Files") (sl-files-load))
       - menu_item: Messages
         on: (state-set "ui.view" "Messages")
       - menu_item: Hub admin
@@ -239,6 +254,11 @@ windows:
             children:
               - include: sl_public_hubs
                 args: { id: public }
+          - type: group
+            tab: Files
+            children:
+              - include: sl_files_view
+                args: { id: files }
           # The hub's private messages are room DMs, which a relay-joined document can't post or
           # read yet (transfix/libcvc#1655): said here, not left missing. TX.WTF DMs are in
           # nicotina's app (CLIENT_UI §8.2), not loaded here.

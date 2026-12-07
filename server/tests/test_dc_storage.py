@@ -123,7 +123,7 @@ class _Proxy:
     def __init__(self, data, complete=True):
         self.data, self.complete, self.paths = data, complete, []
 
-    async def download(self, root, size, path, sources):
+    async def download(self, root, size, path, sources, progress=None):
         from sublevels.dc.download import Outcome
         self.paths.append(path)
         with open(path, "wb") as f:

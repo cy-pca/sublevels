@@ -3,7 +3,7 @@
 # renames under the hub's rules (components/sublevels/me.ari), and chats with no sign-in.
 meta: { name: sublevels app guest test, min_libcvc: 4.0.11 }
 requires: [room-call]
-import: [cvc://components/sublevels/me.ari, cvc://components/sublevels/hub.ari, cvc://components/sublevels/hublists.ari]
+import: [cvc://components/sublevels/me.ari, cvc://components/sublevels/hub.ari, cvc://components/sublevels/hublists.ari, cvc://components/sublevels/files.ari]
 relay: { room: standup, subscribe: [sublevels] }
 root:
   - text: guest
@@ -26,6 +26,17 @@ tests:
   a_guests_kick_is_refused: |
     (sl-hub-op "main" "kick" (list "ncuser" "no"))
     (assert (string.contains (state-get "view.main.op_result") "forbidden") (state-get "view.main.op_result"))
+  files_are_for_signed_in_accounts: |
+    ; A guest can't search NMDC users' files (sublevels.files.*), nor queue a download: the
+    ; hub's DC proxy is for signed-in accounts (Q4), and this test hub has none running.
+    (set who (room-call "sublevels.whoami"))
+    (sl-files-whoami who)
+    (assert (= (state-get "files.can_search") "") "a guest can't search")
+    (assert (!= (state-get "files.why") "") "and is told why")
+    (assert (not (sl-files-search "anything")) "the search is refused")
+    (assert (!= (state-get "files.error") "") (state-get "files.error"))
+    (set r (room-call "sublevels.files.queue" "list"))
+    (assert (not (get-attr r "ok")) "no queue for a guest")
   public_lists_are_the_hubs_own: |
     ; This hub is configured with no public lists: none are listed, and a URL is no list's name.
     (assert (sl-lists-load))

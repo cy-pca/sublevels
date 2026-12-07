@@ -119,6 +119,8 @@ class Proxy:
         self.results: deque[tuple[int, S.Result]] = deque(maxlen=RESULTS)
         self.tasks: set[asyncio.Task] = set()
         self.stats = Stats()
+        from .queue import Queue
+        self.queue = Queue(self, clock=manager.clock)
         self.config = P.Config(nick=self.nick, cert=manager.cert, key=manager.key,
                                p2p_tls=hub.config.p2p_tls, encoding=hub.config.codepage,
                                hub_ref=hub.listed_address() or "")
@@ -141,13 +143,20 @@ class Proxy:
     # -- downloads ---------------------------------------------------------------------------------
 
     async def download(self, root: bytes, size: int, path: str, sources: list[str],
-                       *, max_sources: int = D.MAX_SOURCES) -> D.Outcome:
+                       *, max_sources: int = D.MAX_SOURCES, progress=None) -> D.Outcome:
         """One file by TTH into PATH, from the NMDC users SOURCES (nicks), at most
-        ``dc_proxy_downloads`` at once for this account (more wait their turn)."""
+        ``dc_proxy_downloads`` at once for this account (more wait their turn). PROGRESS, when
+        given, is called with each piece's length."""
+
+        async def on_data(n: int) -> None:
+            if progress is not None:
+                progress(n)
+            await self._on_data(n)
+
         async with self.downloading:
             srcs = [Source(self, n) for n in dict.fromkeys(sources)]
             out = await D.download(root, size, path, srcs, max_sources=max_sources,
-                                   on_data=self._on_data)
+                                   on_data=on_data)
         c = self.manager.hub.counters
         c.add("proxy_transfers" if out.complete else "proxy_transfers_failed")
         for why in out.failed.values():
@@ -155,7 +164,7 @@ class Proxy:
         return out
 
     async def fetch(self, tth: str, size: int, name: str, sources: list[str],
-                    folder: str = "/Downloads") -> dict:
+                    folder: str = "/Downloads", progress=None) -> dict:
         """One file by TTH into the account's TX.WTF storage (storage.py): a dict with ``ok``.
         Raises StorageError when it can't start (no TX.WTF here, not a TX.WTF account, no room)."""
         from .storage import StorageError, fetch_into_txwtf
@@ -165,7 +174,8 @@ class Proxy:
         if self.user_id is None:
             raise StorageError("only TX.WTF accounts have storage to download into")
         return await fetch_into_txwtf(self, m.store, self.user_id, tth=tth, size=size, name=name,
-                                      sources=sources, partial_dir=m.partial_dir, folder=folder)
+                                      sources=sources, partial_dir=m.partial_dir, folder=folder,
+                                      progress=progress)
 
     async def _on_data(self, n: int) -> None:
         self.manager.hub.counters.add("bytes_relay.proxy", n)
@@ -189,6 +199,9 @@ class Proxy:
 
     def results_since(self, after: int = 0) -> list[S.Result]:
         return [r for sid, r in self.results if sid > after]
+
+    def results_of(self, search_id: int) -> list[S.Result]:
+        return [r for sid, r in self.results if sid == search_id]
 
 
 class Source:
@@ -339,6 +352,8 @@ class ProxyManager:
                 self.drop(p, "the DC proxy was switched off")
             elif now - p.last_seen > IDLE:
                 self.drop(p, "its client is gone")
+            else:
+                p.queue.pump()  # downloads whose retry is due
 
     def drop(self, p: Proxy, why: str, refresh: bool = True) -> None:
         if self.proxies.get(p.key) is not p:
@@ -350,6 +365,7 @@ class ProxyManager:
         for fut in p.wants.values():
             if not fut.done():
                 fut.set_exception(P.PeerError("the proxy is gone"))
+        p.queue.cancel_all()
         for t in list(p.tasks):
             t.cancel()
         log.info("dc proxy: %s's proxy stopped (%s)", p.nick, why)

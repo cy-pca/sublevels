@@ -24,8 +24,8 @@ fail() { echo "client: FAIL $*"; fails=$((fails + 1)); }
 
 # 1. the logic
 if "$ari" test --net --component-path "$client" "$here/core.ari" "$here/admin_actions.ari" \
-     >"$work/test.log" 2>&1; then
-  pass "ari test (core, admin actions)"
+     "$here/files_view.ari" >"$work/test.log" 2>&1; then
+  pass "ari test (core, admin actions, files)"
 else
   fail "ari test"; cat "$work/test.log"
 fi
@@ -98,6 +98,22 @@ for backend in ftxui tvision; do
   if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
   if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: Public hubs"
   else fail "$backend: Public hubs: missing ${missing[*]}"; cat "$out"; fi
+done
+
+# Files (D20 F1): a search's results, transfers and finished downloads.
+for backend in ftxui tvision; do
+  out=$work/files-$backend.txt
+  "$ari" snapshot --backend "$backend" --component-path "$client" --frames 8 --width 200 \
+    --height 44 "$here/files_view.ari" >"$out" 2>&1
+  missing=()
+  for w in "01 Speak to Me.flac" "22.0 MiB" "alice, bob" "[ Download ]" "Transfers" \
+           "02 Breathe.flac" "1.0 MiB of 28.6 MiB" "waiting (60 s)" "Finished" \
+           "/Downloads/Music/04 Time.flac" "nobody has it" "[ Retry ]"; do
+    grep -qF -- "$w" "$out" || missing+=("$w")
+  done
+  if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
+  if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: Files"
+  else fail "$backend: Files: missing ${missing[*]}"; cat "$out"; fi
 done
 
 # The op's view: the same console, read-only where the server owns the setting.

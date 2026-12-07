@@ -1,0 +1,37 @@
+# The Files view (components/sublevels/files.ari, D20 F1): a search's results, the transfers and
+# the finished downloads, written where the view's calls would put them. For `ari snapshot` in
+# FTXUI and tvision (client/tests/run.sh).
+meta: { name: sublevels files view test, min_libcvc: 4.0.11 }
+requires: [state-set-tree]
+import: [cvc://components/sublevels/files.ari]
+on_tick: |
+  (if (is-null (state-get "files.searched"))
+    (begin
+      (state-set "files.searched" "pink floyd")
+      (state-set "edit.files.folder" "/Downloads/Music")
+      (state-set-tree "files.results"
+        (list (dict "tth" "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCLNQ" "name" "01 Speak to Me.flac"
+                    "path" "Music/Pink Floyd/01 Speak to Me.flac" "size" "23170049"
+                    "shown_size" (sl-files-size 23170049) "users" "2" "who" "alice, bob" "free" "3")))
+      (sl-files-show
+        (list (dict "id" 1 "name" "02 Breathe.flac" "state" "running" "received" 1048576
+                    "size" 30000000 "sources" (list "alice") "error" "")
+              (dict "id" 2 "name" "03 On the Run.flac" "state" "waiting" "retry_in" 60
+                    "received" 0 "size" 21000000 "sources" (list "bob") "error" "no slot")
+              (dict "id" 3 "name" "04 Time.flac" "state" "done" "received" 40000000
+                    "size" 40000000 "sources" (list "alice") "error" ""
+                    "path" "/Downloads/Music/04 Time.flac")
+              (dict "id" 4 "name" "05 Money.flac" "state" "failed" "received" 0
+                    "size" 1000 "sources" (list "carol") "error" "nobody has it")))))
+windows:
+  - window: Files
+    id: files
+    children:
+      - include: sl_files_view
+        args: { id: files }
+tests:
+  sizes: |
+    (assert (= (sl-files-size 512) "512 B"))
+    (assert (= (sl-files-size 1536) "1.5 KiB"))
+    (assert (= (sl-files-size 23170049) "22.0 MiB") (sl-files-size 23170049))
+    (assert (= (sl-files-size 5368709120) "5.0 GiB"))
