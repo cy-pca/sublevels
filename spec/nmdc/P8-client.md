@@ -1141,6 +1141,31 @@ on loopback through the sublevels hub over plain NMDC.
 - **Ending.** The downloader closed the connection when it had nothing more to fetch, and the uploader
   closed in turn. No `$MaxedOut` or `$Error` happened in these runs.
 
+### Captured through the DC proxy and the ask-cert relay (D20 F1, 2026-12-07)
+
+These come from CI run 47780111271 (#162's `dc-proxy` job, artifact `dc-proxy`) and run 47785538493
+(#167's relay with `ask_cert`, artifacts `relayed-askcert/p8`).
+
+- **Client certificates (§2.4).** When the accepting side asked for a client certificate, every
+  connecting client presented one: ncdc 1.23.1, AirDC++ 2.14.0 and EiskaltDC++ 2.6.4, in 15
+  connections and every one. The certificates were self-signed; the relay couldn't verify them and
+  refused them, by design. When not asked (the proxy, run 47780111271), none was sent.
+  - A P8 accepting side doesn't need to ask, because NMDC has no keyprints to check them against
+    (§2.5). A P8 connecting side presents its own when asked (§2.4).
+- **`tthl` (P12 §3).** Every client used 64 KiB blocks: 49 hashes for a 3,158,073-byte file, and 16
+  for 1 MiB.
+- **`$MyINFO` flags (P2 §5, §2.6).**
+  - ncdc: 0x11;
+  - EiskaltDC++ active: 0x11, and passive: **0x31**, which is 0x20 (NAT traversal) set by a passive
+    client;
+  - AirDC++: 0x53, which is 0x40 and 0x02 alongside 0x10 | 0x01.
+- **`$Direction` when uploading to the proxy:** ncdc sends `Upload 0`; AirDC++ and EiskaltDC++ send a
+  random number.
+- **Timing:** ncdc's `$Supports`, `$Direction` and `$Key` came 40–80 ms after its `$Lock`, in separate
+  TCP segments. A reader must not expect them in one segment.
+- **All proxy downloads succeeded:** active and passive sources, over TLS 1.3, `tthl` then file
+  ranges, every block TTH-checked and matched by SHA-256.
+
 ## To capture
 
 **How to capture.** Client connections need their own captures. Two ways work as a black box:
