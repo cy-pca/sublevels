@@ -113,7 +113,8 @@ def test_the_models_and_the_migrations_agree(database):
     assert database.call(migrations.current, database) == migrations.head()
     assert database.call(migrations.check, database) == []
     assert set(metadata.tables) == {"accounts", "analytics", "bans", "connections", "documents",
-                                    "hublist_entries", "hublist_pings", "meta", "operator_log"}
+                                    "hublist_entries", "hublist_pings", "meta", "operator_log",
+                                    "share_files"}
 
 
 def test_down_and_up_again(database):

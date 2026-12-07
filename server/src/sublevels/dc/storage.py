@@ -161,6 +161,52 @@ class TxwtfStore:
                 "url": stored.public_url or ""}
 
 
+class SharedFiles:
+    """The reading side of an account's TX.WTF storage, for sharing (D20 F2; share.py)."""
+
+    def __init__(self, store: TxwtfStore):
+        self.store = store
+
+    async def tagged(self, user_id: int, tags: list[str]) -> list[dict]:
+        """The account's files carrying any of TAGS: not deleted, not end-to-end encrypted (an
+        encrypted root is the client's to index, FILES §2.6). Each as a dict of the fields the
+        share index needs, with the tags it matched."""
+        from sqlmodel import select
+        from txwtf.core.model import UserFile, UserFileTag
+
+        if not tags:
+            return []
+        async with self.store._session(user_id) as session:
+            rows = (await session.exec(
+                select(UserFile, UserFileTag.tag).join(
+                    UserFileTag, UserFileTag.user_file_id == UserFile.id).where(
+                    UserFile.user_id == user_id, UserFileTag.owner_user_id == user_id,
+                    UserFileTag.tag.in_(tags), UserFile.deleted == False,  # noqa: E712
+                    UserFile.is_encrypted == False))).all()  # noqa: E712
+        out: dict[int, dict] = {}
+        for uf, tag in rows:
+            d = out.setdefault(uf.id, {
+                "file_id": uf.id, "name": uf.original_name or "", "size": int(uf.file_size or 0),
+                "sha256": uf.checksum_sha256 or "", "storage_key": uf.storage_key,
+                "metadata": uf.blob_metadata, "tags": []})
+            d["tags"].append(tag)
+        return list(out.values())
+
+    def local_path(self, storage_key: str) -> str | None:
+        """The file's path when the backend is TX.WTF's filesystem one (read in place, at offsets,
+        until TX.WTF streams, cy-pca/txwtf#44); None for any other backend."""
+        b = self.store.backend()
+        base = getattr(b.config, "fs_base_path", None)
+        if type(b).__name__ != "FilesystemStorageBackend" or not base:
+            return None
+        root = os.path.realpath(base)
+        path = os.path.realpath(os.path.join(root, storage_key))
+        return path if path.startswith(root + os.sep) else None
+
+    async def read_all(self, storage_key: str) -> bytes:
+        return await self.store.backend().retrieve(storage_key)
+
+
 def txwtf_user(principal: dict) -> int | None:
     """The TX.WTF user id of a ``txwtf:`` principal; None for any other (a hub account has no TX.WTF
     storage)."""

@@ -111,7 +111,7 @@ jobs:
           cvcpkg install txwtf-cp312 --prefix ~/sublevels-ci/deps --config release --link shared \
             --no-fallback-to-source
           SUBLEVELS_REQUIRE_TXWTF=1 ~/sublevels-ci/deps/bin/python3.12 -m pytest -rs \
-            -p no:cacheprovider tests/test_identity.py tests/test_dc_storage.py
+            -p no:cacheprovider tests/test_identity.py tests/test_dc_storage.py tests/test_dc_share.py
       - name: arisrvx smoke run, the default transport (auto picks arisrvx's own engine, host.net)
         run: bash server/ci/smoke.sh ~/sublevels-ci/deps/bin/arisrvx
       - name: arisrvx smoke run, plain NMDC on asyncio (the fallback setting)
