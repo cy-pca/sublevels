@@ -371,6 +371,14 @@ jobs:
         run: |
           ${PY:-python} server/interop/eiskaltdcpp_interop.py --p8-capture \
             --driver "$RUNNER_TEMP/eiskalt/bin/eiskaltdcpp-interop" --out "$RUNNER_TEMP/eiskalt-out/relayed"
+      - name: Again, the relay asking each connecting client for a certificate (P8 §2.4)
+        if: matrix.hub == 'nmdc' && matrix.transport == 'asyncio'
+        continue-on-error: true
+        env:
+          P8_RELAY_ASK_CERT: '1'
+        run: |
+          ${PY:-python} server/interop/eiskaltdcpp_interop.py --p8-capture \
+            --driver "$RUNNER_TEMP/eiskalt/bin/eiskaltdcpp-interop" --out "$RUNNER_TEMP/eiskalt-out/relayed-askcert"
       - name: Findings
         if: always()
         run: cat "$RUNNER_TEMP/eiskalt-out/findings.md" >> "$GITHUB_STEP_SUMMARY" || true
@@ -511,6 +519,16 @@ jobs:
         run: |
           ${PY:-python} server/interop/transfers.py --p8-capture \
             --airdcppd "$RUNNER_TEMP/airdcpp/bin/airdcppd" --out "$RUNNER_TEMP/transfers/relayed"
+      - name: Again, the relay asking each connecting client for a certificate (P8 §2.4)
+        # A client that presents its own fails the relay's verification (logged as presented);
+        # one that presents none goes through. The logs answer the question, not the transfers.
+        if: matrix.hub == 'nmdc' && matrix.transport == 'asyncio'
+        continue-on-error: true
+        env:
+          P8_RELAY_ASK_CERT: '1'
+        run: |
+          ${PY:-python} server/interop/transfers.py --p8-capture \
+            --airdcppd "$RUNNER_TEMP/airdcpp/bin/airdcppd" --out "$RUNNER_TEMP/transfers/relayed-askcert"
       - name: Findings
         if: always()
         run: cat "$RUNNER_TEMP/transfers/findings.md" >> "$GITHUB_STEP_SUMMARY" || true

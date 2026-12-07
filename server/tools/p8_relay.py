@@ -15,7 +15,13 @@ accepting side), the bytes as Python escapes them. File data is never written, o
 (after ``$ADCSND``, and ``ZL1`` streams as they inflate). ``#`` lines give both TLS sessions
 (version, cipher, keyprint) and how the connection ended.
 
-    run_hub.py --p8-relay DIR      (the hub and the relay in one process)
+With ``ask_cert`` the relay asks the connecting side for a certificate (P8 §2.4: does a client
+present one when asked?). Python's TLS can only ask by verifying, and a client's self-signed
+certificate can't be verified, so a client that presents one fails the handshake with
+``CERTIFICATE_VERIFY_FAILED`` (logged as ``presented a certificate``) and one that presents none
+goes through (``no certificate``). Either way the answer is in the log; the transfer is not.
+
+    run_hub.py --p8-relay DIR [--p8-relay-ask-cert]   (the hub and the relay in one process)
 """
 
 from __future__ import annotations
@@ -39,8 +45,8 @@ _seq = itertools.count(1)
 
 
 class Relay:
-    def __init__(self, out: str, cert: str, key: str):
-        self.out, self.cert, self.key = out, cert, key
+    def __init__(self, out: str, cert: str, key: str, ask_cert: bool = False):
+        self.out, self.cert, self.key, self.ask_cert = out, cert, key, ask_cert
         os.makedirs(out, exist_ok=True)
         self.expected = P.Expected()
         self.listener: P.Listener | None = None
@@ -50,8 +56,13 @@ class Relay:
 
     async def start(self, host: str = "127.0.0.1", port: int = 0) -> int:
         cfg = P.Config(nick="", cert=self.cert, key=self.key, p2p_tls="prefer")
+        if self.ask_cert:
+            ctx = T.server_context(self.cert, self.key)
+            ctx.verify_mode = ssl.CERT_OPTIONAL  # asks; a presented self-signed one fails
+            ctx.load_verify_locations(self.cert)  # some CA list to send; none of theirs is on it
+            cfg._server_ctx = ctx
         self.listener = P.Listener(cfg, self.expected, self._matched, p2p_tls="prefer",
-                                   check_address=False)
+                                   check_address=False, on_error=self._failed)
         self.host = host
         self.port = await self.listener.start(host, port)
         return self.port
@@ -66,20 +77,25 @@ class Relay:
         self.expected.add(nick, (ip, port, tls))
         return f"{self.host}:{self.port}"
 
+    def _failed(self, ip: str, e: BaseException) -> None:
+        """A connection that failed before its $MyNick: with ask_cert, its certificate's fate."""
+        text = f"{type(e).__name__}: {e}"
+        verdict = ""
+        if self.ask_cert and "CERTIFICATE_VERIFY_FAILED" in text:
+            verdict = "presented a certificate when asked (unverifiable, so refused here)"
+        name = f"p8-relay-{next(_seq):04d}-failed-{ip}.log"
+        with open(os.path.join(self.out, name), "w", encoding="ascii",
+                  errors="backslashreplace") as f:
+            f.write(f"# P8 relay: a connection from {ip} failed before its $MyNick, at "
+                    f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n# {text}\n")
+            if verdict:
+                f.write(f"# client certificate: {verdict}\n")
+
     async def _matched(self, inb: P.Inbound) -> None:
         ip, port, tls = inb.expect.owner
         nick = inb.expect.nick
         a_reader = inb.stream.reader
         a_writer = inb.stream.writer
-        try:
-            b_reader, b_writer = await asyncio.wait_for(asyncio.open_connection(
-                ip, port, ssl=self.client_ctx if tls else None,
-                server_hostname="" if tls else None), 30)
-        except (OSError, TimeoutError, ssl.SSLError) as e:
-            log.info("p8 relay: %s -> %s:%d failed: %s", nick, ip, port, e)
-            a_writer.close()
-            return
-        self.relayed += 1
         name = f"p8-relay-{next(_seq):04d}-{_safe(nick)}-to-{ip}_{port}.log"
         f = open(os.path.join(self.out, name), "w", encoding="ascii", errors="backslashreplace")
         t0 = time.monotonic()
@@ -90,7 +106,22 @@ class Relay:
 
         f.write(f"# P8 relay: {nick} (C, connecting side) to {ip}:{port} (A, accepting side), "
                 f"at {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n"
-                f"# C's TLS: {_tls(a_writer)}\n# A's TLS: {_tls(b_writer)}\n")
+                f"# C's TLS: {_tls(a_writer)}\n")
+        if self.ask_cert and a_writer.get_extra_info("ssl_object") is not None:
+            f.write("# client certificate: none presented when asked\n")
+        f.flush()
+        try:
+            b_reader, b_writer = await asyncio.wait_for(asyncio.open_connection(
+                ip, port, ssl=self.client_ctx if tls else None,
+                server_hostname="" if tls else None), 30)
+        except (OSError, TimeoutError, ssl.SSLError) as e:
+            log.info("p8 relay: %s -> %s:%d failed: %s", nick, ip, port, e)
+            f.write(f"# ended: connecting on to {ip}:{port} failed: {type(e).__name__}: {e}\n")
+            f.close()
+            a_writer.close()
+            return
+        self.relayed += 1
+        f.write(f"# A's TLS: {_tls(b_writer)}\n")
         # the connecting side's $MyNick, which the listener read to match it
         first = f"$MyNick {nick}|".encode("utf-8", "replace")
         line(f"C {first!r}")

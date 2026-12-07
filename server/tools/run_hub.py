@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from sublevels.nmdc import Hub, HubConfig, start_listeners  # noqa: E402
 
 
-async def main(stats_path: str, p8_relay: str = "") -> int:
+async def main(stats_path: str, p8_relay: str = "", ask_cert: bool = False) -> int:
     cfg = HubConfig.from_env()
     from sublevels.nmdc.accounts import Accounts
 
@@ -52,7 +52,7 @@ async def main(stats_path: str, p8_relay: str = "") -> int:
 
         cert, key = ((cfg.tls_cert, cfg.tls_key) if cfg.tls_cert and cfg.tls_key
                      else ensure_cert(p8_relay, "relay"))
-        relay = Relay(p8_relay, cert, key)
+        relay = Relay(p8_relay, cert, key, ask_cert=ask_cert)
         port = await relay.start("127.0.0.1", 0)
         install(hub, relay)
         print(f"p8 relay 127.0.0.1 {port} -> {p8_relay}", flush=True)
@@ -87,6 +87,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--stats", default="")
     p.add_argument("--p8-relay", default="", help="DIR: relay and log client-to-client connections")
+    p.add_argument("--p8-relay-ask-cert", action="store_true",
+                   help="the relay asks connecting clients for a certificate")
     a = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="[hub] %(name)s: %(levelname)s: %(message)s")
-    sys.exit(asyncio.run(main(a.stats, a.p8_relay)))
+    sys.exit(asyncio.run(main(a.stats, a.p8_relay, a.p8_relay_ask_cert)))

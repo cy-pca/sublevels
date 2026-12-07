@@ -76,6 +76,11 @@ def test_direction_table():
             W.parse_direction(bad)
     assert W.lock_of(b"EXTENDEDPROTOCOLABC Pk=DCPLUSPLUS0.868Ref=h:411") == b"EXTENDEDPROTOCOLABC"
     assert W.lock_of(b"abc def") == b"abc"
+    # what the relay captures showed (#166): the DC++ family's Ref= with no separator, ncdc's comma
+    assert W.lock_of(b"EXTENDEDPROTOCOLABC Pk=DCPLUSPLUS2.6.4Ref=hub.example:411") == \
+        b"EXTENDEDPROTOCOLABC"
+    assert W.lock_of(b"EXTENDEDPROTOCOLxyz Pk=ncdc-1.23.1,Ref=hub.example:411") == \
+        b"EXTENDEDPROTOCOLxyz"
 
 
 def _stream_of(data: bytes) -> W.Stream:
@@ -160,6 +165,24 @@ def test_handshake_over_tls_with_a_client_certificate(cert):
             got = await peer.fetch("file", "TTH/" + root)
             assert got == data
             assert up.their_supports == "MiniSlots XmlBZList ADCGet TTHL TTHF ZLIG"
+            await peer.close()
+
+    run(go())
+
+
+def test_clients_pk_and_supports_forms(cert):
+    """ncdc's Pk= (a comma before Ref=), and $Supports with a trailing space and doubled spaces
+    (EiskaltDC++, AirDC++): neither matters to the handshake."""
+    async def go():
+        up = Uploader(pk="ncdc-1.23.1,Ref=127.0.0.1:411",
+                      supports="MiniSlots  XmlBZList ADCGet TTHL TTHF ZLIG ")
+        r = up.add(b"z" * 10)
+        server, port = await serve(up, cert=cert[0], key=cert[1])
+        async with server:
+            peer = await P.connect("127.0.0.1", port, True, config(cert), want_download=True)
+            assert peer.supports == frozenset(
+                {"MiniSlots", "XmlBZList", "ADCGet", "TTHL", "TTHF", "ZLIG"})
+            assert peer.key_ok and await peer.fetch("file", "TTH/" + r) == b"z" * 10
             await peer.close()
 
     run(go())

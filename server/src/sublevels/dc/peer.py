@@ -388,8 +388,10 @@ class Listener:
     def __init__(self, config_tls: Config, expected: Expected,
                  on_match: Callable[[Inbound], Awaitable[None]], *, p2p_tls: str = "require",
                  check_address: bool = True, per_address: int = PER_ADDRESS,
-                 stats: Stats | None = None, first_wait: float = HANDSHAKE):
+                 stats: Stats | None = None, first_wait: float = HANDSHAKE,
+                 on_error: Callable[[str, BaseException], None] | None = None):
         self.config, self.expected, self.on_match = config_tls, expected, on_match
+        self.on_error = on_error  # (address, error) for a connection that failed before a match
         self.p2p_tls, self.check_address = p2p_tls, check_address
         self.per_address, self.first_wait = per_address, first_wait
         self.stats = stats if stats is not None else Stats()
@@ -504,6 +506,8 @@ class Listener:
         except (OSError, TimeoutError, ssl.SSLError, ProtocolError) as e:
             self.stats.add("inbound_failed")
             log.debug("dc: inbound from %s failed: %s", ip, e)
+            if self.on_error is not None:
+                self.on_error(ip, e)
             if stream is not None:
                 await stream.close()
             else:

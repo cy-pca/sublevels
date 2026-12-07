@@ -20,6 +20,7 @@ LOCK = b"EXTENDEDPROTOCOLABCABCABCABCABCABC"
 @dataclass
 class Uploader:
     nick: str = "uploader"
+    pk: str = "DCPLUSPLUS0.868"  # what follows Pk= (ncdc: "ncdc-1.23.1,Ref=host:port")
     files: dict[str, bytes] = field(default_factory=dict)  # TTH base32 -> content
     block: int = 64 * 1024  # the tthl level served
     supports: str = "MiniSlots XmlBZList ADCGet TTHL TTHF ZLIG "
@@ -69,7 +70,7 @@ class Uploader:
             m, _, buf = buf.partition(b"|")
             return m
 
-        hello = b"$MyNick " + self.nick.encode() + b"|$Lock " + LOCK + b" Pk=DCPLUSPLUS0.868|"
+        hello = b"$MyNick " + self.nick.encode() + b"|$Lock " + LOCK + b" Pk=" + self.pk.encode() + b"|"
         try:
             if connecting:
                 writer.write(hello)
