@@ -530,6 +530,8 @@ An uploader answers a request with one of these instead of `$ADCSND`.
 
 - **The queue position** is the 1-based place of the downloader in the uploader's waiting list.
   - AirDC++ sends it. EiskaltDC++ sends `$MaxedOut|` without one [OBS-AIR] [OBS-EI].
+  - Captured (#176): AirDC++ 2.14.0 sent `$MaxedOut 1|`. ncdc 1.23.1 sent `$MaxedOut|` with no
+    position, to a second and a third downloader alike.
   - [NMDC] §4.6.21 defines the form, and says no feature announces it.
   - A downloader MUST accept both forms. A P8 uploader sends the position (§5.5).
 - **File Not Available.**
@@ -1203,6 +1205,39 @@ These come from CI run 47780111271 (#162's `dc-proxy` job, artifact `dc-proxy`) 
   - So the key is right. #169's attempt to set it to 0 was refused for another reason: 0 may be out
     of range, or the set call may be wrong. Not established.
 
+### Captured by the proxy's probes (#176, CI run 47804568921)
+
+**Setup.** The probe holds the slot.
+- The first proxy (`hold11`) read through a 16 KiB receive buffer. It asked for a 32 MiB file whole
+  (`$ADCGET file TTH/… 0 -1`) and read it at about 256 KiB/s.
+- 4 s in, while it was still reading, `hold12` asked for `0 1048576` of the same file, and then
+  `hold13` did.
+
+**ncdc 1.23.1, with `slots 1`:**
+- The first had read 868,352 of 33,558,753 bytes at 4 s.
+- `hold12` and `hold13` were each answered `$MaxedOut|`, with no position, 82 ms after their
+  `$ADCGET`.
+- So ncdc does refuse once its one slot is really held. This bears out #171's likely cause: the
+  slot had been freed because the range fit in the socket buffers.
+
+**AirDC++ 2.14.0, with `upload_slots` set to 1** (`POST /settings/set {"upload_slots": 1}` was
+accepted):
+- The first had read 999,424 bytes at 4 s.
+- `hold12` was served: `$ADCSND file … 0 1048576`.
+- `hold13` was answered `$MaxedOut 1|` 40 ms after its `$ADCGET`.
+- Why AirDC++ served the second request with one slot held isn't established. The likely cause is
+  an automatic extra slot, which DC++-derived clients open when upload speed is low. Not verified.
+- The position counts peers waiting, not peers being served: `hold13` was the only one waiting,
+  and got 1.
+
+**Not shown:** who closed first after a `$MaxedOut`. The probe closes its own side as soon as it
+reads one.
+
+**What P8 takes from this (§4.6, §5.5):**
+- A downloader meets both forms: `$MaxedOut|` (ncdc, EiskaltDC++) and `$MaxedOut <n>|` (AirDC++).
+- A P8 uploader's position (§5.5) counts the waiting list as AirDC++ does: 1 for the first peer
+  waiting, and peers being served are not counted.
+
 ## To capture
 
 **How to capture.** Client connections need their own captures. Two ways work as a black box:
@@ -1254,8 +1289,8 @@ eiskaltdcpp-interop, and DC++ if a Windows runner becomes available.
   it answers.
 - Whether ncdc honours or ignores `ZL1`.
 - `$ADCSND` answers to `-1` from each uploader.
-- `$MaxedOut` from each uploader, with or without a position, and each downloader's retry interval
-  after it.
+- `$MaxedOut`: captured from ncdc and AirDC++ (#176). Still to capture: EiskaltDC++'s, and each
+  downloader's retry interval after it.
 - `$Error` texts from each uploader, and each downloader's reaction to File Not Available and to
   other text.
 - A three-source download of a large file (256 MiB or more), with the P8 peer as one source:
@@ -1269,15 +1304,11 @@ eiskaltdcpp-interop, and DC++ if a Windows runner becomes available.
   at what size limit (64 KiB or 65,792 bytes).
 - ncdc's default `slots`, `minislots` and `minislot_size` (the manual doesn't state them), and its
   `max_ul_per_user`. Its lowest accepted `minislots` (0 is refused, #171).
-- **A probe that holds the slot** (after #171). The first downloader must keep the uploader writing:
-  - before the handshake, it sets a small receive buffer on its socket (`SO_RCVBUF` of 16 KiB), so
-    the uploader's writes block;
-  - it asks for a whole file of 32 MiB or more in one `$ADCGET file … 0 -1`, well above
-    `minislot_size`;
-  - it reads slowly, and the second downloader asks while it is still reading.
-  - Run it against ncdc with `slots 1`, and against AirDC++ with `upload_slots` set to 1 through
-    `POST /settings/set`. Record the answer (`$MaxedOut`, with or without a position), and whether
-    a third request gets a higher position.
+- **The held-slot probe** is #176 (captured above). Still open:
+  - why AirDC++ served a second downloader with `upload_slots` 1 held, and which setting turns that
+    off;
+  - whether a fourth request gets a higher AirDC++ position than the third;
+  - the same probe against EiskaltDC++, through its driver's slot setting.
 
 **File lists (§6):**
 - Each client's `files.xml.bz2`:
