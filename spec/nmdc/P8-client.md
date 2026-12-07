@@ -1181,6 +1181,28 @@ These come from CI run 47780111271 (#162's `dc-proxy` job, artifact `dc-proxy`) 
 - **`$MaxedOut`:** not captured yet. The probe's attempt to set AirDC++ to 0 upload slots didn't
   take.
 
+### Captured by the proxy's probes (#171, CI run 47799578755)
+
+- **ncdc with one slot didn't refuse a second downloader.**
+  - Setup: ncdcA (1.23.1) was given `/set slots 1`. Two proxies, `proxied2` and `proxied3`, then
+    downloaded its 3 MiB file. `proxied2` read at 256 KiB/s, and `proxied3` connected about 3 s
+    after it.
+  - Both were served. Each asked `tthl`, then the ranges `0 1048576` and `1048576 2109497`, and got
+    `$ADCSND` for every request. `proxied3`'s first range was answered while `proxied2`'s first range
+    was still arriving (it took 3.8 s). No `$MaxedOut` was sent.
+  - Why isn't established. The likely cause: on loopback, a 1 MiB range fits in the socket buffers,
+    so ncdc finished writing it, and freed its slot, almost at once. The slow reader never held the
+    slot. A probe must keep the uploader writing (see To capture, Slots).
+- **ncdc refuses `minislots 0`:** ``Error setting `minislots': Invalid value.`` So ncdc always keeps at
+  least one mini-slot, and a probe can't turn mini-slots off. It must ask for more than
+  `minislot_size` instead.
+- **AirDC++'s slot setting is `upload_slots`.**
+  - `POST /settings/get {"keys": ["upload_slots"]}` answered `{"upload_slots": 2}`.
+  - `slots` and `upload_slots_count` got HTTP 422. `/settings/definitions` got HTTP 405 for `GET`
+    and HTTP 422 for `POST {}`.
+  - So the key is right. #169's attempt to set it to 0 was refused for another reason: 0 may be out
+    of range, or the set call may be wrong. Not established.
+
 ## To capture
 
 **How to capture.** Client connections need their own captures. Two ways work as a black box:
@@ -1246,7 +1268,16 @@ eiskaltdcpp-interop, and DC++ if a Windows runner becomes available.
 - With every slot busy, which requests each client still serves (lists, `tthl`, small files), and
   at what size limit (64 KiB or 65,792 bytes).
 - ncdc's default `slots`, `minislots` and `minislot_size` (the manual doesn't state them), and its
-  `max_ul_per_user`.
+  `max_ul_per_user`. Its lowest accepted `minislots` (0 is refused, #171).
+- **A probe that holds the slot** (after #171). The first downloader must keep the uploader writing:
+  - before the handshake, it sets a small receive buffer on its socket (`SO_RCVBUF` of 16 KiB), so
+    the uploader's writes block;
+  - it asks for a whole file of 32 MiB or more in one `$ADCGET file … 0 -1`, well above
+    `minislot_size`;
+  - it reads slowly, and the second downloader asks while it is still reading.
+  - Run it against ncdc with `slots 1`, and against AirDC++ with `upload_slots` set to 1 through
+    `POST /settings/set`. Record the answer (`$MaxedOut`, with or without a position), and whether
+    a third request gets a higher position.
 
 **File lists (§6):**
 - Each client's `files.xml.bz2`:
