@@ -8,7 +8,7 @@
 # guest's run binds none. sublevels_entry.json asks for open_admin in all three: only an admin's is
 # honoured. This document has no relay: block: the host
 # joins on --relay, and the hub app's own block shares that connection.
-meta: { name: sublevels in the shell, min_libcvc: 4.0.12 }
+meta: { name: sublevels in the shell, min_libcvc: 4.0.13 }
 requires: [net, net.auth]
 state:
   apps:
