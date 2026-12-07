@@ -50,7 +50,8 @@ ARIADNE_SCRIPTING_HOSTS.md §6.5) on the host's one asyncio loop. It is an NMDC 
   (`0.0.0.0:4111`, with `$SUBLEVELS_TLS_CERT` and `$SUBLEVELS_TLS_KEY`). Port 411 needs the
   privilege to bind it; the other settings are in `src/sublevels/nmdc/config.py`.
 - The DC proxy (D20, P5 §6), for signed-in accounts, on `$SUBLEVELS_DC_PROXY_LISTEN`
-  (`0.0.0.0:412`, plain and TLS on one port; `off` for none). NMDC users are told to connect to
+  (`0.0.0.0:412`, plain and TLS on one port, and UDP there for search results; `off` for none).
+  NMDC users are told to connect to
   `$SUBLEVELS_DC_PROXY_ADDRESS`, by default the host of `$SUBLEVELS_PUBLIC_ADDRESS` with that port.
   `$SUBLEVELS_DC_PROXY=off` is the operator's switch; `$SUBLEVELS_P2P_TLS` is `require` (the
   default) or `prefer`. Port 412 needs the same privilege as 411.

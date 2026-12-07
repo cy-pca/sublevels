@@ -408,7 +408,7 @@ def register(service: Service) -> list[str]:
     @export(name=FILES[0], clients=True, timeout=10)
     @with_link
     async def files_search(ctx, query="", type="any", size=0, max_size=False, tth=""):
-        """A search of NMDC users' files, as the caller's DC proxy's passive $Search."""
+        """A search of NMDC users' files, as the caller's DC proxy's active $Search."""
         from .dc import files
         return files.search(service.hub, await acting(service, ctx), query, type, size,
                             max_size, tth)

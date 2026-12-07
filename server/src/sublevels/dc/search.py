@@ -1,5 +1,5 @@
-"""A DC proxy's own searches (P4 §1, P8 §7.2): the passive ``$Search`` it sends for its client, and
-the ``$SR`` results it reads back."""
+"""A DC proxy's own searches (P4 §1, P8 §7.2, P5 §6.3): the active ``$Search`` it sends for its
+client, the ``$SR`` results it reads back, and which of its searches a result answers."""
 
 from __future__ import annotations
 
@@ -30,6 +30,23 @@ def query(terms: str = "", *, type_: str | int = "any", size: int = 0, max_size:
     limit = "T" if size > 0 else "F"
     return f"{limit}?{'T' if size > 0 and max_size else 'F'}?{max(0, int(size))}?{t}?" \
         + "$".join(words)
+
+
+def terms_of(q: str) -> tuple[list[str], str]:
+    """A query's (terms, TTH): the TTH for a type-9 query, else its words, lower case."""
+    fields = q.split("?", 4)
+    pattern = fields[4] if len(fields) == 5 else q
+    if pattern.startswith("TTH:"):
+        return [], pattern[4:]
+    return [t.casefold() for t in pattern.split("$") if t], ""
+
+
+def answers(r: Result, terms: list[str], tth: str) -> bool:
+    """Whether R answers a search for TERMS (each in its path, case-insensitively) or TTH."""
+    if tth:
+        return r.tth == tth
+    path = r.path.casefold()
+    return bool(terms) and all(t in path for t in terms)
 
 
 @dataclass(frozen=True)

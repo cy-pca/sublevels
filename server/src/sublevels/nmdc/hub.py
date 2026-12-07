@@ -2032,12 +2032,13 @@ class Hub:
         return self.dc.get(p.name) if p is not None and p.proxy else None
 
     def proxy_search(self, proxy, query: str) -> int:
-        """A DC proxy's passive search for its client (P5 §6.3, P4 §1), to the users who can
-        answer one; returns how many it went to."""
+        """A DC proxy's search for its client (P5 §6.3, P4 §1): active, from the proxy's own
+        address (no rewrite: it is the hub's), to every user who takes searches, passive ones
+        included; returns how many it went to."""
         if not self.query_ok(query):
             raise ValueError("a malformed search")
-        self.counters.add("search_passive")
-        n = self.group_send(SEARCH_ACTIVE, self._enc(f"$Search Hub:{proxy.nick} {query}|"))
+        self.counters.add("search_active")
+        n = self.group_send(SEARCH, self._enc(f"$Search {self.dc.address} {query}|"))
         self.counters.add("search_fanout", n)
         return n
 

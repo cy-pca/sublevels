@@ -138,12 +138,14 @@ def test_searches_and_their_results(cert):
     a, ca = w.login("alice", ip="10.0.0.1")
     b, cb = w.login("bob", ip="10.0.0.2", mode="P")
     ca.take(), cb.take()
-    sid = p.search("pink  floyd|$x", size=1 << 20)
-    assert ca.take() == ["$Search Hub:joe T?F?1048576?1?pink$floyd$x|"]
-    assert cb.take() == []  # a passive search goes to active users only
+    sid = p.search("pink  floyd|$", size=1 << 20)
+    # active, from the proxy's own address (P5 §6.3), to passive users too
+    assert ca.take() == ["$Search 203.0.113.5:412 T?F?1048576?1?pink$floyd|"]
+    assert cb.take() == ["$Search 203.0.113.5:412 T?F?1048576?1?pink$floyd|"]
     w.send(a, f"$SR alice Music\\Pink Floyd\\01.flac\x05123 2/3\x05TTH:{TTH_A} (1.2.3.4:411)\x05joe|")
     w.send(a, "$SR alice Music\\Pink Floyd 2/3\x05TTH:" + "A" * 39 + " (1.2.3.4:411)\x05joe|")
     w.send(a, "$SR alice no-tth.txt\x051 2/3\x05SomeHub (1.2.3.4:411)\x05joe|")  # dropped
+    w.send(a, f"$SR alice other.flac\x051 2/3\x05TTH:{TTH_A} (1.2.3.4:411)\x05joe|")  # unasked
     rs = p.results_since(0)
     assert [(r.path, r.size, r.tth, r.free, r.total) for r in rs] == [
         ("Music/Pink Floyd/01.flac", 123, TTH_A, 2, 3), ("Music/Pink Floyd", None, "", 2, 3)]
@@ -153,7 +155,7 @@ def test_searches_and_their_results(cert):
     assert len(p.results_since(0)) == 2
     w.clock.advance(10)
     p.search(tth=TTH_A)
-    assert ca.take()[-1] == f"$Search Hub:joe F?T?0?9?TTH:{TTH_A}|"
+    assert ca.take()[-1] == f"$Search 203.0.113.5:412 F?T?0?9?TTH:{TTH_A}|"
     with pytest.raises(ValueError):
         p.search("")
     w.clock.advance(10)
@@ -162,7 +164,32 @@ def test_searches_and_their_results(cert):
         p.search("b")
 
 
+def test_results_by_udp(cert):
+    """$SR to the proxy port (P5 §6.3): to each proxy whose recent search it answers, from an
+    online user at its hub address, at most sr_per_target per responder and search."""
+    w, m = world(cert)
+    p, _ = m.open(JOE)
+    q, _ = m.open({"id": "txwtf:7", "account": "7", "name": "olive"})
+    w.login("bob", ip="10.0.0.2", mode="P")
+    s1 = p.search("floyd")
+    s2 = q.search("floyd")
+    sr = f"$SR bob Music\\Floyd\\a.flac\x0510 0/1\x05TTH:{TTH_A} (203.0.113.5:411)|".encode()
+    assert m.udp_sr(sr, ("10.0.0.2", 4000)) == 2  # both proxies searched for it
+    assert [r.nick for r in p.results_of(s1)] == ["bob"] and len(q.results_of(s2)) == 1
+    assert m.udp_sr(sr, ("10.0.0.9", 4000)) == 0  # not bob's address
+    assert m.udp_sr(sr.replace(b"bob", b"nobody"), ("10.0.0.2", 4000)) == 0  # not online
+    assert m.udp_sr(sr.replace(b"Floyd", b"Other"), ("10.0.0.2", 4000)) == 0  # unasked
+    for _ in range(12):
+        m.udp_sr(sr, ("10.0.0.2", 4000))
+    assert len(p.results_of(s1)) == w.hub.limits.sr_per_target
+    w.clock.advance(31)
+    assert m.udp_sr(sr, ("10.0.0.2", 4000)) == 0  # past 30 s
+    assert m.udp_sr(b"garbage|$SR x|", ("10.0.0.2", 4000)) == 0
+
+
 def test_search_queries_and_results():
+    assert S.terms_of("F?F?0?1?Pink$Floyd") == (["pink", "floyd"], "")
+    assert S.terms_of(f"F?T?0?9?TTH:{TTH_A}") == ([], TTH_A)
     assert S.query("a b", type_="video") == "F?F?0?7?a$b"
     assert S.query("x", size=5, max_size=True) == "T?T?5?1?x"
     with pytest.raises(ValueError):
@@ -282,3 +309,30 @@ def test_downloads_into_storage_need_txwtf_and_a_txwtf_account(cert):
     assert q.user_id is None
     with pytest.raises(StorageError, match="only TX.WTF accounts"):
         asyncio.run(q.fetch(TTH_A, 1, "f", ["alice"]))
+
+
+def test_the_udp_endpoint_on_the_listener_port(cert):
+    async def go():
+        import socket as so
+        w = World(HubConfig(public_address="127.0.0.1:411", dc_proxy_listen="127.0.0.1:0",
+                            dc_proxy_allow_private=True))
+        m = X.ProxyManager(w.hub, cert=cert[0], key=cert[1], clock=time.monotonic)
+        await m.start()
+        w.hub.dc = m
+        try:
+            w.login("bob", ip="127.0.0.1", mode="P")
+            p, _ = m.open(JOE)
+            sid = p.search("floyd")
+            u = so.socket(so.AF_INET, so.SOCK_DGRAM)
+            u.sendto(f"$SR bob Floyd\\a.flac\x0510 0/1\x05TTH:{TTH_A} (127.0.0.1:411)|".encode(),
+                     ("127.0.0.1", m.port))  # the TCP listener's port number
+            u.close()
+            for _ in range(100):
+                if p.results_of(sid):
+                    break
+                await asyncio.sleep(0.02)
+            assert [r.path for r in p.results_of(sid)] == ["Floyd/a.flac"]
+        finally:
+            await m.close()
+
+    asyncio.run(asyncio.wait_for(go(), 30))

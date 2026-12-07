@@ -24,7 +24,8 @@ and PostgreSQL (5432).
 ## 1. The host
 
 - **A VM with a public address.** Ubuntu 24.04 works; 2 vCPU and 2 GB is enough to start. Inbound
-  411, 4111, 2501, 80 and 443 must reach it. Check each from outside with a throwaway listener
+  411, 4111, 2501, 80 and 443 must reach it, and 412 over **both TCP and UDP** for the DC proxy
+  (§7a). Check each from outside with a throwaway listener
   before installing anything: a closed port can time out instead of refusing, so silence proves
   nothing.
 - **A name**, as an A record, for example `thistledown.sublevels.net → 38.57.161.74`. TX.WTF needs a
@@ -249,6 +250,36 @@ Follow [DEPLOY.md](DEPLOY.md) §2, §3 and §5: `sublevels unit` writes the temp
 - `SUBLEVELS_ADMIN_TOKEN_FILE`.
 
 `systemctl enable --now sublevels@<hub>`. The data directory is `/var/lib/sublevels/<hub>`.
+
+### 7a. The DC proxy (D20, P5 §6)
+
+The hub runs a DC proxy for every signed-in account that uses the files view. It is listed to
+NMDC users as an active user, downloads from them into the account's TX.WTF storage, and searches
+for them. Guests never get one.
+
+| Setting | Default | What |
+|---|---|---|
+| `SUBLEVELS_DC_PROXY` | `on` | the operator's switch; off drops every proxy (also in the admin console) |
+| `SUBLEVELS_DC_PROXY_LISTEN` | `0.0.0.0:412` | one listener for every proxy: TCP, plain and TLS by the first byte, **and UDP on the same port number** for search results; `off` for none |
+| `SUBLEVELS_DC_PROXY_ADDRESS` | the host of `SUBLEVELS_PUBLIC_ADDRESS`, resolved, with the listener's port | the `ip:port` NMDC users connect and send results to |
+| `SUBLEVELS_P2P_TLS` | `require` | TLS both ways between peers; `prefer` also takes plain |
+| `SUBLEVELS_DC_PROXY_CHECK_ADDRESS` | `on` | a connection or a UDP result must come from its nick's hub address |
+| `SUBLEVELS_DC_PROXY_SLOTS` | `3` | upload slots shown in each proxy's `$MyINFO` |
+| `SUBLEVELS_DC_PROXY_DOWNLOADS` | `3` | files each account downloads at once (more wait in its queue) |
+| `SUBLEVELS_DC_PROXY_CONNECTS` | `10` | connection requests each account sends a minute (more wait) |
+| `SUBLEVELS_DC_PROXY_RATE` | `0` | bytes a second each account downloads; `0` is no cap |
+
+- **Ports.** Port 412 needs the same privilege as 411. Open it for **TCP and UDP**: without UDP
+  the proxy's searches find only what comes back through the hub.
+- **Settable while the hub runs** (the admin console, `sublevels.set`): `dc_proxy`,
+  `dc_proxy_slots`, `dc_proxy_downloads`, `dc_proxy_rate`.
+- **Its certificate** is the hub's NMDCS one (`SUBLEVELS_TLS_CERT`), else one it makes once in
+  `<data dir>/dc`. Partial downloads go to `<data dir>/dc/partial` until checked by TTH and
+  stored in TX.WTF.
+- **Downloads into storage** need the embedded TX.WTF (§5) and a TX.WTF account. They count
+  against the account's TX.WTF storage limit and TX.WTF's file size limit.
+- **A proxy lives** while its client calls the hub, and goes 90 s after the last call, its
+  downloads with it.
 
 ## 8. Apache and the browser app
 
