@@ -1,0 +1,224 @@
+# files.ari: NMDC users' files (D20 F1, docs/FILES.md §2.3-2.4): search them, and download into the
+# user's TX.WTF storage through the hub's DC proxy (server/src/sublevels/dc/files.py: room-call
+# sublevels.files.search, sublevels.files.results and sublevels.files.queue). A signed-in TX.WTF
+# account can download; anyone signed in can search; the hub says which (sublevels.whoami's
+# `files`, written to files.can_search, files.can_download and files.why by sl-files-whoami).
+#
+# The download location is a TX.WTF folder (FILES §2.4, `{kind: txwtf, folder}`), kept with this
+# client's settings (prefs.downloads_folder) until libcvc keeps a document's settings. Until TX.WTF
+# has folders (cy-pca/txwtf#43) the hub tags each file `sublevels:downloads` with its path.
+#
+# Units:
+#   sl_files_view     the search, its results, the download folder, transfers and finished (a group)
+# Functions:
+#   (sl-files-whoami WHO)      files.* from sublevels.whoami's answer
+#   (sl-files-search TEXT)     a search (a 39-character TTH searches by TTH)
+#   (sl-files-poll)            the current search's results into files.results
+#   (sl-files-get I)           queue result I, from every user who has it
+#   (sl-files-load)            the queue into files.active and files.finished
+#   (sl-files-remove ID) (sl-files-retry ID)
+#   (sl-files-folder-save)     the download folder, kept with the client's settings
+#   (sl-files-prefs-load)      the download folder back from them
+#   (sl-files-tick)            from the app's on_tick: results while a search is fresh, the queue
+
+meta: { name: sublevels files, min_libcvc: 4.0.11 }
+
+requires: [room-call, state-set-tree]
+
+functions: |
+  (defun sl-files-text (v) (if (is-null v) "" (if (is-string v) v (json-encode v))))
+  (defun sl-files-unit (b u name)
+    (set tenths (int (/ (* b 10) u)))
+    (set whole (int (/ tenths 10)))
+    (str-concat (str whole) "." (str (- tenths (* whole 10))) name))
+  (defun sl-files-size (n)
+    (set b (int (if (= (sl-files-text n) "") "0" (sl-files-text n))))
+    (if (< b 1024) (str-concat (str b) " B")
+      (if (< b 1048576) (sl-files-unit b 1024 " KiB")
+        (if (< b 1073741824) (sl-files-unit b 1048576 " MiB")
+          (sl-files-unit b 1073741824 " GiB")))))
+  (defun sl-files-folder ()
+    (set f (sl-files-text (state-get "edit.files.folder")))
+    (if (= f "") "/Downloads" f))
+  (defun sl-files-whoami (who)
+    (set f (try (get-attr who "files") (catch (e) #f)))
+    (if (not f) (return #f))
+    (state-set "files.can_search" (if (get-attr f "search") "1" ""))
+    (state-set "files.can_download" (if (get-attr f "download") "1" ""))
+    (state-set "files.why" (sl-files-text (get-attr f "why")))
+    #t)
+  (defun sl-files-search (text)
+    (set q (string.trim (sl-files-text text)))
+    (if (= q "") (return (state-set "files.error" "type something to search for")))
+    (set tth (if (and (= (length q) 39) (= (string.upper q) q) (not (string.contains q " "))) q ""))
+    (set r (try (room-call "sublevels.files.search" (if (= tth "") q "") "any" 0 #f tth)
+             (catch (e) (dict "ok" #f "error" (sl-files-text (get-attr e "message"))))))
+    (if (not (get-attr r "ok"))
+      (return (state-set "files.error" (sl-files-text (get-attr r "error")))))
+    (state-set "files.error" "")
+    (state-set "files.search_id" (str (get-attr r "id")))
+    (state-set "files.searched" q)
+    (state-set "files.search_until" (str (+ (time-now) 30.0)))
+    (state-set-tree "files.results" (list))
+    (state-set "files.count" "0")
+    #t)
+  (defun sl-files-poll ()
+    (if (= (sl-files-text (state-get "files.search_id")) "") (return #f))
+    (set r (try (room-call "sublevels.files.results" (int (state-get "files.search_id")))
+             (catch (e) #f)))
+    (if (or (not r) (not (get-attr r "ok"))) (return #f))
+    (set rows (list))
+    (for x (get-attr r "results")
+      (set who (list))
+      (for s (get-attr x "sources") (append who (get-attr s "nick")))
+      (append rows (dict "tth" (get-attr x "tth") "name" (get-attr x "name")
+                         "path" (get-attr x "path") "size" (str (get-attr x "size"))
+                         "shown_size" (sl-files-size (get-attr x "size"))
+                         "users" (str (length who)) "who" (string.join who ", ")
+                         "free" (str (get-attr x "free")))))
+    (state-set-tree "files.results" rows)
+    (state-set "files.count" (str (length rows)))
+    #t)
+  (defun sl-files-get (i)
+    (set base (str-concat "files.results." i))
+    (set who (string.split (sl-files-text (state-get (str-concat base ".who"))) ", "))
+    (set r (try (room-call "sublevels.files.queue" "add"
+                           (dict "tth" (sl-files-text (state-get (str-concat base ".tth")))
+                                 "size" (int (state-get (str-concat base ".size")))
+                                 "name" (sl-files-text (state-get (str-concat base ".name")))
+                                 "sources" who "folder" (sl-files-folder)))
+             (catch (e) (dict "ok" #f "error" (sl-files-text (get-attr e "message"))))))
+    (if (not (get-attr r "ok"))
+      (return (state-set "files.error" (sl-files-text (get-attr r "error")))))
+    (state-set "files.error" "")
+    (state-set "files.note" (str-concat "queued " (sl-files-text (state-get (str-concat base ".name")))))
+    (sl-files-show (get-attr r "items")))
+  (defun sl-files-row (x)
+    (set state (get-attr x "state"))
+    (dict "id" (str (get-attr x "id")) "name" (get-attr x "name") "state"
+          (if (= state "waiting") (str-concat "waiting (" (str (get-attr x "retry_in")) " s)") state)
+          "progress" (str-concat (sl-files-size (get-attr x "received")) " of "
+                                 (sl-files-size (get-attr x "size")))
+          "size" (sl-files-size (get-attr x "size"))
+          "who" (string.join (get-attr x "sources") ", ")
+          "path" (sl-files-text (try (get-attr x "path") (catch (e) "")))
+          "error" (sl-files-text (get-attr x "error"))))
+  (defun sl-files-show (items)
+    (set active (list))
+    (set finished (list))
+    (set busy #f)
+    (for x items
+      (set state (get-attr x "state"))
+      (if (or (= state "done") (= state "failed"))
+        (append finished (sl-files-row x))
+        (begin (append active (sl-files-row x)) (set busy #t))))
+    (state-set-tree "files.active" active)
+    (state-set-tree "files.finished" finished)
+    (state-set "files.busy" (if busy "1" ""))
+    #t)
+  (defun sl-files-load ()
+    (set r (try (room-call "sublevels.files.queue" "list") (catch (e) #f)))
+    (if (or (not r) (not (get-attr r "ok"))) (return #f))
+    (sl-files-show (get-attr r "items")))
+  (defun sl-files-remove (id)
+    (set r (try (room-call "sublevels.files.queue" "remove" (int id)) (catch (e) #f)))
+    (if (and r (get-attr r "ok")) (sl-files-show (get-attr r "items")) #f))
+  (defun sl-files-retry (id)
+    (set r (try (room-call "sublevels.files.queue" "retry" (int id)) (catch (e) #f)))
+    (if (and r (get-attr r "ok")) (sl-files-show (get-attr r "items")) #f))
+  (defun sl-files-folder-save ()
+    (set f (sl-files-folder))
+    (if (not (string.starts-with f "/")) (return (state-set "files.error" "a folder starts with /")))
+    (state-set "files.note" (str-concat "downloads go to " f))
+    (if (= (sl-files-text (state-get "me.client_id")) "") (return #f))
+    (try (room-call "sublevels.guest_settings_set" (state-get "me.client_id")
+                    (dict "prefs" (dict "downloads_folder" f)))
+         (catch (e) #f)))
+  ; The download folder kept with this client's settings (once the relay has told the app its id).
+  (defun sl-files-prefs-load ()
+    (set r (try (room-call "sublevels.guest_settings" (state-get "me.client_id")) (catch (e) #f)))
+    (set f (if (and r (get-attr r "ok"))
+             (try (get-attr (get-attr (get-attr r "settings") "prefs") "downloads_folder")
+                  (catch (e) ""))
+             ""))
+    (if (!= (sl-files-text f) "") (state-set "edit.files.folder" (sl-files-text f)) #f)
+    (state-set "files.prefs_loaded" "1")
+    #t)
+  ; From the app's on_tick: a fresh search's results every 2 s (for 30 s), and the queue every 3 s
+  ; while something is downloading, else every 15 s, while the Files view is open.
+  (defun sl-files-tick ()
+    (if (!= (state-get "ui.view") "Files") (return #f))
+    (set now (time-now))
+    (if (and (!= (sl-files-text (state-get "files.search_id")) "")
+             (< now (float (state-get "files.search_until")))
+             (> now (float (if (= (sl-files-text (state-get "files.next_poll")) "") "0"
+                             (state-get "files.next_poll")))))
+      (begin (sl-files-poll) (state-set "files.next_poll" (str (+ now 2.0)))) #f)
+    (if (and (= (state-get "files.can_search") "1")
+             (> now (float (if (= (sl-files-text (state-get "files.next_load")) "") "0"
+                             (state-get "files.next_load")))))
+      (begin (sl-files-load)
+             (state-set "files.next_load" (str (+ now (if (= (state-get "files.busy") "1") 3.0 15.0)))))
+      #f))
+
+units:
+  sl_files_view:
+    args: { id: files }
+    type: group
+    id: "{id}_view"
+    children:
+      - { text: "", bind: files.why, visible_when: (!= (state-get "files.why") "") }
+      - type: group
+        layout: { kind: horizontal }
+        children:
+          - { input_text: "Search NMDC users' files (words, or a TTH)", bind: edit.files.query }
+          - button: Search
+            on: (sl-files-search (state-get "edit.files.query"))
+      - { text: "", bind: files.error }
+      - { text: "", bind: files.note }
+      - { text: "Results for", bind: files.searched }
+      - type: table
+        id: "{id}_results"
+        rows: (state-get "files.results")
+        columns: [{label: ""}, name, size, users, who, path]
+        cells:
+          - button: Download
+            on: (sl-files-get "{i}")
+          - { text: "", bind: "files.results.{i}.name" }
+          - { text: "", bind: "files.results.{i}.shown_size" }
+          - { text: "", bind: "files.results.{i}.users" }
+          - { text: "", bind: "files.results.{i}.who" }
+          - { text: "", bind: "files.results.{i}.path" }
+      - type: group
+        layout: { kind: horizontal }
+        children:
+          - { input_text: "Download to (a TX.WTF folder)", bind: edit.files.folder }
+          - button: Save
+            on: (sl-files-folder-save)
+      - text: "Transfers"
+      - type: table
+        id: "{id}_active"
+        rows: (state-get "files.active")
+        columns: [{label: ""}, name, state, progress, from]
+        cells:
+          - button: Cancel
+            on: (sl-files-remove (state-get "files.active.{i}.id"))
+          - { text: "", bind: "files.active.{i}.name" }
+          - { text: "", bind: "files.active.{i}.state" }
+          - { text: "", bind: "files.active.{i}.progress" }
+          - { text: "", bind: "files.active.{i}.who" }
+      - text: "Finished"
+      - type: table
+        id: "{id}_finished"
+        rows: (state-get "files.finished")
+        columns: [{label: ""}, {label: ""}, name, state, size, saved as, error]
+        cells:
+          - button: Retry
+            on: (sl-files-retry (state-get "files.finished.{i}.id"))
+          - button: Remove
+            on: (sl-files-remove (state-get "files.finished.{i}.id"))
+          - { text: "", bind: "files.finished.{i}.name" }
+          - { text: "", bind: "files.finished.{i}.state" }
+          - { text: "", bind: "files.finished.{i}.size" }
+          - { text: "", bind: "files.finished.{i}.path" }
+          - { text: "", bind: "files.finished.{i}.error" }

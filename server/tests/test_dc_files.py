@@ -1,0 +1,161 @@
+"""The files calls (sublevels.dc.files, P5 §6.5) and the download queue (sublevels.dc.queue):
+who may use them, a search's results grouped by TTH, and the queue's runs, retries and limits."""
+
+import asyncio
+
+import pytest
+
+from nmdc_fakes import World
+
+from sublevels.dc import files as F
+from sublevels.dc import proxy as X
+from sublevels.dc.storage import StorageError
+from sublevels.nmdc import HubConfig
+
+JOE = {"id": "txwtf:42", "account": "42", "name": "joe"}
+A, B = "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCLNQ", "VK54ZIEEVTWNAUI5D5RDFIL37LX2IQNSTAXFKSA"
+
+
+def world(**kw):
+    w = World(HubConfig(public_address="203.0.113.5:411", **kw))
+    m = X.ProxyManager(w.hub, cert="c", key="k", clock=w.clock)
+    m.listener, m.address, m.port = object(), "203.0.113.5:412", 412
+    w.hub.dc = m
+    return w, m
+
+
+def test_who_may_search_and_download():
+    w, m = world()
+    assert F.available(w.hub, {"id": "guest:1"})["why"].startswith("sign in")
+    assert F.available(w.hub, JOE) == {
+        "search": True, "download": False, "why": "this hub has no TX.WTF storage to download into"}
+    m.store = object()
+    assert F.available(w.hub, {"id": "account:olive", "name": "olive"})["download"] is False
+    assert F.available(w.hub, JOE) == {"search": True, "download": True, "why": ""}
+    w.hub.dc = None
+    assert F.available(w.hub, JOE)["search"] is False
+    assert F.search(w.hub, JOE, "x") == {"ok": False, "error": "this hub has no DC proxy"}
+
+
+def test_results_are_grouped_by_tth():
+    w, m = world()
+    a, ca = w.login("alice", ip="10.0.0.1")
+    b, cb = w.login("bob", ip="10.0.0.2")
+    got = F.search(w.hub, JOE, "song")
+    assert got["ok"]
+    sid = got["id"]
+    w.send(a, f"$SR alice Music\\song.flac\x05900 1/3\x05TTH:{A} (1.2.3.4:411)\x05joe|")
+    w.send(b, f"$SR bob Other\\song (copy).flac\x05900 2/2\x05TTH:{A} (1.2.3.4:411)\x05joe|")
+    w.send(b, f"$SR bob x\\song.txt\x0510 2/2\x05TTH:{B} (1.2.3.4:411)\x05joe|")
+    w.send(b, "$SR bob Music\\song 2/2\x05TTH:" + "A" * 39 + " (1.2.3.4:411)\x05joe|")  # a dir
+    r = F.results(w.hub, JOE, sid)
+    assert r["ok"] and [x["tth"] for x in r["results"]] == [A, B]
+    assert r["results"][0]["sources"] == [{"nick": "alice", "free": 1, "total": 3},
+                                          {"nick": "bob", "free": 2, "total": 2}]
+    assert r["results"][0]["name"] == "song.flac" and r["results"][0]["size"] == 900
+    assert F.results(w.hub, JOE, sid + 1)["results"] == []
+    assert F.search(w.hub, JOE, "")["ok"] is False
+
+
+class FakeFetch:
+    """Proxy.fetch, answered by the test."""
+
+    def __init__(self):
+        self.calls = []
+        self.waiting: list[asyncio.Future] = []
+
+    async def __call__(self, tth, size, name, sources, folder="/Downloads", progress=None):
+        self.calls.append((tth, name, list(sources)))
+        fut = asyncio.get_running_loop().create_future()
+        self.waiting.append(fut)
+        if progress:
+            progress(size // 2)
+        out = await fut
+        if isinstance(out, Exception):
+            raise out
+        return out
+
+
+def test_the_queue():
+    async def go():
+        w, m = world(dc_proxy_downloads=2)
+        m.store = object()
+        p, _ = m.open(JOE)
+        fake = FakeFetch()
+        p.fetch = fake
+        add = lambda tth, n, srcs: F.queue(w.hub, JOE, "add", {  # noqa: E731
+            "tth": tth, "size": 1000, "name": n, "sources": srcs})
+        assert add(A, "a.bin", ["alice"])["ok"]
+        assert add(A, "a.bin", ["bob"])["item"]["sources"] == ["alice", "bob"]  # grows
+        assert add(B, "b.bin", ["bob"])["ok"]
+        c = add("C" * 39, "c.bin", ["carol"])
+        await asyncio.sleep(0)
+        states = {i["name"]: i["state"] for i in c["items"]}
+        assert states == {"a.bin": "running", "b.bin": "running", "c.bin": "queued"}  # 2 at once
+        assert [i["received"] for i in F.queue(w.hub, JOE)["items"]][:2] == [500, 500]
+        for bad, why in [({"tth": "x", "size": 1, "name": "n", "sources": ["a"]}, "TTH"),
+                         ({"tth": A, "size": 1, "name": "n", "sources": []}, "no source"),
+                         ({"tth": A, "size": 1, "name": "..", "sources": ["a"]}, "name")]:
+            got = F.queue(w.hub, JOE, "add", bad)
+            assert not got["ok"] and why in got["error"], got
+        # a.bin: done; b.bin: no slot (retried later); c.bin starts in its place
+        fake.waiting[0].set_result({"ok": True, "file_id": 7, "path": "/Downloads/a.bin",
+                                    "url": "/u/7", "sha256": "s", "failed": {}})
+        fake.waiting[1].set_result({"ok": False, "error": "no source delivered the file",
+                                    "failed": {"bob": "maxedout"}})
+        for _ in range(5):
+            await asyncio.sleep(0)
+        items = {i["name"]: i for i in F.queue(w.hub, JOE)["items"]}
+        assert items["a.bin"]["state"] == "done" and items["a.bin"]["file_id"] == 7
+        assert items["b.bin"]["state"] == "waiting" and items["b.bin"]["retry_in"] == 60
+        assert items["c.bin"]["state"] == "running"
+        # c.bin: no room, a failure for good; b.bin's retry comes when it's due
+        fake.waiting[2].set_result(StorageError("no room"))
+        for _ in range(5):
+            await asyncio.sleep(0)
+        items = {i["name"]: i for i in F.queue(w.hub, JOE)["items"]}
+        assert items["c.bin"]["state"] == "failed" and items["c.bin"]["error"] == "no room"
+        w.clock.advance(61)
+        m.sweep()  # pumps the queue
+        await asyncio.sleep(0)
+        assert {i["name"]: i["state"] for i in F.queue(w.hub, JOE)["items"]}["b.bin"] == "running"
+        fake.waiting[3].set_result({"ok": False, "error": "x", "failed": {"bob": "not_available"}})
+        for _ in range(5):
+            await asyncio.sleep(0)
+        items = {i["name"]: i for i in F.queue(w.hub, JOE)["items"]}
+        assert items["b.bin"]["state"] == "failed"  # nobody has it: not retried
+        cid = items["c.bin"]["id"]
+        assert F.queue(w.hub, JOE, "retry", cid)["ok"]
+        await asyncio.sleep(0)
+        assert fake.calls[-1][1] == "c.bin"
+        assert F.queue(w.hub, JOE, "remove", cid)["ok"]
+        assert F.queue(w.hub, JOE, "remove", cid) == {"ok": False, "error": "no such download"}
+        assert F.queue(w.hub, JOE, "frob")["ok"] is False
+        # a hub account (no TX.WTF storage) can't queue
+        assert F.queue(w.hub, {"id": "account:olive", "name": "olive"}, "add", {
+            "tth": A, "size": 1, "name": "n", "sources": ["a"]})["ok"] is False
+
+    asyncio.run(asyncio.wait_for(go(), 30))
+
+
+def test_a_dropped_proxy_cancels_its_downloads():
+    async def go():
+        w, m = world()
+        m.store = object()
+        p, _ = m.open(JOE)
+        fake = FakeFetch()
+        p.fetch = fake
+        F.queue(w.hub, JOE, "add", {"tth": A, "size": 10, "name": "a", "sources": ["x"]})
+        await asyncio.sleep(0)
+        task = next(iter(p.queue.items.values())).task
+        m.drop(p, "test")
+        await asyncio.sleep(0)
+        assert task.cancelled()
+
+    asyncio.run(asyncio.wait_for(go(), 30))
+
+
+@pytest.mark.parametrize("op", ["list", "remove"])
+def test_queue_without_a_proxy(op):
+    w, m = world(dc_proxy=False)
+    assert F.queue(w.hub, JOE, op, 1)["ok"] is False

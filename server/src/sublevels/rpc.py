@@ -38,6 +38,9 @@ CONSOLE = ("sublevels.console", "sublevels.set", "sublevels.save_doc", "sublevel
 # removed, and given a role.
 ACCOUNTS = ("sublevels.accounts", "sublevels.account_add", "sublevels.account_remove",
             "sublevels.account_role")
+# NMDC users' files through the caller's DC proxy (D20, P5 §6.5): search, its results, and the
+# download queue into the caller's TX.WTF storage. Signed-in accounts only (Q4).
+FILES = ("sublevels.files.search", "sublevels.files.results", "sublevels.files.queue")
 # Who has been here, and from where (D13), for ops as well as admins (Joe, 2026-11-30).
 PEOPLE = ("sublevels.people", "sublevels.person", "sublevels.geo", "sublevels.console_people",
           "sublevels.console_person", "sublevels.console_geo", "sublevels.series",
@@ -129,10 +132,14 @@ def register(service: Service) -> list[str]:
         name = str(p.get("name") or "")
         if service.hub is not None and not signed_in(pid):
             name = service.hub.native_names.get(pid, "")
+        from .dc import files
+        if service.hub is not None and getattr(service.hub, "dc", None) is not None:
+            service.hub.dc.touch(p)  # the client is still here: its DC proxy lives on
         return {"id": pid, "name": name, "account": str(p.get("account") or ""),
                 "roles": [str(r) for r in p.get("roles") or ()],
                 "guest": not signed_in(pid), "linked": "via" in p,
-                "guests": bool(service.hub is not None and service.hub.config.allow_guests)}
+                "guests": bool(service.hub is not None and service.hub.config.allow_guests),
+                "files": files.available(service.hub, p)}
 
     @export(name=SAY, clients=True, timeout=5)
     @with_link
@@ -398,9 +405,32 @@ def register(service: Service) -> list[str]:
         except ValueError as e:
             return {"ok": False, "error": str(e)}
 
+    @export(name=FILES[0], clients=True, timeout=10)
+    @with_link
+    async def files_search(ctx, query="", type="any", size=0, max_size=False, tth=""):
+        """A search of NMDC users' files, as the caller's DC proxy's passive $Search."""
+        from .dc import files
+        return files.search(service.hub, await acting(service, ctx), query, type, size,
+                            max_size, tth)
+
+    @export(name=FILES[1], clients=True, timeout=10)
+    @with_link
+    async def files_results(ctx, search_id=0):
+        """A search's file results so far, one row per TTH with every user who has it."""
+        from .dc import files
+        return files.results(service.hub, await acting(service, ctx), search_id)
+
+    @export(name=FILES[2], clients=True, timeout=10)
+    @with_link
+    async def files_queue(ctx, op="list", arg=None):
+        """The caller's downloads into its TX.WTF storage: list, add {tth, size, name, sources,
+        folder}, remove <id>, retry <id>."""
+        from .dc import files
+        return files.queue(service.hub, await acting(service, ctx), str(op or "list"), arg)
+
     @op("sublevels.register_lists")
     async def register_lists(ctx):
         return {"ok": True, **(await service.register_hublists())}
 
     return [PING, WHOAMI, SAY, NICK, HELLO, *LINK, *GUEST, *PUBLIC, *OPERATOR, *CONSOLE,
-            *ACCOUNTS, *PEOPLE]
+            *ACCOUNTS, *PEOPLE, *FILES]

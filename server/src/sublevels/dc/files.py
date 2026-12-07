@@ -1,0 +1,100 @@
+"""The relay calls for files (P5 §6.5), as plain functions of the hub and the acting principal;
+rpc.py exports them as ``sublevels.files.search``, ``sublevels.files.results`` and
+``sublevels.files.queue``. Each answers ``{"ok": True, …}`` or ``{"ok": False, "error": …}``.
+
+- **search** sends the caller's search as its proxy's passive ``$Search`` (P4 §1) and returns the
+  search's id.
+- **results** gives that search's file results so far, one row per TTH with every user who has it
+  (so a download can use them all as sources), largest number of sources first.
+- **queue** lists, adds (``{tth, size, name, sources, folder}``), removes and retries downloads
+  into the caller's TX.WTF storage (queue.py).
+
+Only signed-in TX.WTF accounts on a hub with the DC proxy and the embedded TX.WTF can download;
+:func:`available` says whether, and why not, for the client to show.
+"""
+
+from __future__ import annotations
+
+from .storage import StorageError, txwtf_user
+
+
+def _proxy(hub, principal):
+    if hub is None or getattr(hub, "dc", None) is None:
+        return None, "this hub has no DC proxy"
+    return hub.dc.open(principal)
+
+
+def available(hub, principal) -> dict:
+    """Whether the caller can search and download NMDC users' files here, and why not."""
+    if hub is None or getattr(hub, "dc", None) is None or not hub.dc.on:
+        return {"search": False, "download": False, "why": "this hub's DC proxy is off"}
+    if not str((principal or {}).get("id") or "").startswith(("txwtf:", "account:")):
+        return {"search": False, "download": False,
+                "why": "sign in to search and download NMDC users' files"}
+    if hub.dc.store is None:
+        return {"search": True, "download": False,
+                "why": "this hub has no TX.WTF storage to download into"}
+    if txwtf_user(principal) is None:
+        return {"search": True, "download": False,
+                "why": "only TX.WTF accounts have storage to download into"}
+    return {"search": True, "download": True, "why": ""}
+
+
+def search(hub, principal, query: str = "", type_: str = "any", size: int = 0,
+           max_size: bool = False, tth: str = "") -> dict:
+    p, why = _proxy(hub, principal)
+    if p is None:
+        return {"ok": False, "error": why}
+    try:
+        sid = p.search(str(query or ""), type_=str(type_ or "any"), size=int(size or 0),
+                       max_size=bool(max_size), tth=str(tth or ""))
+    except (TypeError, ValueError) as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "id": sid}
+
+
+def results(hub, principal, search_id: int = 0) -> dict:
+    p, why = _proxy(hub, principal)
+    if p is None:
+        return {"ok": False, "error": why}
+    sid = int(search_id or p.search_id)
+    rows: dict[str, dict] = {}
+    for r in p.results_of(sid):
+        if r.is_dir or not r.tth:
+            continue
+        row = rows.get(r.tth)
+        if row is None:
+            row = rows[r.tth] = {"tth": r.tth, "name": r.path.rsplit("/", 1)[-1],
+                                 "path": r.path, "size": r.size, "sources": [], "free": 0}
+        if r.nick not in [s["nick"] for s in row["sources"]]:
+            row["sources"].append({"nick": r.nick, "free": r.free, "total": r.total})
+            row["free"] += r.free
+    out = sorted(rows.values(), key=lambda x: (-len(x["sources"]), -x["free"], x["name"]))
+    return {"ok": True, "id": sid, "results": out}
+
+
+def queue(hub, principal, op: str = "list", arg=None) -> dict:
+    p, why = _proxy(hub, principal)
+    if p is None:
+        return {"ok": False, "error": why}
+    q = p.queue
+    try:
+        if op == "add":
+            a = arg if isinstance(arg, dict) else {}
+            if not available(hub, principal)["download"]:
+                return {"ok": False, "error": available(hub, principal)["why"]}
+            it = q.add(a.get("tth", ""), a.get("size", -1), a.get("name", ""),
+                       a.get("sources") or [], a.get("folder") or "/Downloads")
+            q.pump()
+            return {"ok": True, "item": it.view(q.clock()), "items": q.list()}
+        if op == "remove":
+            if not q.remove(int(arg)):
+                return {"ok": False, "error": "no such download"}
+        elif op == "retry":
+            q.retry(int(arg))
+            q.pump()
+        elif op != "list":
+            return {"ok": False, "error": f"no queue operation {op!r}"}
+    except (StorageError, TypeError, ValueError) as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "items": q.list()}
