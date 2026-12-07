@@ -65,12 +65,17 @@ advertise or forward ACTM in M1.
 
 ### 6.1 How NMDC users see a native user
 
-- **Accounts:** a signed-in native user (a relay participant linked to an account, ID-D6) has a
-  **DC proxy** on the hub (FILES §2.3). In `$MyINFO` (P2 §5) the user is **active**:
+- **Accounts:** a signed-in native user (an account, ID-D6) has a **DC proxy** on the hub (FILES
+  §2.3). The proxy is **its own entry in the NMDC user list**, under the account's username. It is
+  not the relay participant's entry, because the hub can't yet tie a registry entry to an account
+  (transfix/libcvc#1657).
+  - **Lifetime:** the proxy is created on the client's first `sublevels.files.*` call, and dropped
+    90 s after the client's last call. `sublevels.whoami` and the files calls count as calls.
+  - **In `$MyINFO`** (P2 §5) it is **active**:
   - tag `M:A`;
-  - its slots, from the client's settings;
-  - its share size, from its share index;
-  - the TLS bit when the hub's proxy listener has TLS.
+    - its slots, from the client's settings (`S:` in the tag);
+    - its share size, from its share index (0 until F2);
+    - flag 0x01, plus 0x10 for TLS when the proxy listener has TLS.
 - **Guests, or proxy off** (Q4): passive with share 0, as before (P2 §8).
 - **`$UserIP`** for a native user gives the hub's public address (`listed_address`), never the
   client's.
@@ -91,12 +96,12 @@ connection cap and bandwidth cap that the operator can set (Q4).
 
 - **The client asks its proxy, over the relay, for a download** (a TTH and a size, plus the source
   nick or several).
-- **The proxy chooses how to connect**, per source:
-  - **Passive source:** send `$ConnectToMe <source> <hub public address>:<proxy port>[S]`, and the
-    source connects in.
-  - **Active source:** send `$RevConnectToMe <native> <source>`, and connect out to the address in
-    the `$ConnectToMe` that comes back. Or send `$ConnectToMe` to the proxy port as for a passive
-    source. Both are allowed; prefer the first.
+- **The proxy sends `$ConnectToMe <source> <proxy address>:<proxy port>[S]` to every source**,
+  active or passive, and the source connects in (P8 §9.1). It doesn't connect out to download.
+  - **`<proxy address>`** is `SUBLEVELS_DC_PROXY_ADDRESS`, or else the host of the hub's
+    `public_address`, resolved.
+  - Outbound connects happen only to answer an NMDC user's `$ConnectToMe` (§6.2), and only to
+    addresses the hub rewrote.
 - **The client's own searches** go out as the proxy's passive `$Search`.
 
 ### 6.4 The proxy listener
@@ -112,6 +117,18 @@ connection cap and bandwidth cap that the operator can set (Q4).
 - **Bytes:**
   - between the proxy and the client: over relay streams (libcvc X8);
   - between the proxy and TX.WTF storage, for server-readable locations: directly (FILES §2.5).
+
+### 6.4a Settings
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `SUBLEVELS_DC_PROXY` | the proxy on or off (Q4); the operator can change it while the hub runs | on |
+| `SUBLEVELS_DC_PROXY_LISTEN` | the listener's address and port | `0.0.0.0:412` |
+| `SUBLEVELS_DC_PROXY_ADDRESS` | the address peers are told to connect to | the host of `public_address` |
+| `SUBLEVELS_P2P_TLS` | `require` or `prefer` (P8 §10) | `require` |
+| `SUBLEVELS_DC_PROXY_CHECK_ADDRESS` | an inbound peer must come from its hub address (P8 §2.2) | on |
+| `SUBLEVELS_DC_PROXY_SLOTS`, `…_DOWNLOADS`, `…_CONNECTS`, `…_RATE` | per-account caps (Q4) | see SERVER_SETUP |
+| `SUBLEVELS_DC_PROXY_ALLOW_PRIVATE` | tests and interop only: allow private and loopback peers; metadata addresses stay refused | off |
 
 ### 6.5 Between sublevels clients: relay mode
 
