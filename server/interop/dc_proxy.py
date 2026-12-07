@@ -157,6 +157,27 @@ class HubThread:
         await peer.close()
         return out
 
+    async def _concurrent(self, nick: str, root: bytes, size: int, dl: str) -> dict:
+        """Two more proxies download NICK's file at once: the first at 256 KiB/s, so that it
+        holds a slot while the second asks 3 s later (its $MaxedOut, P8 §4.6, in the captures)."""
+        out = {}
+        first, why = self.dc.open({"id": "txwtf:2", "account": "2", "name": "proxied2"})
+        second, why2 = self.dc.open({"id": "txwtf:3", "account": "3", "name": "proxied3"})
+        if first is None or second is None:
+            return {"error": why or why2}
+        first.bucket.rate = 256 * 1024
+        slow = asyncio.ensure_future(first.download(root, size, os.path.join(dl, "slow.bin"),
+                                                    [nick]))
+        await asyncio.sleep(3)
+        b = await second.download(root, size, os.path.join(dl, "second.bin"), [nick])
+        a = await slow
+        out["first (slowed)"] = f"complete={a.complete} failed={a.failed}"
+        out["second"] = f"complete={b.complete} failed={b.failed}"
+        return out
+
+    def concurrent(self, nick: str, root: bytes, size: int, dl: str) -> dict:
+        return self.call(self._concurrent(nick, root, size, dl), 300)
+
     def probe(self, nick: str, root: bytes, size: int, length: int = 65536) -> dict:
         return self.call(self._probe(nick, root, size, length), 200)
 
@@ -175,6 +196,31 @@ class HubThread:
         finally:
             self.loop.call_soon_threadsafe(self.loop.stop)
             self.thread.join(10)
+
+
+def airdcpp_slots(dc) -> dict:
+    """What AirDC++'s settings API answers when asked for its setting definitions and for a few
+    candidate slot keys (black box): each request's status and the start of its answer."""
+    import json
+    import urllib.error
+
+    out = {}
+    for method, path, body in (("GET", "/settings/definitions", None),
+                               ("POST", "/settings/definitions", {}),
+                               ("POST", "/settings/get", {"keys": ["upload_slots"]}),
+                               ("POST", "/settings/get", {"keys": ["slots"]}),
+                               ("POST", "/settings/get", {"keys": ["upload_slots_count"]})):
+        label = f"{method} {path} {json.dumps(body) if body is not None else ''}".strip()
+        try:
+            got = dc.api(method, path, body, retries=0)
+            text = json.dumps(got)
+            hits = sorted({m for m in __import__("re").findall(r'"([a-z_]*slot[a-z_]*)"', text)})
+            out[label] = f"ok; slot keys seen: {', '.join(hits) or 'none'}; {text[:160]}"
+        except urllib.error.HTTPError as e:
+            out[label] = f"HTTP {e.code}"
+        except Exception as e:  # noqa: BLE001 - a finding
+            out[label] = f"{type(e).__name__}: {e}"
+    return out
 
 
 def sha256_of(path: str) -> str:
@@ -331,21 +377,18 @@ def run(airdcppd: str, ncdc_bin: str, eiskalt: str, out: str) -> int:
         # ZL1 (P8 §4.5): what each source answers to list / and a file range asked with ZL1
         for label, nick, data, _ in sources:
             probes.append((f"{label} ({nick}), ZL1 asked", hub.probe(nick, T.tth(data), len(data))))
-        # $MaxedOut (P8 §4.6, §5): AirDC++ with no upload slots left, asked for a file range
-        if dc is not None and any(nick == "airdcpp" for _, nick, _, _ in sources):
-            key = ""
-            for k in ("upload_slots", "slots"):
-                try:
-                    dc.api("POST", "/settings/set", {k: 0})
-                    key = k
-                    break
-                except Exception:  # noqa: BLE001 - try the other name
-                    continue
-            time.sleep(2)
-            data = next(d for _, n, d, _ in sources if n == "airdcpp")
-            res = hub.probe("airdcpp", T.tth(data), len(data), length=1 << 20)
-            res["slots setting"] = f"{key} = 0" if key else "(neither upload_slots nor slots took)"
-            probes.append(("AirDC++ with 0 upload slots", res))
+        # $MaxedOut (P8 §4.6, §5): ncdcA with one upload slot, and two proxies downloading its
+        # file at once, the first slowed so that it holds the slot while the second asks
+        ncdc_a = next((n for n in clients if n.name == "ncdcA"), None)
+        if ncdc_a is not None:
+            ncdc_a.cmd("/set slots 1", 1.0)
+            ncdc_a.cmd("/set minislots 0", 1.0)  # if ncdc has it; else ncdc says so, harmlessly
+            data = next(d for _, n, d, _ in sources if n == "ncdcA")
+            probes.append(("ncdc with 1 upload slot, two proxies at once",
+                           hub.concurrent("ncdcA", T.tth(data), len(data), dl)))
+        # AirDC++'s slot setting's real name: what its settings API says (black box)
+        if dc is not None:
+            probes.append(("AirDC++ settings API, looking for the slot setting", airdcpp_slots(dc)))
     finally:
         for d in drivers:
             d.quit()
