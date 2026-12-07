@@ -182,7 +182,7 @@ class Proxy:
         if self.manager.store is None or self.user_id is None:
             return False
         return await SharedFilesFor(self.manager).still_shared(
-            self.user_id, entry.file_id, [r.tag for r in self.roots])
+            self.user_id, entry.file_id, [r.tag for r in self.roots], entry.sha256)
 
     def upload_share(self):
         """What a peer downloading from this proxy is served (upload.Share), or None."""
@@ -624,8 +624,10 @@ class ProxyManager:
         for p in self.proxies.values():
             if p is searcher_proxy or p.index is None or not p.index.entries:
                 continue
-            if reply_to is not None and hub.users.get(self._nick_key(p.nick)) is not None:
-                continue  # an NMDC user holds the nick: the proxy isn't listed
+            if hub.users.get(self._nick_key(p.nick)) is not None:
+                # an NMDC user holds the nick, so the proxy isn't listed: a result under that nick
+                # would send the searcher's $ConnectToMe to that user, whatever the answer's path
+                continue
             limit = 5 if reply_to is not None else 10
             free, total = p.up_slots.free, p.up_slots.slots
             for path, size, tth in p.index.search(query, limit):

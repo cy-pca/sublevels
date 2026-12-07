@@ -70,6 +70,9 @@ class Entry:
     storage_key: str
     # the tthl leaves, kept here only when the hub has no database (else in share_files)
     leaves: bytes | None = None
+    # the SHA-256 the TTH was computed from: TX.WTF can replace a file's bytes in place under the
+    # same storage key (StorageBackend.update), so the serve-time check compares it (FILES §2.4a)
+    sha256: str = ""
 
     @property
     def name(self) -> str:
@@ -371,5 +374,6 @@ async def build(files, user_id: int, roots: list[Root], *, db=None,
             leaf = _unique(comps[-1], names)
             names.add(leaf.casefold())
             entries.append(Entry(f["file_id"], "/".join(comps[:-1] + [leaf]), f["size"], tth,
-                                 f["storage_key"], leaves if db is None else None))
+                                 f["storage_key"], leaves if db is None else None,
+                                 f["sha256"]))
     return ShareIndex(entries, idx.skipped, idx.hashed)

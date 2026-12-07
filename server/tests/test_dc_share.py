@@ -187,3 +187,27 @@ def test_an_nmdc_user_downloads_from_a_proxys_share(tmp_path):
             await engine.dispose()
 
     asyncio.run(asyncio.wait_for(go(), 120))
+
+
+def test_the_serve_time_check_compares_the_bytes(tmp_path):
+    """TX.WTF can replace a file's bytes in place under the same storage key: the serve-time check
+    refuses a file whose SHA-256 is no longer the one its TTH was computed from."""
+    async def go():
+        store, engine = await _txwtf(tmp_path)
+        files = ST.SharedFiles(store)
+        fid = await _add(store, tmp_path, "a.bin", b"x" * 100, ["music"])
+        idx = await SH.build(files, 5, [SH.Root("Music", "music")])
+        e = idx.entries[0]
+        assert e.sha256 and await files.still_shared(5, fid, ["music"], e.sha256)
+        from txwtf.core.model import UserFile
+        import txwtf.core.db as db
+        async with db.get_session(engine, user_id=0) as s:
+            uf = await s.get(UserFile, fid)
+            uf.checksum_sha256 = "f" * 64  # replaced in place
+            s.add(uf)
+            await s.commit()
+        assert not await files.still_shared(5, fid, ["music"], e.sha256)
+        assert await files.still_shared(5, fid, ["music"])  # without a SHA-256: tags etc. only
+        await engine.dispose()
+
+    asyncio.run(asyncio.wait_for(go(), 60))

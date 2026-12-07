@@ -250,3 +250,31 @@ def test_the_share_roots_call():
             SH.build = orig
 
     asyncio.run(asyncio.wait_for(go(), 30))
+
+
+def test_a_proxy_whose_nick_an_nmdc_user_holds_never_answers():
+    """Unlisted (an NMDC user holds its nick), a proxy answers no search by any path: a result
+    under that nick would send the searcher's $ConnectToMe to the NMDC user instead."""
+    w, m = world()
+    j, _ = w.login("joe", ip="10.0.0.9")  # online first: holds the nick the proxy would take
+    assert j.state != "closed"
+    got, why = m.open(JOE)
+    assert got is None and "online over NMDC" in why
+    p = m.get("joe")  # it exists, unlisted
+    p.index = _index()
+    sent = []
+
+    class Udp:
+        def sendto(self, data, addr):
+            sent.append((data, addr))
+    m._udp = Udp()
+    a, ca = w.login("alice", ip="10.0.0.1", mode="P")
+    b, cb = w.login("bob", ip="10.0.0.2")
+    ca.take(), cb.take()
+    w.send(b, "$Search 10.0.0.2:4000 F?F?0?1?floyd|")  # active: no UDP $SR from the proxy
+    w.send(a, "$Search Hub:alice F?F?0?1?floyd|")  # passive: none through the hub
+    q, _ = m.open({"id": "txwtf:7", "account": "7", "name": "olive"})
+    sid = q.search("floyd")  # proxy to proxy: none either
+    assert sent == []
+    assert not [x for x in ca.take() if x.startswith("$SR joe ")]
+    assert q.results_of(sid) == []

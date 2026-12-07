@@ -192,9 +192,11 @@ class SharedFiles:
             d["tags"].append(tag)
         return list(out.values())
 
-    async def still_shared(self, user_id: int, file_id: int, tags: list[str]) -> bool:
+    async def still_shared(self, user_id: int, file_id: int, tags: list[str],
+                           sha256: str = "") -> bool:
         """The serve-time check (FILES §2.4): the file is still the account's own, not deleted,
-        not encrypted, and still carries one of TAGS."""
+        not encrypted, still carries one of TAGS, and (given SHA256) still has the bytes it was
+        indexed from: TX.WTF can replace a file's bytes in place under the same storage key."""
         from sqlmodel import select
         from txwtf.core.model import UserFile, UserFileTag
 
@@ -202,6 +204,8 @@ class SharedFiles:
             uf = (await session.exec(select(UserFile).where(UserFile.id == file_id))).first()
             if uf is None or uf.user_id != user_id or uf.deleted or uf.is_encrypted:
                 return False
+            if sha256 and (uf.checksum_sha256 or "") != sha256:
+                return False  # changed since it was hashed: its TTH is stale until the rebuild
             tag = (await session.exec(select(UserFileTag.tag).where(
                 UserFileTag.user_file_id == file_id, UserFileTag.owner_user_id == user_id,
                 UserFileTag.tag.in_(tags)))).first()
