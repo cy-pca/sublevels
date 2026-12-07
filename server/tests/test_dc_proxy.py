@@ -218,8 +218,9 @@ def test_a_download_through_the_proxy(cert, tmp_path):
     (a stand-in client), and the file arrives checked by TTH, counted as proxy bytes."""
 
     async def go():
+        cap = tmp_path / "capture"
         w = World(HubConfig(public_address="127.0.0.1:411", dc_proxy_listen="127.0.0.1:0",
-                            dc_proxy_allow_private=True))
+                            dc_proxy_allow_private=True, capture_dir=str(cap)))
         m = X.ProxyManager(w.hub, cert=cert[0], key=cert[1], clock=time.monotonic)
         await m.start()
         w.hub.dc = m
@@ -251,6 +252,13 @@ def test_a_download_through_the_proxy(cert, tmp_path):
             assert w.hub.counters.totals["bytes_relay.proxy"] == len(data)
             assert w.hub.counters.totals["proxy_transfers"] == 1
             assert answered and m.expected.pending("src") is None
+            assert out.peers["src"]["tls"] and "TTHL" in out.peers["src"]["supports"]
+            # the P8 capture (§9.1): every message both ways, file data as its length only
+            text = "".join(f.read_text() for f in sorted(cap.glob("p8-*.log")))
+            assert "# TLSv1." in text and "handshake done with src: this side downloads" in text
+            assert "< b'$MyNick src|'" in text and "> b'$MyNick joe|'" in text
+            assert "> b'$ADCGET tthl TTH/" in text and "[data: " in text
+            assert data[:64].hex() not in text and "closed" in text
             # a source without TLS can't be used under p2p_tls require
             w.login("plain", ip="127.0.0.1")
             out = await p.download(T.from_base32(root), len(data), str(tmp_path / "g"), ["plain"])

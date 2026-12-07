@@ -22,6 +22,8 @@ name: ci
 #           cy-pca/airdcpp-webclient), for the transfers jobs.
 #   transfers  ncdc and that AirDC++ download each other's files through the hub, over NMDC and
 #           NMDCS.
+#   dc-proxy  the hub's DC proxy downloads from ncdc, AirDC++ and EiskaltDC++ (active and passive,
+#           over TLS), every file checked by TTH and SHA-256; the P8 captures in the artifact.
 #   soak    6000 synthetic clients against the hub; memory, CPU, fan-out latency and the ceiling
 #           (broadcasts per second to 6000) in the summary.
 #   client  the sublevels client (client/): the admin console's tests in ari (FTXUI, tvision) and
@@ -521,6 +523,57 @@ jobs:
           name: transfers-${{ matrix.hub }}-${{ matrix.transport }}
           path: ${{ runner.temp }}/transfers
           retention-days: 14
+
+  dc-proxy:
+    # Downloads through the hub's DC proxy (D20 F1, P8, P5 §6; server/interop/dc_proxy.py): the
+    # hub, in the driver's process, asks ncdc (active and passive), the AirDC++ web client
+    # (active) and EiskaltDC++ (active and passive, eiskaltdcpp-interop) to connect to its proxy
+    # listener; each connects in over TLS and the proxy downloads its file with the tree, every
+    # block checked, then SHA-256 and TTH compared with the source. The P8 captures (P8 §9.1) and
+    # findings.md go in the artifact for P8's "To capture".
+    name: dc-proxy
+    needs: airdcpp-webclient
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: ./.github/actions/setup-cvcpkg
+      - name: ncdc, tmux and librhash (apt)
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq ncdc tmux librhash0
+      - uses: actions/download-artifact@v4
+        with:
+          name: airdcpp-webclient-prefix
+          path: ${{ runner.temp }}
+      - name: AirDC++ (cvcpkg airdcpp-webclient)
+        run: |
+          tar -xzf "$RUNNER_TEMP/airdcpp-webclient-prefix.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/airdcpp/bin/airdcppd" -v
+      - name: EiskaltDC++ and its driver (cvcpkg eiskaltdcpp-py-cp312)
+        run: |
+          cvcpkg install eiskaltdcpp-py-cp312 --prefix "$RUNNER_TEMP/eiskalt"
+          "$RUNNER_TEMP/eiskalt/bin/eiskaltdcpp-interop" --version
+      - name: Downloads through the DC proxy
+        env:
+          SUBLEVELS_REQUIRE_RHASH: '1'
+        run: |
+          python server/interop/dc_proxy.py --airdcppd "$RUNNER_TEMP/airdcpp/bin/airdcppd" \
+            --eiskaltdcpp-driver "$RUNNER_TEMP/eiskalt/bin/eiskaltdcpp-interop" \
+            --out "$RUNNER_TEMP/dc-proxy"
+      - name: Findings
+        if: always()
+        run: cat "$RUNNER_TEMP/dc-proxy/findings.md" >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Keep the captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dc-proxy
+          path: ${{ runner.temp }}/dc-proxy
+          retention-days: 30
 
   soak:
     # 6000 synthetic clients (D7) against the hub run alone (server/interop/soak.py), on each of its

@@ -123,7 +123,8 @@ class Proxy:
         self.queue = Queue(self, clock=manager.clock)
         self.config = P.Config(nick=self.nick, cert=manager.cert, key=manager.key,
                                p2p_tls=hub.config.p2p_tls, encoding=hub.config.codepage,
-                               hub_ref=hub.listed_address() or "")
+                               hub_ref=hub.listed_address() or "",
+                               capture_dir=hub.config.capture_dir)
 
     @property
     def key(self) -> str:
@@ -241,7 +242,7 @@ class ProxyManager:
         from ..nmdc.listener import split_listen
         host, port = split_listen(c.dc_proxy_listen)
         cfg = P.Config(nick="", cert=self.cert, key=self.key, p2p_tls=c.p2p_tls,
-                       encoding=c.codepage)
+                       encoding=c.codepage, capture_dir=c.capture_dir)
         self.listener = P.Listener(cfg, self.expected, self._inbound, p2p_tls=c.p2p_tls,
                                    check_address=c.dc_proxy_check_address, stats=self.stats)
         self.port = await self.listener.start(host, port)
