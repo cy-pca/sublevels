@@ -52,6 +52,28 @@ SIZE = 3 * (1 << 20) + 12345
 ACCOUNT = {"id": "txwtf:1", "account": "1", "name": "proxied"}
 
 
+BIG = 32 << 20
+
+
+def big_payload(share: str, nick: str) -> bytes:
+    data = os.urandom(BIG + 4321)
+    with open(os.path.join(share, f"{nick.lower()}-big.bin"), "wb") as f:
+        f.write(data)
+    return data
+
+
+def airdcpp_set(dc, body: dict) -> str:
+    """POST /settings/set, with its status and body, so a refusal shows why."""
+    import urllib.error
+    try:
+        got = dc.api("POST", "/settings/set", body, retries=0)
+        return f"ok {got!r}"[:200]
+    except urllib.error.HTTPError as e:
+        return f"HTTP {e.code} {e.read()[:200]!r}"
+    except Exception as e:  # noqa: BLE001 - a finding
+        return f"{type(e).__name__}: {e}"
+
+
 def payload(share: str, nick: str) -> tuple[str, bytes]:
     name = f"{nick.lower()}-payload.bin"
     data = os.urandom(SIZE)
@@ -157,26 +179,73 @@ class HubThread:
         await peer.close()
         return out
 
-    async def _concurrent(self, nick: str, root: bytes, size: int, dl: str) -> dict:
-        """Two more proxies download NICK's file at once: the first at 256 KiB/s, so that it
-        holds a slot while the second asks 3 s later (its $MaxedOut, P8 §4.6, in the captures)."""
-        out = {}
-        first, why = self.dc.open({"id": "txwtf:2", "account": "2", "name": "proxied2"})
-        second, why2 = self.dc.open({"id": "txwtf:3", "account": "3", "name": "proxied3"})
-        if first is None or second is None:
-            return {"error": why or why2}
-        first.bucket.rate = 256 * 1024
-        slow = asyncio.ensure_future(first.download(root, size, os.path.join(dl, "slow.bin"),
-                                                    [nick]))
-        await asyncio.sleep(3)
-        b = await second.download(root, size, os.path.join(dl, "second.bin"), [nick])
-        a = await slow
-        out["first (slowed)"] = f"complete={a.complete} failed={a.failed}"
-        out["second"] = f"complete={b.complete} failed={b.failed}"
+    async def _hold(self, nick: str, root: bytes, size: int) -> dict:
+        """The held-slot probe (see run()): what the second and third proxies are answered while
+        the first is still reading NICK's file."""
+        import socket as so
+
+        from sublevels.dc import peer as P
+        from sublevels.dc.proxy import Source
+
+        out: dict = {}
+        accounts = [{"id": f"txwtf:{i}", "account": str(i), "name": f"hold{i}"}
+                    for i in (11, 12, 13)]
+        proxies = []
+        for a in accounts:
+            p, why = self.dc.open(a)
+            if p is None:
+                return {"error": why}
+            proxies.append(p)
+        await asyncio.sleep(1)  # listed to NMDC users before they are asked to connect
+        lsock = self.dc.listener._sock  # accepted sockets inherit its receive buffer
+        old = lsock.getsockopt(so.SOL_SOCKET, so.SO_RCVBUF)
+        lsock.setsockopt(so.SOL_SOCKET, so.SO_RCVBUF, 16 * 1024)
+        first = None
+        reading = None
+        received = [0]
+        try:
+            try:
+                first = await Source(proxies[0], nick).open()
+            except Exception as e:  # noqa: BLE001 - a finding
+                return {"first": f"no connection: {type(e).__name__}: {e}"}
+            finally:
+                lsock.setsockopt(so.SOL_SOCKET, so.SO_RCVBUF, old)
+
+            async def slow(data: bytes) -> None:
+                received[0] += len(data)
+                await asyncio.sleep(0.25)
+
+            reading = asyncio.ensure_future(first.get("file", "TTH/" + T.base32(root), 0, -1,
+                                                      slow))
+            await asyncio.sleep(4)
+            out["first, after 4 s"] = (f"reading, {received[0]} of {size} bytes" if not
+                                       reading.done() else f"done: {reading.exception() or 'ok'}")
+            for label, p in (("second", proxies[1]), ("third", proxies[2])):
+                try:
+                    peer = await Source(p, nick).open()
+                except Exception as e:  # noqa: BLE001
+                    out[label] = f"no connection: {type(e).__name__}: {e}"
+                    continue
+                try:
+                    await peer.get("file", "TTH/" + T.base32(root), 0, 1 << 20, lambda b: None)
+                    out[label] = "served 1 MiB: the slot was free"
+                except P.MaxedOut as e:
+                    out[label] = f"$MaxedOut{' ' + str(e.position) if e.position else ' (no position)'}"
+                except P.PeerError as e:
+                    out[label] = f"{type(e).__name__}: {e}"
+                await peer.close()
+                await asyncio.sleep(1)
+        finally:
+            if reading is not None:
+                reading.cancel()
+            if first is not None:
+                await first.close()
+            for p in proxies:
+                self.dc.drop(p, "the probe is over")
         return out
 
-    def concurrent(self, nick: str, root: bytes, size: int, dl: str) -> dict:
-        return self.call(self._concurrent(nick, root, size, dl), 300)
+    def hold(self, nick: str, root: bytes, size: int) -> dict:
+        return self.call(self._hold(nick, root, size), 300)
 
     def probe(self, nick: str, root: bytes, size: int, length: int = 65536) -> dict:
         return self.call(self._probe(nick, root, size, length), 200)
@@ -196,31 +265,6 @@ class HubThread:
         finally:
             self.loop.call_soon_threadsafe(self.loop.stop)
             self.thread.join(10)
-
-
-def airdcpp_slots(dc) -> dict:
-    """What AirDC++'s settings API answers when asked for its setting definitions and for a few
-    candidate slot keys (black box): each request's status and the start of its answer."""
-    import json
-    import urllib.error
-
-    out = {}
-    for method, path, body in (("GET", "/settings/definitions", None),
-                               ("POST", "/settings/definitions", {}),
-                               ("POST", "/settings/get", {"keys": ["upload_slots"]}),
-                               ("POST", "/settings/get", {"keys": ["slots"]}),
-                               ("POST", "/settings/get", {"keys": ["upload_slots_count"]})):
-        label = f"{method} {path} {json.dumps(body) if body is not None else ''}".strip()
-        try:
-            got = dc.api(method, path, body, retries=0)
-            text = json.dumps(got)
-            hits = sorted({m for m in __import__("re").findall(r'"([a-z_]*slot[a-z_]*)"', text)})
-            out[label] = f"ok; slot keys seen: {', '.join(hits) or 'none'}; {text[:160]}"
-        except urllib.error.HTTPError as e:
-            out[label] = f"HTTP {e.code}"
-        except Exception as e:  # noqa: BLE001 - a finding
-            out[label] = f"{type(e).__name__}: {e}"
-    return out
 
 
 def sha256_of(path: str) -> str:
@@ -307,6 +351,7 @@ def run(airdcppd: str, ncdc_bin: str, eiskalt: str, out: str) -> int:
     drivers = []
     sources = []  # (label, nick, data, active)
     probes: list[tuple[str, dict]] = []  # (what, outcome), for findings.md
+    bigs: dict[str, bytes] = {}  # nick -> its 32 MiB file, for the held-slot probe
     try:
         # ncdc, active and passive
         for name, active in (("ncdcA", True), ("ncdcC", False)):
@@ -324,6 +369,8 @@ def run(airdcppd: str, ncdc_bin: str, eiskalt: str, out: str) -> int:
             for old in os.listdir(n.share):
                 os.remove(os.path.join(n.share, old))
             _, data = payload(n.share, name)
+            if name == "ncdcA":  # for the $MaxedOut probe: too big to fit in socket buffers
+                bigs[name] = big_payload(n.share, name)
             n.cmd(f"/share files {n.share}", 1.0)
             n.cmd(f"/open hub {url}", 1.5)
             sources.append((f"ncdc {'active' if active else 'passive'}", name, data, active))
@@ -335,6 +382,7 @@ def run(airdcppd: str, ncdc_bin: str, eiskalt: str, out: str) -> int:
             for old in os.listdir(dc.share):
                 os.remove(os.path.join(dc.share, old))
             _, data = payload(dc.share, "airdcpp")
+            bigs["airdcpp"] = big_payload(dc.share, "airdcpp")
             dc.api("POST", "/settings/set", {
                 "nick": "airdcpp", "tcp_port": tcp, "udp_port": udp, "tls_port": tlsp,
                 "connection_auto_v4": False, "connection_mode_v4": 0,
@@ -377,18 +425,19 @@ def run(airdcppd: str, ncdc_bin: str, eiskalt: str, out: str) -> int:
         # ZL1 (P8 §4.5): what each source answers to list / and a file range asked with ZL1
         for label, nick, data, _ in sources:
             probes.append((f"{label} ({nick}), ZL1 asked", hub.probe(nick, T.tth(data), len(data))))
-        # $MaxedOut (P8 §4.6, §5): ncdcA with one upload slot, and two proxies downloading its
-        # file at once, the first slowed so that it holds the slot while the second asks
+        # $MaxedOut (P8 §4.6, §5): one slot, held. A first proxy asks for a 32 MiB file whole
+        # and reads it slowly through a 16 KiB receive buffer, so the source can't finish writing
+        # and keeps its slot; meanwhile a second proxy asks, then a third.
         ncdc_a = next((n for n in clients if n.name == "ncdcA"), None)
-        if ncdc_a is not None:
+        if ncdc_a is not None and "ncdcA" in bigs:
             ncdc_a.cmd("/set slots 1", 1.0)
-            ncdc_a.cmd("/set minislots 0", 1.0)  # if ncdc has it; else ncdc says so, harmlessly
-            data = next(d for _, n, d, _ in sources if n == "ncdcA")
-            probes.append(("ncdc with 1 upload slot, two proxies at once",
-                           hub.concurrent("ncdcA", T.tth(data), len(data), dl)))
-        # AirDC++'s slot setting's real name: what its settings API says (black box)
-        if dc is not None:
-            probes.append(("AirDC++ settings API, looking for the slot setting", airdcpp_slots(dc)))
+            probes.append(("ncdc with slots 1, the slot held",
+                           hub.hold("ncdcA", T.tth(bigs["ncdcA"]), len(bigs["ncdcA"]))))
+        if dc is not None and "airdcpp" in bigs:
+            res = {"set upload_slots 1": airdcpp_set(dc, {"upload_slots": 1})}
+            time.sleep(2)
+            res.update(hub.hold("airdcpp", T.tth(bigs["airdcpp"]), len(bigs["airdcpp"])))
+            probes.append(("AirDC++ with upload_slots 1, the slot held", res))
     finally:
         for d in drivers:
             d.quit()
