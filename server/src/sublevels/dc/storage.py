@@ -1,0 +1,202 @@
+"""Downloads into an account's TX.WTF storage (D20 F1; FILES §2.4-2.6, P8 §4.8 step 5, §8 "Disk").
+
+:func:`fetch_into_txwtf` runs one download for a DC proxy:
+
+1. **Room first.** The file must fit TX.WTF's size limit (its storage ``max_file_size``) and the
+   account's storage limit (``User.storage_limit``, 2 GiB when unset, against the sizes of its
+   files not deleted), and the hub's disk must hold the partial file. Otherwise nothing starts.
+2. **A partial file** under the hub's state directory (``<data_dir>/dc/partial``), written at its
+   offsets by the downloader, every block checked against the file's tree (P12).
+3. **Stored** once complete, as TX.WTF's own uploads are (:class:`TxwtfStore`): its storage
+   backend, a ``UserFile`` owned by the account and private to it, the room checked again.
+   Until TX.WTF has folders (cy-pca/txwtf#43) the file is tagged ``sublevels:downloads`` and its
+   path (``/Downloads/<name>``) is in its metadata, with its TTH and where it came from.
+4. The partial file is removed, whatever happened.
+
+TX.WTF runs in the hub's process (the embedded one), so this writes through its own modules
+(``txwtf.core.storage``, ``txwtf.core.model``, ``txwtf.core.blob_store``) on its database, as the
+account (``get_session(engine, user_id=<its id>)``). TX.WTF reads a stored file whole (streaming
+is cy-pca/txwtf#44), which its size limit bounds.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import mimetypes
+import os
+import re
+import secrets
+import shutil
+
+from . import tth as T
+
+log = logging.getLogger("sublevels.dc")
+
+DOWNLOADS_TAG = "sublevels:downloads"
+PURPOSE = "sublevels-download"
+DEFAULT_FOLDER = "/Downloads"
+DEFAULT_STORAGE_LIMIT = 2 * 1024 * 1024 * 1024  # TX.WTF's own default (User.storage_limit unset)
+DISK_MARGIN = 64 << 20  # free space kept on the hub's disk beyond a partial file
+_BAD_NAME = re.compile(r"[/\\\x00-\x1f\x7f]")
+
+
+class StorageError(Exception):
+    """The file can't go there; the text is for the user."""
+
+
+def clean_name(name: str) -> str:
+    """A file name as stored: its last path component, no control characters or slashes, at most
+    255 bytes of UTF-8."""
+    name = re.split(r"[/\\]", str(name or ""))[-1].strip()
+    name = _BAD_NAME.sub("_", name)
+    if name in ("", ".", ".."):
+        raise StorageError("no file name")
+    while len(name.encode("utf-8")) > 255:
+        name = name[:-1]
+    return name
+
+
+def clean_folder(folder: str) -> str:
+    """A virtual folder: ``/``-separated, absolute, without empty, ``.`` or ``..`` parts."""
+    folder = str(folder or DEFAULT_FOLDER).strip()
+    parts = [p for p in folder.split("/") if p]
+    if any(p in (".", "..") or _BAD_NAME.search(p) for p in parts) or len(folder) > 512:
+        raise StorageError(f"{folder!r} isn't a folder")
+    return "/" + "/".join(parts)
+
+
+def engine_for(db_url: str, busy_timeout: float = 30.0):
+    """TX.WTF's database, as SiteSync opens it: on SQLite a plain engine that waits (TX.WTF's own
+    sets WAL on every connection, which a second engine's would race)."""
+    if not db_url.startswith("sqlite"):
+        import txwtf.core.db as db
+        return db.get_engine(db_url)
+    from sqlalchemy.ext.asyncio import create_async_engine
+    return create_async_engine(db_url, connect_args={"timeout": busy_timeout})
+
+
+class TxwtfStore:
+    """An account's TX.WTF storage, written in process."""
+
+    def __init__(self, db_url: str = "", *, engine=None, backend=None):
+        self.db_url = db_url
+        self._engine, self._backend = engine, backend
+
+    def backend(self):
+        if self._backend is None:
+            from txwtf.core.storage import get_storage_backend
+            self._backend = get_storage_backend()
+        return self._backend
+
+    def _session(self, user_id: int):
+        import txwtf.core.db as db
+        if self._engine is None:
+            self._engine = engine_for(self.db_url)
+        return db.get_session(self._engine, user_id=user_id)
+
+    async def close(self) -> None:
+        if self._engine is not None and self.db_url:
+            await self._engine.dispose()
+            self._engine = None
+
+    async def room(self, user_id: int, size: int) -> int:
+        """The bytes the account has left after SIZE more; StorageError when it doesn't fit."""
+        from sqlmodel import func, select
+        from txwtf.core.model import User, UserFile
+
+        max_size = int(self.backend().config.max_file_size)
+        if size > max_size:
+            raise StorageError(f"{size:,} bytes is over TX.WTF's file size limit of {max_size:,}")
+        async with self._session(user_id) as session:
+            user = (await session.exec(select(User).where(User.id == user_id))).first()
+            if user is None:
+                raise StorageError("no TX.WTF account for this proxy")
+            limit = int(user.storage_limit or DEFAULT_STORAGE_LIMIT)
+            used = int((await session.exec(
+                select(func.coalesce(func.sum(UserFile.file_size), 0)).where(
+                    UserFile.user_id == user_id, UserFile.deleted == False))).one()  # noqa: E712
+                or 0)
+        left = limit - used - size
+        if left < 0:
+            raise StorageError(f"your TX.WTF storage has {max(0, limit - used):,} bytes left of "
+                               f"{limit:,}; this file is {size:,}")
+        return left
+
+    async def put(self, user_id: int, path: str, name: str, *, folder: str = DEFAULT_FOLDER,
+                  tth: str = "", sources: list[str] | None = None) -> dict:
+        """Store the local file PATH as NAME in the account's storage; returns its record."""
+        from txwtf.core import blob_store
+        from txwtf.core.model import UserFile
+        from txwtf.core.storage import content_looks_like_markup
+
+        name, folder = clean_name(name), clean_folder(folder)
+        size = os.path.getsize(path)
+        await self.room(user_id, size)
+        with open(path, "rb") as f:
+            data = f.read()
+        mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        if mime not in ("text/plain", "text/markdown") and content_looks_like_markup(data):
+            mime = "text/plain"  # TX.WTF stores markup only as text (its upload rule)
+        stored = await self.backend().store(file_data=data, filename=name, mime_type=mime,
+                                            user_id=user_id)
+        meta = {"path": (folder.rstrip("/") + "/" + name), "tth": tth, "source": "nmdc",
+                "from": list(sources or [])[:8]}
+        async with self._session(user_id) as session:
+            uf = UserFile(user_id=user_id, original_name=name, mime_type=mime, file_size=size,
+                          storage_backend=stored.backend_type, storage_key=stored.storage_key,
+                          preview_storage_key=stored.preview_storage_key,
+                          checksum_sha256=stored.checksum, cached_url=stored.public_url,
+                          is_private=True, purpose=PURPOSE,
+                          blob_metadata=blob_store.serialize_metadata(meta))
+            session.add(uf)
+            await session.commit()
+            await session.refresh(uf)
+            await blob_store.set_file_tags(session, user_file_id=uf.id, owner_user_id=user_id,
+                                           tags=[DOWNLOADS_TAG])
+        log.info("dc: stored %s (%d bytes) in TX.WTF for user %d as file %d", meta["path"],
+                 size, user_id, uf.id)
+        return {"file_id": uf.id, "name": name, "path": meta["path"], "size": size,
+                "sha256": hashlib.sha256(data).hexdigest(), "tth": tth,
+                "url": stored.public_url or ""}
+
+
+def txwtf_user(principal: dict) -> int | None:
+    """The TX.WTF user id of a ``txwtf:`` principal; None for any other (a hub account has no TX.WTF
+    storage)."""
+    pid = str((principal or {}).get("id") or "")
+    if not pid.startswith("txwtf:"):
+        return None
+    try:
+        return int(principal.get("account") or pid[len("txwtf:"):])
+    except (TypeError, ValueError):
+        return None
+
+
+async def fetch_into_txwtf(proxy, store: TxwtfStore, user_id: int, *, tth: str, size: int,
+                           name: str, sources: list[str], partial_dir: str,
+                           folder: str = DEFAULT_FOLDER) -> dict:
+    """One file by TTH from NMDC SOURCES, through PROXY, into the account's TX.WTF storage.
+    Returns ``{"ok": True, file_id, name, path, size, sha256, tth, url}`` or ``{"ok": False,
+    "error": …, "failed": {nick: why}}``; StorageError when it can't start (no room)."""
+    root = T.from_base32(tth)
+    tth = T.base32(root)
+    name, folder = clean_name(name), clean_folder(folder)
+    if size < 0:
+        raise StorageError("a negative size")
+    await store.room(user_id, size)
+    os.makedirs(partial_dir, mode=0o700, exist_ok=True)
+    if shutil.disk_usage(partial_dir).free < size + DISK_MARGIN:
+        raise StorageError("the hub has no disk space for this file now")
+    part = os.path.join(partial_dir, f"{tth}-{secrets.token_hex(4)}.part")
+    try:
+        out = await proxy.download(root, size, part, sources)
+        if not out.complete:
+            return {"ok": False, "error": "no source delivered the file", "failed": out.failed}
+        info = await store.put(user_id, part, name, folder=folder, tth=tth, sources=sources)
+        return {"ok": True, **info, "failed": out.failed}
+    finally:
+        try:
+            os.unlink(part)
+        except FileNotFoundError:
+            pass

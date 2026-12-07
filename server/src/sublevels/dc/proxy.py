@@ -102,6 +102,7 @@ class Proxy:
     def __init__(self, manager: ProxyManager, account: str, pid: str, version: str = ""):
         self.manager, self.account, self.pid, self.version = manager, account, pid, version
         self.nick = nick_safe(account)
+        self.user_id: int | None = None  # its TX.WTF user, for downloads into its storage
         hub = manager.hub
         self.last_seen = manager.clock()
         self.cid = base64.b32encode(secrets.token_bytes(24)).decode().rstrip("=")  # P8 §6.2
@@ -153,6 +154,19 @@ class Proxy:
             c.add(f"proxy_source_failed.{why}")
         return out
 
+    async def fetch(self, tth: str, size: int, name: str, sources: list[str],
+                    folder: str = "/Downloads") -> dict:
+        """One file by TTH into the account's TX.WTF storage (storage.py): a dict with ``ok``.
+        Raises StorageError when it can't start (no TX.WTF here, not a TX.WTF account, no room)."""
+        from .storage import StorageError, fetch_into_txwtf
+        m = self.manager
+        if m.store is None:
+            raise StorageError("this hub has no TX.WTF storage to download into")
+        if self.user_id is None:
+            raise StorageError("only TX.WTF accounts have storage to download into")
+        return await fetch_into_txwtf(self, m.store, self.user_id, tth=tth, size=size, name=name,
+                                      sources=sources, partial_dir=m.partial_dir, folder=folder)
+
     async def _on_data(self, n: int) -> None:
         self.manager.hub.counters.add("bytes_relay.proxy", n)
         await self.bucket.take(n)
@@ -201,6 +215,8 @@ class ProxyManager:
         self.port = 0
         self.tls = bool(cert)
         self._sweeper: asyncio.Task | None = None
+        self.store = None  # storage.TxwtfStore: the embedded TX.WTF's, when there is one
+        self.partial_dir = ""  # where partial downloads are written (the state directory)
 
     # -- running -----------------------------------------------------------------------------------
 
@@ -255,6 +271,8 @@ class ProxyManager:
             self.drop(p, "the hub is stopping", refresh=False)
         if self.listener is not None:
             await self.listener.close()
+        if self.store is not None:
+            await self.store.close()
 
     async def _sweep_loop(self, every: float = 10.0) -> None:
         while True:
@@ -299,6 +317,9 @@ class ProxyManager:
                 self.hub.counters.add("proxies_started")
                 self.refresh()
             self.by_pid[pid] = p
+        if p.user_id is None:
+            from .storage import txwtf_user
+            p.user_id = txwtf_user(principal)
         p.last_seen = self.clock()
         if self.hub.users.get(self._nick_key(p.nick)) is not None:
             return None, (f"{p.nick} is online over NMDC: NMDC users reach that connection, "

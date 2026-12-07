@@ -259,3 +259,18 @@ def test_a_download_through_the_proxy(cert, tmp_path):
             await m.close()
 
     asyncio.run(asyncio.wait_for(go(), 120))
+
+
+def test_downloads_into_storage_need_txwtf_and_a_txwtf_account(cert):
+    from sublevels.dc.storage import StorageError
+
+    w, m = world(cert)
+    p, _ = m.open({"id": "txwtf:42", "account": "42", "name": "joe"})
+    assert p.user_id == 42
+    with pytest.raises(StorageError, match="no TX.WTF storage"):
+        asyncio.run(p.fetch(TTH_A, 1, "f", ["alice"]))
+    m.store = object()
+    q, _ = m.open({"id": "account:olive", "name": "olive"})
+    assert q.user_id is None
+    with pytest.raises(StorageError, match="only TX.WTF accounts"):
+        asyncio.run(q.fetch(TTH_A, 1, "f", ["alice"]))
