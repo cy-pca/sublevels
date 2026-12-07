@@ -332,7 +332,8 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
         engine = pick_transport(server.hub.config) == "engine"
         net = getattr(host, "net", None) if engine else None
         listeners = host.loop.run_until_complete(start_listeners(server.hub, net=net))
-        dc = start_dc_proxy(server.hub, host.loop)
+        dc = start_dc_proxy(server.hub, host.loop,
+                            txwtf_db if plan.mode == "embedded" else "")
         server.service.hublists.start(host.loop)
         server.hub.analytics.start(host.loop.call_later)
         # The relay's clients, in the NMDC user list (D18); under plain python there are none.
@@ -374,10 +375,11 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
             server.db.close()
 
 
-def start_dc_proxy(hub, loop):
+def start_dc_proxy(hub, loop, txwtf_db: str = ""):
     """The DC proxy (D20, P5 §6): its listener, and its certificate (the hub's NMDCS one, else
-    one made in the data directory, else for the run). Off (``dc_proxy`` false, or
-    ``dc_proxy_listen`` off) or failing to start, the hub runs without it."""
+    one made in the data directory, else for the run). Downloads go into the embedded TX.WTF's
+    storage (its database TXWTF_DB), partial files into the state directory. Off (``dc_proxy``
+    false, or ``dc_proxy_listen`` off) or failing to start, the hub runs without it."""
     c = hub.config
     if not c.dc_proxy or c.dc_proxy_listen == "off":
         log.info("dc proxy: off")
@@ -390,6 +392,10 @@ def start_dc_proxy(hub, loop):
                  else tempfile.mkdtemp(prefix="sublevels-dc-"))
         cert, key = cert_for(hub, state)
         dc = ProxyManager(hub, cert=cert, key=key)
+        dc.partial_dir = os.path.join(state, "partial")
+        if txwtf_db:
+            from .dc.storage import TxwtfStore
+            dc.store = TxwtfStore(txwtf_db)
         loop.run_until_complete(dc.start())
     except Exception as e:  # noqa: BLE001 - the hub runs on without it
         log.warning("dc proxy: not started (%s)", e)
