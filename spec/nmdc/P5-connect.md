@@ -152,11 +152,17 @@ bytes.
 |---|---|---|---|
 | `sublevels.files.search` | client | `{query, type, size, tth?}` | Routes it to every online participant who shares, through that participant's proxy index, and to NMDC users as the proxy's active `$Search` (§6.3). Results come back as `sublevels.files.results` events to the caller. |
 | `sublevels.files.list` | client | `{user, base?}` | From a participant: their `files.xml.bz2` from the share index. From an NMDC user: fetched by the proxy (P8 `list`). |
-| `sublevels.files.offer` | client | `{to, tth, start, length}` | Asks the holder for a stream. The holder answers with a relay stream id. Under §2.7, a direct offer is `{candidates, keyprint}`, address candidates for a TLS connection keyed to the device. |
+| `sublevels.files.offer` | client | `{to, tth, start, length, type?}` | Checks that the holder is online and shares that TTH, and that the caller may download. Answers `{offer, expires}` (60 s), and sends the holder an event `{offer, from, tth, start, length, type}`. The holder then opens an X8 relay stream to the caller, tagged with `offer`, and the hub's `@stream_admit` lets only that stream through. `type` is `file` (the default) or `tthl`. Under §2.7, a direct offer is `{candidates, keyprint}` instead, address candidates for a TLS connection keyed to the device. FILES §2.8. |
 | `sublevels.files.queue` | client | `{op, …}` | Downloads that the proxy runs (NMDC sources). |
 
-**End-to-end encryption.** Each stream is end-to-end encrypted (X9). The key comes from the two
-device keys, through the registry (ARISRV_IDENTITY ID1), and the hub never holds it.
+**End-to-end encryption.** Each stream is end-to-end encrypted (X9, transfix/libcvc
+docs/roadmap/RELAY_STREAMS.md):
+- The relay publishes each participant's verified device key in the room tree.
+- Each end signs an ephemeral X25519 key with its device key.
+- `crypto_kx` gives the session keys, and `crypto_secretstream` carries the bytes.
+
+The hub never holds a key. It attests the device keys, so a hub that lies about them could sit in
+the middle unless the users compare fingerprints (FILES §2.8).
 
 ## Captured in M1
 

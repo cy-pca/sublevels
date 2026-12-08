@@ -19,6 +19,13 @@ Joe (2026-12-06):
 
 ## 1. Where things stand (2026-12-06, main 5d94104)
 
+**Update, 2026-12-08:**
+- F0, F1 and F2 are built: P8, P12 and the P5 §6 proxy; downloads into TX.WTF storage; sharing,
+  file lists and search answers. Interop CI runs against ncdc, AirDC++ and EiskaltDC++. They
+  ship in 0.3.12.
+- F3 is designed in §2.8 and waits for libcvc X8 and X9 (transfix/libcvc#1780).
+- The bullets below are the starting point, as of 2026-12-06.
+
 - **The hub only relays signals between NMDC users.** It relays `$Search`, `$SR`, `$ConnectToMe`
   and `$RevConnectToMe` (P4, P5), and interop CI downloads between ncdc, AirDC++ and EiskaltDC++.
 - **Native (relay) users look passive to NMDC users, with no share.** They are listed with `M:P`,
@@ -244,6 +251,61 @@ connect:
 
   A setting lets a user forbid the fallbacks ("direct only") or prefer them, for privacy of the
   user's address.
+
+### 2.8 F3: between sublevels clients over the relay (proposed, 2026-12-08)
+
+**What libcvc must add first:** X8 (relay byte streams) and X9 (their end-to-end encryption), as
+proposed in transfix/libcvc docs/roadmap/RELAY_STREAMS.md (transfix/libcvc#1780).
+- Today a client can't address another participant: only the relay unicasts.
+- Room-calls go client to relay only, with results capped at 1 MiB.
+- Relay connections have no flow control.
+- Device keys are checked at join but not published.
+
+So F3 waits on X8a, X8b and X9a.
+
+**The flow.** A downloader D wants a range of a file that holder H shares.
+1. **D asks the hub:** `sublevels.files.offer {to: H, tth, start, length}`. The hub checks:
+   - H is online and shares a file with that TTH (H's share index, or the roots H's client says it
+     holds);
+   - D may download, as for any proxy download (§2.3, Q4).
+
+   It answers D with `{offer, expires}` (60 s), and sends H an event:
+   `{offer, from: D, tth, start, length}`.
+2. **H opens an X8 stream to D** with the offer id as the plain admission tag. The hub's
+   `@stream_admit` lets it through only if a live offer from H to D has that id. H then sends, as the
+   stream's first encrypted message, `{tth, start, length}`. Then come the bytes.
+3. **D checks** that the first message matches what it asked for, and checks every block against
+   the file's Tiger tree:
+   - from the hub's stored leaves when the file is server-readable TX.WTF storage (F2);
+   - otherwise from a `tthl` stream H sends first (the same flow, with `type: tthl`).
+
+   A mismatch ends the transfer and drops H as a source for that file.
+4. **Ranges and resume** work as in P8 (§2.3, P8 §4): segments of the same sizes, and a broken stream
+   resumed by a new offer at the next offset.
+5. **Analytics:** `@stream_closed` adds the bytes to `bytes.relay` with `mode=stream`.
+
+**Where the bytes come from and go to** (§2.5's table, for sublevels peers):
+
+| H's file is in | H's client reads it from | D's location is | D's client writes to |
+|---|---|---|---|
+| TX.WTF, server-readable | TX.WTF storage, by range (any client) | TX.WTF | TX.WTF storage: web through `http-upload`, native the same |
+| TX.WTF, end-to-end encrypted | storage, decrypting (§2.6) | Local (native) | the folder, at offsets (X7) |
+| Local (native) | the folder (X5) | | |
+
+The relay carries ciphertext only. Per X9's trust limit, a hub that lies about device keys could
+sit in the middle unless the two users compare fingerprints. The client shows those
+(`room-stream-fingerprint`) in the transfer's details.
+
+**Open question, Q6: server-readable to server-readable on one hub.**
+- When both ends are TX.WTF accounts on the same hub, H's file is server-readable, and D saves into
+  TX.WTF storage, the bytes go hub to client H, back through the relay to client D, then up to TX.WTF
+  again. That's three hops for a copy the hub could make itself.
+- **Recommended:** in that one case the hub copies. D's proxy fetches from H's proxy over the
+  listener on loopback (P8, which F2 already serves), or reads the storage directly with the F2
+  serve-time check.
+- The relay stream is then used only when the file or its destination is client-held: a local
+  folder, or end-to-end encrypted storage.
+- This would amend the sentence under §2.5's table ("in every case") and needs Joe's decision.
 
 ## 3. What each project needs
 
