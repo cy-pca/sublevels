@@ -117,6 +117,9 @@ init: |
   (state-set "files.can_download" "")
   (state-set "files.why" "")
   (state-set "edit.files.folder" "/Downloads")
+  (state-set-tree "files.results" (list))
+  (state-set-tree "files.active" (list))
+  (state-set-tree "files.finished" (list))
   ; the admin console's state (components/sublevels/admin.ari, over room-call: admin_rpc.ari)
   (state-set "ui.admin_open" "")
   (state-set "rpc.link" "")
@@ -241,7 +244,8 @@ windows:
       - type: tabs
         id: views
         bind: ui.view
-        on: (if (= (state-get "ui.view") "Public hubs") (sl-lists-load) #f)
+        # quoted: unquoted, YAML takes " #f)" for a comment and the program is cut short
+        on: '(if (= (state-get "ui.view") "Public hubs") (sl-lists-load) #f)'
         children:
           - type: group
             tab: Hub
