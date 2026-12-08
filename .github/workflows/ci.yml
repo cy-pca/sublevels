@@ -105,10 +105,10 @@ jobs:
       - name: pytest (cvcpkg's python3.12, pycvc beside it)
         working-directory: server
         run: ~/sublevels-ci/deps/bin/python3.12 -m pytest -rs -p no:cacheprovider
-      - name: The authenticate hook and downloads into storage against TX.WTF itself (txwtf-cp312)
+      - name: The authenticate hook and downloads into storage against TX.WTF itself (txwtf-full)
         working-directory: server
         run: |
-          cvcpkg install txwtf-cp312 --prefix ~/sublevels-ci/deps --config release --link shared \
+          cvcpkg install txwtf-full --prefix ~/sublevels-ci/deps --config release --link shared \
             --no-fallback-to-source
           SUBLEVELS_REQUIRE_TXWTF=1 ~/sublevels-ci/deps/bin/python3.12 -m pytest -rs \
             -p no:cacheprovider tests/test_identity.py tests/test_dc_storage.py tests/test_dc_share.py
@@ -706,7 +706,7 @@ jobs:
           path: nicotina
       - name: The app (app.ari) with nicotina, and against a hub with TX.WTF embedded
         run: |
-          cvcpkg install txwtf-cp312 --prefix ~/sublevels-ci/deps --config release --link shared \
+          cvcpkg install txwtf-full --prefix ~/sublevels-ci/deps --config release --link shared \
             --no-fallback-to-source
           ARISRVX=~/sublevels-ci/deps/bin/arisrvx REQUIRE_SHELL=1 bash client/tests/app.sh ~/sublevels-ci/deps nicotina
       - name: The app as a web page (client/web/build.sh)

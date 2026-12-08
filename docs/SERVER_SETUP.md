@@ -48,11 +48,14 @@ The keyprint (`SHA256/…`, shown at the hub API's `/stats`) changes at every re
 ## 3. Install
 
 ```sh
-/opt/cvcpkg-cli/bin/cvcpkg install sublevels==X txwtf-cp312==Y \
+/opt/cvcpkg-cli/bin/cvcpkg install sublevels==X txwtf-full==Y \
     libcvc==4.0.11+cvc.2 arisrvx==4.0.11+cvc.1 pycvc-cp312==4.0.11+cvc.1 \
     --prefix /opt/sublevels --config release --link shared --no-fallback-to-source
 ```
 
+- **TX.WTF and its web app.** `txwtf-full` is the backend (`txwtf-cp312`) and its web app
+  (`txwtf-spa`), from cy-pca/txwtf-spa. The hub points TX.WTF at the web app
+  (`TXWTF_WEB_DIR=<prefix>/share/txwtf-spa/web`) unless the unit sets it.
 - **Pin libcvc, arisrvx and pycvc together.** `sublevels` asks for `arisrvx >=4.0.2` with no libcvc
   version, and an unpinned resolve can pick `libcvc-cuda`. Use the three pins `server/ci/install.sh`
   uses.

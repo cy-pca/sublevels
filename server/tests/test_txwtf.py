@@ -58,3 +58,15 @@ def test_external_and_off_serve_nothing():
     assert tx.start("https://tx.example", None, lambda *a, **k: served.append(a)).mode == "external"
     assert tx.start("off", None, lambda *a, **k: served.append(a)).mode == "off"
     assert served == []
+
+
+def test_web_env_names_the_web_app_installed_beside_txwtf(tmp_path):
+    web = tmp_path / "share" / "txwtf-spa" / "web"
+    web.mkdir(parents=True)
+    (web / "index.html").write_text("<html></html>")
+    assert tx.web_env({}, prefix=str(tmp_path)) == {"TXWTF_WEB_DIR": str(web)}
+
+
+def test_web_env_keeps_a_set_web_dir_and_needs_an_installed_web_app(tmp_path):
+    assert tx.web_env({"TXWTF_WEB_DIR": "/elsewhere"}, prefix=str(tmp_path)) == {}
+    assert tx.web_env({}, prefix=str(tmp_path)) == {}  # no txwtf-spa in this prefix
