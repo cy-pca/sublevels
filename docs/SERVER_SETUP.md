@@ -298,7 +298,7 @@ RequestHeader set X-Forwarded-Proto "https"
 ProxyPass        /.well-known/acme-challenge !
 ProxyPassMatch   "^/$" !
 ProxyPass        /index.html !
-ProxyPassMatch   "^/(app\.ari|admin\.ari|admin_app\.ari|app\.policy|ariadne\.config\.json|cvc-audio-worklet\.js|hub\.html|LICENSE|THIRD_PARTY_NOTICES\.md)$" !
+ProxyPassMatch   "^/(app\.ari|admin\.ari|admin_app\.ari|shell\.ari|apps\.json|sublevels_entry\.json|app\.policy|ariadne\.config\.json|cvc-audio-worklet\.js|hub\.html|LICENSE|THIRD_PARTY_NOTICES\.md)$" !
 ProxyPassMatch   "^/arigl" !
 ProxyPass        /components/ !
 ProxyPass        /nicotina/ !
@@ -311,7 +311,9 @@ ProxyPassReverse / http://127.0.0.1:8086/
 
 - **Modules:** `headers`, `proxy`, `proxy_http` and `proxy_wstunnel`.
 - **The rules:**
-  - the app's files come from DocumentRoot;
+  - the app's files come from DocumentRoot: every file `client/web/build.sh` writes at OUT's top
+    level must be in the list (since 0.3.12 the page is libcvc's shell: `shell.ari`, `apps.json`
+    and `sublevels_entry.json` too; a missing one is a 404 from TX.WTF, and the page doesn't start);
   - the hub list comes from the hub (never its `/admin`);
   - `/relay-ws` goes to the relay, and passes `Sec-WebSocket-Protocol` through, which carries the
     sign-in token;
@@ -323,7 +325,8 @@ ProxyPassReverse / http://127.0.0.1:8086/
   ```sh
   cvcpkg install arigl-web --platform wasm --prefix W
   client/web/build.sh OUT --nicotina NICOTINA/share/nicotina --arigl-web W/share/arigl-web \
-      --origin https://HOST --base / --room <hub>
+      --origin https://HOST --base / --room <hub> \
+      --shell-doc P/share/libcvc/ariadne/components/shell.ari  # libcvc's shell, the page's document
   ```
 
   Serve OUT as the DocumentRoot. The page needs a browser with JSPI (current Chrome) and no
