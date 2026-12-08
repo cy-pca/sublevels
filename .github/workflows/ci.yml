@@ -54,6 +54,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # TX.WTF for the steps that run against it: the release recipes/sublevels asks for
+  # (txwtf-full >=0.7.1,<0.8.0). cvcpkg install takes an exact version; ==0.7.1 matches any +cvc.N.
+  TXWTF_FULL: "0.7.1"
+
 jobs:
   unit:
     runs-on: ubuntu-24.04
@@ -108,7 +113,7 @@ jobs:
       - name: The authenticate hook and downloads into storage against TX.WTF itself (txwtf-full)
         working-directory: server
         run: |
-          cvcpkg install txwtf-full --prefix ~/sublevels-ci/deps --config release --link shared \
+          cvcpkg install "txwtf-full==$TXWTF_FULL" --prefix ~/sublevels-ci/deps --config release --link shared \
             --no-fallback-to-source
           SUBLEVELS_REQUIRE_TXWTF=1 ~/sublevels-ci/deps/bin/python3.12 -m pytest -rs \
             -p no:cacheprovider tests/test_identity.py tests/test_dc_storage.py tests/test_dc_share.py
@@ -706,7 +711,7 @@ jobs:
           path: nicotina
       - name: The app (app.ari) with nicotina, and against a hub with TX.WTF embedded
         run: |
-          cvcpkg install txwtf-full --prefix ~/sublevels-ci/deps --config release --link shared \
+          cvcpkg install "txwtf-full==$TXWTF_FULL" --prefix ~/sublevels-ci/deps --config release --link shared \
             --no-fallback-to-source
           ARISRVX=~/sublevels-ci/deps/bin/arisrvx REQUIRE_SHELL=1 bash client/tests/app.sh ~/sublevels-ci/deps nicotina
       - name: The app as a web page (client/web/build.sh)

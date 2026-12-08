@@ -123,16 +123,28 @@ grep -q "identity: TX.WTF sessions at $txwtf become principals" "$work/hub.log" 
   && pass "the hub judges the relay's connections with its TX.WTF" || fail "the hub has no authenticate hook"
 # TX.WTF's web app (txwtf-spa, from txwtf-full): under arisrvx, the hub points TXWTF_WEB_DIR at the
 # copy in this prefix (txwtf_service.web_env), and TX.WTF serves /app from it.
+# Each response goes to a file first: under pipefail, `curl | grep -q` fails when grep stops early.
 web=$(cd "$prefix" && pwd -P)/share/txwtf-spa/web
 if [[ -f "$web/index.html" ]]; then
-  named=$(grep -o 'TX.WTF: its web app from .*' "$work/hub.log" | head -n 1)
+  named=$(grep -o 'TX.WTF: its web app from .*' "$work/hub.log" | head -n 1 || true)
   named=${named#TX.WTF: its web app from }
-  if [[ -n "$named" && "$(cd "$named" 2>/dev/null && pwd -P)" == "$web" ]] \
-      && curl -fsS "$txwtf/app" | grep -q 'id="navbar-site-title"' \
-      && curl -fsS "$txwtf/static/js/api.js" | cmp -s - "$web/js/api.js"; then
-    pass "TX.WTF serves its web app from $web"
+  real=$(cd "$named" 2>/dev/null && pwd -P || true)
+  if [[ -n "$named" && "$real" == "$web" ]]; then
+    pass "the hub names TX.WTF's web app in this prefix ($web)"
   else
-    fail "TX.WTF's web app: the hub named '${named:-nothing}', not $web, or /app and api.js aren't it"
+    fail "the hub named TX.WTF's web app '${named:-nothing}' ($real), not $web"
+  fi
+  code=$(curl -sS -o "$work/app.html" -w '%{http_code}' "$txwtf/app" || true)
+  if [[ "$code" == 200 ]] && grep -q 'id="navbar-site-title"' "$work/app.html"; then
+    pass "TX.WTF's /app is the web app's index.html"
+  else
+    fail "TX.WTF's /app: HTTP $code, $(wc -c <"$work/app.html" 2>/dev/null || echo 0) bytes, no navbar-site-title"
+  fi
+  code=$(curl -sS -o "$work/api.js" -w '%{http_code}' "$txwtf/static/js/api.js" || true)
+  if [[ "$code" == 200 ]] && cmp -s "$work/api.js" "$web/js/api.js"; then
+    pass "TX.WTF's /static/js/api.js is the web app's copy"
+  else
+    fail "TX.WTF's /static/js/api.js: HTTP $code, not $web/js/api.js ($(cmp "$work/api.js" "$web/js/api.js" 2>&1 | head -n 1))"
   fi
 else
   echo "app: SKIP TX.WTF's web app (no txwtf-spa in $prefix)"
