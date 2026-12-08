@@ -89,7 +89,7 @@ if [[ -z "${ARISRVX:-}" ]] || ! "$py" -c "import txwtf.api" 2>/dev/null; then
   echo "app: SKIP the real hub (set ARISRVX, and install txwtf-cp312 in $prefix)"
   exit "$failed"
 fi
-read -r st me ws ht nm tp ns < <(ports 7)
+read -r st me ws ht nm tp ns dp < <(ports 8)
 # NMDCS for the TX.WTF password logins below (P2 §4: passwords over TLS only): this run's own
 # self-signed certificate.
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
@@ -105,6 +105,8 @@ export TXWTF_API_JWT_SECRET
    SUBLEVELS_NMDCS_LISTEN=127.0.0.1:$ns SUBLEVELS_TLS_CERT="$work/hub.crt" \
    SUBLEVELS_TLS_KEY="$work/hub.key" SUBLEVELS_DATA_DIR="$work/data" SUBLEVELS_HUBLISTS=off \
    SUBLEVELS_HUB_NAME="App Test Hub" SUBLEVELS_TXWTF=embedded SUBLEVELS_TXWTF_LISTEN=127.0.0.1:$tp \
+   SUBLEVELS_PUBLIC_ADDRESS=127.0.0.1:$nm SUBLEVELS_DC_PROXY_LISTEN=127.0.0.1:$dp \
+   SUBLEVELS_DC_PROXY_ALLOW_PRIVATE=1 \
    "$ARISRVX" --python main.py --doc share/sublevels/server.ari --state-listen 127.0.0.1:$st \
    --media-listen 127.0.0.1:$me --ws-listen 127.0.0.1:$ws --shutdown-timeout 5 \
    >"$work/hub.log" 2>&1) &

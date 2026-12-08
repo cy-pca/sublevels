@@ -60,6 +60,17 @@ tests:
         (sleep 1.0)
         (assert (!= (state-get "includes.sublevels.me.admin") "1") (state-get "includes.sublevels.me.roles"))
         (assert (!= (state-get "includes.sublevels.ui.admin_open") "1") "a user's console opened")))))
+  the_files_calls_go_as_the_linked_account: |
+    ; Files (D20): the hub app's room-calls carry the link secret, so the hub takes them as the
+    ; signed-in account, not the guest connection they travel on (as on thistledown, 0.3.12): the
+    ; share roots' status is the account's ("nothing is shared"), never "only signed-in accounts…"
+    (if (= (state-get "test.role") "guest") (assert #t) (begin
+    (sl-test-wait "includes.sublevels.me.linked" "1" "")
+    (sl-test-wait "includes.sublevels.files.can_download" "1" "")
+    (state-set "includes.sublevels.ui.view" "Files")
+    (state-set "includes.sublevels.files.next_load" "0")
+    (sl-test-wait "includes.sublevels.files.share_status" "nothing is shared" "")
+    (state-set "includes.sublevels.ui.view" "Hub")))
   the_admin_console_calls_through_the_hub_apps_connection: |
     ; the admin console (a window of the hub app's own, since #150), opened as Hub admin opens it
     ; (open_admin): its room-calls go through the hub app's connection as the linked admin. A
