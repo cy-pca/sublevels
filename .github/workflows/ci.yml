@@ -58,6 +58,11 @@ env:
   # TX.WTF for the steps that run against it: the release recipes/sublevels asks for
   # (txwtf-full >=0.7.1,<0.8.0). cvcpkg install takes an exact version; ==0.7.1 matches any +cvc.N.
   TXWTF_FULL: "0.7.1"
+  # nicotina, whose components the app and the page run: a fixed commit, not its main, so a
+  # sublevels build can't break when nicotina moves on (nicotina#82 at dbf2976 needs libcvc 4.0.14;
+  # sublevels pins 4.0.13). c797478 is nicotina#80, the last before that; cyberpcangel.com runs it
+  # too. Move it with the libcvc pins.
+  NICOTINA_REF: c797478f93d507fdf90b81e404ac1001653608f9
 
 jobs:
   unit:
@@ -708,6 +713,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: cy-pca/nicotina  # its components, until nicotina-components ships (N5)
+          ref: ${{ env.NICOTINA_REF }}
           path: nicotina
       - name: The app (app.ari) with nicotina, and against a hub with TX.WTF embedded
         run: |
