@@ -48,11 +48,14 @@ The keyprint (`SHA256/…`, shown at the hub API's `/stats`) changes at every re
 ## 3. Install
 
 ```sh
-/opt/cvcpkg-cli/bin/cvcpkg install sublevels==X txwtf-cp312==Y \
+/opt/cvcpkg-cli/bin/cvcpkg install sublevels==X txwtf-full==Y \
     libcvc==4.0.11+cvc.2 arisrvx==4.0.11+cvc.1 pycvc-cp312==4.0.11+cvc.1 \
     --prefix /opt/sublevels --config release --link shared --no-fallback-to-source
 ```
 
+- **TX.WTF and its web app.** `txwtf-full` is the backend (`txwtf-cp312`) and its web app
+  (`txwtf-spa`), from cy-pca/txwtf-spa. The hub points TX.WTF at the web app
+  (`TXWTF_WEB_DIR=<prefix>/share/txwtf-spa/web`) unless the unit sets it.
 - **Pin libcvc, arisrvx and pycvc together.** `sublevels` asks for `arisrvx >=4.0.2` with no libcvc
   version, and an unpinned resolve can pick `libcvc-cuda`. Use the three pins `server/ci/install.sh`
   uses.
@@ -123,6 +126,10 @@ in-memory SQLite, so a missing `TXWTF_API_DB_URL` loses every account at restart
 
 For a sublevels hub, the embedded TX.WTF and the NMDC hub are one service, so they always show the
 same name, description and logos. The hub is the source of truth and sets TX.WTF to match:
+
+TX.WTF's web app (`/app`) now comes from the `txwtf-spa` package, which `txwtf-full` installs into
+the prefix. The hub sets `TXWTF_WEB_DIR=<prefix>/share/txwtf-spa/web`; to serve another copy, set
+`TXWTF_WEB_DIR` in the unit's TX.WTF env file.
 
 | TX.WTF setting | From the hub (P9 §2, `HubConfig`) |
 |---|---|

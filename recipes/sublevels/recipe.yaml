@@ -12,8 +12,8 @@ recipe:
   description: >-
     sublevels, a Direct Connect hub for the Ariadne stack, run as one arisrvx process: the
     conference relay the Ariadne rooms join (cyprty's settings by default), an NMDC and NMDCS hub
-    that DC++, AirDC++, EiskaltDC++ and ncdc use unchanged, its HTTP API, and TX.WTF in the same
-    process when txwtf is installed (`--txwtf URL` for a separate one, `--no-txwtf` for none).
+    that DC++, AirDC++, EiskaltDC++ and ncdc use unchanged, its HTTP API, and TX.WTF with its web
+    app in the same process (txwtf-full; `--txwtf URL` for a separate one, `--no-txwtf` for none).
     `sublevels` starts it; `sublevels help` lists the options.
 
 # Python and documents, nothing compiled, so one build serves every platform arisrvx runs on. The
@@ -49,6 +49,11 @@ depends:
     - name: cryptography-cp312  #   (MySQL 8's caching_sha2_password; P8's TLS certificate)
     - name: maxminddb-cp312  # geolocation (D11)
     - name: python312
+    # TX.WTF, embedded by default: the backend (txwtf-cp312) and its web app (txwtf-spa, which
+    # txwtf_service.web_env points TXWTF_WEB_DIR at), cy-pca/txwtf docs/roadmap/SPA_SPLIT.md.
+    # 0.7.1 and later (federation and attachment fixes).
+    - name: txwtf-full
+      version: ">=0.7.1,<0.8.0"
   host_tools: []
 
 build:

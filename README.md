@@ -33,7 +33,7 @@ was done for thistledown.sublevels.net:
 1. **The host:** a VM with a public name, ports 411, 4111, 2501, 80 and 443, a `sublevels` user,
    and the cvcpkg CLI.
 2. **The certificate:** Let's Encrypt through Apache, and a deploy hook that gives the hub its copy.
-3. **Install:** `sublevels` and `txwtf-cp312` from cvcpkg, with libcvc pinned. Never install into a
+3. **Install:** `sublevels` and `txwtf-full` (TX.WTF and its web app) from cvcpkg, with libcvc pinned. Never install into a
    running hub's prefix, and clear `__pycache__` after an upgrade.
 4. **The database:** one PostgreSQL for the hub and TX.WTF, with a schema and role each (D17,
    [docs/DATABASE.md](docs/DATABASE.md)).

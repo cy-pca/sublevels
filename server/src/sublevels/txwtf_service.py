@@ -25,9 +25,12 @@ then uses its own default. Its JWT secret likewise goes to both its names (``dat
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import os
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 log = logging.getLogger("sublevels.txwtf")
 
@@ -104,6 +107,42 @@ def database_env(db_url: str, env=None) -> dict[str, str]:
     return out
 
 
+def web_env(env=None, prefix: str | None = None) -> dict[str, str]:
+    """``TXWTF_WEB_DIR`` for an embedded TX.WTF: the web app installed beside it, unless set.
+
+    TX.WTF's web app is its own package, txwtf-spa, which txwtf-full installs into the same
+    prefix under share/txwtf-spa/web (cy-pca/txwtf docs/roadmap/SPA_SPLIT.md). TX.WTF 0.7 reads
+    TXWTF_WEB_DIR but doesn't look there by itself, so the hub names it. Nothing when the
+    variable is set already or no web app is installed: TX.WTF then serves its own, if any,
+    and the API either way.
+    """
+    env = os.environ if env is None else env
+    if env.get("TXWTF_WEB_DIR"):
+        return {}
+    for root in [Path(prefix)] if prefix is not None else _prefixes():
+        web = root / "share" / "txwtf-spa" / "web"
+        if (web / "index.html").is_file():
+            log.info("TX.WTF: its web app from %s", web)
+            return {"TXWTF_WEB_DIR": str(web)}
+    return {}
+
+
+def _prefixes() -> list[Path]:
+    """Where txwtf-full may be installed: this interpreter's prefix, and the prefix the txwtf
+    package is installed in (<prefix>/lib/python3.12/site-packages/txwtf), in case an embedding
+    interpreter (arisrvx) reports another sys.prefix."""
+    roots = [Path(sys.prefix)]
+    try:
+        spec = importlib.util.find_spec("txwtf")
+    except (ImportError, ValueError):  # not installed, or a stand-in module with no spec
+        spec = None
+    if spec is not None and spec.origin:
+        root = Path(spec.origin).resolve().parents[4]
+        if root not in roots:
+            roots.append(root)
+    return roots
+
+
 def start(asked: str | None, listen: str | None, serve_asgi, db_url: str = "",
           extend=None) -> TxwtfPlan:
     """Carry out the plan: serve TX.WTF here with ``serve_asgi(app, host=, port=)`` if embedded,
@@ -113,6 +152,7 @@ def start(asked: str | None, listen: str | None, serve_asgi, db_url: str = "",
     if p.mode != "embedded":
         return p
     os.environ.update(database_env(db_url))
+    os.environ.update(web_env())
     try:
         app = load_app()
     except ImportError as e:
