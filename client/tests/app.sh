@@ -86,7 +86,7 @@ done
 
 # --- 2. a real hub with TX.WTF embedded -------------------------------------------------------------
 if [[ -z "${ARISRVX:-}" ]] || ! "$py" -c "import txwtf.api" 2>/dev/null; then
-  echo "app: SKIP the real hub (set ARISRVX, and install txwtf-cp312 in $prefix)"
+  echo "app: SKIP the real hub (set ARISRVX, and install txwtf-full in $prefix)"
   exit "$failed"
 fi
 read -r st me ws ht nm tp ns < <(ports 7)
@@ -121,6 +121,22 @@ TXWTF_TOKEN=$(curl -fsS -X POST "$txwtf/user/login" -H 'Content-Type: applicatio
 print(json.load(sys.stdin)['token'])")
 grep -q "identity: TX.WTF sessions at $txwtf become principals" "$work/hub.log" \
   && pass "the hub judges the relay's connections with its TX.WTF" || fail "the hub has no authenticate hook"
+# TX.WTF's web app (txwtf-spa, from txwtf-full): under arisrvx, the hub points TXWTF_WEB_DIR at the
+# copy in this prefix (txwtf_service.web_env), and TX.WTF serves /app from it.
+web=$(cd "$prefix" && pwd -P)/share/txwtf-spa/web
+if [[ -f "$web/index.html" ]]; then
+  named=$(grep -o 'TX.WTF: its web app from .*' "$work/hub.log" | head -n 1)
+  named=${named#TX.WTF: its web app from }
+  if [[ -n "$named" && "$(cd "$named" 2>/dev/null && pwd -P)" == "$web" ]] \
+      && curl -fsS "$txwtf/app" | grep -q 'id="navbar-site-title"' \
+      && curl -fsS "$txwtf/static/js/api.js" | cmp -s - "$web/js/api.js"; then
+    pass "TX.WTF serves its web app from $web"
+  else
+    fail "TX.WTF's web app: the hub named '${named:-nothing}', not $web, or /app and api.js aren't it"
+  fi
+else
+  echo "app: SKIP TX.WTF's web app (no txwtf-spa in $prefix)"
+fi
 # P2 §3-4 (#112): hubadmin's username is a registered nick now (its registration reads the list
 # again soon). Over plain NMDC the hub won't take a password, whatever the nick's case; over NMDCS,
 # hubadmin logs in with its own TX.WTF password, which the hub checks by logging in to TX.WTF.

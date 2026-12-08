@@ -25,6 +25,7 @@ then uses its own default. Its JWT secret likewise goes to both its names (``dat
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import os
 import sys
@@ -118,11 +119,28 @@ def web_env(env=None, prefix: str | None = None) -> dict[str, str]:
     env = os.environ if env is None else env
     if env.get("TXWTF_WEB_DIR"):
         return {}
-    web = Path(sys.prefix if prefix is None else prefix) / "share" / "txwtf-spa" / "web"
-    if not (web / "index.html").is_file():
-        return {}
-    log.info("TX.WTF: its web app from %s", web)
-    return {"TXWTF_WEB_DIR": str(web)}
+    for root in [Path(prefix)] if prefix is not None else _prefixes():
+        web = root / "share" / "txwtf-spa" / "web"
+        if (web / "index.html").is_file():
+            log.info("TX.WTF: its web app from %s", web)
+            return {"TXWTF_WEB_DIR": str(web)}
+    return {}
+
+
+def _prefixes() -> list[Path]:
+    """Where txwtf-full may be installed: this interpreter's prefix, and the prefix the txwtf
+    package is installed in (<prefix>/lib/python3.12/site-packages/txwtf), in case an embedding
+    interpreter (arisrvx) reports another sys.prefix."""
+    roots = [Path(sys.prefix)]
+    try:
+        spec = importlib.util.find_spec("txwtf")
+    except (ImportError, ValueError):  # not installed, or a stand-in module with no spec
+        spec = None
+    if spec is not None and spec.origin:
+        root = Path(spec.origin).resolve().parents[4]
+        if root not in roots:
+            roots.append(root)
+    return roots
 
 
 def start(asked: str | None, listen: str | None, serve_asgi, db_url: str = "",

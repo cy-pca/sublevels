@@ -51,8 +51,9 @@ depends:
     - name: python312
     # TX.WTF, embedded by default: the backend (txwtf-cp312) and its web app (txwtf-spa, which
     # txwtf_service.web_env points TXWTF_WEB_DIR at), cy-pca/txwtf docs/roadmap/SPA_SPLIT.md.
+    # 0.7.1 and later (federation and attachment fixes).
     - name: txwtf-full
-      version: ">=0.7.0,<0.8.0"
+      version: ">=0.7.1,<0.8.0"
   host_tools: []
 
 build:

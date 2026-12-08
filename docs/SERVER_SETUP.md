@@ -127,6 +127,10 @@ in-memory SQLite, so a missing `TXWTF_API_DB_URL` loses every account at restart
 For a sublevels hub, the embedded TX.WTF and the NMDC hub are one service, so they always show the
 same name, description and logos. The hub is the source of truth and sets TX.WTF to match:
 
+TX.WTF's web app (`/app`) now comes from the `txwtf-spa` package, which `txwtf-full` installs into
+the prefix. The hub sets `TXWTF_WEB_DIR=<prefix>/share/txwtf-spa/web`; to serve another copy, set
+`TXWTF_WEB_DIR` in the unit's TX.WTF env file.
+
 | TX.WTF setting | From the hub (P9 §2, `HubConfig`) |
 |---|---|
 | `site_title` | the hub's name (`name`, `SUBLEVELS_HUB_NAME`), the name alone with no ` - topic` |
