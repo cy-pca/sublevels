@@ -298,7 +298,7 @@ RequestHeader set X-Forwarded-Proto "https"
 ProxyPass        /.well-known/acme-challenge !
 ProxyPassMatch   "^/$" !
 ProxyPass        /index.html !
-ProxyPassMatch   "^/(app\.ari|admin\.ari|admin_app\.ari|shell\.ari|apps\.json|sublevels_entry\.json|app\.policy|ariadne\.config\.json|cvc-audio-worklet\.js|hub\.html|LICENSE|THIRD_PARTY_NOTICES\.md)$" !
+ProxyPassMatch   "^/(app\.ari|admin\.ari|admin_app\.ari|shell\.ari|apps\.json|sublevels_entry\.json|app\.policy|ariadne\.config\.json|cvc-[a-z0-9-]+\.js|hub\.html|LICENSE|THIRD_PARTY_NOTICES\.md)$" !
 ProxyPassMatch   "^/arigl" !
 ProxyPass        /components/ !
 ProxyPass        /nicotina/ !
@@ -313,13 +313,24 @@ ProxyPassReverse / http://127.0.0.1:8086/
 - **The rules:**
   - the app's files come from DocumentRoot: every file `client/web/build.sh` writes at OUT's top
     level must be in the list (since 0.3.12 the page is libcvc's shell: `shell.ari`, `apps.json`
-    and `sublevels_entry.json` too; a missing one is a 404 from TX.WTF, and the page doesn't start);
+    and `sublevels_entry.json` too; a missing one is a 404 from TX.WTF, and the page doesn't start),
+    and one pattern covers libcvc's page helpers (`cvc-*.js`);
   - the hub list comes from the hub (never its `/admin`);
   - `/relay-ws` goes to the relay, and passes `Sec-WebSocket-Protocol` through, which carries the
     sign-in token;
   - everything else goes to TX.WTF.
 - **`ProxyPass` matches whole path segments.** `ProxyPass /arigl !` doesn't cover `/arigl.wasm`, so
   prefixes like that need `ProxyPassMatch`.
+- **libcvc's page helpers** are scripts `arigl.js` loads from beside itself. build.sh stages every
+  one the arigl-web package has, and the `cvc-[a-z0-9-]+\.js` rule serves them all, a later
+  release's too:
+  - `cvc-audio-worklet.js`: a conference's mic and speaker (cyprty's conference features, in the
+    shell);
+  - `cvc-image-worker.js`: pictures decoded off the page's thread (transfix/libcvc#1775).
+  - Each must come back as JavaScript. A 404 from TX.WTF makes the page fall back: a 3000x2250
+    photo then takes about half a second of the page's thread, and the audio worklet loads from a
+    `blob:` URL instead. A Content-Security-Policy or Permissions-Policy, if the site ever adds
+    one, must still allow same-origin workers and worklets, the mic and the camera.
 - **The app** ([client/README.md](../client/README.md)):
 
   ```sh

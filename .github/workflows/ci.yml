@@ -718,8 +718,8 @@ jobs:
             --origin https://thistledown.sublevels.net --room thistledown \
             --shell-doc ~/sublevels-ci/deps/share/libcvc/ariadne/components/shell.ari
           cd "$RUNNER_TEMP/client/web"
-          python3 - <<'PY'
-          import json, os
+          python3 - "$RUNNER_TEMP/web-prefix/share/arigl-web" <<'PY'
+          import filecmp, json, os, re, sys
           c = json.load(open("ariadne.config.json"))
           missing = [p for p in [c["src"]] + c["preload"] if not os.path.isfile(p)]
           assert not missing, f"preloaded but not staged: {missing}"
@@ -737,9 +737,16 @@ jobs:
           assert json.load(open("nicotina/shell_entry.json")) == {"instance": "https://thistledown.sublevels.net"}
           for f in ("index.html", "arigl.wasm", "arigl-web.js", "app.policy"):
               assert os.path.isfile(f), f
+          # libcvc's page helpers: every cvc-*.js the package has, beside arigl.js, which loads them
+          # from there. The audio worklet (a conference's mic and speaker) is in arigl-web 4.0.12+.
+          pkg = sys.argv[1]
+          helpers = sorted(f for f in os.listdir(pkg) if re.fullmatch(r"cvc-[a-z0-9-]+\.js", f))
+          assert "cvc-audio-worklet.js" in helpers, helpers
+          for f in helpers:
+              assert os.path.isfile(f) and filecmp.cmp(os.path.join(pkg, f), f, shallow=False), f"not staged: {f}"
           assert "--relay-credential" not in c["flags"], "the page joins as a guest (Joe, 2026-11-30)"
           assert "credential txwtf.thistledown.sublevels.net" in open("app.policy").read()
-          print("web page:", len(c["preload"]), "documents preloaded; flags", c["flags"])
+          print("web page:", len(c["preload"]), "documents preloaded; flags", c["flags"], "helpers", helpers)
           PY
           cat app.policy
       - name: The web page end to end (headless Chromium, client/tests/web_smoke.py)

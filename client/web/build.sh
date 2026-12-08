@@ -6,6 +6,7 @@
 # The sublevels app for a browser: OUT is a directory to serve as it is, at the URL path --base
 # (default /apps/sublevels/) of the site whose origin is URL (https://thistledown.sublevels.net):
 #   OUT/index.html, arigl.js, arigl.wasm, ...   arigl-web's page (its share/arigl-web, 4.0.11+)
+#   OUT/cvc-*.js                                 libcvc's page helpers, each the package has
 #   OUT/app.ari, components/, nicotina/          the app, staged by stage.sh
 #   OUT/ariadne.config.json                      the page's config: the app, the relay, the sign-in
 #   OUT/app.policy                               the network policy (no secret)
@@ -22,7 +23,7 @@
 # one is bound): for a local TX.WTF on a port, which nicotina's own name can't be.
 set -euo pipefail
 
-usage() { sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 out="" nicotina="" web="" origin="" room=standup path=/relay-ws instance="" base=/apps/sublevels/ cred="" relay="" signin="" shell_doc=""
 [[ $# -ge 1 ]] || { usage >&2; exit 2; }
 out=$1; shift
@@ -59,9 +60,23 @@ cred=${cred:-txwtf.$(printf '%s' "$host" | sed 's/[^A-Za-z0-9._-]/-/g')}
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 bash "$here/stage.sh" "$out" "$nicotina" >/dev/null
-for f in index.html arigl-web.js arigl-web.css arigl.js arigl.wasm cvc-audio-worklet.js LICENSE \
-         THIRD_PARTY_NOTICES.md; do
+for f in index.html arigl-web.js arigl-web.css arigl.js arigl.wasm LICENSE THIRD_PARTY_NOTICES.md; do
   [[ -f "$web/$f" ]] && install -m 0644 "$web/$f" "$out/$f"
+done
+# libcvc's page helpers: scripts arigl.js loads from beside itself (locateFile). Each is optional,
+# and a package has the ones its libcvc release makes:
+#   cvc-audio-worklet.js  cvcMedia's AudioWorklets, a conference's mic and speaker (cyprty's
+#                         conference features, in the shell; transfix/libcvc#1412, arigl-web
+#                         4.0.12+). Without it the module tries a blob: copy, then SDL's audio.
+#   cvc-image-worker.js   the worker pictures are decoded in, off the page's thread
+#                         (transfix/libcvc#1775). Without it: stb, on the page's thread.
+# Every one the package has is staged, so a helper a later release adds ships with no change here.
+for f in "$web"/cvc-*.js; do
+  [[ -f "$f" ]] && install -m 0644 "$f" "$out/${f##*/}"
+done
+# arigl.js naming a helper the package lacks falls back to the slower path above.
+for h in $(grep -o 'cvc-[a-z0-9-]*\.js' "$web/arigl.js" 2>/dev/null | sort -u); do
+  [[ -f "$web/$h" ]] || echo "build: arigl.js loads $h, which $web doesn't have" >&2
 done
 
 # The relay's origin, for the policy: wss:// is https://, ws:// is http://, on the page's host.

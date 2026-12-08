@@ -12,7 +12,10 @@ the browser, it checks that:
   - signing in to TX.WTF in nicotina's form links the hub app's connection to the account
     ("sublevels: you are: <user> (linked)"), with no second sign-in;
   - nicotina then loads its feed as the user (a signed-in GET /social/timeline that TX.WTF
-    answers 200, seen at the page's origin).
+    answers 200, seen at the page's origin);
+  - build.sh staged every one of libcvc's page helpers (cvc-*.js) the package has, and the page
+    loads each from beside arigl.js, as JavaScript; cvc-image-worker.js starts as a Worker and says
+    it is ready.
 
 Run with a python that has playwright (and its chromium) and aiohttp. Exits 0 when all pass.
 """
@@ -20,8 +23,10 @@ Run with a python that has playwright (and its chromium) and aiohttp. Exits 0 wh
 from __future__ import annotations
 
 import asyncio
+import filecmp
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -51,6 +56,28 @@ SIGNIN_USER = (150, 186)
 SIGNIN_PASSWORD = (150, 212)
 SIGNIN_BUTTON = (55, 238)
 USER = "smoke"
+# Loads one of libcvc's page helpers from the page's directory, where arigl.js does (locateFile,
+# beside itself): "" when it loads, else why not. Each must be served as JavaScript, and the picture
+# worker must start and post {ready: true}. The audio worklet is only fetched: Playwright's headless
+# shell (Chromium 140) never settles audioWorklet.addModule, for any module, in a realtime
+# AudioContext, nor the first one in an OfflineAudioContext.
+LOAD_HELPER = """async (name) => {
+  const r = await fetch(name, {cache: "no-store"});
+  const type = (r.headers.get("content-type") || "").split(";")[0].trim();
+  if (!r.ok) return `HTTP ${r.status}`;
+  if (!["text/javascript", "application/javascript"].includes(type))
+    return `served as ${type || "no type"}, not JavaScript`;
+  if (name === "cvc-image-worker.js") {
+    return await new Promise((done) => {
+      const w = new Worker(name);
+      const end = (why) => { clearTimeout(t); w.terminate(); done(why); };
+      const t = setTimeout(() => end("no {ready: true} from the worker in 15 s"), 15000);
+      w.onmessage = (e) => end(e.data && e.data.ready ? "" : "its first message wasn't {ready: true}");
+      w.onerror = (e) => end(`the worker failed: ${e.message || "it didn't start"}`);
+    });
+  }
+  return "";
+}"""
 
 
 def free_ports(n: int) -> list[int]:
@@ -146,7 +173,7 @@ def same_origin(webdir: str, ws_port: int, tx_port: int, seen: list) -> web.Appl
     return app
 
 
-async def browse(url: str, password: str, shots: str, seen: list) -> list[str]:
+async def browse(url: str, password: str, shots: str, seen: list, helpers: list[str]) -> list[str]:
     from playwright.async_api import async_playwright
 
     lines: list[str] = []
@@ -239,6 +266,14 @@ async def browse(url: str, password: str, shots: str, seen: list) -> list[str]:
             if not any(p.startswith("/social/timeline") and st == 200 and auth for _, p, st, auth in seen):
                 failures.append("nicotina never loaded its feed signed in (GET /social/timeline)")
             await page.screenshot(path=os.path.join(shots, "3-signed-in.png"))
+        # libcvc's page helpers, which arigl.js loads only when a picture comes in or a conference
+        # opens its audio: the page loads each here instead, from the same place.
+        for name in helpers:
+            why = await page.evaluate(LOAD_HELPER, name)
+            if why:
+                failures.append(f"the page can't load {name}: {why}")
+            else:
+                print(f"  the page loads {name}")
         bad = [m for m in lines if "Not opened" in m or "refused" in m]
         failures += [f"console: {m}" for m in bad]
         if failures:
@@ -271,6 +306,13 @@ def main(argv: list[str]) -> int:
                         "--nicotina", nicotina, "--arigl-web", arigl_web, "--origin", origin,
                         "--room", "standup", "--shell-doc", shell_doc], check=True,
                        stdout=subprocess.DEVNULL)
+        # Every page helper the package has, staged as it is (each is optional).
+        helpers = sorted(f for f in os.listdir(arigl_web) if re.fullmatch(r"cvc-[a-z0-9-]+\.js", f))
+        unstaged = [f for f in helpers if not os.path.isfile(os.path.join(out, f))
+                    or not filecmp.cmp(os.path.join(arigl_web, f), os.path.join(out, f), shallow=False)]
+        if unstaged:
+            print(f"web: FAIL build.sh didn't stage {', '.join(unstaged)} from {arigl_web}")
+            return 1
 
         async def run() -> list[str]:
             seen: list = []
@@ -278,7 +320,7 @@ def main(argv: list[str]) -> int:
             await runner.setup()
             await web.TCPSite(runner, "localhost", port).start()
             try:
-                return await browse(f"{origin}/apps/sublevels/", password, shots, seen)
+                return await browse(f"{origin}/apps/sublevels/", password, shots, seen, helpers)
             finally:
                 await runner.cleanup()
 
@@ -295,7 +337,8 @@ def main(argv: list[str]) -> int:
         print(open(os.path.join(work, "hub.log")).read()[-3000:])
         return 1
     print("web: PASS the page joins, shows the hub, runs nicotina beside it; nicotina's sign-in "
-          "links the hub connection, and nicotina loads its feed")
+          "links the hub connection, and nicotina loads its feed; the page loads "
+          + (", ".join(helpers) or "no page helper (the package has none)"))
     if shots == work:
         shutil.rmtree(work, ignore_errors=True)
     return 0
