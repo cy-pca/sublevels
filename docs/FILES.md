@@ -179,7 +179,7 @@ Until cy-pca/txwtf#43 (`UserFile.path`), #44 (streaming and Range) and #45 (cont
 | TX.WTF, end-to-end encrypted (2.6) | The client decrypts and streams the requested ranges to the proxy over the relay. | The proxy encrypts as it writes, with a fresh per-file key **sealed to the user's public key**. The hub sees plaintext only in transit. |
 | Local (native) | Directly to the peer over TLS (§2.7). Otherwise the client streams the ranges to the proxy over the relay. | The proxy streams to the client over the relay, which writes at offsets (X7). |
 
-Between sublevels clients, the bytes go client to client over the relay in every case.
+Between sublevels clients, the bytes go client to client over the relay in every case, except that the hub copies end-to-end encrypted files' ciphertext into TX.WTF storage (§2.8, Q6).
 
 ### 2.6 TTH and encrypted storage
 
@@ -296,16 +296,21 @@ The relay carries ciphertext only. Per X9's trust limit, a hub that lies about d
 sit in the middle unless the two users compare fingerprints. The client shows those
 (`room-stream-fingerprint`) in the transfer's details.
 
-**Open question, Q6: server-readable to server-readable on one hub.**
-- When both ends are TX.WTF accounts on the same hub, H's file is server-readable, and D saves into
-  TX.WTF storage, the bytes go hub to client H, back through the relay to client D, then up to TX.WTF
-  again. That's three hops for a copy the hub could make itself.
-- **Recommended:** in that one case the hub copies. D's proxy fetches from H's proxy over the
-  listener on loopback (P8, which F2 already serves), or reads the storage directly with the F2
-  serve-time check.
-- The relay stream is then used only when the file or its destination is client-held: a local
-  folder, or end-to-end encrypted storage.
-- This would amend the sentence under §2.5's table ("in every case") and needs Joe's decision.
+**Q6, decided (Joe, 2026-12-08): the hub copies only what it can't read.**
+- **End-to-end encrypted files** (§2.6), when D saves into TX.WTF storage, are copied by the hub. It
+  copies H's ciphertext into D's storage, a blob it can't read.
+  - H's client re-seals the file's key (its CEK) to D's identity key, and sends that small sealed key
+    to D over an X8 stream from the same offer.
+  - D's client stores it with the copy, the way TX.WTF's encrypted media store keeps a CEK per user.
+  - D checks the TTH over the plaintext as it first decrypts. H must be online only for the key.
+- **Server-readable files keep the rule** under §2.5's table: client to client over the relay,
+  end-to-end encrypted, even though the hub could copy them.
+- When D saves to a local folder, the bytes go client to client in every case: X8 and X9, or a direct
+  connection (§2.7).
+
+**X9's trust limit, decided (Joe, 2026-12-08):** ship with relay-attested device keys and
+fingerprints. A key directory that doesn't depend on the relay comes later, with no change to the
+stream format.
 
 ## 3. What each project needs
 
