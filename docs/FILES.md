@@ -19,6 +19,13 @@ Joe (2026-12-06):
 
 ## 1. Where things stand (2026-12-06, main 5d94104)
 
+**Update, 2026-12-08:**
+- F0, F1 and F2 are built: P8, P12 and the P5 §6 proxy; downloads into TX.WTF storage; sharing,
+  file lists and search answers. Interop CI runs against ncdc, AirDC++ and EiskaltDC++. They
+  ship in 0.3.12.
+- F3 is designed in §2.8 and waits for libcvc X8 and X9 (transfix/libcvc#1780).
+- The bullets below are the starting point, as of 2026-12-06.
+
 - **The hub only relays signals between NMDC users.** It relays `$Search`, `$SR`, `$ConnectToMe`
   and `$RevConnectToMe` (P4, P5), and interop CI downloads between ncdc, AirDC++ and EiskaltDC++.
 - **Native (relay) users look passive to NMDC users, with no share.** They are listed with `M:P`,
@@ -172,7 +179,7 @@ Until cy-pca/txwtf#43 (`UserFile.path`), #44 (streaming and Range) and #45 (cont
 | TX.WTF, end-to-end encrypted (2.6) | The client decrypts and streams the requested ranges to the proxy over the relay. | The proxy encrypts as it writes, with a fresh per-file key **sealed to the user's public key**. The hub sees plaintext only in transit. |
 | Local (native) | Directly to the peer over TLS (§2.7). Otherwise the client streams the ranges to the proxy over the relay. | The proxy streams to the client over the relay, which writes at offsets (X7). |
 
-Between sublevels clients, the bytes go client to client over the relay in every case.
+Between sublevels clients, the bytes go client to client over the relay in every case, except that the hub copies end-to-end encrypted files' ciphertext into TX.WTF storage (§2.8, Q6).
 
 ### 2.6 TTH and encrypted storage
 
@@ -244,6 +251,66 @@ connect:
 
   A setting lets a user forbid the fallbacks ("direct only") or prefer them, for privacy of the
   user's address.
+
+### 2.8 F3: between sublevels clients over the relay (proposed, 2026-12-08)
+
+**What libcvc must add first:** X8 (relay byte streams) and X9 (their end-to-end encryption), as
+proposed in transfix/libcvc docs/roadmap/RELAY_STREAMS.md (transfix/libcvc#1780).
+- Today a client can't address another participant: only the relay unicasts.
+- Room-calls go client to relay only, with results capped at 1 MiB.
+- Relay connections have no flow control.
+- Device keys are checked at join but not published.
+
+So F3 waits on X8a, X8b and X9a.
+
+**The flow.** A downloader D wants a range of a file that holder H shares.
+1. **D asks the hub:** `sublevels.files.offer {to: H, tth, start, length}`. The hub checks:
+   - H is online and shares a file with that TTH (H's share index, or the roots H's client says it
+     holds);
+   - D may download, as for any proxy download (§2.3, Q4).
+
+   It answers D with `{offer, expires}` (60 s), and sends H an event:
+   `{offer, from: D, tth, start, length}`.
+2. **H opens an X8 stream to D** with the offer id as the plain admission tag. The hub's
+   `@stream_admit` lets it through only if a live offer from H to D has that id. H then sends, as the
+   stream's first encrypted message, `{tth, start, length}`. Then come the bytes.
+3. **D checks** that the first message matches what it asked for, and checks every block against
+   the file's Tiger tree:
+   - from the hub's stored leaves when the file is server-readable TX.WTF storage (F2);
+   - otherwise from a `tthl` stream H sends first (the same flow, with `type: tthl`).
+
+   A mismatch ends the transfer and drops H as a source for that file.
+4. **Ranges and resume** work as in P8 (§2.3, P8 §4): segments of the same sizes, and a broken stream
+   resumed by a new offer at the next offset.
+5. **Analytics:** `@stream_closed` adds the bytes to `bytes.relay` with `mode=stream`.
+
+**Where the bytes come from and go to** (§2.5's table, for sublevels peers):
+
+| H's file is in | H's client reads it from | D's location is | D's client writes to |
+|---|---|---|---|
+| TX.WTF, server-readable | TX.WTF storage, by range (any client) | TX.WTF | TX.WTF storage: web through `http-upload`, native the same |
+| TX.WTF, end-to-end encrypted | storage, decrypting (§2.6) | Local (native) | the folder, at offsets (X7) |
+| Local (native) | the folder (X5) | | |
+
+The relay carries ciphertext only. Per X9's trust limit, a hub that lies about device keys could
+sit in the middle unless the two users compare fingerprints. The client shows those
+(`room-stream-fingerprint`) in the transfer's details.
+
+**Q6, decided (Joe, 2026-12-08): the hub copies only what it can't read.**
+- **End-to-end encrypted files** (§2.6), when D saves into TX.WTF storage, are copied by the hub. It
+  copies H's ciphertext into D's storage, a blob it can't read.
+  - H's client re-seals the file's key (its CEK) to D's identity key, and sends that small sealed key
+    to D over an X8 stream from the same offer.
+  - D's client stores it with the copy, the way TX.WTF's encrypted media store keeps a CEK per user.
+  - D checks the TTH over the plaintext as it first decrypts. H must be online only for the key.
+- **Server-readable files keep the rule** under §2.5's table: client to client over the relay,
+  end-to-end encrypted, even though the hub could copy them.
+- When D saves to a local folder, the bytes go client to client in every case: X8 and X9, or a direct
+  connection (§2.7).
+
+**X9's trust limit, decided (Joe, 2026-12-08):** ship with relay-attested device keys and
+fingerprints. A key directory that doesn't depend on the relay comes later, with no change to the
+stream format.
 
 ## 3. What each project needs
 
