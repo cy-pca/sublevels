@@ -349,6 +349,9 @@ ProxyPassReverse / http://127.0.0.1:8086/
 
   Serve OUT as the DocumentRoot. The page needs a browser with JSPI (current Chrome) and no
   cross-origin isolation headers.
+- **Which nicotina:** NICOTINA is a checkout of cy-pca/nicotina at the commit CI tests,
+  `NICOTINA_REF` in .github/workflows/ci.yml, not nicotina's main. nicotina moves on its own: its main
+  can need a newer libcvc than this release pins.
 
 ## 9. Hub lists
 
