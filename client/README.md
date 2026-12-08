@@ -102,6 +102,19 @@ sublevels-client web OUT --nicotina NICOTINA/share/nicotina --arigl-web W/share/
 `--relay-path` (`/relay-ws`) to the relay's `--ws-listen`, passing `Sec-WebSocket-Protocol`
 through, which carries the token.
 
+**libcvc's page helpers.** OUT gets every `cvc-*.js` the arigl-web package has, beside `arigl.js`,
+which loads them from there. The site must serve each one as JavaScript (docs/SERVER_SETUP.md §8):
+- `cvc-audio-worklet.js` (arigl-web 4.0.12+) is a conference's mic and speaker: cyprty's
+  conference features, which come to this page through libcvc's shell. Without it the module
+  loads its own copy from a `blob:` URL, which a Content-Security-Policy without `blob:` refuses,
+  and then falls back to SDL's audio.
+- `cvc-image-worker.js` (transfix/libcvc#1775) decodes pictures, such as nicotina's feed's, off
+  the page's thread. Without it, each one is decoded on the page's thread, about half a second for
+  a 3000x2250 photo.
+
+Each is optional, so an older package still builds. build.sh warns when `arigl.js` names a helper
+the package lacks.
+
 **The page** (`ariadne.config.json`):
 - runs `app.ari` with the relay at `{ws_origin}/relay-ws`, joined as a guest; `--sign-in` adds
   `--relay-credential txwtf.<host>`, nicotina's credential, as the app's `--sign-in` does;
