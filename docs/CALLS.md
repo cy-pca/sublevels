@@ -1,6 +1,6 @@
 # Calls, DMs and conference rooms (D21)
 
-Status: PROPOSED (2026-12-09). Joe's decisions are in §1. Open questions are in §8.
+Status: DECIDED in outline (2026-12-09). Joe's decisions are in §1 and §8, and the phases are in §9.
 
 > "Through the nicotina UI we can call users like we can DM them, or we can do group DMs and call the
 > group. Nicotina/txwtf DMs should be integrated with sublevels DMs in the sublevels/NMDC context."
@@ -57,7 +57,7 @@ Status: PROPOSED (2026-12-09). Joe's decisions are in §1. Open questions are in
   - be blocked.
 - **What a guest can't do:** post publicly, own groups, or have storage, the DC proxy or files.
 - **Guest lifetime:** a guest account and its DMs expire after inactivity (default 30 days, Q3).
-- **Signing in at any time** switches the client to the account. Whether the guest's DMs and blocks carry over is Q3.
+- **Signing in at any time** switches the client to the account. Whether TX.WTF offers to carry the guest's DMs and blocks over is an admin setting (Q3).
 - **Display:** guests show as `guest-<4 hex>` with a "guest" badge everywhere, NMDC included, as today's hub guests do.
 
 ## 4. One set of DMs (C-D5)
@@ -87,8 +87,8 @@ Status: PROPOSED (2026-12-09). Joe's decisions are in §1. Open questions are in
 - **Media goes over an arisrv relay.**
   - TX.WTF gives each member that accepts a short-lived **call token**: relay URL, call id, member list, expiry, signed by TX.WTF.
   - The relay admits exactly the token's members into a **call room**, an ephemeral room on that relay, and routes their media only among themselves.
-  - With sublevels, the relay is the hub's own. For nicotina alone, it's an arisrv deployed beside each TX.WTF (Q2). tx.wtf would get one.
-- **Size:** small groups, 8 at most at first (Q4). Every member sends one stream to the relay, and the relay forwards it to each other member. There's no SFU re-encoding: the frames are ciphertext (§5.3).
+  - With sublevels, the relay is the hub's own. For nicotina alone, it's an arisrv deployed beside each TX.WTF (Q2). tx.wtf gets one.
+- **Size:** up to 8 members at first (Q4). Every member sends one stream to the relay, and the relay forwards it to each other member. There's no SFU re-encoding: the frames are ciphertext (§5.3).
 
 ### 5.2 What libcvc needs
 
@@ -149,7 +149,7 @@ Status: PROPOSED (2026-12-09). Joe's decisions are in §1. Open questions are in
   - **Before joining,** anyone sees who is in it: presence is readable without media.
   - **Joining** mounts the conference components on the client's relay link (§5.2).
   - **Its chat** is the hub's main chat, already bridged to NMDC.
-  - **Encryption:** whether it's end-to-end encrypted like calls, or relay-routed like main chat, is Q1.
+  - **Encryption:** relay-routed like main chat, not end-to-end encrypted (Q1).
 - **Conference rooms and holons (later):**
   - any number of rooms on a relay (RM1), each with a name, a topic, owners and ops (IRC-style +o), bans, invite-only, and an optional key;
   - presence and a preview before joining;
@@ -158,13 +158,16 @@ Status: PROPOSED (2026-12-09). Joe's decisions are in §1. Open questions are in
   - optionally a scene (a holon or a world), shown in the main window or in its own viewer window.
   - Room administration uses the same admin-call pattern as the hub (ID3), scoped to the room.
 
-## 8. Open questions
+## 8. Decisions on the open questions (Joe, 2026-12-09)
 
-- **Q1:** Is the general conference end-to-end encrypted like calls, or relay-routed like the main chat, which allows the relay's distance shaping and re-encoded rungs? Proposed: relay-routed. It's public within the hub, as main chat is, and keeping the relay's shaping lets it scale past a few people.
-- **Q2:** Where's the relay for nicotina alone? Proposed: one arisrv beside each TX.WTF instance, deployed with it, with TX.WTF signing its call tokens. tx.wtf gets one. sublevels already has one.
-- **Q3:** Guest lifetime and signing in. Proposed: guests expire after 30 days idle. When a guest signs in, its DMs and blocks are offered for merging into the account, with the user's consent, and otherwise kept apart.
-- **Q4:** Call size. Proposed: up to 8 members at first. Larger calls need simulcast or an encrypted-SFU design.
-- **Q5:** Should NMDC users see "in a call", for example as a `[call]` tag in the description? Proposed: no, it's presence the user didn't choose to broadcast to NMDC.
+- **Q1, decided: the general conference is relay-routed, not E2EE.** It's public within the hub like main chat, and keeping the relay's distance shaping and re-encoded rungs lets it scale. Private calls stay end-to-end encrypted.
+- **Q2, decided: an arisrv beside each TX.WTF instance.** It's deployed with that instance, and TX.WTF signs call tokens for its own relay. tx.wtf gets one, and sublevels hubs already have one.
+- **Q3, decided: offer to merge, as an admin setting.**
+  - When a guest signs in to an account, TX.WTF offers to move the guest's DMs, blocks and call settings into the account.
+  - Whether that offer is made at all is an admin setting, `guests.offer_merge_on_signin`, on by default.
+  - If the offer is off or declined, the guest stays separate and expires after 30 days idle.
+- **Q4, decided: up to 8 members per call at first.** Larger calls need simulcast or an encrypted-SFU design later.
+- **Q5, still proposed:** NMDC users don't see "in a call", because it's presence the user didn't choose to broadcast to NMDC.
 
 ## 9. Phases
 
