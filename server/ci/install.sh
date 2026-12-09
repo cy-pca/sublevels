@@ -3,11 +3,12 @@
 # into ROOT/deps, as an operator installs them. ROOT/deps/bin/python3.12 is cvcpkg's CPython, the
 # one arisrvx embeds, and runs the tests with pycvc beside it.
 #
-# The pins: libcvc 4.0.13 (0.3.12): mounted applications' relays for the shell (transfix/libcvc#1715),
-# besides 4.0.11's native connection engine (N2, transfix/libcvc#1434) with TLS (N3, #1552), the
-# bridged-users API (#1302) and S2-S7. libcvc is pinned to the build arisrvx and pycvc-cp312
-# 4.0.13+cvc.1 are built against, 4.0.13+cvc.2; check every libcvc symbol they import is defined
-# there (nm) when they are published for linux x86_64. Every pin matters: arisrvx and
+# The pins: libcvc 4.0.14: the shell's SH19 menus (Apps, a Windows menu grouped per application,
+# role: app, ariadne.mounted), besides 4.0.13's mounted applications' relays for the shell
+# (transfix/libcvc#1715), 4.0.11's native connection engine (N2, transfix/libcvc#1434) with TLS
+# (N3, #1552), the bridged-users API (#1302) and S2-S7. libcvc is pinned to the build arisrvx and
+# pycvc-cp312 4.0.14+cvc.1 are built against, 4.0.14+cvc.2; check every libcvc symbol they import
+# is defined there (nm) when they are published for linux x86_64. Every pin matters: arisrvx and
 # pycvc-cp312 depend on libcvc with no version, and a libcvc republished under the same upstream
 # version has dropped symbols before (3.7.13+cvc.4 broke arisrvx 3.7.13+cvc.2). Move all three
 # together. ARIGL=1 adds arigl and ari (the same release) with cvcpkg's Xvfb and Mesa, for the room
@@ -19,7 +20,7 @@ mkdir -p "$1"
 root=$(cd "$1" && pwd)
 deps=$root/deps
 
-LIBCVC=${LIBCVC:-4.0.13}
+LIBCVC=${LIBCVC:-4.0.14}
 LIBCVC_BUILD=${LIBCVC_BUILD:-cvc.2}
 ARISRVX_BUILD=${ARISRVX_BUILD:-cvc.1}
 extra=()

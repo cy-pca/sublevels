@@ -8,7 +8,8 @@ the browser, it checks that:
   - the relay joins and the hub's name arrives (the app prints "sublevels: hub: <name>");
   - the page runs libcvc's shell (SHELL_DOC, its shell.ari) with the hub app and nicotina's full
     app as its catalog's applications, the hub app joined through its own relay: block;
-  - the shell's Windows menu brings nicotina's Sign in back in front of the hub's window;
+  - the shell's Windows menu (libcvc 4.0.14's SH19: grouped per application) brings nicotina's Sign
+    in back in front of the hub's window;
   - signing in to TX.WTF in nicotina's form links the hub app's connection to the account
     ("sublevels: you are: <user> (linked)"), with no second sign-in;
   - nicotina then loads its feed as the user (a signed-in GET /social/timeline that TX.WTF
@@ -43,14 +44,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 HUB_NAME = "Smoke Test Hub"
 # Where to press in an 800x600 page: the hub window's chat, the shell's Windows menu, and nicotina's
-# sign-in window's Username, Password and Sign in. The Windows menu's entries are not at fixed rows:
-# their order is the shell's and each application's, and it changes between libcvc releases (4.0.13
-# added rows above nicotina's). The test walks the menu's rows instead (MENU_FIRST, MENU_ROW, at most
-# MENU_ROWS) until the sign-in window is in front again: its title bar (SIGNIN_TITLE) looks as it did
-# when the page started, with that window in front.
+# sign-in window's Username, Password and Sign in. Since libcvc 4.0.14 (SH19) the shell's bar is
+# Apps, Settings, Help, Windows: the applications' menus are inside Apps, so Windows sits fourth. The
+# Windows menu's entries are not at fixed rows: they are grouped per application (the shell's own,
+# then sublevels', then nicotina's under "nicotina › <site>"), each group under a header that is not
+# a row's height, and the order changes between libcvc releases. The test walks the menu instead,
+# half a row at a time (MENU_FIRST, MENU_STEP, at most MENU_STEPS) so that every row is pressed,
+# headers or not, until the sign-in window is in front again: its title bar (SIGNIN_TITLE) looks as it
+# did when the page started, with that window in front. A header or a separator pressed does nothing;
+# a window's entry brings it to the front. arigl-web's page report of what it drew
+# (ariadneWeb.watchUi, transfix/libcvc#1779) would name the rows, but it came after 4.0.14.
 HUB_CHAT = (300, 450)
-WINDOWS_MENU = (WIN_X := 472, 10)
-MENU_X, MENU_FIRST, MENU_ROW, MENU_ROWS = WIN_X + 80, 38, 20, 24
+WINDOWS_MENU = (WIN_X := 215, 10)
+MENU_X, MENU_FIRST, MENU_STEP, MENU_STEPS = WIN_X + 80, 38, 10, 40
 SIGNIN_TITLE = (20, 57, 340, 74)  # left, top, right, bottom: "Sign in to <site>"
 SIGNIN_USER = (150, 186)
 SIGNIN_PASSWORD = (150, 212)
@@ -235,22 +241,22 @@ async def browse(url: str, password: str, shots: str, seen: list, helpers: list[
             await page.screenshot(path=os.path.join(shots, "1b-hub-in-front.png"))
             if same(await title_bar(), reference):
                 failures.append("the hub's window didn't come in front of nicotina's sign-in")
-            row = None
-            for i in range(MENU_ROWS):
+            at = None
+            for i in range(MENU_STEPS):
                 await press(*WINDOWS_MENU)
                 if i == 0:
                     await page.screenshot(path=os.path.join(shots, "1c-windows-menu.png"))
-                await press(MENU_X, MENU_FIRST + i * MENU_ROW)
+                await press(MENU_X, MENU_FIRST + i * MENU_STEP)
                 await asyncio.sleep(0.5)
                 if same(await title_bar(), reference):
-                    row = i
+                    at = MENU_FIRST + i * MENU_STEP
                     break
                 await page.keyboard.press("Escape")  # a menu left open, or a window it opened
             await page.screenshot(path=os.path.join(shots, "1d-txwtf-in-front.png"))
-            if row is None:
+            if at is None:
                 failures.append("no Windows menu entry brought nicotina's sign-in back in front")
             else:
-                print(f"  the Windows menu's row {row} brought nicotina's sign-in back in front")
+                print(f"  the Windows menu's entry at y={at} brought nicotina's sign-in back in front")
             await press(*SIGNIN_USER)
             await page.keyboard.type(USER, delay=60)
             await press(*SIGNIN_PASSWORD)
