@@ -312,7 +312,7 @@ export DM1_TOKEN DM2_TOKEN
 # --- the shell: the hub app and nicotina's full app as catalog applications (CLIENT_UI §8.5) ---------
 # Needs an ari whose mounted applications join their relay: blocks (transfix/libcvc#1715): SHELL_ARI,
 # else this prefix's ari, which is skipped when it predates that (min_libcvc in shell_apps.ari),
-# unless REQUIRE_SHELL is set (CI, on the pinned 4.0.13): then that is a failure.
+# unless REQUIRE_SHELL is set (CI, on the pinned 4.0.14): then that is a failure.
 # Three runs: nicotina signed in as an admin (hubadmin), as a plain user (dmone), and not at all.
 shell_ari=${SHELL_ARI:-$ari} shell_old=0
 shell_cred="txwtf.$(printf '%s' "${txwtf#*://}" | sed 's/[^A-Za-z0-9._-]/-/g')"
@@ -382,6 +382,21 @@ else
      && ! grep -v "processes" "$work/launcher.txt" | grep -qF -e "could not be resolved" -e "unknown unit"; then
     pass "sublevels-client app from this checkout: the shell, the hub app as a guest beside nicotina's, every import resolved"
   else fail "sublevels-client app"; cat "$work/launcher.txt"; fi
+  # The shell's bar is Apps, Settings, Help, Windows (libcvc 4.0.14, SH19), each running application
+  # a submenu of Apps. The Views menu is role: app, so Apps › sublevels holds its items straight in
+  # it, then the shell's commands for the hub app, with no Views submenu and no Quit but the
+  # shell's. The shell's Launcher and Settings windows closed, as nicotina's tests/shell.sh has them.
+  PATH="$(dirname "$shell_ari"):$prefix/bin:$PATH" bash "$client/bin/sublevels-client" app --txwtf "$txwtf" \
+    --relay "grpc://127.0.0.1:$st" --room standup --nicotina "$nicotina/share/nicotina" \
+    ${SHELL_DOC:+--shell-doc "$SHELL_DOC"} --credential-store "$work/launcher-store" --snapshot 300 \
+    -- --set tree.launcher.open=0 --set tree.settings.open=0 --click Apps --click "sublevels ▸" \
+    ${SHELL_DOC:+--component-path "$(dirname "$SHELL_DOC")"} >"$work/launcher-menu.txt" 2>&1 || true
+  item() { grep -qE "│ $1 +│" "$work/launcher-menu.txt" || { echo "  (no menu item '$1')"; return 1; }; }
+  if item Hub && item "Public hubs" && item Files && item Messages && item "Restart sublevels" \
+     && item "Quit sublevels" && has "$work/launcher-menu.txt" "TX.WTF ▸" \
+     && ! grep -qF "Views ▸" "$work/launcher-menu.txt" && ! grep -qE "│ Quit +│" "$work/launcher-menu.txt"; then
+    pass "the shell's Apps › sublevels: the Views menu's items straight in it (role: app), then the shell's Quit sublevels"
+  else fail "the shell's Apps › sublevels"; cat "$work/launcher-menu.txt"; fi
 fi
 if grep -qF -e "$TXWTF_TOKEN" -e "$DM1_TOKEN" -e "$DM2_TOKEN" "$out" "$work/hub.log" "$work"/cli-*.txt; then fail "a session token was printed"; else
   pass "the session token appears in no output"; fi

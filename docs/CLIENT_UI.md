@@ -466,6 +466,20 @@ the merge, master a576e4d, carries the same change, and master and the release w
   shell_apps.ari's `min_libcvc`). **Green CI there doesn't mean a working page:** deployed with
   4.0.11 or 4.0.12, the hub app gets no relay. Pinning 4.0.13 (`ARIGL_WEB`, the deps, the recipes,
   `min_libcvc`) turns the checks back on.
+- **The shell's menus from libcvc 4.0.14 (SH19, transfix/libcvc#1732):** the bar is Apps, Settings,
+  Help, Windows.
+  - Each running application is a submenu of Apps. The hub app's Views menu is `role: app`, so
+    Apps › sublevels holds Hub, Public hubs, Files and Messages (and Hub admin for ops and admins)
+    straight in it, then the shell's Bring to front, Permissions..., Restart, Quit and Close
+    sublevels. Run alone, the hub app's bar is still Views.
+  - The hub app has no Quit of its own, so it has none to hide while mounted (`ariadne.mounted`).
+    nicotina hides its own (nicotina#83).
+  - The Windows menu groups windows per application, under a header: the shell's own, then
+    sublevels (sublevels, Sign in, Hub admin), then nicotina's per site
+    (`nicotina › <site>`: nicotina, Sign in to TX.WTF, …).
+  - app.sh checks Apps › sublevels natively (FTXUI). web_smoke walks the Windows menu half a row
+    at a time to reach nicotina's Sign in. arigl-web's page report of the menus it drew
+    (`ariadneWeb.watchUi`, transfix/libcvc#1779) came after 4.0.14.
 
 ### 8.4 Tests
 

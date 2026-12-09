@@ -49,7 +49,7 @@ The keyprint (`SHA256/…`, shown at the hub API's `/stats`) changes at every re
 
 ```sh
 /opt/cvcpkg-cli/bin/cvcpkg install sublevels==X txwtf-full==Y \
-    libcvc==4.0.11+cvc.2 arisrvx==4.0.11+cvc.1 pycvc-cp312==4.0.11+cvc.1 \
+    libcvc==4.0.14+cvc.2 arisrvx==4.0.14+cvc.1 pycvc-cp312==4.0.14+cvc.1 \
     --prefix /opt/sublevels --config release --link shared --no-fallback-to-source
 ```
 

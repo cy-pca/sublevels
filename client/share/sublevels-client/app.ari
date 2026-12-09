@@ -38,7 +38,7 @@
 # Files beside it: components/sublevels/ (this repo's client/components/sublevels) and nicotina/
 # (nicotina's share/nicotina), as client/web/stage.sh lays them out.
 
-meta: { name: sublevels, min_libcvc: 4.0.13 }
+meta: { name: sublevels, min_libcvc: 4.0.14 }
 
 requires: [room-call, net, net.auth, json-parse, state-set-tree]
 
@@ -193,8 +193,12 @@ on_tick: |
 # or from the Views menu. Applications (the admin console, and in the shell nicotina's) keep
 # windows of their own, which the shell's Windows menu lists and brings to the front (libcvc#1715).
 # The central window doesn't open maximized: in the shell that would cover nicotina's window.
+# role: app (libcvc 4.0.14, SH19): in the shell the Views menu's items go straight into Apps ›
+# sublevels, before the shell's commands for it (Restart sublevels, Quit sublevels...); alone, it
+# is the bar's Views menu. It has no Quit of its own, so there is none to hide while mounted.
 menubar:
   - menu: Views
+    role: app
     items:
       - menu_item: Hub
         on: (state-set "ui.view" "Hub")
