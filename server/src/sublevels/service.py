@@ -41,6 +41,8 @@ class Service:
         self.admin_token = ""  # the admin API's bearer token; "" turns the admin API off
         self.identity = None  # identity.Authenticator, when the relay's connections are judged
         self.links = None  # links.Links: guest connections linked to accounts, with identity
+        # media.MediaRelay: other sites' pictures and videos for the browser page (/media/)
+        self.media = None
         from .guest_settings import GuestSettings
 
         self.guest_settings = GuestSettings()  # given the hub's database when it has one
@@ -86,7 +88,8 @@ class Service:
     def admin_stats(self) -> dict:
         """The D14 counters and live values, for operators."""
         return {"version": self.version, "uptime": round(self.uptime(), 3),
-                "hub": self.hub.stats() if self.hub is not None else None}
+                "hub": self.hub.stats() if self.hub is not None else None,
+                "media": self.media.stats() if self.media is not None else None}
 
     def admin_hublists(self) -> dict:
         """The hub-list targets, each push's result, and the pingers' visits (P9, D15)."""

@@ -39,6 +39,18 @@ def check_category(category: str) -> str:
         raise ValueError(f"hub category {category!r}: at most 64 characters, no $, |, < or >")
     return category
 
+
+def check_media_number(name: str, value) -> int:
+    """One of the media relay's numbers: a whole number, at least 1 (the redirects at least 0)."""
+    try:
+        v = int(str(value).strip())
+    except ValueError:
+        raise ValueError(f"{name}: {value!r} is not a whole number") from None
+    if v < (0 if name == "media_relay_redirects" else 1):
+        raise ValueError(f"{name}: {v} is out of range")
+    return v
+
+
 @dataclass(frozen=True)
 class HubConfig:
     hub_id: str = "main"  # its node under sublevels.hubs
@@ -183,6 +195,24 @@ class HubConfig:
     dc_proxy_downloads: int = 3
     dc_proxy_connects: int = 10
     dc_proxy_rate: int = 0
+    # The media relay (media.py; libcvc's ARIADNE_SHELL_SH18b §8): pictures and videos from other
+    # sites for the browser page, through the hub's own origin, for signed-in TX.WTF users only.
+    # media_relay: the operator's switch. Its limits: a ticket's life in seconds; per account,
+    # tickets a minute, fetches at once and bytes an hour; the largest picture and video, in
+    # bytes; the types it passes (sniffed from the bytes); the ports it connects to; the
+    # redirects it follows; and networks it refuses besides loopback, private, link-local,
+    # multicast, reserved and its own addresses, which it always refuses.
+    media_relay: bool = True
+    media_relay_ticket_seconds: int = 600
+    media_relay_tickets: int = 10
+    media_relay_concurrent: int = 2
+    media_relay_hourly_bytes: int = 1 << 30
+    media_relay_image_max: int = 16 << 20
+    media_relay_video_max: int = 256 << 20
+    media_relay_types: tuple[str, ...] = ("png", "jpeg", "gif", "webp", "mp4", "webm")
+    media_relay_ports: tuple[int, ...] = (80, 443)
+    media_relay_redirects: int = 3
+    media_relay_deny: tuple[str, ...] = ()
     limits: Limits = field(default_factory=Limits)
 
     def with_(self, **kw) -> "HubConfig":
@@ -284,6 +314,23 @@ class HubConfig:
                           "SUBLEVELS_DC_PROXY_RATE": "dc_proxy_rate"}.items():
             if env.get(var):
                 kw[name] = int(env[var])
+        from ..media import check_networks, check_ports, check_types
+
+        for var, name in {"SUBLEVELS_MEDIA_RELAY_TICKET_SECONDS": "media_relay_ticket_seconds",
+                          "SUBLEVELS_MEDIA_RELAY_TICKETS": "media_relay_tickets",
+                          "SUBLEVELS_MEDIA_RELAY_CONCURRENT": "media_relay_concurrent",
+                          "SUBLEVELS_MEDIA_RELAY_HOURLY_BYTES": "media_relay_hourly_bytes",
+                          "SUBLEVELS_MEDIA_RELAY_IMAGE_MAX": "media_relay_image_max",
+                          "SUBLEVELS_MEDIA_RELAY_VIDEO_MAX": "media_relay_video_max",
+                          "SUBLEVELS_MEDIA_RELAY_REDIRECTS": "media_relay_redirects"}.items():
+            if env.get(var):
+                kw[name] = check_media_number(name, env[var])
+        for var, (name, check) in {
+                "SUBLEVELS_MEDIA_RELAY_TYPES": ("media_relay_types", check_types),
+                "SUBLEVELS_MEDIA_RELAY_PORTS": ("media_relay_ports", check_ports),
+                "SUBLEVELS_MEDIA_RELAY_DENY": ("media_relay_deny", check_networks)}.items():
+            if env.get(var):
+                kw[name] = check(env[var])
         if kw.get("p2p_tls", "require") not in ("require", "prefer"):
             raise ValueError(f"SUBLEVELS_P2P_TLS {kw['p2p_tls']!r}: require or prefer")
         if env.get("SUBLEVELS_ZPIPE_MIN"):
@@ -303,7 +350,8 @@ class HubConfig:
                           "SUBLEVELS_DETECT_TLS": "detect_tls",
                           "SUBLEVELS_DC_PROXY": "dc_proxy",
                           "SUBLEVELS_DC_PROXY_CHECK_ADDRESS": "dc_proxy_check_address",
-                          "SUBLEVELS_DC_PROXY_ALLOW_PRIVATE": "dc_proxy_allow_private"}.items():
+                          "SUBLEVELS_DC_PROXY_ALLOW_PRIVATE": "dc_proxy_allow_private",
+                          "SUBLEVELS_MEDIA_RELAY": "media_relay"}.items():
             if env.get(var):
                 kw[name] = env[var].strip().lower() in ("1", "true", "yes", "on")
         if env.get("SUBLEVELS_RESERVED_NICKS"):

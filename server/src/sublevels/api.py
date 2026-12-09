@@ -30,6 +30,9 @@
   (fetch the mirrors now).
 - ``GET /admin/hublists``: the hub-list targets, each registration's result and the pingers'
   visits (P9, D15); ``POST /admin/hublists/register`` registers with every push target now.
+- ``POST /media/ticket`` (``{"url"}``, a TX.WTF session as the bearer) and
+  ``GET /media/fetch/<ticket>``: the media relay, other sites' pictures and videos for the browser
+  page (media.py).
 
 The ``/admin`` routes take ``Authorization: Bearer <token>`` (the service's ``admin_token``;
 without one they are off). The admin document and stored history are M2's.
@@ -54,6 +57,9 @@ def create_app(service: Service) -> FastAPI:
     from .links import install
 
     install(app, service)  # POST /sublevels/link (links.py)
+    from .media import install as install_media
+
+    install_media(app, service)  # POST /media/ticket, GET /media/fetch/<ticket> (media.py)
 
     # The client's Public hubs (LAYOUT §9): the lists configured on this hub, by name only.
     @app.get("/hublists")

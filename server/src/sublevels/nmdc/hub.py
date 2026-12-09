@@ -35,6 +35,7 @@ from .documents import Documents
 from .geo import UNKNOWN, GeoDB, LocationPolicy
 from .limits import Bucket, Rate, Window
 from .operators import OpError, Operators
+from ..media import MediaSettings
 from ..participants import Participant, clean_version, declared_label, nick_safe, with_label
 
 log = logging.getLogger("sublevels.nmdc")
@@ -1494,6 +1495,12 @@ class Hub:
         "location_exempt": "list", "location_exempt_accounts": "list",
         "dc_proxy": "bool", "dc_proxy_slots": "int", "dc_proxy_downloads": "int",
         "dc_proxy_rate": "int",
+        "media_relay": "bool", "media_relay_ticket_seconds": "media_number",
+        "media_relay_tickets": "media_number", "media_relay_concurrent": "media_number",
+        "media_relay_hourly_bytes": "media_number", "media_relay_image_max": "media_number",
+        "media_relay_video_max": "media_number", "media_relay_redirects": "media_number",
+        "media_relay_types": "media_types", "media_relay_ports": "media_ports",
+        "media_relay_deny": "media_networks",
     }
 
     def settings(self) -> dict:
@@ -1530,6 +1537,7 @@ class Hub:
                          "downloads": c.dc_proxy_downloads, "connects": c.dc_proxy_connects,
                          "rate": c.dc_proxy_rate,
                          "proxies": len(self.dc.proxies) if self.dc is not None else 0},
+            "media_relay": MediaSettings.of(c).as_dict(),
             "settable": sorted(self.SETTABLE),
         }
 
@@ -1562,6 +1570,13 @@ class Hub:
                 raise ValueError(f"{key}: a whole number") from None
             if v < 0 or (key in ("dc_proxy_slots", "dc_proxy_downloads") and v < 1):
                 raise ValueError(f"{key}: {v} is out of range")
+        elif kind == "media_number":
+            from .config import check_media_number
+            v = check_media_number(key, value)
+        elif kind in ("media_types", "media_ports", "media_networks"):
+            from .. import media
+            v = {"media_types": media.check_types, "media_ports": media.check_ports,
+                 "media_networks": media.check_networks}[kind](value)
         else:
             v = str(value)
         if kind == "bot":

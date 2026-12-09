@@ -17,6 +17,7 @@ examples. [DEPLOY.md](DEPLOY.md) is the reference for the unit and the hub's set
 | `https://HOST/app` | TX.WTF's own pages: sign-up, sign-in, admin |
 | `https://HOST/hublist.xml.bz2` | The hub list, in hublist mode |
 | `wss://HOST/relay-ws` | The relay's WebSocket for the browser app |
+| `https://HOST/media/` | The media relay: other sites' pictures and videos for the browser app, for signed-in users (§7b) |
 
 Behind Apache, on loopback only: the relay (7700-7702), the hub's HTTP API (8411), TX.WTF (8086)
 and PostgreSQL (5432).
@@ -295,6 +296,56 @@ for them. Guests never get one.
   backend is read whole for each file, so a shared file there is limited to **64 MiB** (larger
   ones are answered "File Not Available" and logged) until TX.WTF streams (cy-pca/txwtf#44).
 
+### 7b. The media relay (libcvc SH18b §8)
+
+The browser app can't read another site's picture or video unless that site sends CORS headers,
+and most don't. The hub fetches them for it instead, on its own origin, for signed-in TX.WTF users
+only: `POST /media/ticket` with `{"url": ...}` and the user's TX.WTF session as its bearer gives a
+ticket good for one link, one account and ten minutes, and `GET /media/fetch/<ticket>` (no header,
+so a `<video>` can load it) streams the file back, with `Range` passed through so a video can
+seek. It is not an open proxy (server/src/sublevels/media.py has the whole list):
+
+| Setting | Default | What |
+|---|---|---|
+| `SUBLEVELS_MEDIA_RELAY` | `on` | the operator's switch; off, both routes answer 404 |
+| `SUBLEVELS_MEDIA_RELAY_TICKET_SECONDS` | `600` | how long a ticket is good for |
+| `SUBLEVELS_MEDIA_RELAY_TICKETS` | `10` | tickets each account gets a minute |
+| `SUBLEVELS_MEDIA_RELAY_CONCURRENT` | `2` | fetches each account has at once |
+| `SUBLEVELS_MEDIA_RELAY_HOURLY_BYTES` | `1073741824` (1 GiB) | bytes each account fetches an hour |
+| `SUBLEVELS_MEDIA_RELAY_IMAGE_MAX` | `16777216` (16 MiB) | the largest picture |
+| `SUBLEVELS_MEDIA_RELAY_VIDEO_MAX` | `268435456` (256 MiB) | the largest video |
+| `SUBLEVELS_MEDIA_RELAY_TYPES` | `png,jpeg,gif,webp,mp4,webm` | what it passes, told from the bytes, not the site's `Content-Type` |
+| `SUBLEVELS_MEDIA_RELAY_PORTS` | `80,443` | the ports it connects to |
+| `SUBLEVELS_MEDIA_RELAY_REDIRECTS` | `3` | redirects it follows, each checked as the link was |
+| `SUBLEVELS_MEDIA_RELAY_DENY` | none | networks (CIDR) it refuses, besides those it always refuses |
+
+- **Settable while the hub runs**, every one: the admin console, `PUT /admin/settings` with
+  `media_relay`, `media_relay_ticket_seconds`, `media_relay_tickets`, `media_relay_concurrent`,
+  `media_relay_hourly_bytes`, `media_relay_image_max`, `media_relay_video_max`,
+  `media_relay_types`, `media_relay_ports`, `media_relay_redirects` and `media_relay_deny`. A
+  change applies to the next request.
+- **Signed-in TX.WTF users only.** A guest gets 401. The hub's own accounts (no TX.WTF) get no
+  tickets: without a TX.WTF the routes answer 404.
+- **Always refused**, after the name is resolved and again at each redirect: loopback, private
+  (RFC 1918, fc00::/7), link-local, multicast, reserved and shared (100.64/10) addresses, IPv6
+  forms that carry an IPv4 address, and the hub's own: the addresses of `SUBLEVELS_PUBLIC_ADDRESS`,
+  `SUBLEVELS_DC_PROXY_ADDRESS`, `SUBLEVELS_NMDCS_ADDRESS` and the host's name, looked up every
+  5 minutes. A host with other public addresses lists them in `SUBLEVELS_MEDIA_RELAY_DENY`. The
+  connection goes to the address that was checked, so a name that changes its answer gains nothing.
+- **Over a limit:** 429 with `Retry-After`. Too large: 413 when the site says its size, else the
+  transfer is cut off there and ends with an error. Not a picture or video: 415.
+- **Tickets** are signed with a key the hub makes at start and keeps nowhere. After a restart an
+  old ticket answers 410, and the page asks for a new one.
+- **The log** (`sublevels.media`) has a line per fetch: the account, the host, the bytes and the
+  outcome, and the path only as a hash. Apache's access log has the ticket, which holds the link
+  in base64; leave `/media/fetch/` out of it if that matters
+  (`SetEnvIf Request_URI "^/media/fetch/" nolog` and `env=!nolog` on the `CustomLog`).
+- **A site that stalls** before its first bytes holds that fetch's slot for up to 30 seconds,
+  even when the page has gone: nothing has been sent yet, so nothing hears it go.
+- **The page uses it** once `client/web/build.sh` writes a `media-relay` line into `app.policy`.
+  That waits for a libcvc release with SH18b-3 (the relay's client) in the arigl-web the page
+  serves: an older arigl-web refuses a policy line it doesn't know, and the page doesn't start.
+
 ## 8. Apache and the browser app
 
 In the HTTPS vhost, in this order (the first match wins):
@@ -310,6 +361,8 @@ ProxyPassMatch   "^/arigl" !
 ProxyPass        /components/ !
 ProxyPass        /nicotina/ !
 ProxyPassMatch   "^/(hublist(-[a-z]{2})?\.xml(\.bz2)?)$" "http://127.0.0.1:8411/$1"
+ProxyPass        /media/ http://127.0.0.1:8411/media/
+ProxyPassReverse /media/ http://127.0.0.1:8411/media/
 ProxyPass        /relay-ws ws://127.0.0.1:7702/ upgrade=websocket
 ProxyPassReverse /relay-ws ws://127.0.0.1:7702/
 ProxyPass        / http://127.0.0.1:8086/ upgrade=websocket
@@ -323,6 +376,8 @@ ProxyPassReverse / http://127.0.0.1:8086/
     and `sublevels_entry.json` too; a missing one is a 404 from TX.WTF, and the page doesn't start),
     and one pattern covers libcvc's page helpers (`cvc-*.js`);
   - the hub list comes from the hub (never its `/admin`);
+  - `/media/` goes to the hub's HTTP API too, the media relay (§7b): only that prefix. Leave it
+    out of `mod_deflate` and `mod_cache` if the site turns them on: it streams, and passes `Range`;
   - `/relay-ws` goes to the relay, and passes `Sec-WebSocket-Protocol` through, which carries the
     sign-in token;
   - everything else goes to TX.WTF.
@@ -398,6 +453,8 @@ trusting it.
     finds a file by search.
 - `https://HOST/`: the app loads its shell and sign-in. `/app` and `/health` answer.
   `/hublist.xml.bz2` lists the hub. `wss://HOST/relay-ws` upgrades (101).
+- The media relay is reached and refuses a guest: `POST /media/ticket` with no bearer answers 401
+  (from the hub, not TX.WTF's 404), and `GET /media/fetch/x.y` answers 410.
 - TX.WTF's `/user/` refuses a bogus token (401). That's the call the relay's hook makes.
 - The operator's account is admin (§6), and nothing else exists that you didn't create.
 
