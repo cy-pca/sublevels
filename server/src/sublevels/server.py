@@ -129,6 +129,11 @@ def build(host: Any = None, config: HubConfig | None = None) -> Server:
         here=lambda: {a for a in (hub.listed_address(), hub.listed_tls_address()) if a},
         allow_private=hub.config.public_lists_allow_private)
     service.admin_token = admin_token()
+    from . import media
+
+    # /media/: other sites' pictures and videos for the browser page, for TX.WTF's signed-in users
+    # (service.identity, once serve() has judged TX.WTF), as the hub's settings allow.
+    service.media = media.for_service(service)
     return Server(host, service, api.create_app(service), hub, rpc.register(service), db)
 
 
@@ -366,6 +371,8 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
             if dc is not None:
                 host.loop.run_until_complete(dc.close())
         server.hub.analytics.stop()
+        if server.service.media is not None and not host.loop.is_closed():
+            host.loop.run_until_complete(server.service.media.aclose())
         if server.service.hublist is not None and not host.loop.is_closed():
             host.loop.run_until_complete(server.service.hublist.close())
         if hasattr(server.hub.accounts, "stop"):

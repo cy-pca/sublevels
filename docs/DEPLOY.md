@@ -52,8 +52,11 @@ SUBLEVELS_DB_URL=postgresql://sublevels:PASSWORD@db.internal/hubs
 SUBLEVELS_DB_SCHEMA=main
 ```
 
-Any `SUBLEVELS_*` setting can go here (server/src/sublevels/nmdc/config.py lists them). The admin
-token is one line, mode 0640, owner root, group `sublevels`:
+Any `SUBLEVELS_*` setting can go here (server/src/sublevels/nmdc/config.py lists them). The media
+relay's (`SUBLEVELS_MEDIA_RELAY*`: the browser app's pictures and videos from other sites, through
+the hub, for signed-in TX.WTF users) are in [SERVER_SETUP.md](SERVER_SETUP.md) §7b; it is on by
+default and answers at the `--http` address under `/media/`, which the site's Apache proxies. The
+admin token is one line, mode 0640, owner root, group `sublevels`:
 
 ```sh
 head -c 32 /dev/urandom | base64 | tr -d '=+/' | sudo tee /etc/sublevels/main.admin-token >/dev/null

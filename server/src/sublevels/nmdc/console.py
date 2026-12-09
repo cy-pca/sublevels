@@ -82,7 +82,7 @@ async def console_tree(service, *, connections_offset: int = 0, connections_limi
     s = hub.settings()
     policy = s.pop("policy")
     geo = policy.pop("geo")
-    nested = ("limits", "tls", "dc_proxy")
+    nested = ("limits", "tls", "dc_proxy", "media_relay")
     settings = {k: text(v) for k, v in s.items() if k not in nested + ("settable",)}
     for k in nested:
         settings[k] = {kk: text(v) for kk, v in s[k].items()}
