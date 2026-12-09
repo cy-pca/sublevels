@@ -4,7 +4,8 @@
 #
 #   1. `sublevels version` and `sublevels check` (arisrvx check: the program imports, no ports);
 #   2. `sublevels serve` with the relay, NMDC, NMDCS (a self-signed certificate), the HTTP API and
-#      TX.WTF as asked ($TXWTF_MODE: unset = the default, embedded if installed, else off; a URL;
+#      TX.WTF as asked ($TXWTF_MODE: unset = the default, embedded if installed (as txwtf-full is, a
+#      dependency since 0.3.13), else off; a URL;
 #      off; or stub: a stand-in txwtf.api on arisrvx's --python-path, served in the process);
 #   3. an NMDC and an NMDCS login and chat (tools/nmdc_client.py on the prefix's python);
 #      GET /healthz reports the TX.WTF mode it should, and /stats the NMDCS keyprint;
@@ -52,10 +53,18 @@ args=(--state-listen "127.0.0.1:$state" --media-listen "127.0.0.1:$media" --ws-l
       --tls-key "$work/hub.key" --nmdcs-address "nmdcs://127.0.0.1:$nmdcs" --http "127.0.0.1:$http"
       --hub-name "smoke hub")
 expect_txwtf=off  # without txwtf installed the default falls back to off
+txwtf_check=      # what to GET from the embedded TX.WTF: /stub (the stand-in) or /health (the real one)
 passthrough=()
 read -r txport < <("$bin/python3.12" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 case "${TXWTF_MODE:-}" in
-  "") ;;
+  "")
+    # The default: embedded when txwtf is installed (the recipe depends on txwtf-full since 0.3.13),
+    # else off. Its port is pinned so the real TX.WTF can be asked for /health.
+    if "$bin/python3.12" -I -c 'import txwtf.api' >/dev/null 2>&1; then
+      args+=(--txwtf-listen "127.0.0.1:$txport")
+      expect_txwtf=embedded
+      txwtf_check=/health
+    fi ;;
   off) args+=(--no-txwtf) ;;
   stub)
     # A stand-in for TX.WTF's ASGI factory (txwtf.api.create_app), so the embedded path is tested
@@ -78,6 +87,7 @@ PY
     args+=(--txwtf embedded --txwtf-listen "127.0.0.1:$txport")
     passthrough=(-- --python-path "$work/stub")
     expect_txwtf=embedded
+    txwtf_check=/stub
     ;;
   *) args+=(--txwtf "$TXWTF_MODE"); expect_txwtf=external ;;
 esac
@@ -102,8 +112,13 @@ stats=$(curl -fsS --max-time 5 "http://127.0.0.1:$http/stats") || fail "GET /sta
 echo "smoke-package: GET /stats -> $stats"
 grep -q '"keyprint":"SHA256/' <<<"$stats" || fail "/stats has no NMDCS keyprint"
 if [[ "$expect_txwtf" == embedded ]]; then
-  tx=$(curl -fsS --max-time 5 "http://127.0.0.1:$txport/stub") || fail "the embedded TX.WTF did not answer"
-  echo "smoke-package: embedded TX.WTF GET /stub -> $tx"
+  tx=
+  for _ in $(seq 1 60); do  # the real TX.WTF migrates its database first
+    tx=$(curl -fsS --max-time 5 "http://127.0.0.1:$txport$txwtf_check" 2>/dev/null) && break
+    sleep 1
+  done
+  [[ -n "$tx" ]] || fail "the embedded TX.WTF did not answer GET $txwtf_check"
+  echo "smoke-package: embedded TX.WTF GET $txwtf_check -> ${tx:0:200}"
 fi
 
 "$bin/python3.12" "$here/tools/nmdc_client.py" 127.0.0.1 "$nmdc" --nick pkg-plain || fail "NMDC login"
