@@ -22,7 +22,7 @@ for testing, admin and general chat, signed in with the hub's TX.WTF.
 | `components/sublevels/admin.ari` | the admin view: `sl_admin` (a window) and `sl_admin_view` (a group) |
 | `share/sublevels-client/admin.ari` | the admin console as an app |
 | `components/sublevels/me.ari` | who this client is in the hub's chat: a guest's name, and renaming |
-| `components/sublevels/files.ari` | Files: NMDC users' files searched and downloaded into TX.WTF storage through the hub's DC proxy (`sublevels.files.*`) |
+| `components/sublevels/files.ari` | Files (CLIENT_FILES FU1): sub-tabs Search, Transfers, Finished and Share over other people's files, downloaded into TX.WTF storage through the hub's DC proxy (`sublevels.files.*`), the finished ones read from TX.WTF |
 | `share/sublevels-client/app.ari` | the sublevels app: the hub view for guests and accounts, nicotina's sign-in, the admin console (a window of its own) for ops and admins |
 | `web/stage.sh` | lays the app out with nicotina's components (every load relative, for the browser too) |
 | `web/build.sh` | the app as a web page: the staged app beside arigl-web's page, with its config and policy |

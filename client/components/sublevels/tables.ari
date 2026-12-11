@@ -3,8 +3,10 @@
 # replace this file's units, and no view changes when it does: every view includes these.
 #
 # Each table binds rows as spec/client/STATE.md has them: the count at {rows}, row i's fields at
-# {rows}.i.*, the selected row at {rows}.current. A table has no selection of its own until U1,
-# so each row's first cell is a button that selects it (drawn selected while it is).
+# {rows}.i.*, the selected row at {rows}.current. Each row's first cell is a button that selects it
+# (drawn selected while it is), from before libcvc's tables selected rows. libcvc 4.0.14's do
+# (select:, selection:, row_key:, on_select:, on_activate:, a context_menu:), as the Files tab's
+# tables use them (files.ari); these move to them when the console is next reworked.
 #
 # Args: rows (the rows' path), id.
 

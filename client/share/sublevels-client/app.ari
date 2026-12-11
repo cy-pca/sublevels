@@ -119,14 +119,8 @@ init: |
   ; Messages (messages.ari): its state, which dm_e2ee.ari's link needs before it writes through it
   (state-set-tree "dms" (dict "rows" (list) "conv" (dict "id" "")
                               "e2ee" (dict "line" "" "cmd" "" "id" "" "text" "")))
-  ; Files (files.ari): what the hub lets this user do, and where downloads go
-  (state-set "files.can_search" "")
-  (state-set "files.can_download" "")
-  (state-set "files.why" "")
-  (state-set "edit.files.folder" "/Downloads")
-  (state-set-tree "files.results" (list))
-  (state-set-tree "files.active" (list))
-  (state-set-tree "files.finished" (list))
+  ; Files (files.ari): what the hub lets this user do, where downloads go, and the sub-tabs' tables
+  (sl-files-init)
   ; the admin console's state (components/sublevels/admin.ari, over room-call: admin_rpc.ari)
   (state-set "ui.admin_open" "")
   (state-set "rpc.link" "")
@@ -215,7 +209,7 @@ menubar:
       - menu_item: Public hubs
         on: (begin (state-set "ui.view" "Public hubs") (sl-lists-load))
       - menu_item: Files
-        on: (begin (state-set "ui.view" "Files") (sl-files-load))
+        on: (begin (state-set "ui.view" "Files") (state-set "files.next_load" "0"))
       # the label counts the unread conversations: an expression, computed each frame on the read
       # lane (so string.join, not str-concat, which isn't there), shown as written if it fails
       - menu_item: '(if (or (is-null (state-get "sessions.site.dm.count")) (= (state-get "sessions.site.dm.count") "")) "Messages" (string.join (list "Messages (" (state-get "sessions.site.dm.count") ")") ""))'
@@ -261,9 +255,10 @@ windows:
           - button: Hub admin
             visible_when: (= (state-get "me.admin") "1")
             on: (sl-app-admin-open)
-      - { text: "", bind: me.name_error }
-      - { text: "", bind: me.link_error }
+      - { text: "", bind: me.name_error, visible_when: (!= (state-get "me.name_error") "") }
+      - { text: "", bind: me.link_error, visible_when: (!= (state-get "me.link_error") "") }
       - { text: "Your roles on the hub", bind: me.roles, visible_when: (!= (state-get "me.roles") "") }
+      - include: sl_files_summary    # "Files: 2 downloading, 38 % · 1 finished", outside the tabs
       - type: tabs
         id: views
         bind: ui.view

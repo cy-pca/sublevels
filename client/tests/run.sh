@@ -102,21 +102,50 @@ for backend in ftxui tvision; do
   else fail "$backend: Public hubs: missing ${missing[*]}"; cat "$out"; fi
 done
 
-# Files (D20 F1): a search's results, transfers and finished downloads.
+# Files (CLIENT_FILES FU1): each sub-tab in the app's main window under app.ari's own header, at
+# 80x24 (the 900x620 window, as the app opens it) and 140x44 (the window as wide as the terminal,
+# --wide 1), in both terminal backends, over 120 results with real-length names, 39 downloads and
+# 56 finished files; an account that can only search, and a guest. VIEW|SIZE|what it must show|...:
+# VIEW is a sub-tab, or `search` or `guest` (--who); a !TEXT must not show. At 80 columns a table
+# shows its first columns (Search: name, size and users) and cuts the rest at the window's edge,
+# its pager and actions on a line above it. No render may say NMDC, TTH, tag=Name, an exception's
+# class or libcvc's own text for a call that failed.
+files_checks=(
+  "Search|80x24|Find: [dark side of the moon flac|Type: < Any type >|Size: < At least >|[ Search ]|[ Clear ]|Searching… 120 files from 8 users|[ < ]1-7 of 120[ > ]|[ Download ]|[ Other copies ]|name|size|users|- The Great Gig in the Sky.flac|29.0 MiB|2, 1 free|Files: 2 downloading, 14 %|1 finished|!audio|!Remaster]"
+  "Search|140x44|type|folder|audio|…he Moon [2011 Remaster]|Folder: Music/Lossless/Pink Floyd/1973 - The Dark Side of the Moon [2011 Remaster]|Who has it: alice, bob (1 free slot)|File hash: LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCBBB101"
+  "Transfers|80x24|Download into: [/Downloads]|[ Save ]|[ < ]1-7 of 39[ > ]|[ Retry now ]|[ Remove… ]|Downloading from 4 users|21 % of 57.2 MiB|No free slot, retry in 9 min|Queued #1|Failed: nobody has it any more|Failed: It took too long|!204.7 KiB/s"
+  "Transfers|140x44|speed|time left|1.2 MiB/s|204.7 KiB/s|36 s|Status: No free slot, retry in 9 min|From: frank (no free slot), grace (couldn't connect)|Tried: 2 times"
+  "Finished|80x24|Your TX.WTF storage: 1.1 of 2.0 GiB used (60 %)|56 files, 14.9 GiB (the newest 60 of 75)|[ < ]1-7 of 56[ > ]|[ Save… ]|[ Delete… ]|finished (UTC)|2026-12-11 09:15|252.7 MiB|alice, bob|Pink Floyd - …Gig in the Sky.flac"
+  "Finished|140x44|folder|…The Dark Side of the Moon|Finished (UTC): 2026-12-10 02:12|In: /Downloads/Music/Pink Floyd/1973 - The Dark Side of the Moon|[ Clear the list ]"
+  "Share|80x24|Files you share here can be found and downloaded by anyone on this hub.|Your share: 412 files, 3.2 GiB, open to everyone on this hub|Left out: 3 files whose names can't be shared; 1 file that couldn't be read.|name in your share|Family trip (2019)|sublevels:downloads|Tag: [music|Name: [Music|[ Add ]|[ Rename ]|[ Remove ]"
+  "Share|140x44|photos-from-the-2019-family-trip|Nothing is shared until you add it.|TX.WTF tag"
+  "search|80x24|You can search here. To download, sign in with a TX.WTF account|[ Search ]|Searching… 120 files from 8 users|!( ) Transfers|!Files: |![ Download ]"
+  "search|140x44|You can search here. To download, sign in with a TX.WTF account: files go to|folder|Pick a file to see more about it.|!Double-click|!( ) Transfers|![ Download ]"
+  "guest|80x24|Sign in to search other people's files and download them.|!( ) Search|![ Search ]|!Files: "
+  "guest|140x44|Sign in to search other people's files and download them.|!( ) Search|![ Search ]"
+)
 for backend in ftxui tvision; do
-  out=$work/files-$backend.txt
-  "$ari" snapshot --backend "$backend" --component-path "$client" --frames 8 --width 200 \
-    --height 44 "$here/files_view.ari" >"$out" 2>&1
-  missing=()
-  for w in "01 Speak to Me.flac" "22.0 MiB" "alice, bob" "[ Download ]" "Transfers" \
-           "02 Breathe.flac" "1.0 MiB of 28.6 MiB" "waiting (60 s)" "Finished" \
-           "/Downloads/Music/04 Time.flac" "nobody has it" "[ Retry ]" "Sharing" \
-           "downloaded by anyone on this hub" "sharing 12 files, 340.0 MiB" "[ Share ]"; do
-    grep -qF -- "$w" "$out" || missing+=("$w")
+  for c in "${files_checks[@]}"; do
+    IFS='|' read -r view size want <<<"$c"
+    out=$work/files-$backend-$view-$size.txt
+    who=account tab=$view
+    [[ $view == search || $view == guest ]] && who=$view tab=Search
+    wide=; [[ $size == 140x44 ]] && wide=1
+    "$ari" snapshot --net --backend "$backend" --component-path "$client" --frames 8 \
+      --width "${size%x*}" --height "${size#*x}" "$here/files_view.ari" --tab "$tab" --who "$who" \
+      --wide "$wide" >"$out" 2>&1
+    missing=()
+    IFS='|' read -ra wants <<<"$want"
+    for w in "${wants[@]}"; do
+      if [[ $w == '!'* ]]; then grep -qF -- "${w#!}" "$out" && missing+=("(not) ${w#!}")
+      else grep -qF -- "$w" "$out" || missing+=("$w"); fi
+    done
+    if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
+    if grep -qE 'NMDC|\bTTH\b|tag=|[A-Za-z]+Error\b|[Rr]oom-call|Http:' "$out"; then
+      missing+=("(NMDC, TTH, tag=, an exception's class or libcvc's own error text)"); fi
+    if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: Files, $view at $size"
+    else fail "$backend: Files, $view at $size: missing ${missing[*]}"; cat "$out"; fi
   done
-  if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
-  if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: Files"
-  else fail "$backend: Files: missing ${missing[*]}"; cat "$out"; fi
 done
 
 # Messages (DM1, docs/CLIENT_DMS.md): the TX.WTF DMs of a signed-in user, from the session the app
@@ -214,6 +243,18 @@ if [[ -x "$arigl" && -n "${DISPLAY:-}" ]]; then
   else
     fail "arigl snapshot"; cat "$work/arigl.log"
   fi
+  for view in Search Transfers Finished Share search guest; do
+    who=account tab=$view
+    [[ $view == search || $view == guest ]] && who=$view tab=Search
+    if "$arigl" snapshot --net --component-path "$client" --frames 12 --png "$work/files-$view.png" \
+         "$here/files_view.ari" --tab "$tab" --who "$who" >"$work/files-arigl-$view.log" 2>&1 \
+       && [[ -s "$work/files-$view.png" ]] && ! grep -q "warning" "$work/files-arigl-$view.log"; then
+      pass "arigl snapshot (Files, $view, the 900x620 window)"
+      [[ -n "${CLIENT_OUT:-}" ]] && cp "$work/files-$view.png" "$CLIENT_OUT/files-$view-arigl.png"
+    else
+      fail "arigl snapshot (Files, $view)"; cat "$work/files-arigl-$view.log"
+    fi
+  done
 else
   echo "client: SKIP arigl snapshot (no arigl or no DISPLAY)"
 fi
