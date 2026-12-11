@@ -7,7 +7,12 @@ calls TX.WTF's own HTTP API, over loopback when it is embedded, and imports noth
 
 - **A registered nick is a TX.WTF username** (P2 §3): from the cached list (#94), or, without one,
   ``GET /.well-known/webfinger?resource=acct:<nick>@<domain>`` (200: an account; 404: not).
-- **``$GetPass``**, over TLS only (``password_requires_tls``).
+- **``$GetPass``** over TLS only, always (P2 §4; Joe, 2026-12-11: "TX.WTF accounts stay TLS"): the
+  password is the account's website password too. A plain login gets a bot line and ``$ForceMove``
+  to the hub's nmdcs:// address (hub.py); ``password_requires_tls`` and ``plain_password_warning``
+  are for the hub's own accounts only.
+- **The account's own spelling.** TX.WTF matches a username exactly and the hub folds nicks, so the
+  login is sent as the list spells the account (``ReservedNames.spelling``: ``TFX`` is ``tfx``).
 - **On ``$MyPass``,** off the hub's loop: ``POST /user/login`` ``{username, password,
   expire_delta}`` with ``X-Forwarded-For: <the client's address>``, so TX.WTF's per-address limit
   counts the user. A session token is in; any error is ``$BadPass`` (one generic line); TX.WTF asking
@@ -145,10 +150,12 @@ class TxwtfAccounts:
 
     async def check_async(self, nick: str, password: str, address: str = "") -> Grant | Denied:
         headers = {"X-Forwarded-For": address} if address else {}
+        # TX.WTF matches a username exactly and the hub folds nicks: a client's TFX is tfx's login
+        username = self.names.spelling(nick) if self._listed() else nick
         try:
             async with self._client() as c:
                 r = await c.post(f"{self.base}/user/login", headers=headers, json={
-                    "username": nick, "password": password,
+                    "username": username, "password": password,
                     "expire_delta": self.session_seconds})
                 body = _json(r)
                 if r.status_code == 200 and body.get("two_factor_required"):

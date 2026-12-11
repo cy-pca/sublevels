@@ -3,11 +3,20 @@ password (docs/MIGRATION_FROM_VERLIHUB.md 3.2 option B), with the clients as bla
 
     python interop/passwd_probe.py [--airdcppd PATH] [--ncdc PATH] [--out DIR]
 
-The hub (tools/run_hub.py, TLS only on NMDCS, passwords only over TLS) has one account per client,
-each with a one-time password. Each client logs in over nmdcs:// with ?kp= and its password,
-types `+passwd <one-time> <new>` in main chat, and reads the bot's answer. It then logs in again
-with the new password, and once more with the old one, which the hub refuses. The hub's operator
-log must hold neither password.
+The hub (tools/run_hub.py, on NMDCS and on plain NMDC) has one account per client, each with a
+one-time password. Each client logs in over nmdcs:// with ?kp= and its password, types
+`+passwd <one-time> <new>` in main chat, and reads the bot's answer. It then logs in again with the
+new password, and once more with the old one, which the hub refuses. Then it logs in with its
+registered nick and the new password over plain NMDC, as a regular client's dchub:// favorite
+does: the hub takes it for its own accounts (P2 §4, Joe 2026-12-11) and its bot warns, pointing at
+nmdcs://.
+
+Last, a second hub whose accounts stand for TX.WTF's (run_hub.py --accounts-source txwtf): a
+TX.WTF account's password is taken over TLS only, always (Joe, 2026-12-11: "TX.WTF accounts stay
+TLS"). Each client opens it over plain NMDC with such a nick: the hub asks for no password, and
+answers with a bot line and $ForceMove to its nmdcs:// address (checked on the hub's counts).
+AirDC++ follows it by itself and logs in there with its password; ncdc's screen is recorded.
+Neither hub's log may hold a password.
 """
 
 from __future__ import annotations
@@ -33,17 +42,20 @@ from ncdc_interop import check, free_ports, results  # noqa: E402
 
 
 class Hub:
-    def __init__(self, out, accounts, cert, key):
-        self.port, = free_ports(1)
-        self.stats_path = os.path.join(out, "hub-stats.json")
-        env = dict(os.environ, SUBLEVELS_NMDC_LISTEN="off",
+    def __init__(self, out, accounts, cert, key, tag="", source=""):
+        self.port, self.plain = free_ports(2)
+        self.stats_path = os.path.join(out, f"hub{tag}-stats.json")
+        env = dict(os.environ, SUBLEVELS_NMDC_LISTEN=f"127.0.0.1:{self.plain}",
+                   SUBLEVELS_NMDCS_ADDRESS=f"nmdcs://127.0.0.1:{self.port}",
                    SUBLEVELS_NMDCS_LISTEN=f"127.0.0.1:{self.port}", SUBLEVELS_TLS_CERT=cert,
                    SUBLEVELS_TLS_KEY=key, SUBLEVELS_HUBLISTS="off",
                    SUBLEVELS_ACCOUNTS_FILE=accounts, SUBLEVELS_HUB_NAME="passwd probe")
-        self.log = open(os.path.join(out, "hub.log"), "w")
+        self.log_path = os.path.join(out, f"hub{tag}.log")
+        self.log = open(self.log_path, "w")
         self.proc = subprocess.Popen([sys.executable, os.path.join(SERVER, "tools", "run_hub.py"),
-                                      "--stats", self.stats_path], env=env, stdout=self.log,
-                                     stderr=subprocess.STDOUT)
+                                      "--stats", self.stats_path]
+                                     + (["--accounts-source", source] if source else []),
+                                     env=env, stdout=self.log, stderr=subprocess.STDOUT)
         for _ in range(100):
             try:
                 socket.create_connection(("127.0.0.1", self.port), 0.2).close()
@@ -59,6 +71,9 @@ class Hub:
         except (OSError, ValueError):
             return {}
 
+    def refused(self, why: str) -> int:
+        return self.stats().get("refusals", {}).get(why, 0)
+
     def stop(self):
         self.proc.send_signal(signal.SIGTERM)
         try:
@@ -68,7 +83,7 @@ class Hub:
         self.log.close()
 
 
-def airdcpp(binary, root, url, nick, one_time, new, findings, hub) -> None:
+def airdcpp(binary, root, url, nick, one_time, new, findings, hub, tx=None) -> None:
     from airdcpp_interop import Airdcpp
 
     tcp, udp, tls, http = free_ports(4)
@@ -128,20 +143,99 @@ def airdcpp(binary, root, url, nick, one_time, new, findings, hub) -> None:
               and after == before + 1, f"state {st}, the hub's bad_password {before} -> {after}")
         findings.append(f"- AirDC++: the new password logs in; the old one leaves it {st!r}")
         dc.api("DELETE", f"/hubs/{sid}")
+        time.sleep(1.5)
+        # its registered nick over plain NMDC (an address with no scheme is an NMDC hub)
+        sid = dc.api("POST", "/hubs", {"hub_url": f"127.0.0.1:{hub.plain}"})["id"]
+        st = dc.poll(lambda: (s := dc.api("GET", f"/hubs/{sid}")["connect_state"]["id"])
+                     in ("password", "connected", "disconnected") and s, 30)
+        if st == "password":
+            dc.api("POST", f"/hubs/{sid}/password", {"password": new})
+            st = dc.poll(lambda: (s := dc.api("GET", f"/hubs/{sid}")["connect_state"]["id"])
+                         in ("connected", "disconnected", "password") and s != "password" and s,
+                         30)
+        check("AirDC++: logs in with its registered nick over plain NMDC", st == "connected", str(st))
+        warned = dc.poll(lambda: next((t for t in texts(sid) if "unencrypted" in t), None), 15)
+        check("AirDC++: the bot warns it to connect over nmdcs://",
+              bool(warned and f"nmdcs://127.0.0.1:{hub.port}" in warned), str(warned))
+        findings.append(f"- AirDC++ over plain NMDC: {st!r}, warned {warned!r}")
+        dc.api("DELETE", f"/hubs/{sid}")
+        if tx is not None:
+            time.sleep(1.5)
+            airdcpp_txwtf(dc, *tx, findings)
     finally:
         dc.stop()
 
 
-def ncdc(binary, root, url, nick, one_time, new, out, findings, hub) -> None:
+def airdcpp_txwtf(dc, hub, nick, password, findings) -> None:
+    """A TX.WTF account's nick over plain NMDC: the hub refuses it before any password and sends
+    $ForceMove to nmdcs://. AirDC++ 2.14.0 follows that by itself (in CI it went straight from
+    connecting to password, on the NMDCS connection); a client that stops at its redirect state is
+    sent on through the API. Either way it logs in over NMDCS with its password. The checks are the
+    hub's: its counts say which connection was refused and which was taken, since AirDC++'s state
+    doesn't say which transport it is on.
+
+    The password is given once, and only on the NMDCS connection: AirDC++'s API can show the
+    password state while its hub address still reads the plain one (CI, engine lane, 8c70948), and
+    a password given then is lost. So it waits for the address to read nmdcs:// and for the hub to
+    count the NMDCS connection."""
+    def counts():
+        st = hub.stats()
+        t = st.get("totals", {})
+        return (st.get("refusals", {}).get("password_needs_tls", 0),
+                t.get("connections.nmdc", 0), t.get("connections.nmdcs", 0))
+
+    dc.api("POST", "/settings/set", {"nick": nick})
+    refused0, plain0, tls0 = counts()
+    dc.api("POST", "/hubs", {"hub_url": f"127.0.0.1:{hub.plain}"})
+    seen, moved_to, answered = [], [], []
+
+    def logged_in():
+        for h in dc.api("GET", "/hubs"):
+            st = h["connect_state"]
+            url = h["hub_url"]
+            step = f"{st['id']}@{url.split('://', 1)[0] if '://' in url else 'plain'}"
+            if not seen or seen[-1] != step:
+                seen.append(step)
+            if st["id"] == "redirect":
+                moved_to.append(st.get("data", {}).get("hub_url", ""))
+                dc.api("POST", f"/hubs/{h['id']}/redirect")
+            elif st["id"] == "password" and not answered and url.startswith("nmdcs://") \
+                    and counts()[2] > tls0:
+                answered.append(url)
+                dc.api("POST", f"/hubs/{h['id']}/password", {"password": password})
+            elif st["id"] == "connected":
+                return h["hub_url"]
+        return None
+
+    there = dc.poll(logged_in, 45, every=0.2)
+    refused, plain, tls = (a - b for a, b in zip(counts(), (refused0, plain0, tls0)))
+    online = hub.stats().get("users", 0)
+    check("AirDC++: the TX.WTF hub refuses its plain login before any password, with $ForceMove "
+          "(password_needs_tls)", refused == 1 and plain == 1,
+          f"plain connections {plain}, refused {refused}")
+    check("AirDC++: moves to nmdcs:// and logs in there with its password", bool(there)
+          and tls >= 1 and online == 1,
+          f"{there}; NMDCS connections {tls}, online {online}; states {' -> '.join(seen)}")
+    findings.append(f"- AirDC++, a TX.WTF account over plain NMDC: refused {refused} of {plain} "
+                    f"plain connection(s); its states {' -> '.join(seen)}"
+                    + (f", redirect state to {moved_to[-1]!r}" if moved_to else
+                       ", no redirect state (it followed $ForceMove itself)")
+                    + f"; its password given on {answered[0] if answered else 'none'}; then "
+                    f"{'logged in on ' + there if there else 'not in'} ({tls} NMDCS connection(s))")
+    for h in dc.api("GET", "/hubs"):
+        dc.api("DELETE", f"/hubs/{h['id']}")
+
+
+def ncdc(binary, root, url, nick, one_time, new, out, findings, hub, tx=None) -> None:
     from ncdc_interop import Ncdc
 
-    def login(password, again=False):
-        where = os.path.join(root, "second" if again else "first")  # ncdc's own directory each
+    def login(password, again=False, where_to=None):
+        where = os.path.join(root, again or "first")  # ncdc's own directory each
         os.makedirs(where, exist_ok=True)
         n = Ncdc(nick, binary, where)
         n.cmd(f"/set nick {nick}")
         n.cmd("/set active false")
-        n.cmd(f"/open h {url}", 1.5)
+        n.cmd(f"/open h {where_to or url}", 1.5)
         asked = n.wait_screen(r"[Pp]assword", 20)
         n.cmd(f"/password {password}", 2.0)
         return n, asked
@@ -155,7 +249,7 @@ def ncdc(binary, root, url, nick, one_time, new, out, findings, hub) -> None:
         findings.append(f"- ncdc: asked for a password {asked}; +passwd answered {changed}")
     finally:
         n.stop(out)
-    n, _ = login(new, again=True)
+    n, _ = login(new, again="second")
     try:
         users = 0
         for _ in range(10):
@@ -163,6 +257,39 @@ def ncdc(binary, root, url, nick, one_time, new, out, findings, hub) -> None:
             if users:
                 break
         check("ncdc: logs in again with the new password", users == 1, f"{users} online")
+    finally:
+        n.stop(out)
+    # its registered nick over plain NMDC: taken, and warned
+    n, asked = login(new, again="third", where_to=f"127.0.0.1:{hub.plain}")
+    try:
+        warned = n.wait_screen(r"unencrypted", 15)
+        check("ncdc: logs in with its registered nick over plain NMDC, and is warned",
+              asked and warned, f"asked {asked}, warned {warned}")
+        findings.append(f"- ncdc over plain NMDC: asked for its password {asked}; warned {warned}")
+    finally:
+        n.stop(out)
+    if tx is None:
+        return
+    # a TX.WTF account's nick over plain NMDC: refused before $GetPass, told, and moved
+    txhub, txnick, _ = tx
+    before = txhub.refused("password_needs_tls")
+    where = os.path.join(root, "txwtf")
+    os.makedirs(where, exist_ok=True)
+    n = Ncdc(txnick, binary, where)
+    try:
+        n.cmd(f"/set nick {txnick}")
+        n.cmd("/set active false")
+        n.cmd(f"/open htx 127.0.0.1:{txhub.plain}", 1.5)
+        told = n.wait_screen(r"Log in over TLS", 20)
+        time.sleep(3.0)  # whatever it makes of the $ForceMove
+        after = txhub.refused("password_needs_tls")
+        check("ncdc: a TX.WTF account's nick over plain NMDC is refused before any password",
+              after > before, f"the hub's password_needs_tls {before} -> {after}")
+        screen = "\n".join(line for line in n.screen().splitlines()
+                           if any(k in line.lower() for k in ("redirect", "nmdcs", "tls",
+                                                              "password")))[-800:]
+        findings += [f"- ncdc, a TX.WTF account over plain NMDC: told {told}; its screen's lines "
+                     "on it:", "", "```", screen, "```"]
     finally:
         n.stop(out)
 
@@ -184,22 +311,30 @@ def main(args) -> int:
     with open(accounts, "w") as f:
         json.dump({"accounts": {n: {"password": hash_password(p), "role": "user"}
                                 for n, p in one_time.items()}}, f)
+    tx_pw = {"txdora": secrets.token_urlsafe(12), "txnick": secrets.token_urlsafe(12)}
+    tx_accounts = os.path.join(root, "txwtf-accounts.json")
+    with open(tx_accounts, "w") as f:
+        json.dump({"accounts": {n: {"password": hash_password(p), "role": "user"}
+                                for n, p in tx_pw.items()}}, f)
     hub = Hub(out, accounts, cert, key)
+    txhub = Hub(out, tx_accounts, cert, key, tag="-txwtf", source="txwtf")
     findings = ["# +passwd with real clients (G4)", ""]
     try:
         kp = hub.stats().get("nmdcs_keyprint", "")
         url = f"nmdcs://127.0.0.1:{hub.port}/?kp={kp}"
         if args.airdcppd:
             airdcpp(args.airdcppd, root, url, "dcdora", one_time["dcdora"], new["dcdora"],
-                    findings, hub)
+                    findings, hub, tx=(txhub, "txdora", tx_pw["txdora"]))
         if args.ncdc:
             ncdc(args.ncdc, root, url, "ncnick", one_time["ncnick"], new["ncnick"], out,
-                 findings, hub)
+                 findings, hub, tx=(txhub, "txnick", tx_pw["txnick"]))
     finally:
         hub.stop()
-    log = open(os.path.join(out, "hub.log")).read()
-    leaked = [p for p in list(one_time.values()) + list(new.values()) if p in log]
-    check("the hub's log holds no password", not leaked)
+        txhub.stop()
+    log = open(hub.log_path).read() + open(txhub.log_path).read()
+    leaked = [p for p in list(one_time.values()) + list(new.values()) + list(tx_pw.values())
+              if p in log]
+    check("the hubs' logs hold no password", not leaked)
     passed = sum(1 for _, ok, _ in results if ok)
     findings += ["", f"Checks: {passed}/{len(results)} passed."]
     with open(os.path.join(out, "findings.md"), "w") as f:

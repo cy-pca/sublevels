@@ -103,8 +103,8 @@ if [[ -z "${ARISRVX:-}" ]] || ! "$py" -c "import txwtf.api" 2>/dev/null; then
   exit "$failed"
 fi
 read -r st me ws ht nm tp ns dp < <(ports 8)
-# NMDCS for the TX.WTF password logins below (P2 §4: passwords over TLS only): this run's own
-# self-signed certificate.
+# NMDCS for the TX.WTF password logins below (P2 §4: over TLS only, always; a plain login is moved
+# to this address): this run's own self-signed certificate.
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
   -keyout "$work/hub.key" -out "$work/hub.crt" >/dev/null 2>&1
 tx=$work/txwtf
@@ -115,7 +115,8 @@ export TXWTF_API_JWT_SECRET
 (cd "$tx" && "$py" -m txwtf init-db --skip-root-user >"$work/initdb.log" 2>&1)
 # exec: $! is the hub itself, so the cleanup stops it (a subshell's kill would leave it running)
 (cd "$server" && exec env SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
-   SUBLEVELS_NMDCS_LISTEN=127.0.0.1:$ns SUBLEVELS_TLS_CERT="$work/hub.crt" \
+   SUBLEVELS_NMDCS_LISTEN=127.0.0.1:$ns SUBLEVELS_NMDCS_ADDRESS=nmdcs://127.0.0.1:$ns \
+   SUBLEVELS_TLS_CERT="$work/hub.crt" \
    SUBLEVELS_TLS_KEY="$work/hub.key" SUBLEVELS_DATA_DIR="$work/data" SUBLEVELS_HUBLISTS=off \
    SUBLEVELS_HUB_NAME="App Test Hub" SUBLEVELS_TXWTF=embedded SUBLEVELS_TXWTF_LISTEN=127.0.0.1:$tp \
    SUBLEVELS_PUBLIC_ADDRESS=127.0.0.1:$nm SUBLEVELS_DC_PROXY_LISTEN=127.0.0.1:$dp \
@@ -165,34 +166,42 @@ else
   echo "app: SKIP TX.WTF's web app (no txwtf-spa in $prefix)"
 fi
 # P2 §3-4 (#112): hubadmin's username is a registered nick now (its registration reads the list
-# again soon). Over plain NMDC the hub won't take a password, whatever the nick's case; over NMDCS,
-# hubadmin logs in with its own TX.WTF password, which the hub checks by logging in to TX.WTF.
+# again soon). A TX.WTF account's password never crosses unencrypted (Joe, 2026-12-11: "TX.WTF
+# accounts stay TLS"): over plain NMDC the hub asks for none, whatever the nick's case, and sends
+# $ForceMove to its nmdcs:// address. Over NMDCS, HubAdmin logs in with its own TX.WTF password,
+# which the hub checks by logging in to TX.WTF with the account's own spelling, hubadmin.
 sleep 3
 (cd "$server" && HUB_PW="$pw" "$py" - "$nm" "$ns" <<'EOF' >"$work/reserved.log" 2>&1) || true
 import asyncio, os, sys
 sys.path.insert(0, "tools")
 from nmdc_client import Client
-async def attempt(nick, port, tls, password=None):
+async def attempt(nick, port, tls, password=None, moved=None):
     c = Client(nick)
     await c.connect("127.0.0.1", port, tls=tls)
     try:
         await c.login(timeout=8, password=password)
         return "LOGGED IN"
     except Exception as e:
+        if moved and "$GetPass|" not in c.received \
+                and any(m.startswith(f"$ForceMove {moved}") for m in c.received):
+            return "REFUSED, MOVED"
         return f"REFUSED {type(e).__name__}"
     finally:
         await c.close()
 async def go():
-    print("plain", await attempt("HubAdmin", int(sys.argv[1]), False))
+    print("nopass", await attempt("HubAdmin", int(sys.argv[1]), False))
+    print("plain", await attempt("HubAdmin", int(sys.argv[1]), False, os.environ["HUB_PW"],
+                                 moved=f"nmdcs://127.0.0.1:{sys.argv[2]}"))
     print("wrong", await attempt("hubadmin", int(sys.argv[2]), True, "not-the-password"))
-    print("right", await attempt("hubadmin", int(sys.argv[2]), True, os.environ["HUB_PW"]))
+    print("right", await attempt("HubAdmin", int(sys.argv[2]), True, os.environ["HUB_PW"]))
 asyncio.run(go())
 EOF
-if grep -q "^plain REFUSED" "$work/reserved.log" && grep -q "password over a plain connection" "$work/hub.log"; then
-  pass "an NMDC guest can't take a TX.WTF account's username, and the password is asked over TLS only"
-else fail "a TX.WTF account's username on plain NMDC"; cat "$work/reserved.log"; fi
+if grep -q "^nopass REFUSED" "$work/reserved.log" && grep -q "^plain REFUSED, MOVED" "$work/reserved.log" \
+   && grep -q "password over a plain connection" "$work/hub.log"; then
+  pass "an NMDC guest can't take a TX.WTF account's username, and its password is never asked over plain NMDC: \$ForceMove to nmdcs:// (P2 §4)"
+else fail "a TX.WTF account's username on plain NMDC"; cat "$work/reserved.log"; tail -20 "$work/hub.log"; fi
 if grep -q "^wrong REFUSED" "$work/reserved.log" && grep -q "^right LOGGED IN" "$work/reserved.log"; then
-  pass "over NMDCS, hubadmin logs in with its TX.WTF password, and a wrong one gets \$BadPass (#112)"
+  pass "over NMDCS, HubAdmin logs in with its TX.WTF password (as hubadmin), and a wrong one gets \$BadPass (#112)"
 else fail "a TX.WTF password login over NMDCS"; cat "$work/reserved.log"; tail -20 "$work/hub.log"; fi
 # An NMDC user, to say something the app's chat must show.
 (cd "$server" && exec "$py" - "$nm" <<'EOF' >"$work/nmdc.log" 2>&1) &

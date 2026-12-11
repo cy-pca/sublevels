@@ -1,7 +1,7 @@
 """D18 (docs/EVERY_CLIENT.md §1, P2 §5): everyone on the relay in the NMDC user list, labelled by
 client; NMDC users labelled " [nmdc]"."""
 
-from nmdc_fakes import World, labelled, myinfo
+from nmdc_fakes import ALL, World, labelled, myinfo
 
 from sublevels.nmdc.config import HubConfig
 from sublevels.participants import (Participant, Sync, clean_version, nick_safe, read,
@@ -445,3 +445,35 @@ def test_a_dc_proxys_row_carries_its_account():
     w.hub.set_participants([Participant("ada", "proxy:ada", "sublevels", proxy=True, account="7")])
     w.hub.publish()
     assert rows_of(tree)["ada"]["account"] == "7"
+
+
+class _Registered:
+    """ada's account: her nick, her password."""
+
+    def is_registered(self, nick):
+        return nick.casefold() == "ada"
+
+    def check(self, nick, password):
+        return password == "pw"
+
+    def is_operator(self, nick):
+        return False
+
+
+def test_an_accounts_nmdc_login_takes_the_nick_from_its_dc_proxy_with_no_quit():
+    # The account's DC proxy is listed under its username; its user then logs in from a regular
+    # NMDC client with that username. The proxy leaves the lists at once, and no $Quit ada| goes
+    # out, then or at the next sync: every client keeps the user who just logged in.
+    w = World(HubConfig(), accounts=_Registered())
+    w.hub.set_participants([Participant("ada", "proxy:ada", "sublevels", proxy=True, account="7")])
+    bob, cb = w.login("bob")
+    cb.take()
+    s, conn = w.connect()
+    w.send(s, f"$Supports {ALL}|", f"$Key {w.key_for(conn)}|", "$ValidateNick ada|", "$MyPass pw|",
+           "$Version 1,0091|", "$GetNickList|", myinfo("ada"))
+    assert s.online and "ada" not in w.hub.participants
+    mine = [m for m in conn.messages() if m.startswith("$MyINFO $ALL ada ")]
+    assert len(mine) == 1, mine  # its own, not the proxy's too
+    w.hub.set_participants([Participant("ada", "proxy:ada", "sublevels", proxy=True, account="7")])
+    assert "$Quit ada|" not in cb.messages() and "$Quit ada|" not in conn.messages()
+    assert "ada" not in w.hub.participants
