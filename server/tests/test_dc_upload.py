@@ -161,6 +161,33 @@ def test_the_serve_time_check_and_a_whole_read_backend(cert, tmp_path):
     run(go())
 
 
+def test_a_share_that_stopped_refuses_an_open_connection_even_its_list(cert, tmp_path):
+    # Joe, 2026-12-11: "no sharing while offline". A proxy whose client went away stops sharing;
+    # a connection already open gets nothing more from its next request on, the file list too.
+    async def go():
+        share, files, _ = make_share(tmp_path)
+        live = [True]
+        share.alive = lambda: live[0]
+        box = []
+        lst, expected = await uploader(cert, share, box)
+        try:
+            peer = await downloader(cert, box[0], expected=expected)
+            assert await peer.fetch("file", "/Music/small.txt") == files["Music/small.txt"]
+            assert FL.parse(await peer.fetch("file", "files.xml.bz2")).files()
+            live[0] = False
+            root = T.base32(T.tth(files["Music/small.txt"]))
+            for type_, ident in (("file", "files.xml.bz2"), ("file", "files.xml"), ("list", "/"),
+                                 ("file", "/Music/small.txt"), ("file", "TTH/" + root),
+                                 ("tthl", "TTH/" + root)):
+                with pytest.raises(P.NotAvailable):
+                    await peer.fetch(type_, ident)
+            await peer.close()
+        finally:
+            await lst.close()
+
+    run(go())
+
+
 def test_a_segmented_download_from_the_share(cert, tmp_path):
     """sublevels.dc's own downloader against the uploader: the tree first, every block checked."""
     async def go():

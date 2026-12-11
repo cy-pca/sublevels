@@ -130,10 +130,10 @@ and share size, and the TLS flag. The proxy does everything the client can't do 
     TX.WTF accounts can fold to one nick), and it is started again at startup for such a download.
   - **A proxy without its client** ("away", FU2) only finishes those downloads:
     - It shares nothing (Joe, 2026-12-11: "no sharing while offline"). Its roots stay kept with
-      the account and are shared again when its client opens or touches the proxy. Going away
-      lets the upload already in flight finish. After that, every file request on a connection
-      still open is refused at the serve-time check, though its file list is still answered
-      until the peer closes or idles out (60 s). New connections get an empty share.
+      the account and are shared again when its client opens or touches the proxy. Going away,
+      or the proxy stopping, lets the answer already being sent finish. After that, a connection
+      still open is refused everything, its file list and partial lists too, and new
+      connections get an empty share.
     - Its account is checked when it starts and every minute: the TX.WTF user exists, is enabled
       and still has that username, and the nick isn't banned here. On a failure the proxy is
       dropped and its downloads fail.

@@ -317,6 +317,29 @@ def test_an_away_proxy_shares_nothing_until_its_client_is_back(cert, monkeypatch
     asyncio.run(go())
 
 
+def test_going_away_kills_the_shares_handed_out_before(cert, monkeypatch):
+    # the uploads already connected stop too (upload.Share.alive), not only new connections
+    async def go():
+        hold(monkeypatch)
+        from sublevels.dc.share import ShareIndex
+        w, m = world(cert, kept=Kept(), store=Store())
+        p, _ = m.open(JOE)
+        p.index = ShareIndex([])
+        before = p.upload_share()
+        assert before.alive()
+        p.queue.restore([item(1)])
+        p.queue.pump()
+        w.clock.advance(X.IDLE + 1)
+        m.sweep()
+        assert p.away and not before.alive() and p.upload_share() is None
+        p.index = ShareIndex([])  # shared again with its client
+        again = p.upload_share()
+        assert again.alive()
+        m.drop(p, "the test is over")  # a dropped proxy serves nothing either
+        assert not again.alive()
+    asyncio.run(go())
+
+
 # -- S3: hub-wide bounds ------------------------------------------------------------------------------
 
 def test_away_proxies_and_their_downloads_are_capped_hub_wide(cert, monkeypatch):

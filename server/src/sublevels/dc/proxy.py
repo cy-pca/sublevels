@@ -139,6 +139,7 @@ class Proxy:
         # its share (F2): roots (TX.WTF tags), the index built from them, and its upload slots
         self.roots: list = []
         self.index = None  # share.ShareIndex, once built
+        self.share_gen = 0  # bumped when it stops sharing: the Shares handed out before go dead
         self.built_at = 0.0
         self.building: asyncio.Task | None = None
         from .upload import Slots
@@ -190,10 +191,13 @@ class Proxy:
         self.rebuild()
 
     def unshare(self) -> None:
-        """Share nothing (its client went away, FU2): the roots stay kept with the account."""
+        """Share nothing (its client went away, FU2; Joe, 2026-12-11: "no sharing while
+        offline"): the roots stay kept with the account. Connections already open are refused
+        from their next request on, the file list too (upload.Share.alive)."""
         if self.building is not None and not self.building.done():
             self.building.cancel()
         self.roots, self.index, self.built_at = [], None, 0.0
+        self.share_gen += 1
 
     def rebuild(self) -> None:
         if self.building is not None and not self.building.done():
@@ -228,8 +232,10 @@ class Proxy:
         from .upload import Reader, Share
         if self.reader is None:
             self.reader = Reader(SharedFilesFor(self.manager))
+        gen = self.share_gen
         return Share(self.index, recheck=self.recheck, reader=self.reader, slots=self.up_slots,
-                     cid=self.cid, leaves=self._leaves, on_sent=self._on_sent)
+                     cid=self.cid, leaves=self._leaves, on_sent=self._on_sent,
+                     alive=lambda: self.share_gen == gen)
 
     async def _leaves(self, entry):
         from .share import stored_leaves
@@ -726,7 +732,7 @@ class ProxyManager:
                     continue
                 p.away, p.checked_at = True, now
                 log.info("dc proxy: %s works on without its client (its downloads)", p.nick)
-                if p.roots:
+                if p.roots or p.index is not None:
                     p.unshare()
                     self.refresh()
             if p.away and now - p.checked_at >= CHECK_EVERY:
@@ -748,6 +754,7 @@ class ProxyManager:
         p.queue.cancel_all()
         for t in list(p.tasks):
             t.cancel()
+        p.unshare()  # its open upload connections serve nothing more
         if p.user_id is not None:
             self.kept.evict(p.user_id)
         log.info("dc proxy: %s's proxy stopped (%s)", p.nick, why)
