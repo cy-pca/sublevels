@@ -69,18 +69,49 @@ Actions:
 
 ### Conversations (LAYOUT §3)
 
+One set of DMs (D21's C-D5, docs/CALLS.md §4): TX.WTF's conversations are the store, and every other
+way of writing privately joins them (docs/CLIENT_DMS.md). So a conversation's key is its TX.WTF
+conversation id, and `source` says how its other side takes part: `txwtf` (an account, through
+TX.WTF), `nmdc` (an NMDC user, through room DMs: DM2) or `conference`. From DM3 an NMDC user's
+conversation is the TX.WTF one the hub bridges, and keeps `source: nmdc` as its mark.
+
 | Path | Holds |
 |---|---|
 | `conversations` (rows: `key, source, peer, title, unread, last_time`) | every conversation. `source`: `nmdc`, `txwtf` or `conference` |
-| `conversations.<c>` | the messages, paged as chat is, plus `{peer, hub, e2ee}` (`e2ee` only for `txwtf`) |
+| `conversations.<c>` | the messages, paged as chat is, plus `{peer, hub, e2ee, group}` (`e2ee` only for `txwtf`, and never with an NMDC member) |
+
+**As built (DM1, the hub app's Messages tab, `components/sublevels/messages.ari`):** the TX.WTF
+conversations, from the session the app keeps with nicotina's `session.ari` at `sessions.site`
+(its `dm.rows`, `dm.unread`, `dm.count` and `news.items`, COMPONENTS.md 3.2 there), into:
+
+| Path | Holds |
+|---|---|
+| `dms.rows` (rows: `id, mark, title, at`) | the conversations, the latest first: `mark` is `●` for an unread one, `title` the person (`username (name)`) or `Group: <name> (<members>)` |
+| `dms.head` | how many, and how many unread |
+| `dms.conv.{id, peer, username, group, encrypted, title, sub, can_send, note}` | the conversation shown |
+| `dms.thread` | its messages, oldest first, as lines |
+| `dms.who.<user id>.{username, name}`, `dms.convs.<id>.{group, name, peer, encrypted, members}` | what TX.WTF said of each, asked once a run |
+| `dms.e2ee.{line, cmd, id, text}` | the encrypted conversations' fragment (`dm_e2ee.ari`): what this host does with them, and what it is asked |
+| `dms.cmd`, `dms.arg` | a widget's ask: `open`, `send`, `with` (a TX.WTF user id: the 1:1, made if need be), `refresh`, `back` |
+| `sessions.site.dm.count` | the unread count, which Views › Messages shows |
+
+A user row's `account` (above) is the TX.WTF user id the hub publishes for a `txwtf:` principal
+only:
+- a TX.WTF login over NMDC;
+- a DC proxy;
+- a relay connection whose own whoami acts as one. It counts only when the relay's record of it
+  (`ctx.client`, a device's, not a connection's) is verified and has that one connection open
+  (docs/CLIENT_DMS.md, DM1 as built).
+
+It is left out for a guest and a hub account. Every relay client sees it, a signed-in user's
+guest-named row included. The Users tab's Message takes it.
 
 An NMDC conversation with a hub's user arrives over room DMs (P3 §5). The adapter shows it as
-source `nmdc`, with the NMDC nick that the bridge carries as `peer`, and no `[room]` prefix. The
-app keeps the messages itself; the hub keeps none.
+source `nmdc`, with the NMDC nick that the bridge carries as `peer`, and no `[room]` prefix. Until
+DM3 the app keeps those messages itself; the hub keeps none.
 
 Actions: `pm h u text` (NMDC), and `dm c text`, which routes by the conversation's source. TX.WTF
-DMs are written by nicotina's DM component, which the sublevels app mounts. This tree only indexes
-them.
+DMs are read and written by the app itself (DM1), with the session's credential.
 
 ### Search (LAYOUT §4)
 

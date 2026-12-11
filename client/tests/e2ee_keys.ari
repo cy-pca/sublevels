@@ -1,0 +1,15 @@
+# For client/tests/run.sh's "encrypted, keys here" case: an identity for ada (user 1 at the stub on
+# 127.0.0.1) in the key store the case's snapshot then runs with, under the handle nicotina names
+# (txwtf.<host>.<user id>), and its public key at client/tests/stub_dms.py as published, through
+# the stub's own route, so the hub app's Messages finds the keys made and never makes any itself.
+#   ari test --e2ee-store STORE --net-policy POLICY --set test.stub=URL e2ee_keys.ari
+meta: { name: sublevels messages keys, min_libcvc: 4.0.14 }
+requires: [net, json-parse, e2ee-create]
+tests:
+  ada_keys: |
+    (set id (e2ee-create "txwtf.127.0.0.1.1" 5))
+    (set r (http-request "POST" (str-concat (state-get "test.stub") "/stub/keys")
+                         (dict "headers" (dict "Content-Type" "application/json")
+                               "body" (json-encode (dict "user" "ada" "identity_key_ed25519"
+                                                         (get-attr id "identity_key_ed25519"))))))
+    (assert (= (get-attr r "status") 200) (str (get-attr r "status")))

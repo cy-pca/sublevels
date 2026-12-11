@@ -64,6 +64,9 @@ class Participant:
     slots: int = 0
     share: int = 0
     tls: bool = False
+    # Its TX.WTF user id where the hub itself knows it (a DC proxy's, from its principal). A relay
+    # client's comes from Hub.relay_account (DM1), never a field here.
+    account: str = ""
 
 
 def nick_safe(name: str) -> str:
@@ -147,6 +150,24 @@ def read(tree, room: str | None, declared: dict[str, tuple[str, str]]) -> list[P
     return list(out.values())
 
 
+def connections(tree, cid: str) -> tuple[list[str], bool]:
+    """Client id ``cid``'s open relay connections, by pid, as :func:`read` counts them, and whether
+    its device proved its key (the record's ``verified``). The hub's ``account`` on a relay row
+    needs exactly one, verified (Hub.note_client)."""
+    r = _Reader(tree)
+    base = f"{ROOT}.{cid}"
+    if not cid or r.get(f"{base}.active") != "1":
+        return [], False
+    pids = []
+    for n in r.children(f"{base}.connections"):
+        c = f"{base}.connections.{n}"
+        pid = r.get(f"{c}.pid")
+        if (r.get(f"{c}.active") == "1" and r.get(f"{c}.engine") != "1" and pid
+                and r.get(f"{c}.transport") in TRANSPORTS):
+            pids.append(pid)
+    return pids, r.get(f"{base}.verified") in ("1", "true")
+
+
 def split(got: list[Participant], owned) -> tuple[list[Participant], list[Participant]]:
     """``got`` as (listed, impostors): an impostor holds, on the relay, a name ``owned(name)``
     says is an account's (P2 §3). The relay names an account's own connection guest-<hex> (the app
@@ -167,6 +188,7 @@ class Sync:
     def __init__(self, hub, tree, room: str | None, call_later, every: float = EVERY):
         self.hub = hub
         self.tree = tree
+        hub.registry = tree  # for Hub.note_client: a client id's connections, now
         self.room = room
         self.call_later = call_later
         self.every = every

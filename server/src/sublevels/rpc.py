@@ -131,6 +131,8 @@ def register(service: Service) -> list[str]:
         p = await acting(service, ctx)
         pid = str(p.get("id") or "")
         name = str(p.get("name") or "")
+        if service.hub is not None:
+            service.hub.note_client(getattr(ctx, "client", None), p)  # its row's account (DM1)
         if service.hub is not None and not signed_in(pid):
             name = service.hub.native_names.get(pid, "")
         from .dc import files
@@ -170,8 +172,9 @@ def register(service: Service) -> list[str]:
         which entry is its own (transfix/libcvc#1657). Informational."""
         if service.hub is None:
             return {"ok": False, "error": "no hub"}
-        return service.hub.declare(await acting(service, ctx), str(label or ""),
-                                   str(version or ""))
+        p = await acting(service, ctx)
+        service.hub.note_client(getattr(ctx, "client", None), p)
+        return service.hub.declare(p, str(label or ""), str(version or ""))
 
     @export(name=LINK[0], clients=True, timeout=5)
     def link_begin(ctx):

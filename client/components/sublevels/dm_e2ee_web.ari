@@ -1,0 +1,29 @@
+# dm_e2ee_web.ari: the page's dm_e2ee.ari (client/web/build.sh stages it in that file's place). A
+# browser keeps no end-to-end encryption keys yet (libcvc ARIADNE §10.8; DM4 brings them), so an
+# encrypted conversation stays locked here and says where to read it, as nicotina's page does, and
+# the page declares no e2ee-* verb: each one it lacks would be a warning in its console and bell.
+# The same holes and commands as dm_e2ee.ari (its header).
+
+meta: { name: sublevels encrypted messages, min_libcvc: 4.0.14 }
+
+functions: |
+  (defun dk-sget (k) (if (state-exists k) (if (is-string (state-get k)) (state-get k) (str (state-get k))) ""))
+
+on_tick: |
+  ; the host made dms.* first (an unresolved link can't be written through): until then, wait
+  (if (and (state-exists "dms.e2ee.line") (= (dk-sget "dms.e2ee.line") ""))
+    (begin
+      (state-set "dms.e2ee.line" "Encrypted conversations stay locked in a browser: open them in nicotina on your computer.")
+      (print "sublevels: encrypted messages: locked: a browser keeps no keys"))
+    #f)
+  (set cmd (dk-sget "dms.e2ee.cmd"))
+  (if (!= cmd "")
+    (begin
+      (state-set "dms.e2ee.cmd" "")
+      (state-set "dms.conv.can_send" "")
+      (state-set "dms.conv.note" "")
+      (if (= cmd "open")
+        (state-set "dms.thread" (str-concat "These messages are end-to-end encrypted, and stay locked here:\n"
+                                            "  a browser keeps no keys yet: open the conversation in nicotina on your computer."))
+        (state-set "dms.error" "Not sent: a browser can't encrypt yet. Write from nicotina on your computer.")))
+    #f)

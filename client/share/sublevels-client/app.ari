@@ -13,8 +13,10 @@
 #     settings read-only); the hub refuses everyone else's calls itself;
 #   - a conference application (cyprty's, once it is componentized), mounted when --conference
 #     names one;
-#   - Messages, for the hub's private messages once libcvc lets a relay-joined document post and
-#     read room DMs (transfix/libcvc#1655). TX.WTF DMs are nicotina's own, in its app.
+#   - Messages (components/sublevels/messages.ari, DM1): the signed-in user's TX.WTF DMs, the one
+#     set of conversations (CALLS.md §4), from the session below; Message in the hub's Users tab
+#     starts one. Encrypted ones are components/sublevels/dm_e2ee.ari's (the host's keys,
+#     natively); NMDC private messages join them in DM2 and DM3 (docs/CLIENT_DMS.md).
 #
 # In libcvc's shell (CLIENT_UI §8.2, §8.5) it is one catalog application and nicotina's full app
 # another, signed in once there: the shell's catalog gives an entry no argv, so it reads its
@@ -40,7 +42,8 @@
 
 meta: { name: sublevels, min_libcvc: 4.0.14 }
 
-requires: [room-call, net, net.auth, json-parse, state-set-tree]
+requires: [room-call, net, net.auth, json-parse, state-set-tree, {name: notify, optional: true},
+           {name: notify-read, optional: true}]
 
 import:
   - components/sublevels/hub.ari
@@ -49,6 +52,7 @@ import:
   - components/sublevels/me.ari
   - components/sublevels/hublists.ari
   - components/sublevels/files.ari
+  - components/sublevels/messages.ari
 
 relay: { room: standup, subscribe: [sublevels] }
 
@@ -112,6 +116,9 @@ init: |
   (state-set "me.event_seq" "")
   (state-set "me.link_count" "0")
   (state-set "me.admin" "")
+  ; Messages (messages.ari): its state, which dm_e2ee.ari's link needs before it writes through it
+  (state-set-tree "dms" (dict "rows" (list) "conv" (dict "id" "")
+                              "e2ee" (dict "line" "" "cmd" "" "id" "" "text" "")))
   ; Files (files.ari): what the hub lets this user do, and where downloads go
   (state-set "files.can_search" "")
   (state-set "files.can_download" "")
@@ -187,6 +194,9 @@ on_tick: |
     (sl-files-prefs-load) #f)
   ; Files: a fresh search's results, and the download queue, while the view is open.
   (sl-files-tick)
+  ; Messages: the session's conversations, what's new, and what its widgets asked for. A
+  ; notification for a new DM only alone: in the shell nicotina's app posts the same one.
+  (sl-dm-tick "sessions.site" (= (state-get "ui.view") "Messages") (!= (state-get "cfg.shell") "1"))
 
 # The layout (CLIENT_UI §8.5, LAYOUT §1): one central window shows one view at a time. The views
 # (the hub, Public hubs, Files, Messages) are tabs at ui.view, switched there, from the header's buttons,
@@ -206,7 +216,9 @@ menubar:
         on: (begin (state-set "ui.view" "Public hubs") (sl-lists-load))
       - menu_item: Files
         on: (begin (state-set "ui.view" "Files") (sl-files-load))
-      - menu_item: Messages
+      # the label counts the unread conversations: an expression, computed each frame on the read
+      # lane (so string.join, not str-concat, which isn't there), shown as written if it fails
+      - menu_item: '(if (or (is-null (state-get "sessions.site.dm.count")) (= (state-get "sessions.site.dm.count") "")) "Messages" (string.join (list "Messages (" (state-get "sessions.site.dm.count") ")") ""))'
         on: (state-set "ui.view" "Messages")
       - menu_item: Hub admin
         visible_when: (= (state-get "me.admin") "1")
@@ -218,6 +230,13 @@ windows:
     link:
       session: {to: sessions.site, mode: rw}
       args: {to: sites.site, mode: ro}
+  # Messages' encrypted conversations (the page has dm_e2ee_web.ari in its place:
+  # client/web/build.sh)
+  - load: components/sublevels/dm_e2ee.ari
+    as: dm_e2ee
+    link:
+      session: {to: sessions.site, mode: ro}
+      dms: {to: dms, mode: rw}
   - window: sublevels
     id: main
     pos: [0, 0]
@@ -254,7 +273,6 @@ windows:
           - type: group
             tab: Hub
             children:
-              - text: "Private messages aren't available in this client yet"
               - include: sl_hub_view     # the relay's hub, `main` (a unit's args are fixed at load)
                 args: { hub: "main", id: hub, root: sublevels.hubs.main }
           - type: group
@@ -267,14 +285,13 @@ windows:
             children:
               - include: sl_files_view
                 args: { id: files }
-          # The hub's private messages are room DMs, which a relay-joined document can't post or
-          # read yet (transfix/libcvc#1655): said here, not left missing. TX.WTF DMs are in
-          # nicotina's app (CLIENT_UI §8.2), not loaded here.
+          # TX.WTF DMs, the one set of conversations (DM1); NMDC users' private messages join
+          # them once libcvc lets a relay-joined document read room DMs (DM2, libcvc#1807).
           - type: group
             tab: Messages
             children:
-              - text: "The hub's private messages aren't available here yet."
-              - text: "TX.WTF messages are in the TX.WTF app (its DMs)."
+              - include: sl_messages_view
+                args: { id: messages, session: sessions.site }
   - window: Sign in
     id: signin
     pos: [80, 50]

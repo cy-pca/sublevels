@@ -146,10 +146,25 @@ and its logic as `functions:`, so the sublevels app, or another app, can mount i
      (kick, redirect, ban, info);
    - a bridged hub shows the conference room's people and a "join the room" action into cyprty's
      components.
-3. **Conversations.** One list of private conversations, whatever their source: NMDC private
-   messages, TX.WTF DMs (nicotina's `dm` component, end-to-end encrypted) and conference DMs. Each
-   carries a badge for its source. Replies go back over the same channel. Merging two sources for one
-   person is a later option, and is never automatic (CU-D6).
+3. **Conversations.** One list of private conversations, and since D21's C-D5 one set of them
+   ([CALLS.md](CALLS.md) §4): TX.WTF's conversations are the store, and NMDC private messages and
+   conference DMs join them ([CLIENT_DMS.md](CLIENT_DMS.md)). The app's Messages tab:
+   - **DM1 (built):** the signed-in user's TX.WTF DMs (`components/sublevels/messages.ari`), from
+     the session the app keeps with nicotina's `session.ari` (`sessions.site.dm.*`, so it polls
+     nothing of its own): the list with unread marks and their count on Views › Messages, a thread
+     with its box to write in, read marks sent back, and groups shown as groups. A new message
+     while the tab isn't shown is a notification (`notify`) when the app runs alone; in the shell
+     nicotina's app notifies it. The Users tab's Message (its context menu, and the picked-user
+     pane) opens or starts the 1:1 with a user whose row carries a TX.WTF account (`account`,
+     published by the hub for `txwtf:` principals only, a relay row's from a verified device's
+     single connection), while signed in to TX.WTF and never for yourself.
+     Encrypted conversations are a fragment of their own (`dm_e2ee.ari`, the host's `e2ee-*`
+     verbs and nicotina's keys, natively); the page stages `dm_e2ee_web.ari` in its place, which
+     says to open them in nicotina on a computer, so the page declares no verb it lacks.
+   - **DM2:** an NMDC user's private messages in the same list, marked as NMDC, over room DMs.
+   - **DM3:** the hub bridges them to the TX.WTF conversation, so one person is one conversation
+     (CU-D6 as amended by C-D5: merging is the hub's bridge, between the same two identities, not
+     a guess from names). A conversation with an NMDC member is never encrypted.
 4. **Search:** the query (terms, size, type, TTH), the hubs to search, and a results table grouped
    by TTH (file, size, users, slots, hub, TTH), with download, download to, and get file list.
 5. **Transfers, Queue and Finished:** tables with progress and speed cells:
@@ -315,6 +330,9 @@ ARIADNE_SHELL §4.1–4.13), side by side as in nicotina's golden (SH15):
 - **DMs are nicotina's own.** The app's direct load of nicotina's dm.ari goes: it caused the 11
   e2ee warnings on the web, and nicotina as a catalog app has none. The Messages window keeps the
   NMDC conversations alone (CU-D6's badge stays for when they meet again).
+  - **Since DM1 (2026-12-11):** the Messages tab shows the TX.WTF DMs again, from the app's own
+    session and its own small views (§4.3), not nicotina's dm.ari, so the page has neither the
+    warnings nor a second poll.
 - **Native and terminal** run the same shell document; `sublevels-client`'s launcher starts
   `shell.ari` with a catalog naming the two (three) entries. The web build stages nicotina's full
   `share/nicotina` beside the components.
@@ -552,4 +570,4 @@ All taken as proposed.
 | CU-D3 | Where the components live | `client/` in cy-pca/sublevels, as `cvc://components/sublevels/*`, shipped by the `sublevels-client` cvcpkg package with its own launcher. **It depends on nicotina's and cyprty's component packages, never the reverse** (Joe's correction, 2026-11-26). This needs nicotina and cyprty to ship their views as mountable components, which is a follow-up in their repos. |
 | CU-D4 | Order | C1 (the admin console) first, then the native hub views |
 | CU-D5 | Composition | the sublevels app mounts nicotina's TX.WTF views and cyprty's conference views beside its own, through libcvc's app shell (the mounts work under way in libcvc, "SH1") |
-| CU-D6 | Conversations | one list with a source badge on each conversation; no automatic merging of a person's NMDC and TX.WTF conversations |
+| CU-D6 | Conversations | one list with a source badge on each conversation; no automatic merging of a person's NMDC and TX.WTF conversations. **Amended by D21's C-D5 (2026-12-09):** one set of DMs, TX.WTF's conversations the store; the hub bridges an NMDC user's PMs to the TX.WTF DM between the same two identities (DM3), which is the only merging. §4.3 |

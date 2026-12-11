@@ -1,17 +1,18 @@
 # DMs in the hub app (DM1 to DM4)
 
-Status: AGREED (Joe, 2026-12-11), nothing built; DM1 is starting. Joe, 2026-12-10: "We need to
-support DMs in the sublevels client." The target is D21's C-D5 ([CALLS.md](CALLS.md) §4): one set of
-DMs. In the sublevels and NMDC context, nicotina and TX.WTF DMs are the same conversations as
-sublevels DMs and NMDC private messages, and TX.WTF's conversations are the source of truth. This
-plan comes from a survey of cy-pca/sublevels main at ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c
-and transfix/libcvc 327c15a.
+Status: AGREED (Joe, 2026-12-11). DM1 BUILT (2026-12-11, its "As built" in §2); DM2 to DM4 not
+started. Joe, 2026-12-10: "We need to support DMs in the sublevels client." The target is D21's
+C-D5 ([CALLS.md](CALLS.md) §4): one set of DMs. In the sublevels and NMDC context, nicotina and
+TX.WTF DMs are the same conversations as sublevels DMs and NMDC private messages, and TX.WTF's
+conversations are the source of truth. This plan comes from a survey of cy-pca/sublevels main at
+ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
 
 ## 1. What exists
 
-- **The hub app has no DMs.** The Hub tab says "Private messages aren't available in this client
-  yet", and the Messages tab only points to nicotina. `components/sublevels/conversations.ari` is
-  orphaned: nothing imports it, and it reads the state of a `dm.ari` mount that was removed.
+- **The hub app has no DMs** (before DM1). The Hub tab says "Private messages aren't available in
+  this client yet", and the Messages tab only points to nicotina.
+  `components/sublevels/conversations.ari` is orphaned: nothing imports it, and it reads the state
+  of a `dm.ari` mount that was removed.
 - **TX.WTF DMs already reach the app.** Its copy of nicotina's `session.ari` polls
   `GET /social/dm/conversations` for a signed-in user, so `sessions.site.dm.{rows,unread,count}`
   is filled; nothing shows it.
@@ -47,6 +48,69 @@ and transfix/libcvc 327c15a.
    - Encrypted conversations show "encrypted: open in nicotina" in the browser, as nicotina does,
      and work natively once the launcher passes `--e2ee-store` (a launcher change in this phase).
    - Update EVERY_CLIENT §3-§4, P3 §5, spec/client/STATE.md and CLIENT_UI §4.3 to C-D5.
+   - **As built (2026-12-11).**
+     - **The tab:** `client/components/sublevels/messages.ari` (it replaces the orphaned
+       `conversations.ari`). It reads the app's session at `sessions.site` and asks TX.WTF only
+       for what that doesn't keep: who a conversation is with (`/user/profile/<id>`), a group's
+       name and members (`/social/dm/conversations` once a conversation is new to it,
+       `…/participants` once a run), and a thread when it is opened. It never polls: the list
+       follows the session's own looks, and after a send or a new conversation it asks the
+       session for one (`session.cmd news`).
+     - **Unread:** the session's own marks (`dm.unread`, `dm.count`). Opening a conversation posts
+       `…/read`, clears its mark and reads its notifications. Views › Messages shows the count
+       (a read-lane label, so `string.join`, not `str-concat`).
+     - **`notify`:** a new message while the tab isn't shown, as "Message from <user>[ in
+       <group>]: <text>". A click opens it. Only when the app runs alone: in the shell (the
+       launcher and the page) nicotina's app already notifies the same DMs.
+     - **`account`:** NMDC TX.WTF logins carry it from their own `GET /user/`, and DC proxies
+       from their principal. A relay row carries it from that connection's own `sublevels.whoami`
+       or `sublevels.hello`, with care:
+       - `ctx.client` (libcvc 4.0.14, ID4c) is the relay's record of the caller, but a record is a
+         device's, not a connection's, and its client id is an identifier, not a credential. A
+         client with no device id is hashed on its addresses, so before DM1 every page behind the
+         site's proxy shared one. One device may also hold several connections.
+       - So the hub takes it only from a verified record (its device proved its key) with exactly
+         one open relay connection, which must then be the caller's, and keeps that connection's
+         pid. The row shows it only while that pid is still the record's newest and only
+         connection, verified, and heard from within 120 s.
+       - It goes when the connection's calls act as a guest or a hub account, at once when the
+         record leaves the registry, and at the 120 s expiry, which publishes the rows again.
+         An account holds at most 8 client ids, and a full map takes no more.
+       - The page now has a device identity of its own (`"device_identity": true`, a device id and
+         key in localStorage), so each browser is its own record.
+       - The lasting fix is libcvc saying which connection made a call (a pid on the call's
+         context, transfix/libcvc#1653): then the hub keys it by connection.
+       - **Visible to every relay client:** a signed-in user's row, even one named guest-<hex> or
+         a guest name, shows their TX.WTF user id.
+     - **Message:** in the Users tab's context menu and as a button in the picked-user pane. It is
+       offered while the app's TX.WTF session is in, and hidden for rows without an account and
+       for the session's own (`sessions.site.me.id`). Not signed in, it says so and does nothing.
+     - **Names:** from each conversation's participants (`…/participants`, which any member may
+       read), never `GET /user/profile/<id>` (UserListRead or a shared group, and a counted view).
+       An unknown one shows as "user <id>".
+     - **Read:** a conversation is marked read once its messages were shown. A plaintext one is
+       marked once it has loaded. An encrypted one is marked when the fragment opened something
+       in it (or it is empty), never while it stays locked.
+     - **Encrypted conversations:** a fragment of their own, `dm_e2ee.ari`, loaded beside the
+       session with its own `requires:`. An imported library's `requires:` aren't the importing
+       document's, so its `e2ee-*` verbs would have been the app's, and the page's warnings.
+       - It reads and writes with the keys the store holds (nicotina's handle,
+         `txwtf.<host>.<user id>`). It never makes, publishes, backs up or replaces them: nicotina
+         does that, and the tab says to.
+       - In an encrypted group it reads but doesn't write yet (`e2ee-seal-group` is DM4's).
+       - `client/web/build.sh` stages `dm_e2ee_web.ari` in its place, which declares no verb and
+         says to open the conversation in nicotina on a computer.
+     - **The launcher** passes `--e2ee-store` (nicotina's `<config>/nicotina/e2ee`, for a host
+       that has the flag; `--e2ee-store` and `SUBLEVELS_E2EE=0` change it).
+       - **The lock:** in its shell the hub app and nicotina's app are both `local` and share the
+         one store. A nicotina run on its own at the same time finds it in use, and its encrypted
+         conversations stay locked, saying why.
+     - **Known limits:**
+       - In the shell, nicotina's app and the hub app each keep a session, so reading in one
+         doesn't clear the other's unread mark.
+       - A relay client that never calls `sublevels.whoami` (a cyprty client, a plain document)
+         has no `account` on its row.
+       - Making a group DM isn't in DM1.
 2. **DM2: app ↔ NMDC private messages** (once a libcvc release carries #1805 and #1807).
    - The app does `room-join`, posts with `chat-post` to an NMDC user's bridged pid
      (`_nmdc_<escaped nick>`), and reads with `chat-channels` and `chat-messages`.
