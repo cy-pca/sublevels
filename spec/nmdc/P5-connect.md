@@ -81,7 +81,8 @@ advertise or forward ACTM in M1.
     90 s after the client's last call. `sublevels.whoami` and the files calls count as calls.
     While a download into the account's TX.WTF storage is still to do, it stays "away" instead
     (FU2, CLIENT_FILES Q1; the rules are in FILES §2.3):
-    - It shares nothing until its client is back.
+    - It shares nothing until its client is back (Joe, 2026-12-11: "no sharing while
+      offline"); it still downloads into TX.WTF storage (Q1).
     - Its account is checked every minute.
     - At most 32 proxies are away at once, with 4 downloads among them.
     - At startup the hub starts one for each account with such a download.

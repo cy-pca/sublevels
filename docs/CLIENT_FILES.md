@@ -99,7 +99,7 @@ Rules for all of them:
        account with none kept, a device brings only its download folder, once (FU1 kept it per
        device). FU1's "send the roots again after a gap" is gone: the hub shares them again itself
        whenever the account's client opens its proxy, and shares nothing while the client is away
-       (FILES §2.3).
+       (Joe, 2026-12-11: "no sharing while offline"; FILES §2.3).
      - **FU2b:** partial files resumed across attempts and restarts (today a partial file is
        deleted when its attempt ends, so a restored download starts from zero; orphaned `.part`
        files from a crash are to be swept at startup); pause, resume, priority and move;
@@ -187,6 +187,9 @@ tvision, and in arigl's 900x620 window. Where it differs from §2:
   kept, and started again after a restart, while a download into its TX.WTF storage is still to do.
   A local download (native only, which waits for libcvc's folders and writes at offsets, like
   native sharing: FILES §2.4) needs its client there.
+- **Sharing while the client is away** (#200 review, S1): decided (Joe, 2026-12-11): "no sharing
+  while offline". A proxy working on its downloads without its client keeps downloading into
+  TX.WTF storage (Q1) and shares nothing; its roots come back with its client.
 - **Native sharing without signing in** (Joe, 2026-12-11): a native user should share local files
   directly from their machine, like a regular NMDC client. libcvc 4.0.16 has no folder picker, range
   reads, TTH or document sockets, and none are in progress: Joe chose to wait for libcvc (F4, F5)
