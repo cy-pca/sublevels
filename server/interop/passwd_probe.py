@@ -14,9 +14,9 @@ nmdcs://.
 Last, a second hub whose accounts stand for TX.WTF's (run_hub.py --accounts-source txwtf): a
 TX.WTF account's password is taken over TLS only, always (Joe, 2026-12-11: "TX.WTF accounts stay
 TLS"). Each client opens it over plain NMDC with such a nick: the hub asks for no password, and
-answers with a bot line and $ForceMove to its nmdcs:// address. AirDC++ follows it (its API's
-redirect) and logs in there with its password; ncdc's screen is recorded. Neither hub's log may
-hold a password.
+answers with a bot line and $ForceMove to its nmdcs:// address (checked on the hub's counts).
+AirDC++ follows it by itself and logs in there with its password; ncdc's screen is recorded.
+Neither hub's log may hold a password.
 """
 
 from __future__ import annotations
@@ -167,52 +167,55 @@ def airdcpp(binary, root, url, nick, one_time, new, findings, hub, tx=None) -> N
 
 
 def airdcpp_txwtf(dc, hub, nick, password, findings) -> None:
-    """A TX.WTF account's nick over plain NMDC: no password asked, $ForceMove to nmdcs://, which
-    AirDC++ shows as its redirect state; followed, it logs in there with its password."""
-    dc.api("POST", "/settings/set", {"nick": nick})
-    before = hub.refused("password_needs_tls")
-    dc.api("POST", "/hubs", {"hub_url": f"127.0.0.1:{hub.plain}"})
-    seen, moved_to = [], []
+    """A TX.WTF account's nick over plain NMDC: the hub refuses it before any password and sends
+    $ForceMove to nmdcs://. AirDC++ 2.14.0 follows that by itself (in CI it went straight from
+    connecting to password, on the NMDCS connection); a client that stops at its redirect state is
+    sent on through the API. Either way it logs in over NMDCS with its password. The checks are the
+    hub's: its counts say which connection was refused and which was taken, since AirDC++'s state
+    doesn't say which transport it is on."""
+    def counts():
+        st = hub.stats()
+        t = st.get("totals", {})
+        return (st.get("refusals", {}).get("password_needs_tls", 0),
+                t.get("connections.nmdc", 0), t.get("connections.nmdcs", 0))
 
-    def redirected():
+    dc.api("POST", "/settings/set", {"nick": nick})
+    refused0, plain0, tls0 = counts()
+    dc.api("POST", "/hubs", {"hub_url": f"127.0.0.1:{hub.plain}"})
+    seen, moved_to, answered = [], [], []
+
+    def logged_in():
         for h in dc.api("GET", "/hubs"):
             st = h["connect_state"]
-            if not seen or seen[-1] != st["id"]:
-                seen.append(st["id"])
+            url = h["hub_url"]
+            step = f"{st['id']}@{url.split('://', 1)[0] if '://' in url else 'plain'}"
+            if not seen or seen[-1] != step:
+                seen.append(step)
             if st["id"] == "redirect":
                 moved_to.append(st.get("data", {}).get("hub_url", ""))
-                return h["id"]
-            if st["id"] in ("password", "connected"):
-                return None  # asked for a password, or let in, over plain: wrong
-        return None
-
-    sid = dc.poll(redirected, 30, every=0.1)
-    where = moved_to[-1] if moved_to else ""
-    check("AirDC++: a TX.WTF account's nick over plain NMDC gets no password prompt, but "
-          "$ForceMove to nmdcs://", bool(sid) and "password" not in seen
-          and where.startswith(f"nmdcs://127.0.0.1:{hub.port}"),
-          f"states {' -> '.join(seen)}, to {where!r}")
-    after = hub.refused("password_needs_tls")
-    check("AirDC++: the TX.WTF hub counts it refused (password_needs_tls)", after == before + 1,
-          f"{before} -> {after}")
-    if not sid:
-        return
-    dc.api("POST", f"/hubs/{sid}/redirect")
-
-    def on_nmdcs():
-        for h in dc.api("GET", "/hubs"):
-            st = h["connect_state"]["id"]
-            if h["hub_url"].startswith("nmdcs://") and st == "password":
+                dc.api("POST", f"/hubs/{h['id']}/redirect")
+            elif st["id"] == "password" and not answered:
+                answered.append(h["hub_url"])
                 dc.api("POST", f"/hubs/{h['id']}/password", {"password": password})
-            elif h["hub_url"].startswith("nmdcs://") and st == "connected":
+            elif st["id"] == "connected":
                 return h["hub_url"]
         return None
 
-    there = dc.poll(on_nmdcs, 40, every=0.2)
-    check("AirDC++: follows it to nmdcs:// and logs in there with its password", bool(there),
-          str(there))
-    findings.append(f"- AirDC++, a TX.WTF account over plain NMDC: states {' -> '.join(seen)}, "
-                    f"moved to {where!r}, then {'logged in on ' + there if there else 'not in'}")
+    there = dc.poll(logged_in, 45, every=0.2)
+    refused, plain, tls = (a - b for a, b in zip(counts(), (refused0, plain0, tls0)))
+    online = hub.stats().get("users", 0)
+    check("AirDC++: the TX.WTF hub refuses its plain login before any password, with $ForceMove "
+          "(password_needs_tls)", refused == 1 and plain == 1,
+          f"plain connections {plain}, refused {refused}")
+    check("AirDC++: moves to nmdcs:// and logs in there with its password", bool(there)
+          and tls >= 1 and online == 1,
+          f"{there}; NMDCS connections {tls}, online {online}; states {' -> '.join(seen)}")
+    findings.append(f"- AirDC++, a TX.WTF account over plain NMDC: refused {refused} of {plain} "
+                    f"plain connection(s); its states {' -> '.join(seen)}"
+                    + (f", redirect state to {moved_to[-1]!r}" if moved_to else
+                       ", no redirect state (it followed $ForceMove itself)")
+                    + f"; then {'logged in on ' + there if there else 'not in'} "
+                    f"({tls} NMDCS connection(s))")
     for h in dc.api("GET", "/hubs"):
         dc.api("DELETE", f"/hubs/{h['id']}")
 
