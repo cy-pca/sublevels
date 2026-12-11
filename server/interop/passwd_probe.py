@@ -172,7 +172,12 @@ def airdcpp_txwtf(dc, hub, nick, password, findings) -> None:
     connecting to password, on the NMDCS connection); a client that stops at its redirect state is
     sent on through the API. Either way it logs in over NMDCS with its password. The checks are the
     hub's: its counts say which connection was refused and which was taken, since AirDC++'s state
-    doesn't say which transport it is on."""
+    doesn't say which transport it is on.
+
+    The password is given once, and only on the NMDCS connection: AirDC++'s API can show the
+    password state while its hub address still reads the plain one (CI, engine lane, 8c70948), and
+    a password given then is lost. So it waits for the address to read nmdcs:// and for the hub to
+    count the NMDCS connection."""
     def counts():
         st = hub.stats()
         t = st.get("totals", {})
@@ -194,8 +199,9 @@ def airdcpp_txwtf(dc, hub, nick, password, findings) -> None:
             if st["id"] == "redirect":
                 moved_to.append(st.get("data", {}).get("hub_url", ""))
                 dc.api("POST", f"/hubs/{h['id']}/redirect")
-            elif st["id"] == "password" and not answered:
-                answered.append(h["hub_url"])
+            elif st["id"] == "password" and not answered and url.startswith("nmdcs://") \
+                    and counts()[2] > tls0:
+                answered.append(url)
                 dc.api("POST", f"/hubs/{h['id']}/password", {"password": password})
             elif st["id"] == "connected":
                 return h["hub_url"]
@@ -214,8 +220,8 @@ def airdcpp_txwtf(dc, hub, nick, password, findings) -> None:
                     f"plain connection(s); its states {' -> '.join(seen)}"
                     + (f", redirect state to {moved_to[-1]!r}" if moved_to else
                        ", no redirect state (it followed $ForceMove itself)")
-                    + f"; then {'logged in on ' + there if there else 'not in'} "
-                    f"({tls} NMDCS connection(s))")
+                    + f"; its password given on {answered[0] if answered else 'none'}; then "
+                    f"{'logged in on ' + there if there else 'not in'} ({tls} NMDCS connection(s))")
     for h in dc.api("GET", "/hubs"):
         dc.api("DELETE", f"/hubs/{h['id']}")
 
