@@ -57,7 +57,7 @@ No view reads an adapter directly, so a view behaves the same whatever the hub.
 | `hubs` (rows: `key, address, name, state`) | connected and connecting hubs |
 | `hubs.<h>.{address, name, topic, users_count, share_total, tls, keyprint, state, last_status, my_state}` | one hub. `state`: `connecting`, `login`, `online`, `redirect`, `disconnected` |
 | `hubs.<h>.{motd, rules}` | the hub's documents (D9) |
-| `<root>.users` (rows; the native root binds `sublevels.hubs.<h>.users.rows`) | `nick, description, tag, client, version, connection, email, share, ip, country, mode, tls, op, bot, account, away` |
+| `<root>.users` (rows; the native root binds `sublevels.hubs.<h>.users.rows`) | `nick, description, tag, client, version, connection, email, share, ip, country, mode, tls, op, bot, account, via, away` |
 | `hubs.<h>.chat` | the main chat, paged as libcvc's ARIADNE_CHAT pages a room's: `head`, `first`, and `m.<seq>` = `{seq, time, nick, text, kind}`, with kind `chat`, `me`, `status` or `bot` |
 | `hubs.<h>.menus` (rows: `context, title, command`) | the hub's `$UserCommand` items (P6 §5) |
 | `hubs.<h>.bridge.{room, people}` | the conference room a bridged hub joins (#17), for "join the room" |
@@ -92,8 +92,12 @@ conversations, from the session the app keeps with nicotina's `session.ari` at `
 | `dms.thread` | its messages, oldest first, as lines |
 | `dms.who.<user id>.{username, name}`, `dms.convs.<id>.{group, name, peer, encrypted, members}` | what TX.WTF said of each, asked once a run |
 | `dms.e2ee.{line, cmd, id, text}` | the encrypted conversations' fragment (`dm_e2ee.ari`): what this host does with them, and what it is asked |
-| `dms.cmd`, `dms.arg` | a widget's ask: `open`, `send`, `with` (a TX.WTF user id: the 1:1, made if need be), `refresh`, `back` |
-| `sessions.site.dm.count` | the unread count, which Views › Messages shows |
+| `dms.cmd`, `dms.arg` | a widget's ask: `open` (a conversation id, or `n:<pid>` for an NMDC user's), `send`, `with` (a TX.WTF user id: the 1:1, made if need be), `nwith` (an NMDC user's nick), `refresh`, `back` |
+| `dms.count` | the unread conversations of both kinds, which Views › Messages shows |
+| `dms.nrows` (rows: `id, mark, title, at`), `dms.nunread`, `dms.nrev` | NMDC users' conversations (DM2, `dm_nmdc.ari`): `id` is `n:<their bridged pid>`, `title` "<nick> · NMDC" |
+| `dms.nroom`, `dms.nroom_name`, `dms.nmdc_ready` | the room-join handle on the app's relay, the hub's room, and `"1"` once joined |
+| `dms.nseen.<pid>`, `dms.nknown.<pid>`, `dms.nname.<pid>` | per NMDC conversation: the last seq read here, the last taken for a notification, the nick |
+| `dms.ncmd`, `dms.narg`, `dms.ntext` | what `messages.ari` hands `dm_nmdc.ari`: `open`, `with`, `send` |
 
 A user row's `account` (above) is the TX.WTF user id the hub publishes for a `txwtf:` principal
 only:
@@ -104,7 +108,8 @@ only:
   (docs/CLIENT_DMS.md, DM1 as built).
 
 It is left out for a guest and a hub account. Every relay client sees it, a signed-in user's
-guest-named row included. The Users tab's Message takes it.
+guest-named row included. The Users tab's Message takes it. An NMDC user's row also carries `via:
+"nmdc"` (DM2): Message writes to them over room DMs instead.
 
 An NMDC conversation with a hub's user arrives over room DMs (P3 §5). The adapter shows it as
 source `nmdc`, with the NMDC nick that the bridge carries as `peer`, and no `[room]` prefix. Until

@@ -21,6 +21,7 @@ from nmdc_fakes import World, myinfo  # noqa: E402
 from sublevels.nmdc import HubConfig  # noqa: E402
 from sublevels.nmdc.geo import Location  # noqa: E402
 from sublevels.nmdc.txwtf_accounts import Grant  # noqa: E402
+from sublevels.participants import Participant  # noqa: E402
 
 FIXED = 1_800_000_000.0  # 2027-01-15T08:00:00Z
 
@@ -80,6 +81,10 @@ def build() -> dict:
         # alice logged in as a TX.WTF account (P2 §4), user 5: her row's account, for the app's
         # Message (DM1); bob is a guest and mod a hub account, so theirs have none
         a.grant = Grant("not-a-token", "alice", [], user_id="5")
+        # carol, a signed-in account's DC proxy (TX.WTF user 8): a relay row with an account, which
+        # the app's Message writes to as a TX.WTF DM (DM1); NMDC users get a room DM (DM2)
+        w.hub.set_participants([Participant("carol", "proxy:carol", "sublevels", "0.3.13", proxy=True,
+                                            account="8")])
         w.send(a, "<alice> hello everyone|")
         w.hub.publish()
         return tree.values[w.hub.tree_path]

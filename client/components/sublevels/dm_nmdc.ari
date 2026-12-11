@@ -1,0 +1,220 @@
+# dm_nmdc.ari: NMDC users' private messages in the hub app's Messages (DM2, docs/CLIENT_DMS.md), as
+# libcvc room DMs (spec/nmdc/P3-chat.md §5): the hub's bridge puts each NMDC user in the relay's
+# room as a bridged user (pid `_nmdc_<escaped nick>`), turns their `$To:` to the app's connection
+# into a room DM, and the app's room DM to them into a `$To:` from the app user's name. Guests
+# take part as signed-in users do: it needs no TX.WTF.
+#
+# A fragment the app loads, with no widgets, for the room and chat verbs it requires on a `relay:`
+# document (libcvc's CR2a, transfix/libcvc#1807), which a document with no relay doesn't have, so
+# messages.ari, which the tests run alone, holds none of them:
+#
+#   - load: components/sublevels/dm_nmdc.ari
+#     as: dm_nmdc
+#     link:
+#       relay: {to: relay, mode: ro}               # relay.status: joined first
+#       conf: {to: conf, mode: ro}                 # the room the relay sends (its roster, its chat)
+#       dms: {to: dms, mode: rw}                   # messages.ari's state
+#       ui: {to: ui, mode: rw}                     # a notification's click shows Messages
+#
+# It joins the hub's room (dms.nroom_name, which messages.ari copies from the hub's mirror: a link
+# to the mirror itself, there only once the relay sends it, would read nothing) once the relay has
+# (room-join: a post needs a present participant),
+# then, each time the relay pushes something (chat-rev), reads the direct conversations with
+# bridged users (chat-conversations, chat-messages) into dms.nrows (the list's NMDC rows: id
+# "n:<pid>", mark, title, at) and dms.nunread, and dms.nrev counts the changes. The conversation
+# shown (dms.conv.id "n:<pid>") is drawn into dms.thread and read (dms.nseen.<pid>). A message
+# from them while Messages isn't shown (dms.shown) is a notification when the app may post one
+# (dms.tell). It takes dms.ncmd: open (dms.narg a pid), with (dms.narg an NMDC nick: their
+# bridged pid from the roster), send (dms.ntext). dms.nmdc_ready is "1" once joined, which the
+# Users tab's Message and the app's sublevels.hello ("dm") read.
+#
+# The history is the relay's, in memory (1000 messages a conversation), until DM3 makes it the
+# TX.WTF conversation's. Not end-to-end encrypted: NMDC carries plaintext.
+
+meta: { name: sublevels NMDC messages, min_libcvc: 4.0.14 }
+
+requires: [room-join, room-roster, chat-post, chat-info, chat-messages, chat-conversations, chat-rev,
+           state-set-tree, {name: notify, optional: true}]
+
+functions: |
+  (defun dn-text (v) (if (is-null v) "" (if (is-string v) v (str v))))
+  (defun dn-sget (k) (if (state-exists k) (dn-text (state-get k)) ""))
+  (defun dn-int (k dflt) (try (int (dn-sget k)) (catch (e) dflt)))
+  (defun dn-opt (d k dflt)
+    (if (= (type-of d) "dict")
+      (try (begin (set v (get-attr d k)) (if (= (type-of v) "nil") dflt v)) (catch (e) dflt))
+      dflt))
+  (defun dn-clip (s n) (if (> (string.length s) n) (str-concat (string.substring s 0 (- n 3)) "...") s))
+  ; A bridged NMDC user's pid, as the relay names one (_nmdc_ then the nick escaped to letters,
+  ; digits and _), or "": it goes into state keys and a notification's program, so nothing else.
+  (defun dn-peer (v)
+    (set p (dn-text v))
+    (if (or (not (string.starts-with p "_nmdc_")) (> (string.length p) 200)) (return ""))
+    (set ok #t)
+    (set i 0)
+    (while (and ok (< i (string.length p)))
+      (set c (string.char-at p i))
+      (if (not (or (string.contains "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_" c)))
+        (set ok #f) #f)
+      (set i (+ i 1)))
+    (if ok p ""))
+  (defun dn-room () (dn-sget "dms.nroom"))
+  ; Join the hub's room on the app's relay, once the relay has joined; again in 10 s on a refusal.
+  (defun dn-join ()
+    (if (!= (dn-sget "relay.status") "joined") (return #f))
+    (set name (dn-sget "dms.nroom_name"))
+    (if (= name "") (return #f))
+    (if (< (time-now) (float (if (= (dn-sget "dms.njoin_next") "") "0" (dn-sget "dms.njoin_next")))) (return #f))
+    (state-set "dms.njoin_next" (str (+ (time-now) 10.0)))
+    ; no name of its own: the relay names the participant from its record, and a name given here
+    ; would become that record's (a signed-in user's account name on the device's next guest run)
+    (set j (room-join "" name))
+    (if (and (= (type-of j) "dict") (dn-opt j "ok" #f))
+      (begin (state-set "dms.nroom" (dn-text (get-attr j "token")))
+             (state-set "dms.nmdc_ready" "1")
+             (print "sublevels: NMDC private messages: joined the room")
+             #t)
+      (begin (print (str-concat "sublevels: NMDC private messages: not joined: " (dn-text (dn-opt j "error" "")))) #f)))
+  ; Their messages and ours, oldest first, as lines: the time, who, then the words indented.
+  (defun dn-lines (ms)
+    (set out (list))
+    (for m ms
+      (set out (append out (str-concat (dn-text (dn-opt m "clock" "")) "  "
+                                       (if (dn-opt m "mine" #f) "you" (dn-text (dn-opt m "name" ""))))))
+      (for l (string.split (string.replace (dn-text (dn-opt m "text" "")) "\r" "") "\n")
+        (set out (append out (str-concat "  " l)))))
+    out)
+  (defun dn-newest (ms) (if (= (length ms) 0) -1 (int (dn-opt (nth ms (- (length ms) 1)) "seq" -1))))
+  ; The conversation with PEER shown: its messages, read here, and the box while they're on the hub.
+  (defun dn-show (room peer present)
+    (chat-info room peer)
+    (set ms (chat-messages room peer))
+    (if (!= (type-of ms) "list") (set ms (list)) #f)
+    (state-set "dms.thread" (if (= (length ms) 0) "No messages yet." (string.join (dn-lines ms) "\n")))
+    (state-set (str-concat "dms.nseen." peer) (str (dn-newest ms)))
+    (state-set "dms.conv.can_send" (if present "1" ""))
+    (state-set "dms.conv.note" (if present "" "They aren't on the hub now: a message would reach no one."))
+    #t)
+  ; Whether PEER is in the room now, and its name (the bridged roster: uid, the nick).
+  (defun dn-roster (room) (let ((r (room-roster room "bridged"))) (if (= (type-of r) "list") r (list))))
+  (defun dn-find (room peer)
+    (set got #f)
+    (for b (dn-roster room) (if (= (dn-text (dn-opt b "pid" "")) peer) (set got b) #f))
+    got)
+  (defun dn-open (peer)
+    (set peer (dn-peer peer))
+    (set room (dn-room))
+    (if (or (= peer "") (= room "")) (return #f))
+    (set b (dn-find room peer))
+    (set here (= (type-of b) "dict"))
+    (set name (if here (dn-text (dn-opt b "name" peer)) (dn-sget (str-concat "dms.nname." peer))))
+    (if (= name "") (set name (string.substring peer 6 (string.length peer))) #f)
+    (state-set "dms.error" "")
+    (state-set-tree "dms.conv"
+      (dict "id" (str-concat "n:" peer) "kind" "nmdc" "peer" peer "group" "" "encrypted" ""
+            "username" "" "title" (str-concat name " · NMDC")
+            "sub" "Through the hub: not encrypted, and only the relay keeps them, in memory."
+            "can_send" "" "note" ""))
+    (dn-show room peer here)
+    (state-set "dms.nrev_seen" "")  ; the list again: its mark
+    #t)
+  ; Message on an NMDC user's row: their bridged pid, by nick (the roster's uid), opened.
+  (defun dn-with (nick)
+    (set room (dn-room))
+    (if (= room "") (return (state-set "dms.error" "Not in the hub's room yet: try again in a moment.")))
+    (set got "")
+    (for b (dn-roster room)
+      (if (or (= (dn-text (dn-opt b "uid" "")) nick) (= (dn-text (dn-opt b "name" "")) nick))
+        (set got (dn-text (dn-opt b "pid" ""))) #f))
+    (if (= (dn-peer got) "") (return (state-set "dms.error" (str-concat nick " isn't in the hub's room now."))))
+    (dn-open got))
+  (defun dn-send (txt)
+    (set peer (dn-peer (dn-sget "dms.conv.peer")))
+    (set room (dn-room))
+    (if (or (= peer "") (= room "") (= (string.trim txt) "")) (return #f))
+    (set r (chat-post room txt peer))
+    (if (and (= (type-of r) "dict") (dn-opt r "ok" #f))
+      (begin (state-set "dms.draft" "") (state-set "dms.error" "") #t)
+      (state-set "dms.error" (str-concat "Not sent: " (dn-text (dn-opt r "error" "the relay took none"))))))
+  (defun dn-notify (peer name m)
+    (if (not (has? "notify")) (return #f))
+    (notify (str-concat "Message from " name " (NMDC): "
+                        (dn-clip (string.replace (dn-text (dn-opt m "text" "")) "\n" " ") 60))
+            "info"
+            (str-concat "(begin (state-set \"ui.view\" \"Messages\") (state-set \"dms.arg\" \"n:" peer
+                        "\") (state-set \"dms.cmd\" \"open\"))")))
+  ; Each push of the relay's: the conversations with bridged users again, what's new in them.
+  (defun dn-scan (room)
+    (set convs (chat-conversations room))
+    (if (!= (type-of convs) "list") (return #f))
+    (set first (= (dn-sget "dms.nprimed") ""))
+    (set loading #f)
+    (set rows (list))
+    (set unread 0)
+    (for c convs
+      (set peer (dn-peer (dn-opt c "peer" "")))
+      (if (!= peer "")
+        (begin
+          (set info (chat-info room peer))
+          (if (dn-opt info "loading" #f) (set loading #t) #f)
+          (set ms (chat-messages room peer))
+          (if (!= (type-of ms) "list") (set ms (list)) #f)
+          (set name (dn-text (dn-opt c "name" peer)))
+          (set present (dn-opt c "present" #f))
+          (state-set (str-concat "dms.nname." peer) name)
+          (set kk (str-concat "dms.nknown." peer))
+          ; their messages not taken yet: none on the first look (where things already were),
+          ; every one in a conversation that starts after it
+          (set known (if (state-exists kk) (dn-int kk -1) (if first (dn-newest ms) -1)))
+          (set seen (dn-int (str-concat "dms.nseen." peer) -1))
+          (set shown (and (= (dn-sget "dms.shown") "1") (= (dn-sget "dms.conv.id") (str-concat "n:" peer))))
+          (set news (list))
+          (set waiting #f)
+          (for m ms
+            (if (not (dn-opt m "mine" #f))
+              (begin
+                (if (> (int (dn-opt m "seq" -1)) known) (set news (append news m)) #f)
+                (if (> (int (dn-opt m "seq" -1)) seen) (set waiting #t) #f))
+              #f))
+          (if (not (dn-opt info "loading" #f)) (state-set kk (str (dn-newest ms))) #f)
+          (if shown (begin (dn-show room peer present) (set waiting #f)) #f)
+          (if (and (not shown) (= (dn-sget "dms.tell") "1"))
+            (for m news (dn-notify peer name m)) #f)
+          (if waiting (set unread (+ unread 1)) #f)
+          (set last (if (= (length ms) 0) "" (dn-text (dn-opt (nth ms (- (length ms) 1)) "clock" ""))))
+          (set rows (append rows (dict "id" (str-concat "n:" peer) "mark" (if waiting "●" " ")
+                                       "title" (str-concat name " · NMDC")
+                                       "at" (str-concat last (if present "" "  · not on the hub"))))))
+        #f))
+    (state-set-tree "dms.nrows" rows)
+    (state-set "dms.nunread" (str unread))
+    (if (not loading) (state-set "dms.nprimed" "1") #f)
+    (state-set "dms.nrev" (str (+ 1 (dn-int "dms.nrev" 0))))
+    #t)
+  (defun dn-run (cmd)
+    (if (= cmd "open") (dn-open (dn-sget "dms.narg")) #f)
+    (if (= cmd "with") (dn-with (dn-sget "dms.narg")) #f)
+    (if (= cmd "send") (begin (set txt (dn-sget "dms.ntext")) (state-set "dms.ntext" "") (dn-send txt)) #f)
+    #t)
+
+on_tick: |
+  ; the host made dms.* first (an unresolved link can't be written through): until then, wait
+  (if (state-exists "dms.nrows")
+    (begin
+      (if (= (dn-room) "") (dn-join) #f)
+      (set cmd (dn-sget "dms.ncmd"))
+      (if (!= cmd "")
+        (begin (state-set "dms.ncmd" "")
+               (try (dn-run cmd)
+                 (catch (e) (state-set "dms.error" (str-concat "Something went wrong: " (dn-text (get-attr e "message")))))))
+        #f)
+      (if (!= (dn-room) "")
+        (begin
+          (set rev (dn-text (chat-rev (dn-room))))
+          (if (!= rev (dn-sget "dms.nrev_seen"))
+            (begin (state-set "dms.nrev_seen" rev)
+                   (try (dn-scan (dn-room))
+                     (catch (e) (state-set "dms.error" (str-concat "Something went wrong: " (dn-text (get-attr e "message")))))))
+            #f))
+        #f))
+    #f)

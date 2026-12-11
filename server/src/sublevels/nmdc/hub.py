@@ -300,6 +300,10 @@ class Hub:
         # A relay client id -> (the TX.WTF user id its calls act as, when, the one connection's
         # pid): its user row's ``account``, which the app's Message needs (note_client, DM1).
         self.client_accounts: dict[str, tuple[str, float, str]] = {}
+        # A relay client id -> the pid of its one connection that said it reads room DMs
+        # (sublevels.hello's "dm", note_reader): an NMDC user's private message to it goes as a
+        # room DM through the bridge (DM2), not the bot's "can't receive" (P3 §5).
+        self.dm_readers: dict[str, str] = {}
         self.registry = None  # the relay's tree, for its client registry (participants.Sync)
         self._account_timer = None  # a re-publish when a row's account expires
         self._relay_cids: set[str] = set()  # the relay participants' client ids, last read
@@ -2307,6 +2311,7 @@ class Hub:
         # A client id gone from the registry takes its account with it (note_client).
         cids = {p.client_id for p in self._relay_participants if p.client_id}
         for cid in self._relay_cids - cids:
+            self.dm_readers.pop(cid, None)
             if self.client_accounts.pop(cid, None) is not None:
                 self._dirty()
         self._relay_cids = cids
@@ -2433,6 +2438,31 @@ class Hub:
         pids, verified = connections(self.registry, p.client_id)
         return account if verified and pids == [pid] else ""
 
+    def note_reader(self, client, reads: str) -> None:
+        """Whether a relay connection reads room DMs (DM2: the app on a libcvc with the room and
+        chat verbs on ``relay:`` documents, transfix/libcvc#1807), from its own sublevels.hello:
+        ``reads`` lists what it reads, "dm" among them. Kept for the record's one open connection
+        (its pid), as an account is (note_client): with two open, which said it can't be told.
+        A claim, not a credential: a false one only sends that connection's own messages to where
+        it can't read them."""
+        from ..participants import connections
+
+        cid = str(client.get("client_id") or "") if isinstance(client, dict) else ""
+        if not cid:
+            return
+        says = "dm" in {r.strip() for r in str(reads or "").split(",")}
+        pids = connections(self.registry, cid)[0] if self.registry is not None else []
+        if says and len(pids) == 1:
+            if cid not in self.dm_readers and len(self.dm_readers) >= 4096:
+                self.dm_readers.pop(next(iter(self.dm_readers)))
+            self.dm_readers[cid] = pids[0]
+        else:
+            self.dm_readers.pop(cid, None)
+
+    def reads_dms(self, p: Participant) -> bool:
+        """Whether relay participant ``p``'s connection said it reads room DMs (note_reader)."""
+        return bool(p.pid) and self.dm_readers.get(p.client_id or "") == p.pid
+
     def client_account(self, client_id: str) -> str:
         """The TX.WTF user id last noted for a relay client id (note_client), unexpired, or ""."""
         got = self.client_accounts.get(client_id or "")
@@ -2471,14 +2501,15 @@ class Hub:
                         "NMDC", p.username, p.client_id)
 
     def _pm_participant(self, s: Session, p: Participant, body: str) -> None:
-        """An NMDC user's private message to a relay client: a conference client's is a room DM
-        through the bridge (P3 §5); the app and other documents can't read room DMs until
-        transfix/libcvc#1655, so the bot says so."""
+        """An NMDC user's private message to a relay client: a room DM through the bridge (P3 §5)
+        to a conference client, or to an app connection that said it reads room DMs (DM2,
+        note_reader). Anyone else (an older app, nicotina, a plain document) can't read one, so
+        the bot says so."""
         if not s.pm_rate.allow(self.clock()):
             self.counters.drop("pm_rate")
             self.bot_pm(s, "Message not sent: you are sending too fast.")
             return
-        if p.label == "cyprty" and self.bridge is not None:
+        if self.bridge is not None and (p.label == "cyprty" or self.reads_dms(p)):
             self.bridge.dm_to(s, p.pid, p.name, body)
             return
         where = {"sublevels": "the sublevels app", "nicotina": "nicotina"}.get(p.label, "the relay")
@@ -2519,6 +2550,7 @@ class Hub:
                     "tag": tag, "connection": connection, "email": email,
                     "share_exact": str(int(share))}
 
+        # ``via``: "nmdc" on an NMDC user's row (the app writes to them over room DMs, DM2).
         # ``account``: the TX.WTF user id, on the rows of accounts the hub knows to be TX.WTF's (a
         # TX.WTF login over NMDC, a relay client whose calls act as one, a DC proxy), for the
         # app's Message (DM1). Never a guest's or a hub account's: the key is left out.
@@ -2538,6 +2570,7 @@ class Hub:
                          **(tagged(i.client, i.version,
                                    "" if i.slots is None else str(i.slots), i.hubs, i.tag,
                                    i.connection, i.email, i.share) if i else tagged("", "")),
+                         "via": "nmdc",  # an NMDC user: the app's Message is a room DM (DM2)
                          **account(getattr(u.grant, "user_id", ""))})
         for p in sorted(self.participants.values(), key=lambda p: p.name.casefold()):
             rows.append({"nick": p.name, "share": "0 B", "description": f"[{p.label}]",

@@ -13,10 +13,11 @@
 #     settings read-only); the hub refuses everyone else's calls itself;
 #   - a conference application (cyprty's, once it is componentized), mounted when --conference
 #     names one;
-#   - Messages (components/sublevels/messages.ari, DM1): the signed-in user's TX.WTF DMs, the one
-#     set of conversations (CALLS.md §4), from the session below; Message in the hub's Users tab
-#     starts one. Encrypted ones are components/sublevels/dm_e2ee.ari's (the host's keys,
-#     natively); NMDC private messages join them in DM2 and DM3 (docs/CLIENT_DMS.md).
+#   - Messages (components/sublevels/messages.ari): the signed-in user's TX.WTF DMs (DM1), from the
+#     session below, and NMDC users' private messages for everyone (DM2, over room DMs:
+#     components/sublevels/dm_nmdc.ari), the one set of conversations (CALLS.md §4); Message in
+#     the hub's Users tab starts one. Encrypted ones are components/sublevels/dm_e2ee.ari's (the
+#     host's keys, natively). DM3 makes an NMDC user's the TX.WTF one (docs/CLIENT_DMS.md).
 #
 # In libcvc's shell (CLIENT_UI §8.2, §8.5) it is one catalog application and nicotina's full app
 # another, signed in once there: the shell's catalog gives an entry no argv, so it reads its
@@ -116,9 +117,11 @@ init: |
   (state-set "me.event_seq" "")
   (state-set "me.link_count" "0")
   (state-set "me.admin" "")
-  ; Messages (messages.ari): its state, which dm_e2ee.ari's link needs before it writes through it
-  (state-set-tree "dms" (dict "rows" (list) "conv" (dict "id" "")
-                              "e2ee" (dict "line" "" "cmd" "" "id" "" "text" "")))
+  ; Messages (messages.ari): its state, which dm_e2ee.ari's and dm_nmdc.ari's links need before
+  ; they write through them
+  (state-set-tree "dms" (dict "rows" (list) "conv" (dict "id" "") "count" ""
+                              "e2ee" (dict "line" "" "cmd" "" "id" "" "text" "")
+                              "nrows" (list) "nunread" "0" "nrev" "0" "nmdc_ready" ""))
   ; Files (files.ari): what the hub lets this user do, where downloads go, and the sub-tabs' tables
   (sl-files-init)
   ; the admin console's state (components/sublevels/admin.ari, over room-call: admin_rpc.ari)
@@ -191,6 +194,9 @@ on_tick: |
   ; Messages: the session's conversations, what's new, and what its widgets asked for. A
   ; notification for a new DM only alone: in the shell nicotina's app posts the same one.
   (sl-dm-tick "sessions.site" (= (state-get "ui.view") "Messages") (!= (state-get "cfg.shell") "1"))
+  ; Joined the room for NMDC users' private messages (dm_nmdc.ari): say so in a hello now (DM2)
+  (if (and (= (state-get "dms.nmdc_ready") "1") (!= (state-get "me.said_dm") "1"))
+    (begin (state-set "me.said_dm" "1") (state-set "me.next_whoami" "0")) #f)
 
 # The layout (CLIENT_UI §8.5, LAYOUT §1): one central window shows one view at a time. The views
 # (the hub, Public hubs, Files, Messages) are tabs at ui.view, switched there, from the header's buttons,
@@ -212,7 +218,7 @@ menubar:
         on: (begin (state-set "ui.view" "Files") (state-set "files.next_load" "0"))
       # the label counts the unread conversations: an expression, computed each frame on the read
       # lane (so string.join, not str-concat, which isn't there), shown as written if it fails
-      - menu_item: '(if (or (is-null (state-get "sessions.site.dm.count")) (= (state-get "sessions.site.dm.count") "")) "Messages" (string.join (list "Messages (" (state-get "sessions.site.dm.count") ")") ""))'
+      - menu_item: '(if (or (is-null (state-get "dms.count")) (= (state-get "dms.count") "")) "Messages" (string.join (list "Messages (" (state-get "dms.count") ")") ""))'
         on: (state-set "ui.view" "Messages")
       - menu_item: Hub admin
         visible_when: (= (state-get "me.admin") "1")
@@ -231,6 +237,14 @@ windows:
     link:
       session: {to: sessions.site, mode: ro}
       dms: {to: dms, mode: rw}
+  # NMDC users' private messages (DM2): the room and chat verbs on this relay (libcvc's CR2a)
+  - load: components/sublevels/dm_nmdc.ari
+    as: dm_nmdc
+    link:
+      relay: {to: relay, mode: ro}
+      conf: {to: conf, mode: ro}
+      dms: {to: dms, mode: rw}
+      ui: {to: ui, mode: rw}
   - window: sublevels
     id: main
     pos: [0, 0]

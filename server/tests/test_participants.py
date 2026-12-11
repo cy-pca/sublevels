@@ -445,3 +445,55 @@ def test_a_dc_proxys_row_carries_its_account():
     w.hub.set_participants([Participant("ada", "proxy:ada", "sublevels", proxy=True, account="7")])
     w.hub.publish()
     assert rows_of(tree)["ada"]["account"] == "7"
+
+
+# -- DM2: NMDC private messages to the app, as room DMs ---------------------------------------------
+
+def test_a_pm_to_an_app_that_reads_room_dms_is_a_room_dm():
+    """DM2: an app connection that said in sublevels.hello it reads room DMs ("dm", on a libcvc
+    with the room and chat verbs on relay: documents) gets an NMDC user's private message as a
+    room DM through the bridge; an app that didn't say so still gets the bot's answer for it."""
+    r = Registry()
+    r.client("c1", "visitor42", conns=[{"pid": "ari_1"}])
+    r.client("c2", "oldapp", conns=[{"pid": "ari_2"}])
+    w = World(HubConfig())
+    w.hub.bridge = Bridge()
+    a, ca = w.login("alice")
+    sync = Sync(w.hub, r, "standup", w.clock.call_later)
+    sync.step()
+    w.hub.note_reader({"client_id": "c1"}, "dm")
+    w.hub.note_reader({"client_id": "c2"}, "")
+    ca.take()
+    w.send(a, "$To: visitor42 From: alice $<alice> hi there|")
+    assert w.hub.bridge.sent == [("alice", "ari_1", "visitor42", "hi there")]
+    assert ca.take() == []
+    w.send(a, "$To: oldapp From: alice $<alice> hello|")
+    assert len(w.hub.bridge.sent) == 1
+    assert ca.take() == ["$To: alice From: sublevels $<sublevels> oldapp is on the relay and "
+                         "can't receive private messages yet.|"]
+
+
+def test_only_the_connection_that_said_so_reads_room_dms():
+    """Kept by the one connection that said it (its pid): two open on the record, or a newer one
+    since, and the bot answers instead, so nothing goes where it can't be read."""
+    r = Registry()
+    r.client("c1", "visitor42", conns=[{"pid": "ari_1"}, {"pid": "ari_2"}])
+    w = World(HubConfig())
+    w.hub.bridge = Bridge()
+    a, ca = w.login("alice")
+    sync = Sync(w.hub, r, "standup", w.clock.call_later)
+    sync.step()
+    w.hub.note_reader({"client_id": "c1"}, "dm")  # two open: whose hello can't be told
+    assert w.hub.dm_readers == {}
+    r.client("c1", "visitor42", conns=[{"pid": "ari_1"}])
+    sync.step()
+    w.hub.note_reader({"client_id": "c1"}, "dm")
+    r.client("c1", "visitor42", conns=[{"pid": "ari_9"}])  # ari_1 went, ari_9 came, unheard
+    sync.step()
+    ca.take()
+    w.send(a, "$To: visitor42 From: alice $<alice> hi|")
+    assert w.hub.bridge.sent == []
+    assert "can't receive private messages yet" in ca.take()[0]
+    r.client("c1", "visitor42", active=False)  # the record leaves: its claim goes with it
+    sync.step()
+    assert "c1" not in w.hub.dm_readers

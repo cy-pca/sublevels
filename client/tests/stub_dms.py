@@ -24,7 +24,9 @@ cy-pca/nicotina's tests/stub_txwtf.py does for nicotina. Python's standard libra
 
 ada (id 1) has four conversations: 900 with grace (plaintext, three messages), 905 the group
 "Engine crew" (ada, grace, charles; plaintext, two messages), 901 with charles (end-to-end
-encrypted, two sealed messages from a device that isn't here) and 902 with mary (encrypted, empty). alice (id 5) has none with ada: the
+encrypted, two sealed messages from a device that isn't here) and 902 with mary (encrypted, empty).
+carol (id 8) has none with ada: the hub fixture's carol row (a DC proxy's) carries her account, for
+the Users tab's Message (alice's row is an NMDC user's, whom Message writes to over room DMs). alice (id 5) has none with ada: the
 hub fixture's alice row carries her account, for the Users tab's Message. ivy (id 6) has none at
 all. A request's token picks its user (TOKENS); --log FILE gets a JSON line per request.
 
@@ -41,7 +43,7 @@ from urllib.parse import parse_qs, urlsplit
 
 # The tests' own tokens for a stub: no secret (the stub runs on loopback for one test run).
 TOKENS = {"stub-dm-token-for-ada": "ada", "stub-dm-token-for-ivy": "ivy",
-          "stub-dm-token-for-alice": "alice"}
+          "stub-dm-token-for-carol": "carol"}
 USERS = {
     "ada": {"id": 1, "name": "Ada Lovelace"},
     "grace": {"id": 2, "name": "Grace Hopper"},
@@ -50,6 +52,7 @@ USERS = {
     "alice": {"id": 5, "name": "Alice Ball"},
     "ivy": {"id": 6, "name": "Ivy"},
     "nadia": {"id": 7, "name": "Nadia", "blocks_dms": True},
+    "carol": {"id": 8, "name": "Carol Shaw"},
 }
 CONVERSATIONS = [
     {"id": 900, "members": ["ada", "grace"], "created_at": "2026-10-20T10:00:00",

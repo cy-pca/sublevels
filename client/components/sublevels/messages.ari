@@ -1,6 +1,7 @@
-# messages.ari: the hub app's Messages (DM1, docs/CLIENT_DMS.md): the signed-in user's TX.WTF direct
-# messages. They are the one set of conversations (CALLS.md §4, C-D5): TX.WTF's conversations are
-# the store, and NMDC private messages join them later (DM2, DM3).
+# messages.ari: the hub app's Messages (docs/CLIENT_DMS.md): the signed-in user's TX.WTF direct
+# messages (DM1) and, for everyone, guests too, NMDC users' private messages (DM2, dm_nmdc.ari). They
+# are the one set of conversations (CALLS.md §4, C-D5): TX.WTF's conversations are the store, and
+# DM3 makes an NMDC user's the TX.WTF conversation too.
 #
 # It reads the TX.WTF session the app keeps with nicotina's components/session.ari (its subtree S,
 # sessions.site in the app; COMPONENTS.md 3.2): S.dm.rows, the conversations it polls (id, peer_id,
@@ -13,7 +14,10 @@
 # End-to-end encrypted conversations are the host's (the e2ee-* verbs, with --e2ee-store): the
 # fragment dm_e2ee.ari opens and seals them, which the app loads beside its session (a fragment has
 # requires: of its own; an imported library's would have to be the app's, which the page would
-# then warn about). Here an encrypted conversation is handed to it (dms.e2ee.cmd).
+# then warn about). Here an encrypted conversation is handed to it (dms.e2ee.cmd). NMDC users'
+# are the fragment dm_nmdc.ari's, for the room verbs it needs (a document with no relay has none):
+# their rows come from it (dms.nrows, dms.nunread, dms.nrev), and an "n:<pid>" conversation, its
+# messages sent and Message on an NMDC user's row are handed to it (dms.ncmd).
 #
 # Units:
 #   sl_messages_view   the conversations (a table: unread mark, who, last message) and the thread
@@ -24,9 +28,12 @@
 #                          new (the thread again when it's the one open; with TELL, a
 #                          notification for one while the tab isn't shown: not in the shell,
 #                          whose nicotina app notifies the same DMs), then one command off dms.cmd
-#   dms.cmd, dms.arg       what a widget asks for: open (dms.arg a conversation id), send
-#                          (dms.send its text), refresh, with (dms.arg a TX.WTF user id: the 1:1
-#                          with them, made if need be; hub.ari's Message), back
+#   dms.cmd, dms.arg       what a widget asks for: open (dms.arg a conversation id, or "n:<pid>"
+#                          for an NMDC user's), send (dms.send its text), refresh, with (dms.arg a
+#                          TX.WTF user id: the 1:1 with them, made if need be; hub.ari's
+#                          Message), nwith (dms.arg an NMDC user's nick), back. Signed out, the
+#                          NMDC ones only.
+#   dms.count              the unread conversations, both kinds ("" for none): Views › Messages
 #
 # The app's tabs are at ui.view: a notification's click shows Messages (ui.view "Messages").
 
@@ -152,16 +159,17 @@ functions: |
         (str-concat "Group: " (if (= name "") "(no name)" name) (if (= m "") "" (str-concat " (" m ")"))))
       (sl-dm-person S peer id)))
 
-  ; The list (dms.rows) from the session's conversations, the latest first as it keeps them.
-  (defun sl-dm-list (S)
-    (set n (try (int (sl-dm-sget (str-concat S ".dm.rows"))) (catch (e) 0)))
+  ; The list (dms.rows): the session's conversations, the latest first as it keeps them, while
+  ; signed in (IN); then the NMDC users' (dm_nmdc.ari's dms.nrows). dms.count counts the unread.
+  (defun sl-dm-list (S in)
+    (set rows (list))
+    (set unread 0)
+    (set n (if in (try (int (sl-dm-sget (str-concat S ".dm.rows"))) (catch (e) 0)) 0))
     (set fresh #f)
     (for i (range 0 n)
       (if (= (sl-dm-sget (str-concat "dms.convs." (sl-dm-sget (str-concat S ".dm.rows." (str i) ".id")) ".known")) "")
         (set fresh #t) #f))
     (if fresh (sl-dm-learn S) #f)
-    (set rows (list))
-    (set unread 0)
     (for i (range 0 n)
       (set r (str-concat S ".dm.rows." (str i)))
       (set id (sl-dm-id (sl-dm-sget (str-concat r ".id"))))
@@ -178,16 +186,26 @@ functions: |
                                               (if (= (sl-dm-sget (str-concat r ".encrypted")) "1")
                                                 "  · encrypted" ""))))))
         #f))
+    (set nn (try (int (sl-dm-sget "dms.nrows")) (catch (e) 0)))
+    (for i (range 0 nn)
+      (set r (str-concat "dms.nrows." (str i)))
+      (set rows (append rows (dict "id" (sl-dm-sget (str-concat r ".id")) "mark" (sl-dm-sget (str-concat r ".mark"))
+                                   "title" (sl-dm-sget (str-concat r ".title")) "at" (sl-dm-sget (str-concat r ".at"))))))
+    (set unread (+ unread (try (int (sl-dm-sget "dms.nunread")) (catch (e) 0))))
     (state-set-tree "dms.rows" rows)
     (state-set "dms.head"
       (if (= (length rows) 0) "No conversations yet: Message someone from the hub's Users tab."
         (str-concat (str (length rows)) (if (= (length rows) 1) " conversation" " conversations")
                     (if (> unread 0) (str-concat ", " (str unread) " unread") ""))))
+    (state-set "dms.count" (if (> unread 0) (str unread) ""))
     #t)
 
   ; Conversation ID, shown: its person or group, its messages oldest first, and the box to write in.
   ; An encrypted one goes to dm_e2ee.ari, which fills dms.thread itself.
   (defun sl-dm-open (S id)
+    (if (string.starts-with (sl-dm-text id) "n:")  ; an NMDC user's: dm_nmdc.ari's
+      (return (begin (state-set "dms.narg" (string.substring id 2 (string.length id)))
+                     (state-set "dms.ncmd" "open"))))
     (set id (sl-dm-id id))
     (if (= id "") (return #f))
     (if (= (sl-dm-sget (str-concat "dms.convs." id ".known")) "") (sl-dm-learn S) #f)
@@ -266,6 +284,8 @@ functions: |
     (set id (sl-dm-sget "dms.conv.id"))
     (set txt (string.trim (sl-dm-text txt)))
     (if (or (= id "") (= txt "")) (return #f))
+    (if (= (sl-dm-sget "dms.conv.kind") "nmdc")
+      (return (begin (state-set "dms.ntext" txt) (state-set "dms.ncmd" "send"))))
     (if (= (sl-dm-sget "dms.conv.encrypted") "1")
       (return (begin (state-set "dms.e2ee.text" txt) (state-set "dms.e2ee.id" id) (state-set "dms.e2ee.cmd" "send"))))
     (set r (sl-dm-post S (str-concat "/social/dm/conversations/" id "/messages") (dict "content" txt)))
@@ -332,58 +352,73 @@ functions: |
     (if (= cmd "open") (sl-dm-open S (sl-dm-sget "dms.arg")) #f)
     (if (= cmd "send") (begin (set txt (sl-dm-sget "dms.send")) (state-set "dms.send" "") (sl-dm-send S txt)) #f)
     (if (= cmd "with") (sl-dm-with S (sl-dm-sget "dms.arg")) #f)
+    (if (= cmd "nwith") (begin (state-set "dms.narg" (sl-dm-sget "dms.arg")) (state-set "dms.ncmd" "with")) #f)
     (if (= cmd "back") (begin (state-set-tree "dms.conv" (dict "id" "")) (state-set "dms.thread" "")) #f)
     (if (= cmd "refresh")
       (begin (state-set-tree "dms.convs" (dict)) (state-set "dms.sig" "") (sl-dm-look S)
              (if (!= (sl-dm-sget "dms.conv.id") "") (sl-dm-open S (sl-dm-sget "dms.conv.id")) #f))
       #f)
     #t)
-  ; Signed out: nothing of the account's is kept.
+  ; A command that is the NMDC conversations', which go on signed out.
+  (defun sl-dm-nmdc-cmd? (cmd)
+    (or (= cmd "nwith") (= cmd "back")
+        (and (= cmd "open") (string.starts-with (sl-dm-sget "dms.arg") "n:"))
+        (and (= cmd "send") (= (sl-dm-sget "dms.conv.kind") "nmdc"))))
+  ; Signed out: nothing of the account's is kept (the NMDC conversations aren't its).
   (defun sl-dm-reset ()
     (if (= (sl-dm-sget "dms.in") "") (return #f))
     (state-set "dms.in" "")
     (state-set "dms.sig" "")
     (state-set "dms.news_seq" "")
-    (state-set "dms.cmd" "")
-    (state-set "dms.arg" "")
-    (state-set "dms.send" "")
-    (state-set "dms.thread" "")
+    (if (not (sl-dm-nmdc-cmd? (sl-dm-sget "dms.cmd")))
+      (begin (state-set "dms.cmd" "") (state-set "dms.arg" "") (state-set "dms.send" "")) #f)
+    (if (!= (sl-dm-sget "dms.conv.kind") "nmdc")
+      (begin (state-set "dms.thread" "") (state-set "dms.draft" "") (state-set-tree "dms.conv" (dict "id" "")))
+      #f)
     (state-set "dms.error" "")
-    (state-set "dms.draft" "")
     (state-set "dms.e2ee.cmd" "")
     (state-set "dms.e2ee.id" "")
     (state-set "dms.e2ee.text" "")
     (state-set "dms.e2ee.read" "")
     (state-set-tree "dms.feed" (dict))
-    (state-set-tree "dms.rows" (list))
-    (state-set-tree "dms.conv" (dict "id" ""))
     (state-set-tree "dms.convs" (dict))
     (state-set-tree "dms.who" (dict))
     #t)
   (defun sl-dm-tick (S shown tell)
-    (if (!= (sl-dm-sget (str-concat S ".state")) "in")
-      (begin (if (!= (sl-dm-sget "dms.cmd") "") (state-set "dms.cmd" "") #f)  ; nothing waits
-             (return (sl-dm-reset))))
-    (if (= (sl-dm-sget "dms.in") "") (state-set "dms.in" "1") #f)
-    (if (= (sl-dm-sget (str-concat S ".busy")) "1") (return #f))  ; its rows are being written
-    (sl-dm-news S shown tell)
-    (if (!= (sl-dm-sget "dms.e2ee.read") "")
-      (begin (set rid (sl-dm-id (sl-dm-sget "dms.e2ee.read"))) (state-set "dms.e2ee.read" "")
-             (if (!= rid "") (sl-dm-read S rid (sl-dm-lm S rid)) #f))
-      #f)
-    ; the session's conversations changed: a look (news.next moves on each), a sign-in (gen), the
-    ; unread ones, or something here (dms.rev)
-    (set sig (string.join (list (sl-dm-sget (str-concat S ".me.id")) (sl-dm-sget (str-concat S ".gen"))
-                                (sl-dm-sget (str-concat S ".dm.n")) (sl-dm-sget (str-concat S ".news.next"))
-                                (sl-dm-sget (str-concat S ".dm.unread")) (sl-dm-sget "dms.rev")) "|"))
+    (set in (= (sl-dm-sget (str-concat S ".state")) "in"))
+    ; for dm_nmdc.ari: the hub's room (its mirror's), whether the tab shows, and whether the app
+    ; may post a notification
+    (set room (sl-dm-sget "sublevels.hubs.main.room"))
+    (if (!= (sl-dm-sget "dms.nroom_name") room) (state-set "dms.nroom_name" room) #f)
+    (if (!= (sl-dm-sget "dms.shown") (if shown "1" "")) (state-set "dms.shown" (if shown "1" "")) #f)
+    (if (!= (sl-dm-sget "dms.tell") (if tell "1" "")) (state-set "dms.tell" (if tell "1" "")) #f)
+    (if in
+      (begin
+        (if (= (sl-dm-sget "dms.in") "") (state-set "dms.in" "1") #f)
+        (if (= (sl-dm-sget (str-concat S ".busy")) "1") (return #f))  ; its rows are being written
+        (sl-dm-news S shown tell)
+        (if (!= (sl-dm-sget "dms.e2ee.read") "")
+          (begin (set rid (sl-dm-id (sl-dm-sget "dms.e2ee.read"))) (state-set "dms.e2ee.read" "")
+                 (if (!= rid "") (sl-dm-read S rid (sl-dm-lm S rid)) #f))
+          #f))
+      (sl-dm-reset))
+    ; the list again when the conversations change: a look of the session's (news.next moves on
+    ; each), a sign-in or out (gen), the unread ones, something here (dms.rev), the NMDC ones
+    ; (dms.nrev)
+    (set sig (string.join (list (if in "in" "out") (sl-dm-sget (str-concat S ".me.id"))
+                                (sl-dm-sget (str-concat S ".gen")) (sl-dm-sget (str-concat S ".dm.n"))
+                                (sl-dm-sget (str-concat S ".news.next")) (sl-dm-sget (str-concat S ".dm.unread"))
+                                (sl-dm-sget "dms.rev") (sl-dm-sget "dms.nrev")) "|"))
     (if (!= sig (sl-dm-sget "dms.sig"))
-      (begin (state-set "dms.sig" sig) (sl-dm-list S)) #f)
+      (begin (state-set "dms.sig" sig) (sl-dm-list S in)) #f)
     (set cmd (sl-dm-sget "dms.cmd"))
     (if (!= cmd "")
       (begin
         (state-set "dms.cmd" "")
-        (try (sl-dm-run S cmd)
-          (catch (e) (state-set "dms.error" (str-concat "Something went wrong: " (sl-dm-text (get-attr e "message")))))))
+        (if (or in (sl-dm-nmdc-cmd? cmd))  ; signed out, a TX.WTF one waits for nothing
+          (try (sl-dm-run S cmd)
+            (catch (e) (state-set "dms.error" (str-concat "Something went wrong: " (sl-dm-text (get-attr e "message"))))))
+          #f))
       #f)
     #t)
 
@@ -393,10 +428,9 @@ units:
     type: group
     id: "{id}_view"
     children:
-      - text: "Sign in to TX.WTF for your messages: they are your TX.WTF direct messages."
+      - text: "Sign in to TX.WTF for your TX.WTF messages. NMDC users' private messages are here either way."
         visible_when: (!= (state-get "{session}.state") "in")
       - type: group
-        visible_when: (= (state-get "{session}.state") "in")
         # the conversations beside the one shown, as the hub's chat has its users beside it
         layout: { kind: horizontal, col_widths: ["40%", "60%"] }
         children:
@@ -420,7 +454,9 @@ units:
                   - { text: "", bind: "dms.rows.{i}.mark" }
                   - { text: "", bind: "dms.rows.{i}.title" }
                   - { text: "", bind: "dms.rows.{i}.at" }
-              - { text: "", bind: dms.e2ee.line }
+              - text: ""
+                bind: dms.e2ee.line
+                visible_when: (= (state-get "{session}.state") "in")
           - type: group
             id: "{id}_thread"
             children:
