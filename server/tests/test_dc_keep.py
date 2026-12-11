@@ -1,6 +1,8 @@
 """What the hub keeps of each account's DC proxy (FU2, sublevels.dc.keep): its queue and its
-settings in the hub's database; downloads into TX.WTF storage going on while the client is away
-and after a restart (CLIENT_FILES Q1); the account's settings on every device."""
+settings in the hub's database, by TX.WTF user id; downloads into TX.WTF storage going on while the
+client is away and after a restart (CLIENT_FILES Q1), with the account checked and nothing shared
+meanwhile; the account's settings on every device. The #200 review's findings are tested here by
+name (B1, B2, S1-S6)."""
 
 import asyncio
 import time
@@ -11,11 +13,12 @@ from nmdc_fakes import World
 from sublevels.dc import files
 from sublevels.dc import proxy as X
 from sublevels.dc import tls
-from sublevels.dc.keep import Kept
+from sublevels.dc.keep import MAX_AGE, Kept
 from sublevels.dc.queue import Item, Queue
 from sublevels.nmdc import HubConfig
 
-JOE = {"id": "txwtf:42", "name": "joe", "account": "42"}
+JOE = {"id": "txwtf:42", "name": "Joe", "account": "42"}
+JOE_LOWER = {"id": "txwtf:77", "name": "joe", "account": "77"}  # another TX.WTF account (B1)
 TTH = "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCLNQ"
 
 
@@ -24,12 +27,27 @@ def cert(tmp_path_factory):
     return tls.ensure_cert(str(tmp_path_factory.mktemp("tls")))
 
 
-def world(cert, kept=None, **kw):
+class Store:
+    """The embedded TX.WTF's accounts, as the proxy checks them (storage.TxwtfStore.account)."""
+
+    def __init__(self):
+        self.users = {42: {"username": "Joe", "enabled": True},
+                      77: {"username": "joe", "enabled": True}}
+        self.asked = 0
+
+    async def account(self, user_id):
+        self.asked += 1
+        u = self.users.get(user_id)
+        return dict(u) if u else None
+
+
+def world(cert, kept=None, store=None, **kw):
     w = World(HubConfig(public_address="203.0.113.5:411", **kw))
     m = X.ProxyManager(w.hub, cert=cert[0], key=cert[1], clock=w.clock)
     m.listener, m.address, m.port = object(), "203.0.113.5:412", 412
     if kept is not None:
         m.kept = kept
+    m.store = store
     w.hub.dc = m
     return w, m
 
@@ -37,41 +55,6 @@ def world(cert, kept=None, **kw):
 def item(i, state="queued", **kw):
     it = Item(i, TTH, 1000, f"file{i}.flac", "/Downloads", ["alice", "bob"], state=state, **kw)
     return it.row()
-
-
-def test_the_queue_and_settings_outlive_a_restart(database):
-    k = Kept(database)
-    k.save_item("joe", "Joe", 42, item(1))
-    k.save_item("joe", "Joe", 42, item(2, state="done", result={"file_id": 7}))
-    k.save_item("joe", "Joe", 42, item(3, state="running"))
-    k.drop_item("joe", 2)
-    k.save_settings("joe", 42, downloads_folder="/Music", share_roots=[{"tag": "music",
-                                                                        "name": "Music"}])
-    k.save_item("ann", "ann", 7, item(1, state="failed", error="nobody has it"))
-    database.flush_sync()
-    again = Kept(database)
-    asyncio.run(again.load())
-    assert [r["id"] for r in again.queues["joe"]] == [1, 3]
-    assert again.queues["joe"][0]["sources"] == ["alice", "bob"]
-    assert again.settings["joe"] == {"user_id": 42, "downloads_folder": "/Music",
-                                     "share_roots": [{"tag": "music", "name": "Music"}]}
-    # only an account with a download still to do comes back at startup
-    assert again.pending() == {"joe": ("Joe", 42)}
-
-
-def test_a_restored_queue_takes_up_where_it_was():
-    class P:
-        key, account, user_id, manager = "joe", "joe", 42, None
-    q = Queue(P(), clock=time.monotonic)
-    left = q.restore([item(1), item(4, state="running", tries=2), item(5, state="done"),
-                      item(6, state="waiting")])
-    assert left == 3 and q.next_id == 7 and q.busy()
-    assert q.items[4].state == "queued" and q.items[4].tries == 2  # the attempt that was cut off
-    assert q.items[6].state == "queued"  # its wait is over
-    assert q.items[5].state == "done"
-    q2 = Queue(P(), clock=time.monotonic)
-    q2.restore([item(1, state="done"), item(2, state="failed")])
-    assert not q2.busy()
 
 
 def hold(monkeypatch):
@@ -85,30 +68,287 @@ def hold(monkeypatch):
     return gate
 
 
-def test_an_account_with_downloads_to_do_gets_its_proxy_back(cert, monkeypatch):
+def record_shares(monkeypatch):
+    shared = []
+    monkeypatch.setattr(X.Proxy, "set_roots", lambda self, roots: (shared.append(
+        (self.user_id, [r.tag for r in roots])), setattr(self, "roots", list(roots))))
+    return shared
+
+
+async def settle():
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+
+def stop_all(m):
+    for p in list(m.proxies.values()):
+        m.drop(p, "the test is over")
+
+
+# -- the database ---------------------------------------------------------------------------------
+
+def test_the_queue_and_settings_outlive_a_restart_by_user_id(database):
+    k = Kept(database)
+    k.save_item(42, "Joe", item(1))
+    k.save_item(42, "Joe", item(2, state="done", result={"file_id": 7, "url": "https://s3/x?sig"}))
+    k.save_item(42, "Joe", item(3, state="running"))
+    k.save_item(42, "Joe", item(4, state="failed", error="nobody has it"))
+    k.drop_item(42, 4)
+    k.save_item(77, "joe", item(1, state="done"))  # another account, the same folded nick
+    k.save_item(9, "old", item(1, created=time.time() - MAX_AGE - 60))  # its sources are gone
+    k.save_settings(42, "Joe", downloads_folder="/Music",
+                    share_roots=[{"tag": "music", "name": "Music"}])
+    database.flush_sync()
+    again = Kept(database)
+    assert asyncio.run(again.load())
+    # at startup only what is still to do (S6), each account's own
+    assert [r["id"] for r in again.queues[42]] == [1, 3] and 77 not in again.queues
+    assert again.next_ids == {42: 4, 77: 2, 9: 2}  # no new row reuses a kept id
+    assert again.settings[42] == {"username": "Joe", "downloads_folder": "/Music",
+                                  "share_roots": [{"tag": "music", "name": "Music"}]}
+    assert again.pending() == {42: "Joe"}  # the old one failed at load (S3)
+    database.flush_sync()
+    # the history, when the account's client opens its proxy; no presigned URL kept (S5)
+    new = asyncio.run(again.load_history(42))
+    assert [r["id"] for r in new] == [2] and new[0]["result"] == {"file_id": 7}
+    assert [r["id"] for r in again.queues[42]] == [1, 2, 3]
+    again.evict(42)
+    assert [r["id"] for r in again.queues[42]] == [1, 3]
+    third = Kept(database)
+    asyncio.run(third.load())
+    assert asyncio.run(third.load_history(9))[0]["state"] == "failed"
+
+
+def test_a_failed_read_writes_nothing_and_answers_not_ok(cert):
+    # S2: a failed read is never "nothing kept" (the client would bring a device's own)
+    class BadDb:
+        tries = 0
+
+        async def read(self, fn):
+            BadDb.tries += 1
+            raise OSError("transient")
+
+        def op(self, fn):
+            raise AssertionError("nothing is written over what the database holds")
+    k = Kept(BadDb())
+    assert not asyncio.run(k.load()) and not k.ok
+    assert k.save_settings(42, "Joe", downloads_folder="/x") is None
+    w, m = world(cert, kept=k, store=Store())
+    r = files.settings(w.hub, JOE)
+    assert r["ok"] is False and "can't read" in r["error"]
+    assert files.share(w.hub, JOE, "set", [{"tag": "music"}])["ok"] is False
+    r = files.queue(w.hub, JOE, "add", {"tth": TTH, "size": 1, "name": "a", "sources": ["alice"]})
+    assert r["ok"] is False and "can't read" in r["error"]
+    asyncio.run(m.tend())  # each sweep reads it again
+    assert BadDb.tries == 2
+
+
+def test_a_restored_queue_takes_up_where_it_was():
+    class P:
+        user_id, account, manager = 42, "Joe", None
+    q = Queue(P(), clock=time.monotonic)
+    left = q.restore([item(1), item(4, state="running", tries=2), item(5, state="done"),
+                      item(6, state="waiting")])
+    assert left == 3 and q.next_id == 7 and q.busy()
+    assert q.items[4].state == "queued" and q.items[4].tries == 2  # the attempt that was cut off
+    assert q.items[6].state == "queued"  # its wait is over
+    assert q.items[5].state == "done"
+    q.restore([item(4, state="done")])  # one already here stays as it is
+    assert q.items[4].state == "queued"
+    q2 = Queue(P(), clock=time.monotonic)
+    q2.restore([item(1, state="done"), item(2, state="failed")])
+    assert not q2.busy()
+
+
+# -- B1: one TX.WTF user's, never another's -------------------------------------------------------
+
+def test_joe_and_joe_are_two_accounts(cert, monkeypatch):
+    async def go():
+        hold(monkeypatch)
+        shared = record_shares(monkeypatch)
+        k = Kept()
+        k.save_item(42, "Joe", Item(1, TTH, 1000, "secret.pdf", "/Private", ["alice"],
+                                    state="done", result={"file_id": 9,
+                                                          "path": "/Private/secret.pdf"}).row())
+        k.save_settings(42, "Joe", downloads_folder="/Private",
+                        share_roots=[{"tag": "photos", "name": "Photos"}])
+        w, m = world(cert, kept=k, store=Store())
+        p, why = m.open(JOE_LOWER)
+        assert p.user_id == 77 and p.queue.list() == [] and shared == []
+        assert files.settings(w.hub, JOE_LOWER) == {"ok": True, "kept": False,
+                                                    "downloads_folder": "", "share_roots": []}
+        r = files.queue(w.hub, JOE_LOWER, "add", {"tth": TTH, "size": 5, "name": "b.flac",
+                                                  "sources": ["bob"]})
+        assert r["ok"] and k.queues[77][0]["name"] == "b.flac"
+        assert [x["name"] for x in k.queues[42]] == ["secret.pdf"]  # 42's untouched
+        # while 77's proxy holds the nick, 42 gets no proxy, and never 77's
+        p42, why = m.open(JOE)
+        assert p42 is None and "another account's proxy" in why
+        m.drop(p, "its client is gone")
+        p42, _ = m.open(JOE)
+        assert p42.user_id == 42 and [i["name"] for i in p42.queue.list()] == ["secret.pdf"]
+        assert shared == [(42, ["photos"])]
+        stop_all(m)
+    asyncio.run(go())
+
+
+def test_a_restored_proxy_is_never_handed_to_another_user(cert, monkeypatch):
+    async def go():
+        hold(monkeypatch)
+        shared = record_shares(monkeypatch)
+        k = Kept()
+        k.save_item(42, "Joe", item(1))
+        w, m = world(cert, kept=k, store=Store())
+        assert await m.restore() == 1
+        p77, why = m.open(JOE_LOWER)
+        assert p77 is None and "another account's proxy" in why
+        assert files.share(w.hub, JOE_LOWER, "set", [{"tag": "photos"}])["ok"] is False
+        assert shared == [] and m.proxies["joe"].user_id == 42
+        stop_all(m)
+    asyncio.run(go())
+
+
+# -- restore, away, and B2's checks ----------------------------------------------------------------
+
+def test_an_account_with_downloads_to_do_gets_its_proxy_back_away(cert, monkeypatch):
+    async def go():
+        hold(monkeypatch)
+        shared = record_shares(monkeypatch)
+        k = Kept()
+        k.save_item(42, "Joe", item(1))
+        k.save_item(7, "ann", item(1, state="done"))
+        k.save_settings(42, "Joe", share_roots=[{"tag": "music", "name": "Music"}])
+        store = Store()
+        w, m = world(cert, kept=k, store=store)
+        watcher, cw = w.login("watcher")
+        cw.take()
+        assert await m.restore() == 1 and store.asked == 1
+        p = m.proxies["joe"]
+        assert p.user_id == 42 and p.away and "ann" not in m.proxies
+        assert shared == []  # S1: nothing shared without its client
+        assert any(x.startswith("$MyINFO $ALL Joe ") for x in cw.take())  # listed for its sources
+        # S3: the first try waits for the NMDC users to reconnect
+        assert p.queue.items[1].state == "queued" and p.queue.pump() == 0
+        w.clock.advance(X.RESTORE_GRACE + 1)
+        assert p.queue.pump() == 1 and p.queue.items[1].tries == 1
+        # its client, back, takes the same proxy, and its share comes back
+        assert m.open(JOE)[0] is p and not p.away and shared == [(42, ["music"])]
+        stop_all(m)
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("user, why", [
+    (None, "gone"),
+    ({"username": "Joe", "enabled": False}, "disabled"),
+    ({"username": "Joseph", "enabled": True}, "renamed"),
+])
+def test_restore_checks_the_account_first(cert, user, why):
+    async def go():
+        k = Kept()
+        k.save_item(42, "Joe", item(1))
+        k.save_item(42, "Joe", item(2, state="waiting"))
+        store = Store()
+        if user is None:
+            del store.users[42]
+        else:
+            store.users[42] = user
+        w, m = world(cert, kept=k, store=store)
+        assert await m.restore() == 0 and not m.proxies
+        assert {r["state"] for r in k.queues[42]} == {"failed"}
+        assert all(why in r["error"] for r in k.queues[42])
+        assert k.pending() == {}
+    asyncio.run(go())
+
+
+def test_restore_leaves_a_nick_an_nmdc_user_holds_and_fails_a_banned_one(cert):
+    async def go():
+        k = Kept()
+        k.save_item(42, "Joe", item(1))
+        w, m = world(cert, kept=k, store=Store())
+        nmdc, _ = w.login("Joe")  # an NMDC user has the nick: a later round
+        assert await m.restore() == 0 and k.pending() == {42: "Joe"}
+        w.hub.close(nmdc, "gone")
+        w.hub.bans.add("nick", "joe", 3600, "testing", "op")
+        assert await m.restore() == 0
+        assert k.queues[42][0]["state"] == "failed" and "banned" in k.queues[42][0]["error"]
+    asyncio.run(go())
+
+
+def test_an_away_proxy_is_checked_and_dropped_when_its_account_is_disabled(cert, monkeypatch):
+    async def go():
+        hold(monkeypatch)
+        store = Store()
+        w, m = world(cert, kept=Kept(), store=store)
+        p, _ = m.open(JOE)
+        p.queue.restore([item(1)])
+        p.queue.pump()
+        w.clock.advance(X.IDLE + 1)
+        m.sweep()
+        assert p.away and m.proxies["joe"] is p  # its downloads go on without its client
+        store.users[42]["enabled"] = False
+        w.clock.advance(X.CHECK_EVERY)
+        m.sweep()
+        await settle()
+        assert "joe" not in m.proxies
+        assert m.kept.queues[42][0]["state"] == "failed"
+        assert "disabled" in m.kept.queues[42][0]["error"]
+    asyncio.run(go())
+
+
+# -- S1: sharing only with the client --------------------------------------------------------------
+
+def test_an_away_proxy_shares_nothing_until_its_client_is_back(cert, monkeypatch):
+    async def go():
+        hold(monkeypatch)
+        shared = record_shares(monkeypatch)
+        w, m = world(cert, kept=Kept(), store=Store())
+        assert files.share(w.hub, JOE, "set", [{"tag": "music", "name": "Music"}])["ok"]
+        p = m.proxies["joe"]
+        p.queue.restore([item(1)])
+        p.queue.pump()
+        w.clock.advance(X.IDLE + 1)
+        m.sweep()
+        assert p.away and p.roots == [] and p.index is None  # nothing served or searched
+        assert m.kept.settings[42]["share_roots"] == [{"tag": "music", "name": "Music"}]
+        m.touch(JOE)  # its client's whoami
+        assert not p.away and [r.tag for r in p.roots] == ["music"]
+        assert shared == [(42, ["music"]), (42, ["music"])]
+        stop_all(m)
+    asyncio.run(go())
+
+
+# -- S3: hub-wide bounds ------------------------------------------------------------------------------
+
+def test_away_proxies_and_their_downloads_are_capped_hub_wide(cert, monkeypatch):
     async def go():
         hold(monkeypatch)
         k = Kept()
-        k.save_item("joe", "joe", 42, item(1))
-        k.save_item("ann", "ann", 7, item(1, state="done"))
-        k.save_settings("joe", 42, downloads_folder="/Music")
-        w, m = world(cert, kept=k)
-        watcher, cw = w.login("watcher")
-        cw.take()
-        assert m.restore() == 1
-        p = m.proxies["joe"]
-        assert p.user_id == 42 and "ann" not in m.proxies
-        assert p.queue.items[1].state == "running" and p.queue.items[1].tries == 1  # going on
-        assert any(x.startswith("$MyINFO $ALL joe ") for x in cw.take())  # listed for its sources
-        assert m.open(JOE)[0] is p  # its client, back, takes the same proxy
-        m.drop(p, "the test is over")
+        store = Store()
+        for uid in range(100, 106):
+            store.users[uid] = {"username": f"user{uid}", "enabled": True}
+            k.save_item(uid, f"user{uid}", item(1))
+            k.save_item(uid, f"user{uid}", item(2))
+        w, m = world(cert, kept=k, store=store, dc_proxy_downloads=3)
+        m.away_max, m.away_downloads = 4, 5
+        assert await m.restore() == 4  # the rest wait for room
+        w.clock.advance(X.RESTORE_GRACE + 1)
+        for p in m.proxies.values():
+            p.queue.pump()
+        assert m.away_running() == 5
+        # a proxy whose client leaves while the away ones are at the cap waits for its client
+        p, _ = m.open(JOE)
+        p.queue.add(TTH, 1000, "a.flac", ["alice"])
+        w.clock.advance(X.IDLE + 1)
+        m.sweep()
+        assert "joe" not in m.proxies and m.kept.pending()[42] == "Joe"
+        stop_all(m)
     asyncio.run(go())
 
 
 def test_a_busy_proxy_outlives_its_client_and_an_idle_one_doesnt(cert, monkeypatch):
     async def go():
         hold(monkeypatch)
-        w, m = world(cert, kept=Kept())
+        w, m = world(cert, kept=Kept(), store=Store())
         p, _ = m.open(JOE)
         p.queue.restore([item(1)])
         p.queue.pump()
@@ -116,7 +356,7 @@ def test_a_busy_proxy_outlives_its_client_and_an_idle_one_doesnt(cert, monkeypat
         w.clock.advance(X.IDLE + 1)
         m.sweep()
         assert "joe" in m.proxies and "ann" not in m.proxies
-        m.drop(p, "the test is over")  # (its kept row still says running: the next proxy resumes it)
+        stop_all(m)
         m.kept = Kept()
         p2, _ = m.open(JOE)
         p2.queue.restore([item(2, state="done")])
@@ -126,46 +366,56 @@ def test_a_busy_proxy_outlives_its_client_and_an_idle_one_doesnt(cert, monkeypat
     asyncio.run(go())
 
 
+def test_switching_the_proxy_off_and_on_brings_back_the_downloads_to_do(cert, monkeypatch):
+    async def go():
+        hold(monkeypatch)
+        w, m = world(cert, kept=Kept(), store=Store())
+        p, _ = m.open(JOE)
+        p.queue.add(TTH, 1000, "a.flac", ["alice"])
+        p.queue.pump()
+        w.hub.set_setting("dc_proxy", False)
+        assert "joe" not in m.proxies
+        assert await m.restore() == 0  # not while it's off
+        w.hub.set_setting("dc_proxy", True)
+        await settle()
+        p2 = m.proxies["joe"]
+        assert p2 is not p and p2.away and p2.queue.items[1].state == "queued"
+        stop_all(m)
+    asyncio.run(go())
+
+
+# -- settings, and S4's bounds --------------------------------------------------------------------
+
 def test_the_settings_are_the_accounts_on_every_device(cert):
-    w, m = world(cert, kept=Kept())
+    w, m = world(cert, kept=Kept(), store=Store())
     r = files.settings(w.hub, JOE)
     assert r == {"ok": True, "kept": False, "downloads_folder": "", "share_roots": []}
     r = files.settings(w.hub, JOE, "set", {"downloads_folder": "Music//Pink Floyd/"})
     assert r["ok"] and r["kept"] and r["downloads_folder"] == "/Music/Pink Floyd"
     assert not files.settings(w.hub, JOE, "set", {"downloads_folder": "/a/../b"})["ok"]
     assert files.settings(w.hub, {"id": "guest:x", "name": "g"})["ok"] is False
-    # from another device (another principal of the same account): the same settings
-    other = {"id": "txwtf:42", "name": "joe", "account": "42"}
+    other = {"id": "txwtf:42", "name": "Joe", "account": "42"}  # another device
     assert files.settings(w.hub, other)["downloads_folder"] == "/Music/Pink Floyd"
+    # a hub with no TX.WTF storage to download into keeps no folder
+    w2, m2 = world(cert, kept=Kept(), store=None)
+    r = files.settings(w2.hub, JOE, "set", {"downloads_folder": "/Music"})
+    assert r["ok"] is False and "storage" in r["error"]
 
 
-def test_the_share_roots_are_kept_and_shared_again_when_the_proxy_starts(cert, monkeypatch):
-    shared = []
-    monkeypatch.setattr(X.Proxy, "set_roots", lambda self, roots: (shared.append(
-        [(r.tag, r.name) for r in roots]), setattr(self, "roots", list(roots))))
-    w, m = world(cert, kept=Kept())
-    m.store = object()  # a TX.WTF to share from (set_roots is the fake above)
-    r = files.share(w.hub, JOE, "set", [{"tag": "music", "name": "Music"}])
-    assert r["ok"] and m.kept.settings["joe"]["share_roots"] == [{"tag": "music", "name": "Music"}]
-    m.drop(m.proxies["joe"], "its client is gone")
-    shared.clear()
-    p, _ = m.open(JOE)  # from any device: the account's share comes back
-    assert shared == [[("music", "Music")]]
-    assert files.settings(w.hub, JOE)["share_roots"] == [{"tag": "music", "name": "Music"}]
-
-
-def test_switching_the_proxy_off_and_on_brings_back_the_downloads_to_do(cert, monkeypatch):
-    async def go():
-        hold(monkeypatch)
-        w, m = world(cert, kept=Kept())
-        p, _ = m.open(JOE)
-        p.queue.add(TTH, 1000, "a.flac", ["alice"])
-        p.queue.pump()
-        w.hub.set_setting("dc_proxy", False)
-        assert "joe" not in m.proxies
-        assert m.restore() == 0  # not while it's off
-        w.hub.set_setting("dc_proxy", True)
-        p2 = m.proxies["joe"]
-        assert p2 is not p and p2.queue.items[1].state == "running"
-        m.drop(p2, "the test is over")
-    asyncio.run(go())
+def test_what_a_user_sends_is_bounded_before_it_is_kept(cert):
+    # S4: a 70 kB nick or tag never reaches a TEXT column
+    w, m = world(cert, kept=Kept(), store=Store())
+    r = files.queue(w.hub, JOE, "add", {"tth": TTH, "size": 1, "name": "a",
+                                        "sources": ["n" * 70000]})
+    assert r["ok"] is False and "64 characters" in r["error"]
+    r = files.share(w.hub, JOE, "set", [{"tag": "t" * 70000, "name": "x"}])
+    assert r["ok"] is False and "128 characters" in r["error"]
+    r = files.share(w.hub, JOE, "set", [{"tag": "music", "name": "n" * 300}])
+    assert r["ok"] is False and "255 characters" in r["error"]
+    it = Item(1, TTH, 1, "a", "/D", ["s"] * 40, error="e" * 9999,
+              failed={f"x{i}" * 50: "why" * 200 for i in range(40)})
+    row = it.row()
+    assert len(row["sources"]) == 16 and len(row["error"]) == 500
+    assert len(row["failed"]) == 16 and all(len(k) <= 64 and len(v) <= 200
+                                            for k, v in row["failed"].items())
+    assert m.kept.queues == {}

@@ -1,7 +1,8 @@
 # The hub app's Files tab: a redesign (FU1 to FU5)
 
 Status: FU1 BUILT (2026-12-11; §3.1 says where it differs from this plan), agreed by Joe on
-2026-12-11. FU2 to FU5 PROPOSED; Q1 is open. Joe, 2026-12-10: "the NMDC file download and share UI
+2026-12-11. FU2a BUILT (cy-pca/sublevels#200); FU2b, FU2c and FU3 to FU5 PROPOSED. Q1 is decided
+(§4). Joe, 2026-12-10: "the NMDC file download and share UI
 needs a lot of work, it's basically unusable right now". This plan comes from a survey of
 cy-pca/sublevels main at ea3029c, with renders of the current view at 80x24, 120x40 and in the
 900x620 app window. The download machinery underneath (D20 F1 and F2, [FILES.md](FILES.md)) works;
@@ -91,14 +92,20 @@ Rules for all of them:
      active sources.
    - Results served incrementally (`results_since`), then pushed as events (P5).
    - Q1 is answered (§4). In three parts:
-     - **FU2a (built):** the queue and settings kept per account, downloads into TX.WTF storage
-       going on while the client is away, proxies of accounts with downloads to do started again at
-       startup, and `sublevels.files.settings`. The client takes the account's settings from the
-       hub, and a device's own (FU1 kept them per device) only once, for an account with none kept.
-       FU1's "send the roots again after a gap" is gone: the hub shares them itself whenever the
-       account's proxy starts.
-     - **FU2b:** partial files resumed across attempts and restarts; pause, resume, priority and
-       move; cumulative bytes, rate, times and active sources; the client's controls for them.
+     - **FU2a (built):** the queue and settings kept per account, by TX.WTF user id. Downloads
+       into TX.WTF storage go on while the client is away, and the proxies of accounts with
+       downloads to do start again at startup, each account checked first. Adds
+       `sublevels.files.settings`. The client takes the account's settings from the hub; for an
+       account with none kept, a device brings only its download folder, once (FU1 kept it per
+       device). FU1's "send the roots again after a gap" is gone: the hub shares them again itself
+       whenever the account's client opens its proxy, and shares nothing while the client is away
+       (FILES §2.3).
+     - **FU2b:** partial files resumed across attempts and restarts (today a partial file is
+       deleted when its attempt ends, so a restored download starts from zero; orphaned `.part`
+       files from a crash are to be swept at startup); pause, resume, priority and move;
+       cumulative bytes, rate, times and active sources; the client's controls for them. Also
+       there: a crash after the file is stored but before "done" is written downloads it again,
+       a duplicate charged to the quota twice.
      - **FU2c:** `results_since`, then events.
 3. **FU3: browsing** (hub and client).
    - `sublevels.files.list {user, base}`, paged under the 1 MiB room-call cap. The pieces exist:
@@ -148,15 +155,11 @@ tvision, and in arigl's 900x620 window. Where it differs from §2:
   menu; Pause, Priority and the priority column (FU2); Add from a list of your tags, Refresh, and
   "indexing 412 of 2,000" (FU4: the hub says only whether it is building). Share my downloads is in.
 - **The 90 s gap** happens only when the client stops calling the hub: `whoami` touches the proxy
-  every 30 s, so a sleeping laptop, a hidden browser tab or a hub restart does it. The client reads
-  the share every 60 s while it shares something (on first opening Files too). Share roots are kept
-  per device but shared per account, so it sends its roots again only when the hub has none *after
-  a gap of its own*: its first `whoami`, one more than 90 s after the last, or a relay that dropped.
-  It then says so ("Sharing Music again after reconnecting.", and a notification). Without a gap
-  the hub's roots are the account's (another device may have changed them), and this device takes
-  them as its own, so it never puts back what was taken away. A failed send is not marked sent.
-  Until FU2 keeps them per account, a device that starts with roots another device has since
-  removed shares them again, and says so.
+  every 30 s, so a sleeping laptop, a hidden browser tab or a hub restart does it. FU1 sent a
+  device's roots again after such a gap; FU2a removed that. The hub keeps the account's roots
+  (by TX.WTF user id) and shares them again itself whenever the account's client opens its proxy,
+  and only while the client is there (FILES §2.3). The client reads the share every 5 s on the
+  Share tab, and once on first opening Files.
 - **Steps.** An `on:` action may take 5000 steps, and a call of a document's function about 30.
   Rebuilding 500 results took about 460 000. So actions only ask the hub or TX.WTF and mark what
   changed, and the app's `on_tick` rebuilds: a results poll whose answer is unchanged (by its
@@ -168,8 +171,12 @@ tvision, and in arigl's 900x620 window. Where it differs from §2:
 - **Finished** shows times in UTC (the header says so), and the newest 200 files, saying "the newest
   200 of N" when TX.WTF has more. "N finished" in the main window counts this session's finished
   downloads, until Finished is opened.
-- **Clear from list** is kept per device, as the other Files settings are (`prefs.files_cleared`,
-  under the hub's 256 characters a value: every file up to an id, and the last 30 cleared).
+- **Clear from list** is kept per device (`prefs.files_cleared`, under the hub's 256 characters a
+  value: every file up to an id, and the last 30 cleared). The download folder and the share roots
+  are the account's since FU2a, kept on the hub (`sublevels.files.settings`, `sublevels.files.share`)
+  and the same on every device. The first device to load them after the upgrade brings only its
+  download folder, then clears its own copies. A device's old share roots are never brought: the
+  user is told to set them again, since they could share files the user stopped sharing elsewhere.
 
 ## 4. Questions
 

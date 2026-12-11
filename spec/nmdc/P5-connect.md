@@ -79,6 +79,15 @@ advertise or forward ACTM in M1.
   (transfix/libcvc#1657).
   - **Lifetime:** the proxy is created on the client's first `sublevels.files.*` call, and dropped
     90 s after the client's last call. `sublevels.whoami` and the files calls count as calls.
+    While a download into the account's TX.WTF storage is still to do, it stays "away" instead
+    (FU2, CLIENT_FILES Q1; the rules are in FILES §2.3):
+    - It shares nothing until its client is back.
+    - Its account is checked every minute.
+    - At most 32 proxies are away at once, with 4 downloads among them.
+    - At startup the hub starts one for each account with such a download.
+  - **One account's:** a proxy is one TX.WTF user id's. A principal of another user never gets it,
+    even when its username folds to the same nick (TX.WTF's `Joe` and `joe`); while one is listed,
+    the other's call is refused.
   - **In `$MyINFO`** (P2 §5) it is **active**:
   - tag `M:A`;
     - its slots, from the client's settings (`S:` in the tag);
@@ -162,8 +171,8 @@ bytes.
 | `sublevels.files.list` | client | `{user, base?}` | From a participant: their `files.xml.bz2` from the share index. From an NMDC user: fetched by the proxy (P8 `list`). |
 | `sublevels.files.offer` | client | `{to, tth, start, length, type?}` | Checks that the holder is online and shares that TTH, and that the caller may download. Answers `{offer, expires}` (60 s), and sends the holder an event `{offer, from, tth, start, length, type}`. The holder then opens an X8 relay stream to the caller, tagged with `offer`, and the hub's `@stream_admit` lets only that stream through. `type` is `file` (the default) or `tthl`. Under §2.7, a direct offer is `{candidates, keyprint}` instead, address candidates for a TLS connection keyed to the device. FILES §2.8. |
 | `sublevels.files.queue` | client | `{op, …}` | Downloads that the proxy runs (NMDC sources). They are kept with the account in the hub's database, and a download into TX.WTF storage goes on while the client is away and after a restart (FU2, CLIENT_FILES Q1). |
-| `sublevels.files.share` | client | `get`, or `set [{tag, name}]` | The account's share roots, kept with it and shared again whenever its proxy starts (FU2). |
-| `sublevels.files.settings` | client | `get`, or `set {downloads_folder}` | The account's other proxy settings, the same on every device (FU2); `kept` says whether it has any yet. |
+| `sublevels.files.share` | client | `get`, or `set [{tag, name}]` | The account's share roots: a tag at most 128 characters, a name at most 255. They are kept with the TX.WTF account and shared again whenever its client opens its proxy, and only while the client is there (FU2). |
+| `sublevels.files.settings` | client | `get`, or `set {downloads_folder}` | The TX.WTF account's other proxy settings, the same on every device (FU2). `kept` says whether it has any yet; `ok: false` while the hub can't read what it keeps. |
 
 **End-to-end encryption.** Each stream is end-to-end encrypted (X9, transfix/libcvc
 docs/roadmap/RELAY_STREAMS.md):

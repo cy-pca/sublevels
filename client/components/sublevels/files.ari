@@ -45,12 +45,12 @@
 #                              again whenever its proxy starts, on whichever device they were set.
 #   (sl-files-share-load)      what the hub shares for this account now
 #   (sl-files-settings-load)   the account's download folder and share roots from the hub (FU2);
-#                              an account with none kept yet takes this device's own, once (FU1
-#                              kept them per device)
+#                              an account with none kept yet takes this device's download folder,
+#                              once (FU1 kept it per device), never its share
 #   (sl-files-job OP TB) (sl-files-work)   a job over TB's selection, and its next step
 #   (sl-files-folder-save)     the download folder, the account's (FU2)
 #   (sl-files-prefs-load)      this device's own settings: what Finished forgets, and the folder
-#                              and roots FU1 kept here, for an account the hub has none for
+#                              and roots FU1 kept here (cleared once the hub keeps the account's)
 #   (sl-files-tick)            from the app's on_tick: results, the queue, sharing, Finished
 #
 # Keys: files.tab (the sub-tab); files.res, files.tx, files.fin (each a paged_table prefix: .sort,
@@ -769,10 +769,15 @@ functions: |
   ;; ── Settings: the account's on the hub (FU2), and this device's own ──
 
   ; The account's download folder and share roots (sublevels.files.settings). An account the hub
-  ; keeps none for yet takes this device's own once, as FU1 kept them per device; after that the
-  ; hub's are the truth, so a device's old ones never come back.
+  ; keeps none for yet takes this device's download folder once, as FU1 kept it per device, and
+  ; the device's copies are cleared. A device's old share roots are never brought: sharing from
+  ; them could expose files the user stopped sharing elsewhere, so the user is told to set them
+  ; again. A hub that can't answer (an older hub, a failed read) is asked again less and less
+  ; often, up to every 5 minutes.
   (defun sl-files-settings-load ()
-    (state-set "files.next_settings" (str (+ (time-now) 10.0)))
+    (set n (+ 1 (sl-files-num (state-get "files.settings_tries"))))
+    (state-set "files.settings_tries" (str n))
+    (state-set "files.next_settings" (str (+ (time-now) (if (> n 30) 300.0 (* 10.0 n)))))
     (set r (try (sl-files-call "sublevels.files.settings" (list "get")) (catch (e) #f)))
     (if (or (not r) (not (sl-files-of r "ok" #f))) (return #f))
     (if (get-attr r "kept")
@@ -783,11 +788,20 @@ functions: |
         (set f (sl-files-text (state-get "files.device_folder")))
         (set sh (sl-files-text (state-get "files.device_share")))
         ; even with nothing to bring, the account's settings are kept from now on
-        (try (sl-files-call "sublevels.files.settings"
-               (list "set" (if (= f "") (dict) (dict "downloads_folder" f))))
-             (catch (e) #f))
-        (if (!= f "") (state-set "edit.files.folder" f) #f)
-        (if (!= sh "") (sl-files-share-set sh) #f)))
+        (set r (try (sl-files-call "sublevels.files.settings"
+                      (list "set" (if (= f "") (dict) (dict "downloads_folder" f))))
+                    (catch (e) #f)))
+        (if (or (not r) (not (sl-files-of r "ok" #f))) (return #f))
+        (if (!= (get-attr r "downloads_folder") "") (state-set "edit.files.folder" (get-attr r "downloads_folder")) #f)
+        (if (!= f "") (sl-files-pref-save "downloads_folder" "") #f)
+        (if (!= sh "")
+          (begin
+            (sl-files-pref-save "share_roots" "")
+            (state-set "files.note" (str-concat "This device used to share " sh
+              ". Sharing is set for your account now, on every device: set it again in Share if you still want it.")))
+          #f)
+        (state-set "files.device_folder" "")
+        (state-set "files.device_share" "")))
     (state-set "files.settings_loaded" "1")
     #t)
 

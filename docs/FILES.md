@@ -126,8 +126,18 @@ and share size, and the TLS flag. The proxy does everything the client can't do 
     never go to private, loopback or metadata ranges, and the #92 SSRF rules apply.
   - Rate, slot and bandwidth limits are per account. A proxy lives while its client's hub session
     does, and longer while a download into the account's TX.WTF storage is still to do (FU2,
-    CLIENT_FILES Q1): its queue and settings are kept in the hub's database, and it is started
-    again at startup for such a download.
+    CLIENT_FILES Q1). Its queue and settings are kept in the hub's database by TX.WTF user id (two
+    TX.WTF accounts can fold to one nick), and it is started again at startup for such a download.
+  - **A proxy without its client** ("away", FU2) only finishes those downloads:
+    - It shares nothing. Its roots stay kept with the account and are shared again when its client
+      opens the proxy (Joe's Q1 covers downloads only; sharing while away would be his call).
+    - Its account is checked when it starts and every minute: the TX.WTF user exists, is enabled
+      and still has that username, and the nick isn't banned here. On a failure the proxy is
+      dropped and its downloads fail.
+    - At most 32 proxies are away at once, with 4 downloads among them hub-wide. One whose client
+      leaves when there's no room waits for its client.
+    - A restored proxy waits 2 minutes before its first try, for the NMDC users to reconnect. A
+      download still to do after 7 days fails.
   - It isn't a general TCP tunnel. It speaks only P8.
 - **Analytics (D14):** the bytes go into `bytes.relay` with `mode=proxy`, plus transfers and
   failures.

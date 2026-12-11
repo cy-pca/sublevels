@@ -74,6 +74,8 @@ functions: |
   ; The fakes: what the hub answers each call (fv.* say how), and what TX.WTF answers. Each call is
   ; counted at fv.n.<what>.
   (defun fv-count (k) (state-set (str-concat "fv.n." k) (str (+ 1 (sl-files-int (state-get (str-concat "fv.n." k)))))))
+  ; this device's prefs (sublevels.guest_settings_set), recorded at fv.pref.<k>
+  (defun sl-files-pref-save (k v) (fv-count "pref_save") (state-set (str-concat "fv.pref." k) v) #t)
   (defun sl-files-call (name args)
     (if (= (state-get "fv.relay_down") "1") (error "room-call: the relay closed this host's connection") #f)
     (set op (if (> (length args) 0) (nth args 0) ""))
@@ -86,6 +88,8 @@ functions: |
             (dict "ok" #f "error" (state-get "fv.fail_text"))
             (dict "ok" #t "items" (list))))
         (if (= name "sublevels.files.settings")
+          (if (= (state-get "fv.settings_fail") "1")
+            (dict "ok" #f "error" "the hub can't read its kept download settings right now: try again shortly")
           (begin
             (fv-count (str-concat "settings_" op))
             (if (= op "set")
@@ -94,7 +98,7 @@ functions: |
                        (state-set "fv.folder" (get-attr (nth args 1) "downloads_folder")) #f)) #f)
             (dict "ok" #t "kept" (= (state-get "fv.kept") "1")
                   "downloads_folder" (sl-files-text (state-get "fv.folder"))
-                  "share_roots" (sl-files-json (state-get "fv.share_roots") (list))))
+                  "share_roots" (sl-files-json (state-get "fv.share_roots") (list)))))
         (if (= name "sublevels.files.share")
           (begin
             (fv-count (str-concat "share_" op))
@@ -408,27 +412,58 @@ tests:
     (assert (= (state-get "edit.files.folder") "/Music") (state-get "edit.files.folder"))
     (assert (= (state-get "edit.files.share") "music=Music") (state-get "edit.files.share"))
     (assert (= (state-get "fv.n.settings_set") "0") "a device's own never replace the account's")
-  an_account_with_none_kept_takes_this_devices_once: |
-    ; the account has no settings on the hub yet: this device's (kept per device in FU1) go there,
-    ; once; the next device finds them kept
+  an_account_with_none_kept_takes_this_devices_folder_once: |
+    ; the account has no settings on the hub yet: this device's download folder (kept per device
+    ; in FU1) goes there, once, and the device's copies are cleared. Its old share roots never go
+    ; (#200 review, S2): the user is told to set them again.
     (state-set "fv.kept" "")
     (state-set "fv.folder" "")
     (state-set "fv.share_roots" "[]")
     (state-set "files.device_folder" "/Old")
     (state-set "files.device_share" "photos=My Photos")
     (state-set "fv.n.share_set" "0")
+    (state-set "fv.n.pref_save" "0")
     (assert (sl-files-settings-load))
     (assert (= (state-get "fv.folder") "/Old") (state-get "fv.folder"))
-    (assert (= (state-get "fv.n.share_set") "1") "the roots went to the hub")
-    (assert (= (state-get "edit.files.share") "photos=My Photos") (state-get "edit.files.share"))
+    (assert (= (state-get "edit.files.folder") "/Old") (state-get "edit.files.folder"))
+    (assert (= (state-get "fv.n.share_set") "0") "a device's roots are never shared again by themselves")
+    (assert (string.contains (state-get "files.note") "used to share photos=My Photos") (state-get "files.note"))
+    (assert (= (state-get "fv.pref.downloads_folder") "") "the device's folder is cleared")
+    (assert (= (state-get "fv.pref.share_roots") "") "the device's roots are cleared")
+    (assert (= (state-get "fv.n.pref_save") "2"))
+    (assert (= (state-get "files.device_folder") ""))
     (assert (= (state-get "fv.kept") "1"))
     (state-set "files.device_share" "videos")
     (assert (sl-files-settings-load))
-    (assert (= (state-get "fv.n.share_set") "1") "only once")
+    (assert (= (state-get "fv.n.share_set") "0") "only once, and never the roots")
     (state-set "fv.kept" "")
     (state-set "files.device_folder" "")
     (state-set "files.device_share" "")
     (state-set "fv.n.settings_set" "0")
+    (state-set "fv.n.pref_save" "0")
     (assert (sl-files-settings-load))
     (assert (= (state-get "fv.n.settings_set") "1") "nothing to bring: the account's are kept from now on")
+    (assert (= (state-get "fv.n.pref_save") "0") "nothing to clear")
+  a_hub_that_cant_answer_is_asked_again_less_often: |
+    ; a failed read on the hub is ok:false, never "nothing kept": no device's folder goes then, and
+    ; the client asks again, 10 s later, then 20 s, up to every 5 minutes (an older hub, too)
+    (state-set "fv.kept" "")
+    (state-set "fv.settings_fail" "1")
+    (state-set "files.device_folder" "/Old")
+    (state-set "files.settings_tries" "")
+    (state-set "files.settings_loaded" "")
+    (state-set "fv.n.settings_set" "0")
+    (set t0 (time-now))
+    (assert (not (sl-files-settings-load)))
+    (assert (= (state-get "fv.n.settings_set") "0") "nothing brought while the hub can't read")
+    (assert (!= (state-get "files.settings_loaded") "1"))
+    (assert (< (- (sl-files-num (state-get "files.next_settings")) t0) 11.0))
+    (assert (not (sl-files-settings-load)))
+    (assert (> (- (sl-files-num (state-get "files.next_settings")) t0) 19.0))
+    (state-set "files.settings_tries" "40")
+    (assert (not (sl-files-settings-load)))
+    (assert (< (- (sl-files-num (state-get "files.next_settings")) t0) 301.0))
+    (state-set "fv.settings_fail" "")
+    (assert (sl-files-settings-load))
+    (assert (= (state-get "fv.folder") "/Old"))
     (state-set "edit.files.share" "music=Music, photos-from-the-2019-family-trip=Family trip (2019), sublevels:downloads=Downloads")

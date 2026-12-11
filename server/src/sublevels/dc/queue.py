@@ -6,10 +6,16 @@ attempt that fails for a reason that may pass (no slot, no connection, a broken 
 §2.3's backoff (60 s, doubling to 10 minutes) and is tried again, up to ``MAX_TRIES``; one that
 can't succeed from these sources (none has the file, bad data, too old a client, no room) fails.
 
-The queue is kept in the hub's database (keep.py, FU2): each change of an item is written through,
-and a proxy starting takes its account's rows back (:meth:`Queue.restore`). Since every download
-goes into TX.WTF storage, the proxy is kept while one is still to do (:meth:`Queue.busy`), with or
-without its client, and comes back at startup (CLIENT_FILES Q1).
+The queue is kept in the hub's database (keep.py, FU2), by the account's TX.WTF user id: each
+change of an item is written through, and a proxy starting takes its account's rows back
+(:meth:`Queue.restore`). Since every download goes into TX.WTF storage, the proxy is kept while one
+is still to do (:meth:`Queue.busy`), with or without its client, and comes back at startup
+(CLIENT_FILES Q1). Without its client it waits ``hold_until`` after a restart (NMDC users reconnect
+first) and shares the hub-wide ``AWAY_DOWNLOADS`` (proxy.py); a download waiting longer than
+keep.MAX_AGE fails.
+
+What a user sends is bounded before it is kept: a file name (255 bytes), a folder (512
+characters), at most 16 sources of at most ``NICK_MAX`` characters.
 """
 
 from __future__ import annotations
@@ -27,6 +33,7 @@ log = logging.getLogger("sublevels.dc")
 
 MAX_ITEMS = 200
 MAX_TRIES = 5
+NICK_MAX = 64  # a source's nick (as participants.nick_safe bounds ours)
 KEEP_DONE = 100  # finished and failed items kept for the client to see
 RETRY = frozenset({"maxedout", "connect", "protocol"})
 
@@ -52,11 +59,14 @@ class Item:
     task: asyncio.Task | None = field(default=None, repr=False)
 
     def row(self) -> dict:
-        """What the hub keeps of it (keep.py): a running attempt is queued again on a restore."""
+        """What the hub keeps of it (keep.py): a running attempt is queued again on a restore. The
+        stored file's URL isn't kept: on an S3 backend it is a presigned link (#200 review, S5)."""
         return {"id": self.id, "tth": self.tth, "size": self.size, "name": self.name,
-                "folder": self.folder, "sources": list(self.sources), "state": self.state,
-                "tries": self.tries, "added_at": self.created, "error": self.error,
-                "failed": dict(self.failed), "result": dict(self.result)}
+                "folder": self.folder, "sources": list(self.sources)[:16], "state": self.state,
+                "tries": self.tries, "added_at": self.created, "error": str(self.error)[:500],
+                "failed": {str(k)[:NICK_MAX]: str(v)[:200]
+                           for k, v in list(self.failed.items())[:16]},
+                "result": {k: v for k, v in self.result.items() if k != "url"}}
 
     @classmethod
     def from_row(cls, r: dict) -> "Item":
@@ -93,20 +103,22 @@ class Queue:
     def _keep(self, it: Item) -> None:
         kept = self._kept()
         if kept is not None:
-            kept.save_item(self.proxy.key, self.proxy.account, self.proxy.user_id, it.row())
+            kept.save_item(self.proxy.user_id, self.proxy.account, it.row())
 
     def _forget(self, item_id: int) -> None:
         kept = self._kept()
         if kept is not None:
-            kept.drop_item(self.proxy.key, item_id)
+            kept.drop_item(self.proxy.user_id, item_id)
 
     def restore(self, rows: list[dict]) -> int:
         """The account's kept rows back into the queue (an attempt that was running is queued
-        again); returns how many are still to do."""
+        again; one already here stays as it is); returns how many are still to do."""
         for r in rows:
             try:
                 it = Item.from_row(r)
             except (KeyError, TypeError, ValueError):
+                continue
+            if it.id in self.items:
                 continue
             it.added = self.clock() - max(0.0, time.time() - it.created)  # on this clock
             self.items[it.id] = it
@@ -117,6 +129,19 @@ class Queue:
         """Whether a download is still to do: then the proxy is kept, its client there or not."""
         return any(it.state in ("queued", "running", "waiting") for it in self.items.values())
 
+    def fail_all(self, why: str) -> int:
+        """Every download still to do fails with WHY (the account didn't pass its check)."""
+        n = 0
+        for it in self.items.values():
+            if it.state in ("queued", "running", "waiting"):
+                if it.task is not None:
+                    it.task.cancel()
+                    it.task = None
+                it.state, it.error = "failed", why
+                self._keep(it)
+                n += 1
+        return n
+
     def add(self, tth: str, size, name: str, sources, folder: str = "/Downloads") -> Item:
         """Queue one file; ValueError/StorageError for a bad request."""
         tth = T.base32(T.from_base32(str(tth)))
@@ -124,10 +149,15 @@ class Queue:
         if size < 0:
             raise ValueError("a negative size")
         name, folder = clean_name(name), clean_folder(folder)
-        srcs = [str(s) for s in (sources if isinstance(sources, (list, tuple)) else [sources])
-                if str(s).strip()]
+        srcs = [str(s).strip() for s in (sources if isinstance(sources, (list, tuple))
+                                         else [sources]) if str(s).strip()][:16]
         if not srcs:
             raise ValueError("no source to download from")
+        if any(len(n) > NICK_MAX for n in srcs):
+            raise ValueError(f"a source's nick is at most {NICK_MAX} characters")
+        kept = self._kept()
+        if kept is not None and not kept.ok:
+            raise ValueError("the hub can't read its kept downloads right now: try again shortly")
         for it in self.items.values():
             if it.tth == tth and it.state in ("queued", "running", "waiting"):
                 it.sources = list(dict.fromkeys(it.sources + srcs))[:16]
@@ -180,12 +210,23 @@ class Queue:
 
     def pump(self) -> int:
         """Start what may start now; returns how many started."""
+        from .keep import MAX_AGE
+
         now = self.clock()
-        limit = max(1, self.proxy.manager.hub.config.dc_proxy_downloads)
+        if now < getattr(self.proxy, "hold_until", 0.0):
+            return 0  # just restored: the NMDC users reconnect first
+        m = self.proxy.manager
+        limit = max(1, m.hub.config.dc_proxy_downloads)
+        away = getattr(self.proxy, "away", False)
+        old = time.time() - MAX_AGE
         started = 0
         for it in sorted(self.items.values(), key=lambda i: i.id):
-            if self.running() >= limit:
+            if self.running() >= limit or (away and m.away_running() >= m.away_downloads):
                 break
+            if it.state in ("queued", "waiting") and it.created < old:
+                it.state, it.error = "failed", "it waited more than 7 days for its sources"
+                self._keep(it)
+                continue
             if it.state == "queued" or (it.state == "waiting" and it.next_try <= now):
                 it.state, it.received, it.tries = "running", 0, it.tries + 1
                 self._keep(it)
@@ -219,7 +260,7 @@ class Queue:
             self._keep(it)
             self._trim()
             return
-        it.error = out.get("error") or "the download failed"
+        it.error = str(out.get("error") or "the download failed")[:500]
         whys = set(it.failed.values())
         if whys & RETRY and it.tries < MAX_TRIES:
             it.state, it.next_try = "waiting", self.clock() + it.backoff.fail()

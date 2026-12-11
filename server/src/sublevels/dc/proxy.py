@@ -6,13 +6,20 @@ all of them:
 
 - **Accounts only** (Q4): :meth:`ProxyManager.open` refuses guests, and everything while the
   operator's switch (``dc_proxy``) is off. A proxy is listed under its account's username, unless
-  an NMDC user is online with that nick (who wins, as over any relay client). It lives while its
-  client calls the hub (:meth:`touch`; the app's ``whoami`` comes every 30 s) and is dropped
-  ``IDLE`` seconds after the last call, unless a download into its TX.WTF storage is still to do
-  (FU2, CLIENT_FILES Q1): then it is kept, with or without its client, until the queue is done.
+  an NMDC user is online with that nick (who wins, as over any relay client). It is one TX.WTF
+  user's: a principal of another user id never gets it, even with a name that folds to the same
+  nick (TX.WTF's "Joe" and "joe"). It lives while its client calls the hub (:meth:`touch`; the
+  app's ``whoami`` comes every 30 s) and is dropped ``IDLE`` seconds after the last call, unless a
+  download into its TX.WTF storage is still to do (FU2, CLIENT_FILES Q1).
+- **Away** (FU2): a proxy kept for its downloads without its client shares nothing (its roots
+  come back with the client), has its account checked every ``CHECK_EVERY`` seconds (the TX.WTF
+  user exists, is enabled and still has that username; the nick isn't banned here) and is dropped,
+  its downloads failed, when the check fails. At most ``AWAY_MAX`` proxies are away at once, with
+  ``AWAY_DOWNLOADS`` downloads among them.
 - **Kept** (keep.py, FU2): each account's queue and settings (download folder, share roots) are in
-  the hub's database. A proxy starting takes them back, and at startup the hub starts the proxy of
-  every account with a download still to do.
+  the hub's database, by TX.WTF user id. A proxy starting takes its queue back. At startup, and
+  every ``RESTORE_EVERY`` seconds while there is room, the hub checks each account with a download
+  still to do and starts its proxy, away, which waits ``RESTORE_GRACE`` before its first try.
 - **One listener** for every proxy, plain and TLS on one port (``dc_proxy_listen``), routing each
   inbound connection by its ``$MyNick`` against the ``$ConnectToMe`` the hub sent for a proxy in the
   last 60 s. While one proxy waits on a nick, another's request to it waits (P5 §6.4).
@@ -60,13 +67,27 @@ from .wire import Stats
 
 log = logging.getLogger("sublevels.dc")
 
-IDLE = 90.0  # a proxy whose client hasn't called for this long is dropped
+IDLE = 90.0  # a proxy whose client hasn't called for this long is dropped (or away)
+AWAY_MAX = 32  # proxies working for their downloads without their clients, at most
+AWAY_DOWNLOADS = 4  # their downloads at once, hub-wide
+RESTORE_GRACE = 120.0  # a restored proxy's first try waits for the NMDC users to reconnect
+CHECK_EVERY = 60.0  # an away proxy's account is checked again this often
+RESTORE_EVERY = 300.0  # accounts with downloads to do and no proxy: started when there's room
 REBUILD = 300.0  # a shared index is rebuilt at least this often (FILES §2.4)
 WAIT = 60.0  # for a source to connect in after $ConnectToMe (P8 §2.2's expected connection)
 TLS_FLAG = 0x10
 RESULTS = 500  # search results kept per proxy
 METADATA = (ipaddress.ip_network("169.254.0.0/16"), ipaddress.ip_network("100.100.100.200/32"),
             ipaddress.ip_network("fd00:ec2::254/128"))
+
+
+def _running() -> bool:
+    """Whether there is a running loop to spawn on (not in a test's synchronous world)."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
 
 
 def outbound_ok(ip: str, allow_private: bool = False) -> bool:
@@ -112,6 +133,9 @@ class Proxy:
         self.manager, self.account, self.pid, self.version = manager, account, pid, version
         self.nick = nick_safe(account)
         self.user_id: int | None = None  # its TX.WTF user, for downloads into its storage
+        self.away = False  # kept for its downloads without its client (FU2): shares nothing
+        self.hold_until = 0.0  # restored: no download starts before this (the queue's clock)
+        self.checked_at = manager.clock()  # its account last checked (away)
         # its share (F2): roots (TX.WTF tags), the index built from them, and its upload slots
         self.roots: list = []
         self.index = None  # share.ShareIndex, once built
@@ -164,6 +188,12 @@ class Proxy:
             raise ValueError("sharing needs a TX.WTF account on a hub with TX.WTF storage")
         self.roots = list(roots)
         self.rebuild()
+
+    def unshare(self) -> None:
+        """Share nothing (its client went away, FU2): the roots stay kept with the account."""
+        if self.building is not None and not self.building.done():
+            self.building.cancel()
+        self.roots, self.index, self.built_at = [], None, 0.0
 
     def rebuild(self) -> None:
         if self.building is not None and not self.building.done():
@@ -330,6 +360,8 @@ class ProxyManager:
         self.partial_dir = ""  # where partial downloads are written (the state directory)
         from .keep import Kept
         self.kept = Kept(getattr(hub, "db", None))  # each account's queue and settings (FU2)
+        self.away_max, self.away_downloads = AWAY_MAX, AWAY_DOWNLOADS
+        self._restored_at = -1e9
 
     # -- running -----------------------------------------------------------------------------------
 
@@ -357,7 +389,8 @@ class ProxyManager:
             self._udp6 = await self._udp_endpoint(socket.AF_INET6, host if ":" in host else "::")
         self._sweeper = asyncio.get_running_loop().create_task(self._sweep_loop())
         await self.kept.load()
-        self.restore()
+        self._restored_at = self.clock()
+        await self.restore()
         if not self.address:
             log.warning("dc proxy: no public address (dc_proxy_address, or public_address's "
                         "host): NMDC users can't be asked to connect, so no proxies")
@@ -458,8 +491,20 @@ class ProxyManager:
             await asyncio.sleep(every)
             try:
                 self.sweep()
+                await self.tend()
             except Exception:  # noqa: BLE001 - logged; the next sweep tries again
                 log.exception("dc proxy: sweep failed")
+
+    async def tend(self) -> None:
+        """The kept side, each sweep: read it again after a failed read, and every
+        ``RESTORE_EVERY`` start the proxies of accounts with downloads to do, while there's room."""
+        if not self.kept.ok:
+            if not await self.kept.load():
+                return
+            self._restored_at = -1e9
+        if self.clock() - self._restored_at >= RESTORE_EVERY:
+            self._restored_at = self.clock()
+            await self.restore()
 
     def settings_changed(self) -> None:
         """An operator changed a dc_proxy setting: the caps for new requests and downloads, the
@@ -472,60 +517,110 @@ class ProxyManager:
             p.connects.count = c.dc_proxy_connects
             p.downloading = asyncio.Semaphore(max(1, c.dc_proxy_downloads))
         self.sweep()
-        self.restore()  # switched back on: the downloads still to do go on
+        if self.on:  # switched back on: the downloads still to do go on
+            self._restored_at = -1e9
+            try:
+                asyncio.get_running_loop().create_task(self.tend())
+            except RuntimeError:  # no loop (a test's world): the next sweep does it
+                pass
         self.refresh()
 
     # -- proxies -----------------------------------------------------------------------------------
 
     def open(self, principal: dict) -> tuple[Proxy | None, str]:
-        """The caller's proxy, made on first use: (proxy, "") or (None, why not)."""
+        """The caller's proxy, made on first use: (proxy, "") or (None, why not). A proxy is one
+        account's: a principal of another TX.WTF user never gets it (#200 review, B1)."""
+        from .storage import txwtf_user
+
         pid = str((principal or {}).get("id") or "")
         if not signed_in(pid):
             return None, "only signed-in accounts have a DC proxy: sign in first"
         if not self.on:
             return None, "this hub's DC proxy is off"
+        uid = txwtf_user(principal)
         p = self.by_pid.get(pid)
         if p is None:
             account = str(principal.get("name") or "")
             if not account:
                 return None, "no account name"
             k = nick_safe(account).casefold()
-            if k in self.proxies:  # the same account from another principal id
-                p = self.proxies[k]
-            else:
-                from .storage import txwtf_user
+            p = self.proxies.get(k)
+            if p is not None and not self._same_account(p, pid, uid):
+                return None, (f"another account's proxy is listed as {p.nick} on this hub now: "
+                              "try again once it is gone")
+            if p is None:
                 p = Proxy(self, account, pid)
-                p.user_id = txwtf_user(principal)  # before refresh: its row's account (DM1)
+                p.user_id = uid  # before refresh: its row's account (DM1)
                 self.proxies[p.key] = p
                 log.info("dc proxy: %s's proxy started", p.nick)
                 self.hub.counters.add("proxies_started")
-                self._take_kept(p)
+                self._take_kept(p, client=True)
                 self.refresh()
             self.by_pid[pid] = p
-        if p.user_id is None:
-            from .storage import txwtf_user
-            p.user_id = txwtf_user(principal)
-        p.last_seen = self.clock()
+        self._client_here(p)
         if self.hub.users.get(self._nick_key(p.nick)) is not None:
             return None, (f"{p.nick} is online over NMDC: NMDC users reach that connection, "
                           "not this proxy")
         return p, ""
 
-    def restore(self) -> int:
-        """At startup: the proxy of every account with a download still to do, so that it goes on
-        (CLIENT_FILES Q1), and again when the switch is turned back on; returns how many. Its
-        client, when it comes, takes the same proxy."""
-        if not self.on:
+    @staticmethod
+    def _same_account(p: Proxy, pid: str, uid: int | None) -> bool:
+        """Whether principal PID (TX.WTF user UID, or None) is P's account."""
+        if uid is not None or p.user_id is not None:
+            return uid == p.user_id
+        return pid == p.pid  # a hub account (no TX.WTF): by its principal
+
+    def _client_here(self, p: Proxy) -> None:
+        """P's client called: it isn't away any more, and its share comes back (FU2)."""
+        p.last_seen = self.clock()
+        if p.away:
+            p.away, p.hold_until = False, 0.0
+            log.info("dc proxy: %s's client is back", p.nick)
+            self._share_kept(p)
+            self._load_history(p)
+
+    def away_running(self) -> int:
+        """Downloads running for proxies without their clients, hub-wide (``AWAY_DOWNLOADS``)."""
+        return sum(p.queue.running() for p in self.proxies.values() if p.away)
+
+    def _away_count(self) -> int:
+        return sum(1 for p in self.proxies.values() if p.away)
+
+    async def restore(self) -> int:
+        """The proxy of each account with a download still to do (CLIENT_FILES Q1), at startup,
+        when the switch is turned back on and every ``RESTORE_EVERY`` while there is room: each
+        account checked first (:meth:`account_problem`), started away, its first try after
+        ``RESTORE_GRACE``. An account that fails the check has its downloads failed. Returns how
+        many started. Its client, when it comes, takes the same proxy."""
+        if not self.on or self.store is None or not self.kept.ok:
             return 0
         n = 0
-        for key, (username, user_id) in self.kept.pending().items():
-            if key in self.proxies or not username:
+        for uid, username in self.kept.pending().items():
+            if self._away_count() >= self.away_max:
+                break
+            nick = nick_safe(username) if username else ""
+            if not nick or any(p.user_id == uid for p in self.proxies.values()):
                 continue
-            p = Proxy(self, username, f"txwtf:{user_id}")
-            p.user_id = user_id
+            if nick.casefold() in self.proxies or self.hub.users.get(self._nick_key(nick)):
+                continue  # its nick is taken now (another proxy, an NMDC user): a later round
+            try:
+                why = await self.account_problem(uid, username)
+            except Exception as e:  # noqa: BLE001 - TX.WTF can't be asked now: a later round
+                log.info("dc proxy: user %s not checked (%s)", uid, e)
+                continue
+            if why:
+                n_failed = self.kept.fail_pending(uid, why)
+                log.info("dc proxy: %s's %d downloads failed: %s", username, n_failed, why)
+                continue
+            if not self.on or nick.casefold() in self.proxies:
+                continue  # changed while TX.WTF was asked
+            p = Proxy(self, username, f"txwtf:{uid}")
+            p.user_id, p.away = uid, True
+            p.hold_until = p.checked_at = self.clock()
+            p.hold_until += RESTORE_GRACE
             self.proxies[p.key] = p
             self.by_pid[p.pid] = p
-            self._take_kept(p)
+            self._take_kept(p, client=False)
             log.info("dc proxy: %s's proxy started again for its downloads", p.nick)
             n += 1
         if n:
@@ -533,40 +628,112 @@ class ProxyManager:
             self.refresh()
         return n
 
-    def _take_kept(self, p: Proxy) -> None:
-        """What the hub keeps of P's account: its queue (which starts at once) and its share."""
-        rows = self.kept.queues.get(p.key, [])
+    async def account_problem(self, user_id: int, username: str) -> str:
+        """Why the proxy of TX.WTF user USER_ID, listed as USERNAME, may not work without its
+        client, or "" (#200 review, B2): the user is gone, disabled or renamed, or the nick is
+        banned here. TX.WTF's errors are raised (asked again later)."""
+        if self.store is None:
+            return "this hub has no TX.WTF storage"
+        acct = await self.store.account(user_id)
+        if acct is None:
+            return "its TX.WTF account is gone"
+        if not acct["enabled"]:
+            return "its TX.WTF account is disabled"
+        if acct["username"] != username:
+            return "its TX.WTF account was renamed: queue it again"
+        if self.hub.bans.at_nick(nick_safe(username), True) is not None:
+            return "its nick is banned on this hub"
+        return ""
+
+    def _check_away(self, p: Proxy) -> None:
+        """Check an away proxy's account again; on a failure, fail its downloads and drop it."""
+        p.checked_at = self.clock()
+
+        async def go():
+            try:
+                why = await self.account_problem(p.user_id, p.account)
+            except Exception as e:  # noqa: BLE001 - asked again next time
+                log.info("dc proxy: %s not checked (%s)", p.nick, e)
+                return
+            if why and self.proxies.get(p.key) is p and p.away:
+                n = p.queue.fail_all(why)
+                log.info("dc proxy: %s's %d downloads failed: %s", p.nick, n, why)
+                self.drop(p, why)
+        if _running():
+            p.spawn(go())
+
+    def _take_kept(self, p: Proxy, client: bool) -> None:
+        """What the hub keeps of P's account: its queue (which starts at once, or after the grace
+        of a restored proxy) and, while its client is here, its share and its history."""
+        if p.user_id is None:
+            return
+        rows = self.kept.queues.get(p.user_id, [])
         if rows:
             p.queue.restore(rows)
-        roots = (self.kept.settings.get(p.key) or {}).get("share_roots") or []
-        if roots and self.store is not None and p.user_id is not None:
-            from .share import Root
-            try:
-                p.set_roots([Root.parse(r) for r in roots])
-            except (ValueError, RuntimeError) as e:  # RuntimeError: no loop to index on (a test)
-                log.info("dc proxy: %s's kept share roots not taken (%s)", p.nick, e)
+        p.queue.next_id = max(p.queue.next_id, self.kept.next_ids.get(p.user_id, 1))
+        if client:
+            self._share_kept(p)
+            self._load_history(p)
         try:
             p.queue.pump()
         except RuntimeError:  # no running loop (a test's world): the sweep pumps it
             pass
 
+    def _share_kept(self, p: Proxy) -> None:
+        """The account's kept share roots, shared again (its client is here: FU2, #200 S1)."""
+        roots = (self.kept.settings.get(p.user_id) or {}).get("share_roots") or []
+        if not roots or p.roots or self.store is None or p.user_id is None:
+            return
+        from .share import Root
+        try:
+            p.set_roots([Root.parse(r) for r in roots])
+        except (ValueError, RuntimeError) as e:  # RuntimeError: no loop to index on (a test)
+            log.info("dc proxy: %s's kept share roots not taken (%s)", p.nick, e)
+
+    def _load_history(self, p: Proxy) -> None:
+        """The account's finished and failed downloads, read for its client (keep.py)."""
+        if p.user_id is None or self.kept.db is None:
+            return
+
+        async def go():
+            new = await self.kept.load_history(p.user_id)
+            if new and self.proxies.get(p.key) is p:
+                p.queue.restore(new)
+        if _running():
+            p.spawn(go())
+
     def touch(self, principal: dict) -> None:
         p = self.by_pid.get(str((principal or {}).get("id") or ""))
         if p is not None:
-            p.last_seen = self.clock()
+            self._client_here(p)
 
     def sweep(self) -> None:
-        """Drop proxies idle past IDLE, and all of them while the switch is off."""
+        """Drop proxies idle past IDLE with nothing to do, and all of them while the switch is
+        off; an idle one with downloads to do goes away (FU2), as far as ``AWAY_MAX`` allows."""
         now = self.clock()
         for p in list(self.proxies.values()):
             if not self.on:
                 self.drop(p, "the DC proxy was switched off")
-            elif now - p.last_seen > IDLE and not p.queue.busy():
+                continue
+            idle = now - p.last_seen > IDLE
+            if idle and not p.queue.busy():
                 self.drop(p, "its client is gone")
-            else:
-                p.queue.pump()  # downloads whose retry is due
-                if p.roots and now - p.built_at > REBUILD:
-                    p.rebuild()  # files added or removed in TX.WTF meanwhile
+                continue
+            if idle and not p.away:
+                if self._away_count() >= self.away_max:
+                    self.drop(p, "its client is gone, and too many proxies work without theirs: "
+                                 "its downloads wait for its client")
+                    continue
+                p.away, p.checked_at = True, now
+                log.info("dc proxy: %s works on without its client (its downloads)", p.nick)
+                if p.roots:
+                    p.unshare()
+                    self.refresh()
+            if p.away and now - p.checked_at >= CHECK_EVERY:
+                self._check_away(p)
+            p.queue.pump()  # downloads whose retry (or grace) is due
+            if p.roots and now - p.built_at > REBUILD:
+                p.rebuild()  # files added or removed in TX.WTF meanwhile
 
     def drop(self, p: Proxy, why: str, refresh: bool = True) -> None:
         if self.proxies.get(p.key) is not p:
@@ -581,6 +748,8 @@ class ProxyManager:
         p.queue.cancel_all()
         for t in list(p.tasks):
             t.cancel()
+        if p.user_id is not None:
+            self.kept.evict(p.user_id)
         log.info("dc proxy: %s's proxy stopped (%s)", p.nick, why)
         if refresh:
             self.refresh()
