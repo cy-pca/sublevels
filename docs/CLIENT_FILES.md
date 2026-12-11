@@ -1,0 +1,116 @@
+# The hub app's Files tab: a redesign (FU1 to FU5)
+
+Status: PROPOSED (2026-12-10), nothing built. Joe, 2026-12-10: "the NMDC file download and share
+UI needs a lot of work, it's basically unusable right now". This plan comes from a survey of
+cy-pca/sublevels main at ea3029c, with renders of the current view at 80x24, 120x40 and in the
+900x620 app window. The download machinery underneath (D20 F1 and F2, [FILES.md](FILES.md)) works;
+the problem is the view and a few hub gaps.
+
+## 1. What's wrong today
+
+`client/components/sublevels/files.ari` is one unit, `sl_files_view`: a single page holding a
+search box, the results table, a "Download to" box, the transfers table, sharing, and the finished
+table, in that order.
+
+- **Layout.**
+  - The four tables share one long page, so the results push Transfers and Finished out of view.
+  - No table has column widths or sort keys. At 80 columns the name column takes the whole width,
+    so every row reads the same and size, users and path are off-screen. In the app window the
+    size column wraps one character per line.
+  - The path column repeats the name.
+  - Text boxes have no width and come before their labels. Enter doesn't search.
+  - The only snapshot test runs at 200 columns, which hides all of this.
+- **Missing basics** that DC++, AirDC++ and EiskaltDC++ users expect:
+  - search filters (the hub accepts type and size; the client always sends "any");
+  - a search state ("searching…", "nothing found");
+  - the TTH, free slots and folders in results;
+  - multi-select and a context menu;
+  - queue priorities and pause/resume;
+  - progress bars, speed and ETA;
+  - errors in words, per source;
+  - opening or saving a finished file;
+  - browsing a user's share;
+  - a real share manager.
+- **Broken flows.**
+  - The queue and finished history live in the per-account DC proxy's memory. Closing the tab, or
+    90 s without a call, kills running downloads and loses the history; so does a hub restart.
+  - Sharing stops silently after any gap over 90 s. The proxy drops the share roots, and the client
+    never sends them again that session (`files.share_sent`), even when the first send failed.
+  - Settings are kept per device, but the proxy is per account.
+  - Retry shows on finished rows and does nothing. Remove leaves the file in storage. Cancel
+    throws away progress without asking.
+  - Guests and search-only accounts see controls they can't use.
+- **Performance.** The full results list (up to 500 rows) is fetched every 2 s, and the full queue
+  every 3 s while busy, with the tables rebuilt each time. P5 specifies events; nothing uses them.
+
+The client also lags its own libcvc. 4.0.14, which main pins, already has table selection,
+`row_key`, `on_activate`, context menus, sort, a lazy tree, progress bars and `paged_table`;
+`tables.ari` still says tables can't select.
+
+## 2. The design
+
+Files becomes sub-tabs, each with one table filling the page. A one-line transfer status sits in
+the main window outside the tabs ("2 downloading, 38 % · 1 finished"), and `notify` announces a
+finished download.
+
+| Sub-tab | Table | Actions |
+|---|---|---|
+| **Search** | name (wide), size, users and free slots, type, folder (the path without the name). One row per TTH. Multi-select; double-click downloads. A status line: "Searching… 37 files from 12 users" or "Nothing found". | One row of query (Enter searches), type, size with at least / at most, Search, Clear. Context menu: Download, Download to…, Browse this user's files, Search for alternates (by TTH), Copy TTH or magnet. |
+| **Transfers** | The queue and active downloads in one table: name, status in words ("Downloading from 2 of 4", "Waiting: no free slot, retry in 9 min", "Queued #3", "Paused"), a progress bar with "12.3 of 60 MiB", speed, ETA, priority. A count on the tab. | Pause or Resume, Priority, Retry now, Remove (asks first). A details pane with each source's failure in words. A totals footer. |
+| **Finished** | Read from TX.WTF (the `sublevels:downloads` UserFiles), so it survives restarts: name, size, when, from, folder. | Save to this device (`save-url` of the file's content URL, with the TX.WTF credential), Open or preview (images and video through `image.auth`), Copy link, Clear from list, Delete from storage (asks first). Storage use ("1.2 of 2.0 GiB"). |
+| **Share** | The roots: tag, its name in the share, files, size, left out and why, state ("indexing 412 of 2,000", "ready"). | Add (picks from your TX.WTF tags), Remove, Rename, Refresh, "Share my downloads". The opt-in warning, and "Browse my share". |
+| **Browse** | A lazy folder tree beside a files table, with the path and Up. | Download a file or a folder; Find in this list. |
+
+Rules for all of them:
+- Under about 100 columns a table shows only name, size and users, with the selected row's
+  details below it.
+- Controls a user can't use aren't shown. A guest sees Search and a sign-in line, not an empty
+  queue.
+- Plain words: "file", "folder", "other people", not "NMDC", "TTH" or "tag=Name". The TTH appears
+  only in Copy and in details.
+
+## 3. Phases
+
+1. **FU1: layout and getting your file** (client only; libcvc 4.0.14 and today's hub calls).
+   - The sub-tabs, column widths, sorting, selection, context menus, Enter to search, guest
+     gating, and plain wording.
+   - Wire the search filters. Progress bars, with speed and ETA worked out from changes in
+     `received`. Errors in words, failures per source, readable retry times, confirmations.
+   - Finished from TX.WTF; Save to device; Open/preview; the status line and `notify`.
+   - Fix Retry on finished rows, Remove (offer "and delete from storage"), and the share_sent bug:
+     send the roots again when the hub reports none.
+   - Snapshot tests at 80x24, 140x44 and arigl 900x620 with real-length names, replacing the
+     200-column one.
+2. **FU2: transfers you can rely on** (hub).
+   - The queue and settings (download folder, share roots) per account, kept in the database, and
+     applied whenever a proxy starts.
+   - Resume partial files across retries, instead of starting over.
+   - Pause, resume, priority and move. Report cumulative bytes, rate, start and finish times, and
+     active sources.
+   - Results served incrementally (`results_since`), then pushed as events (P5).
+   - Needs Joe's call (Q1).
+3. **FU3: browsing** (hub and client).
+   - `sublevels.files.list {user, base}`, paged under the 1 MiB room-call cap. The pieces exist:
+     the list fetch, `filelist.parse` and `ShareIndex.listing`.
+   - The tree view, folder results, downloading a folder, and browsing your own share.
+4. **FU4: the share manager in depth** (hub and TX.WTF).
+   - Hashing progress (done, total, current file), per-root counts, an uploads view.
+   - A TX.WTF route listing a user's file tags (not filed yet; there is none today).
+   - Then cy-pca/txwtf#43 (folders) replaces tags, #44 (streaming, Range) lifts the size caps and
+     the whole-file-in-memory store, and #45 (content hashes) stops duplicate downloads.
+5. **FU5: peers.**
+   - F3 (sublevels to sublevels over relay streams): the hub's `files.offer` and stream admission.
+     libcvc 4.0.16 has the streams and their encryption.
+   - F4 (local folders) waits for libcvc X5, X7 and U6; F5 (direct transfers) for N4 and N5.
+
+FU1 needs nothing from anyone else and fixes most of what makes the tab unusable, so it goes
+first. FU2 and FU3 can run in parallel after it.
+
+## 4. Questions
+
+- **Q1: may downloads outlive the client?** FILES.md says a proxy lives only while its client's hub
+  session does. Proposed: yes. The per-account queue runs on the hub while the user is away,
+  within their storage quota, and they see the results next time. The alternative keeps today's
+  rule, with FU2 persisting the queue so it resumes when they come back.
+- **Q2: the finished list's source.** Proposed: TX.WTF's `sublevels:downloads` files, the truth
+  already, rather than the hub's history.
