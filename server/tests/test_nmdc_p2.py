@@ -219,8 +219,9 @@ NMDCS = "nmdcs://hub.example:411"
 
 
 def test_a_registered_nick_logs_in_over_plain_nmdc_and_is_warned():
-    # P2 §4 (Joe, 2026-12-11): a password is taken over plain NMDC by default, and its user is
-    # told, last, to connect over TLS
+    # P2 §4 (Joe, 2026-12-11): a hub account's password is taken over plain NMDC by default, and
+    # its user is told, last, to connect over TLS (a TX.WTF account's never is:
+    # test_txwtf_accounts)
     w = World(HubConfig(nmdcs_address=NMDCS), accounts=Accounts({"alice": "pw"}))
     s, conn = w.connect()
     w.send(s, "$Key x|", "$ValidateNick alice|")
@@ -264,7 +265,9 @@ def test_an_admin_may_take_passwords_over_tls_only():
     assert w.hub.documents.setting("password_requires_tls", "") == "1"  # kept with the documents
     s, conn = w.connect()
     w.send(s, "$Key x|", "$ValidateNick alice|")
-    assert conn.closed and "TLS" in conn.messages()[-1] and "$GetPass|" not in conn.messages()
+    out = conn.messages()
+    assert conn.closed and "TLS" in out[-2] and "$GetPass|" not in out
+    assert out[-1] == f"$ForceMove {NMDCS}|"  # as for a TX.WTF account (P2 §4)
     with pytest.raises(ValueError):
         w.hub.set_setting("plain_password_warning", "x" * 501, "admin")
     with pytest.raises(ValueError):

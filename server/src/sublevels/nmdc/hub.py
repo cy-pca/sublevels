@@ -836,10 +836,16 @@ class Hub:
         s.nick, s.key = nick, nick_key(nick)
         self._send_supports(s)  # a client that sent no $Supports gets it here, as before
         if registered:
-            if self.config.password_requires_tls and not s.tls:
-                where = f" at {self.nmdcs_url()}" if self.config.nmdcs_address else ""
-                self.bot_say(s, f"{nick} is registered. Log in over TLS (nmdcs://){where}: "
-                                "this hub does not take passwords in the clear.")
+            if not s.tls and self.password_needs_tls():
+                # P2 §4: a TX.WTF account's password is its website's too, so it never crosses
+                # unencrypted, whatever password_requires_tls says (Joe, 2026-12-11). As for a
+                # TLS-only hub (P7 §1), $ForceMove sends the client to the NMDCS address itself.
+                where = self.nmdcs_url()
+                self.bot_say(s, f"{nick} is registered. Log in over TLS"
+                                f"{f' at {where}' if where else ' (nmdcs://)'}: this hub does not "
+                                "take passwords in the clear.")
+                if where:
+                    self.send(s, f"$ForceMove {where}|")
                 self._refused(s, "password_needs_tls")
                 self.close(s, "password over a plain connection")
                 return
@@ -934,6 +940,11 @@ class Hub:
         if s.hubinfo_due:  # a pinger's $BotINFO before its login (P9 §2)
             s.hubinfo_due = False
             self._write(s, self.pinger_answer())
+
+    def password_needs_tls(self) -> bool:
+        """Whether a registered nick's password is taken only over TLS (P2 §4): always for TX.WTF
+        accounts; for the hub's own, as ``password_requires_tls`` says."""
+        return getattr(self.accounts, "source", "") == "txwtf" or self.config.password_requires_tls
 
     def plain_password_warning(self, s: Session) -> str:
         """What ``s`` hears after logging in with its password over plain NMDC (P2 §4), when the

@@ -174,27 +174,26 @@ def test_a_wrong_password_is_badpass_and_two_factor_says_why():
     asyncio.run(go())
 
 
-def test_over_a_plain_connection_the_bot_points_at_nmdcs_when_the_hub_takes_tls_only():
+def test_over_a_plain_connection_the_bot_points_at_nmdcs_and_moves_the_client_there():
+    # P2 §4 (Joe, 2026-12-11: "TX.WTF accounts stay TLS"): a TX.WTF account's password never
+    # crosses unencrypted, with password_requires_tls off (the default) as with it on
     async def go():
-        w, acc, stub = hub(nmdcs_address="nmdcs://hub.example:411", password_requires_tls=True)
-        s, conn = await login(w, "tfx", None, tls=False)
+        for requires in (False, True):
+            w, acc, stub = hub(nmdcs_address="nmdcs://hub.example:411",
+                               password_requires_tls=requires)
+            assert w.hub.config.password_requires_tls is requires
+            s, conn = await login(w, "tfx", "tx-pw-1", tls=False)
+            out = conn.messages()
+            assert "$GetPass|" not in out and not s.online and s.state == "closed"
+            assert any("Log in over TLS at nmdcs://hub.example:411" in m for m in out)
+            assert out[-1] == "$ForceMove nmdcs://hub.example:411|"  # the client moves itself
+            assert not stub.seen("/user/login")
+        # no NMDCS address to move it to: the bot line alone
+        w, acc, stub = hub()
+        s, conn = await login(w, "TFX", None, tls=False)
         out = conn.messages()
-        assert any("Log in over TLS" in m for m in out) and "$GetPass|" not in out
-        assert s.state == "closed" and not stub.seen("/user/login")
-    asyncio.run(go())
-
-
-def test_a_txwtf_login_over_plain_nmdc_is_taken_and_warned():
-    # Joe, 2026-12-11: a regular NMDC client logs in with its TX.WTF username on plain dchub://
-    # too, and is told to use nmdcs://
-    async def go():
-        w, acc, stub = hub(nmdcs_address="nmdcs://hub.example:411")
-        s, conn = await login(w, "tfx", "tx-pw-1", tls=False)
-        out = conn.messages()
-        assert s.online and s.role == "admin"
-        assert any("unencrypted connection" in m and "nmdcs://hub.example:411" in m for m in out)
-        s2, c2 = await login(w, "tfx", "wrong", tls=False)
-        assert "$BadPass|" in c2.messages() and not s2.online
+        assert any("Log in over TLS (nmdcs://)" in m for m in out)
+        assert not any(m.startswith("$ForceMove") for m in out) and s.state == "closed"
     asyncio.run(go())
 
 

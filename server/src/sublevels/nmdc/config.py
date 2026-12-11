@@ -10,8 +10,9 @@ from .limits import Limits
 
 DEFAULT_MOTD = ("Welcome to this sublevels hub.",
                 "This is a test hub: the message of the day is a placeholder.")
-# What a registered user hears after logging in with a password over plain NMDC (P2 §4), when the
-# hub has an NMDCS address: {nick} is their nick and {nmdcs} that address. "" says nothing.
+# What a hub account's user hears after logging in with a password over plain NMDC (P2 §4), when the
+# hub has an NMDCS address: {nick} is their nick and {nmdcs} that address. "" says nothing. (A
+# TX.WTF account never logs in over plain NMDC.)
 DEFAULT_PLAIN_PASSWORD_WARNING = (
     "{nick}, you logged in with your password over an unencrypted connection, so it could be read "
     "on its way here. To keep it private, connect over TLS instead: {nmdcs}")
@@ -82,9 +83,10 @@ class HubConfig:
     max_users: int = 10000  # online and logging in; past it, $HubIsFull
     reserved_nicks: tuple[str, ...] = ()
     strict_key: bool = False  # P1 §5: a wrong $Key closes the connection
-    # P2 §4: refuse a password over plain NMDC (only NMDCS takes one). Off by default (Joe,
-    # 2026-12-11): a plain login is taken, and warned (plain_password_warning). An admin may
-    # change both while the hub runs; the change is kept with the documents.
+    # P2 §4, for the hub's own accounts only: refuse a password over plain NMDC (only NMDCS takes
+    # one). Off by default (Joe, 2026-12-11): a plain login is taken, and warned
+    # (plain_password_warning). An admin may change both while the hub runs; the change is kept
+    # with the documents. A TX.WTF account's password is taken over TLS only, always.
     password_requires_tls: bool = False
     plain_password_warning: str = DEFAULT_PLAIN_PASSWORD_WARNING
     tls_required: bool = False  # P7 §1

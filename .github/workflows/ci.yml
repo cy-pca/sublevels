@@ -318,7 +318,7 @@ jobs:
           ${PY:-python} server/interop/zpipe_probe.py \
             --airdcppd "$RUNNER_TEMP/airdcpp/airdcpp-webclient/airdcppd" --out "$RUNNER_TEMP/interop/zpipe"
           cat "$RUNNER_TEMP/interop/zpipe/findings.md" >> "$GITHUB_STEP_SUMMARY"
-      - name: +passwd and a registered login over plain NMDC, with AirDC++ and ncdc (G4, P2 §4)
+      - name: +passwd, a hub account over plain NMDC, a TX.WTF account moved to NMDCS, with AirDC++ and ncdc (G4, P2 §4)
         run: |
           ${PY:-python} server/interop/passwd_probe.py --ncdc "$(command -v ncdc)" \
             --airdcppd "$RUNNER_TEMP/airdcpp/airdcpp-webclient/airdcppd" --out "$RUNNER_TEMP/interop/passwd"

@@ -10,8 +10,8 @@ startup and writes each edit back through the database's writer. Without one, ed
 run. Until an operator edits one, a document is the configured text (``HubConfig.motd``,
 ``HubConfig.rules``). An admin's topic (P6 §3) is kept with them, as the document ``topic``, and so
 are the hub bot's nick and description (P3 §4: ``bot_nick``, ``bot_description``) and the password
-settings (P2 §4: ``password_requires_tls``, ``plain_password_warning``), which win over the
-configured ones once an admin sets them.
+settings for the hub's own accounts (P2 §4: ``password_requires_tls``,
+``plain_password_warning``), which win over the configured ones once an admin sets them.
 """
 
 from __future__ import annotations

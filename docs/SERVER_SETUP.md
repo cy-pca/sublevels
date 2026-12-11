@@ -253,12 +253,14 @@ Follow [DEPLOY.md](DEPLOY.md) §2, §3 and §5: `sublevels unit` writes the temp
   - `SUBLEVELS_HUB_COUNTRY` (when there's no GeoIP database);
 - the addresses: `SUBLEVELS_PUBLIC_ADDRESS=HOST:411`, `SUBLEVELS_NMDCS_ADDRESS=nmdcs://HOST:411`;
 - the hub's texts: `SUBLEVELS_MOTD_FILE`, `SUBLEVELS_RULES_FILE`;
-- passwords (P2 §4): by default a registered nick logs in with its password over plain NMDC too,
-  and the bot then tells its user to connect over `nmdcs://`. `SUBLEVELS_PASSWORD_REQUIRES_TLS=1`
-  takes passwords over TLS only, and `SUBLEVELS_PLAIN_PASSWORD_WARNING` replaces the warning
-  (`{nick}` and `{nmdcs}` are filled in; empty sends none). An admin can change both while the hub
-  runs, in the console or with `sublevels client set password_requires_tls true`, and the change
-  outlives a restart;
+- passwords (P2 §4): a TX.WTF account's password is taken over TLS only, always; on plain NMDC
+  the hub sends the client to `SUBLEVELS_NMDCS_ADDRESS` (`$ForceMove`), so set it. The hub's own
+  accounts (TX.WTF off) log in over plain NMDC too by default, and the bot then tells the user to
+  connect over `nmdcs://`. For those accounts only, `SUBLEVELS_PASSWORD_REQUIRES_TLS=1` takes
+  passwords over TLS only, and `SUBLEVELS_PLAIN_PASSWORD_WARNING` replaces the warning (`{nick}`
+  and `{nmdcs}` are filled in; empty sends none). An admin can change both while the hub runs, in
+  the console or with `sublevels client set password_requires_tls true`, and the change outlives a
+  restart;
 - `SUBLEVELS_HUBLISTS`, the push targets (§9), and `SUBLEVELS_HUBLIST_NAME`, `SUBLEVELS_HUBLIST_URL`
   for its own list;
 - `SUBLEVELS_ADMIN_TOKEN_FILE`.

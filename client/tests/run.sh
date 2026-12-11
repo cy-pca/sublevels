@@ -34,7 +34,7 @@ fi
 
 # 2. every tab, in both terminal backends: TAB|what it must show|...
 checks=(
-  "Hub|Name: Example Hub|Transport: auto|New topic: [the example topic]|Passwords need TLS: false|Warning for a password over plain NMDC: {nick}, you logged in with your password over an unencrypted connection|[ Take passwords over TLS only ]|[ Save warning ]"
+  "Hub|Name: Example Hub|Transport: auto|New topic: [the example topic]|Hub accounts' passwords need TLS: false|Warning for a password over plain NMDC: {nick}, you logged in with your password over an unencrypted connection|TX.WTF accounts always log in over TLS|[ Take hub passwords over TLS only ]|[ Save warning ]"
   "Documents|Welcome to the example hub.|1. No spam."
   "Hub lists|hublist.example.org:2501|push|sent|pinger.example.org:2501|Logo: https://hub.example.org/logo.png|Category (Network): Example Network|Encoding: CP1252|Save logo"
   "Location policy|Policy: off|Set the policy|GeoLite2 loaded: true"
@@ -229,7 +229,7 @@ kill "$dm_stub" 2>/dev/null; wait "$dm_stub" 2>/dev/null
 "$ari" snapshot --net --component-path "$client" --frames 8 --width 140 --height 44 \
   "$here/admin_view.ari" --tab Hub --role op >"$work/op.txt" 2>&1
 if grep -qF "Name: Example Hub" "$work/op.txt" && ! grep -qF "Save topic" "$work/op.txt" \
-   && ! grep -qF "Save warning" "$work/op.txt" && ! grep -qF "Take passwords" "$work/op.txt"; then
+   && ! grep -qF "Save warning" "$work/op.txt" && ! grep -qF "Take hub passwords" "$work/op.txt"; then
   pass "an op sees the settings read-only"
 else
   fail "an op sees the settings read-only"; cat "$work/op.txt"
