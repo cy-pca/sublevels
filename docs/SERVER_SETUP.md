@@ -342,9 +342,12 @@ seek. It is not an open proxy (server/src/sublevels/media.py has the whole list)
   (`SetEnvIf Request_URI "^/media/fetch/" nolog` and `env=!nolog` on the `CustomLog`).
 - **A site that stalls** before its first bytes holds that fetch's slot for up to 30 seconds,
   even when the page has gone: nothing has been sent yet, so nothing hears it go.
-- **The page uses it** once `client/web/build.sh` writes a `media-relay` line into `app.policy`.
-  That waits for a libcvc release with SH18b-3 (the relay's client) in the arigl-web the page
-  serves: an older arigl-web refuses a policy line it doesn't know, and the page doesn't start.
+- **The page uses it** through the `media-relay` line `client/web/build.sh` writes into
+  `app.policy`: `media-relay https://HOST/media/ txwtf.HOST`, the page's origin's `/media/` with
+  its TX.WTF sign-in (`--media-relay URL` names another, `none` writes none). arigl-web reads the
+  line from 4.0.16 on (SH18b-3, the relay's client). An older one refuses a policy line it doesn't
+  know and the page doesn't start, so with one build.sh writes no line and warns; the page then
+  shows no picture or video from a site without CORS.
 
 ## 8. Apache and the browser app
 
@@ -396,7 +399,7 @@ ProxyPassReverse / http://127.0.0.1:8086/
 - **The app** ([client/README.md](../client/README.md)):
 
   ```sh
-  cvcpkg install arigl-web --platform wasm --prefix W
+  cvcpkg install arigl-web --platform wasm --prefix W   # 4.0.16+ for the media relay (§7b)
   client/web/build.sh OUT --nicotina NICOTINA/share/nicotina --arigl-web W/share/arigl-web \
       --origin https://HOST --base / --room <hub> \
       --shell-doc P/share/libcvc/ariadne/components/shell.ari  # libcvc's shell, the page's document
@@ -455,6 +458,7 @@ trusting it.
   `/hublist.xml.bz2` lists the hub. `wss://HOST/relay-ws` upgrades (101).
 - The media relay is reached and refuses a guest: `POST /media/ticket` with no bearer answers 401
   (from the hub, not TX.WTF's 404), and `GET /media/fetch/x.y` answers 410.
+  `https://HOST/app.policy` has the line `media-relay https://HOST/media/ txwtf.HOST`.
 - TX.WTF's `/user/` refuses a bogus token (401). That's the call the relay's hook makes.
 - The operator's account is admin (§6), and nothing else exists that you didn't create.
 
