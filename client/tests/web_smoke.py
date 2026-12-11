@@ -37,6 +37,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
 import aiohttp
@@ -133,6 +134,45 @@ def start_hub(deps: str, work: str) -> tuple[subprocess.Popen, dict]:
     return hub, {"ws": ws, "tx": tp}
 
 
+# What the page reads from TX.WTF before anyone signs in (nicotina's sign-in window: the site's
+# name, tagline and logo, its invite mode, its traffic page). TX.WTF 0.7.1 creates a setting's row the
+# first time it is read; two first reads at once (the page's requests, slowed by a busy runner) can
+# create two rows, and from then on every read of that setting answers 500 (MultipleResultsFound).
+# The sign-in window then has no site card, its form sits higher, and the presses below miss it.
+# cy-pca/txwtf#71 makes reads take the oldest row, but no txwtf-full release has it yet (0.7.1 is
+# pinned). So these are read once each, one at a time, before the page loads.
+SETTLE = ("/social/site-info", "/site/title", "/invite/mode", "/stats/public")
+
+
+def settle(tx_port: int) -> list[str]:
+    """Read SETTLE in turn, so each setting's row exists before the page reads it; what didn't
+    answer 200, as "path: status"."""
+    out = []
+    for path in SETTLE:
+        req = urllib.request.Request(f"http://127.0.0.1:{tx_port}{path}",
+                                     headers={"Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                status = r.status
+        except urllib.error.HTTPError as e:
+            status = e.code
+        if status != 200:
+            out.append(f"{path}: {status}")
+    return out
+
+
+def tracebacks(log: str) -> list[str]:
+    """Each traceback's last line in a hub log: the error, without the log's whole tail."""
+    out, inside = [], False
+    for line in log.splitlines():
+        if line.startswith("Traceback") or line.endswith("Traceback (most recent call last):"):
+            inside = True
+        elif inside and line and not line[0].isspace():
+            out.append(line)
+            inside = False
+    return out
+
+
 def register(tx_port: int, password: str) -> None:
     body = json.dumps({"username": USER, "password": password, "verify_password": password,
                        "name": "Smoke", "email": f"{USER}@example.org"}).encode()
@@ -169,6 +209,8 @@ def same_origin(webdir: str, ws_port: int, tx_port: int, seen: list) -> web.Appl
                 allow_redirects=False) as r:
             body = await r.read()
             seen.append((req.method, req.path, r.status, "authorization" in req.headers))
+            if r.status >= 500:
+                print(f"  TX.WTF answered {r.status}: {req.method} {req.path}")
             skip = {"content-length", "transfer-encoding", "content-encoding", "connection"}
             return web.Response(status=r.status, body=body,
                                 headers={k: v for k, v in r.headers.items() if k.lower() not in skip})
@@ -309,6 +351,8 @@ def main(argv: list[str]) -> int:
     password = "Aa1#" + secrets.token_urlsafe(12)  # this run's only, never printed
     try:
         register(ports["tx"], password)
+        for problem in settle(ports["tx"]):  # a page with no site card would fail later, vaguely
+            print(f"web: note: before the page, TX.WTF answered {problem}")
         (port,) = free_ports(1)
         origin = f"http://localhost:{port}"
         out = os.path.join(work, "web")
@@ -344,7 +388,12 @@ def main(argv: list[str]) -> int:
     for f in failures:
         print(f"web: FAIL {f}")
     if failures:
-        print(open(os.path.join(work, "hub.log")).read()[-3000:])
+        log = open(os.path.join(work, "hub.log")).read()
+        errors = tracebacks(log)
+        if errors:  # the log's tail is its shutdown: name each error the hub raised, too
+            print(f"hub.log: {len(errors)} traceback(s); their errors:")
+            print("\n".join(f"  {e}" for e in dict.fromkeys(errors)))
+        print(log[-3000:])
         return 1
     print("web: PASS the page joins, shows the hub, runs nicotina beside it; nicotina's sign-in "
           "links the hub connection, and nicotina loads its feed; the page loads "
