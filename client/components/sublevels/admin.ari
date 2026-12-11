@@ -89,7 +89,25 @@ units:
               - { text: "NMDCS address", bind: "admin.{h}.settings.tls.nmdcs_address" }
               - { text: "Keyprint", bind: "admin.{h}.settings.tls.keyprint" }
               - { text: "TLS only", bind: "admin.{h}.settings.tls.tls_required" }
-              - { text: "Passwords need TLS", bind: "admin.{h}.settings.tls.password_requires_tls" }
+              - { text: "Hub accounts' passwords need TLS", bind: "admin.{h}.settings.tls.password_requires_tls" }
+              - { text: "Warning for a password over plain NMDC", bind: "admin.{h}.settings.tls.plain_password_warning" }
+              - text: "TX.WTF accounts always log in over TLS: these two settings are for the hub's own accounts."
+              # P2 §4: whether a hub account's password may come over plain NMDC, and what its user
+              # hears then ({nick}, {nmdcs}; empty says nothing). Kept over a restart. A TX.WTF
+              # account's password never crosses unencrypted (Joe, 2026-12-11).
+              - type: group
+                visible_when: (= (state-get "admin.{h}.role") "admin")
+                layout: { kind: horizontal }
+                children:
+                  - button: Take hub passwords over TLS only
+                    visible_when: (!= (state-get "admin.{h}.settings.tls.password_requires_tls") "true")
+                    on: (sublevels-act "set" "{h}" "password_requires_tls" "true")
+                  - button: Take hub passwords over plain NMDC too
+                    visible_when: (= (state-get "admin.{h}.settings.tls.password_requires_tls") "true")
+                    on: (sublevels-act "set" "{h}" "password_requires_tls" "false")
+                  - { input_text: "New warning", bind: "edit.{h}.plain_password_warning" }
+                  - button: Save warning
+                    on: (sublevels-act "set" "{h}" "plain_password_warning" (state-get "edit.{h}.plain_password_warning"))
               - { text: "Login timeout (s)", bind: "admin.{h}.settings.limits.login_timeout" }
               - { text: "Chat lines a window", bind: "admin.{h}.settings.limits.chat_lines" }
               - { text: "Searches a window", bind: "admin.{h}.settings.limits.search_count" }
