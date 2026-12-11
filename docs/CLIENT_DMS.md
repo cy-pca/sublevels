@@ -1,11 +1,11 @@
 # DMs in the hub app (DM1 to DM4)
 
-Status: AGREED (Joe, 2026-12-11), nothing built; DM1 is starting. Joe, 2026-12-10: "We need to support DMs in the
-sublevels client." The target is D21's C-D5 ([CALLS.md](CALLS.md) §4): one set of DMs. In the
-sublevels and NMDC context, nicotina and TX.WTF DMs are the same conversations as sublevels DMs and
-NMDC private messages, and TX.WTF's conversations are the source of truth. This plan comes from a
-survey of cy-pca/sublevels main at ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and
-transfix/libcvc 327c15a.
+Status: AGREED (Joe, 2026-12-11), nothing built; DM1 is starting. Joe, 2026-12-10: "We need to
+support DMs in the sublevels client." The target is D21's C-D5 ([CALLS.md](CALLS.md) §4): one set of
+DMs. In the sublevels and NMDC context, nicotina and TX.WTF DMs are the same conversations as
+sublevels DMs and NMDC private messages, and TX.WTF's conversations are the source of truth. This
+plan comes from a survey of cy-pca/sublevels main at ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c
+and transfix/libcvc 327c15a.
 
 ## 1. What exists
 
