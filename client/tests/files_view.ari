@@ -1,37 +1,143 @@
-# The Files view (components/sublevels/files.ari, D20 F1): a search's results, the transfers and
-# the finished downloads, written where the view's calls would put them. For `ari snapshot` in
-# FTXUI and tvision (client/tests/run.sh).
-meta: { name: sublevels files view test, min_libcvc: 4.0.11 }
+# The Files tab (components/sublevels/files.ari, docs/CLIENT_FILES.md FU1) in the app's main window
+# (900x620, as app.ari draws it), over what the hub and TX.WTF answer, written where the tab's calls
+# would put them: a search's 120 results with real-length names, downloads in every state, the
+# finished files in TX.WTF, and a share. For `ari snapshot` in FTXUI and tvision at 80x24 and 140x44,
+# and `arigl snapshot` (client/tests/run.sh):
+#   ari snapshot --net --component-path client --frames 8 --width 80 --height 24 \
+#     client/tests/files_view.ari --tab Transfers
+#   --who search: an account that can only search; --who guest: a guest.
+meta: { name: sublevels files view test, min_libcvc: 4.0.14 }
 requires: [state-set-tree]
 import: [cvc://components/sublevels/files.ari]
+args:
+  tab: { type: string, default: Search, help: "the sub-tab to show: Search, Transfers, Finished or Share" }
+  who: { type: string, default: account, help: "account (a TX.WTF account), search (search only) or guest" }
+functions: |
+  (defun fv-name (i)
+    (nth (list "Pink Floyd - The Dark Side of the Moon (1973) [2011 Remaster 24-96 FLAC] - 04 - Time.flac"
+               "Pink Floyd - The Dark Side of the Moon (1973) [2011 Remaster 24-96 FLAC] - 05 - The Great Gig in the Sky.flac"
+               "Pink Floyd - Wish You Were Here (1975) [MFSL UDCD 2-588] - 01 - Shine On You Crazy Diamond (Parts I-V).flac"
+               "The.Wire.S01E01.The.Target.1080p.BluRay.x264-ROVERS.mkv"
+               "Ubuntu 24.04.1 LTS (Noble Numbat) Desktop amd64.iso"
+               "Hofstadter - Gödel, Escher, Bach - An Eternal Golden Braid (20th Anniversary Edition).epub")
+         (% i 6)))
+  (defun fv-sources (n)
+    (collections.map (collections.range 0 n)
+      (lambda (k) (dict "nick" (nth (list "alice" "bob" "carol" "dave" "erin" "frank" "grace" "heidi") (% k 8))
+                        "free" (% k 3) "total" 3))))
+  (defun fv-results ()
+    (collections.map (collections.range 0 120)
+      (lambda (i) (dict "tth" (str-concat "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWC" (nth (list "AAA" "BBB" "CCC" "DDD" "EEE" "FFF") (% i 6)) (str (+ 100 i)))
+                        "name" (fv-name i)
+                        "path" (str-concat "Music/Lossless/Pink Floyd/1973 - The Dark Side of the Moon [2011 Remaster]/" (fv-name i))
+                        "size" (+ 23170049 (* i 7340033)) "sources" (fv-sources (+ 1 (% i 8)))
+                        "free" (+ (collections.map (fv-sources (+ 1 (% i 8))) (lambda (s) (get-attr s "free"))))))))
+  (defun fv-queue ()
+    (list (dict "id" 1 "name" (fv-name 0) "state" "running" "received" 12900000 "size" 60000000
+                "sources" (list "alice" "bob" "carol" "dave") "failed" (dict) "tries" 1 "folder" "/Downloads/Music")
+          (dict "id" 2 "name" (fv-name 1) "state" "running" "received" 2097152 "size" 44040192
+                "sources" (list "erin") "failed" (dict) "tries" 1 "folder" "/Downloads/Music")
+          (dict "id" 3 "name" (fv-name 2) "state" "waiting" "retry_in" 540 "received" 0 "size" 120586240
+                "sources" (list "frank" "grace") "failed" (dict "frank" "maxedout" "grace" "connect")
+                "tries" 2 "error" "no source delivered the file" "folder" "/Downloads/Music")
+          (dict "id" 4 "name" (fv-name 3) "state" "queued" "received" 0 "size" 1610612736
+                "sources" (list "heidi") "failed" (dict) "tries" 0 "folder" "/Downloads")
+          (dict "id" 5 "name" (fv-name 4) "state" "failed" "received" 0 "size" 6203355136
+                "sources" (list "alice" "bob") "failed" (dict "alice" "not_available" "bob" "not_available")
+                "tries" 1 "error" "no source delivered the file" "folder" "/Downloads")
+          (dict "id" 6 "name" (fv-name 5) "state" "failed" "received" 0 "size" 3145728
+                "sources" (list "carol") "failed" (dict) "tries" 1
+                "error" "StorageError: your TX.WTF storage has 1,048,576 bytes left of 2,147,483,648; this file is 3,145,728"
+                "folder" "/Downloads")
+          (dict "id" 7 "name" "Pink Floyd - Money.flac" "state" "done" "received" 40000000 "size" 40000000
+                "sources" (list "alice") "failed" (dict) "tries" 1 "folder" "/Downloads/Music")))
+  (defun fv-finished ()
+    (collections.map (collections.range 0 14)
+      (lambda (i) (dict "id" (+ 40 i) "original_name" (fv-name (+ i 2)) "file_size" (+ 4000000 (* i 9000000))
+                        "mime_type" (if (= (% i 6) 3) "video/x-matroska" "audio/flac")
+                        "created_at" (str-concat "2026-12-1" (str (% i 2)) "T0" (str (% i 10)) ":1" (str (% i 6)) ":05.123456")
+                        "url" (str-concat "/uploads/abc" (str i) "?exp=1&sig=2")
+                        "metadata" (dict "path" (str-concat "/Downloads/Music/" (fv-name (+ i 2))) "tth" "X"
+                                         "from" (list "alice" "bob"))))))
+init: |
+  (sl-files-init)
+  (state-set "ui.view" "Files")
+  (state-set "relay.status" "joined")
+  (state-set "me.name" (if (= (state-get "args.who") "guest") "guest-4f2a" "tfx"))
+  (sl-files-whoami
+    (dict "files" (if (= (state-get "args.who") "guest")
+                    (dict "search" #f "download" #f "why" "sign in to search and download NMDC users' files")
+                    (if (= (state-get "args.who") "search")
+                      (dict "search" #t "download" #f "why" "only TX.WTF accounts have storage to download into")
+                      (dict "search" #t "download" #t "why" "")))))
+  (state-set "files.tab" (state-get "args.tab"))
+  (state-set "files.fin_cleared" "41:44,45")
 on_tick: |
-  (if (is-null (state-get "files.searched"))
+  (if (and (= (state-get "args.who") "guest") (is-null (state-get "fv.done"))) (state-set "fv.done" "1") #f)
+  ; an account that can only search has no queue, no finished files and no share
+  (if (and (= (state-get "args.who") "search") (is-null (state-get "fv.done")))
+    (begin (state-set "fv.done" "1")
+           (state-set "edit.files.query" "dark side of the moon flac")
+           (state-set "files.search_id" "7")
+           (state-set "files.searched" "“dark side of the moon flac”")
+           (state-set "files.search_until" (str (+ (time-now) 60.0)))
+           (sl-files-results (fv-results))) #f)
+  (if (is-null (state-get "fv.done"))
     (begin
-      (state-set "files.searched" "pink floyd")
-      (state-set "edit.files.folder" "/Downloads/Music")
-      (state-set "files.can_download" "1")
-      (state-set "edit.files.share" "music, photos=My Photos")
-      (state-set "files.share_status" "sharing 12 files, 340.0 MiB")
-      (state-set-tree "files.results"
-        (list (dict "tth" "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCLNQ" "name" "01 Speak to Me.flac"
-                    "path" "Music/Pink Floyd/01 Speak to Me.flac" "size" "23170049"
-                    "shown_size" (sl-files-size 23170049) "users" "2" "who" "alice, bob" "free" "3")))
-      (sl-files-show
-        (list (dict "id" 1 "name" "02 Breathe.flac" "state" "running" "received" 1048576
-                    "size" 30000000 "sources" (list "alice") "error" "")
-              (dict "id" 2 "name" "03 On the Run.flac" "state" "waiting" "retry_in" 60
-                    "received" 0 "size" 21000000 "sources" (list "bob") "error" "no slot")
-              (dict "id" 3 "name" "04 Time.flac" "state" "done" "received" 40000000
-                    "size" 40000000 "sources" (list "alice") "error" ""
-                    "path" "/Downloads/Music/04 Time.flac")
-              (dict "id" 4 "name" "05 Money.flac" "state" "failed" "received" 0
-                    "size" 1000 "sources" (list "carol") "error" "nobody has it")))))
+      (state-set "fv.done" "1")
+      (state-set "edit.files.query" "dark side of the moon flac")
+      (state-set "files.search_id" "7")
+      (state-set "files.searched" "“dark side of the moon flac”")
+      (state-set "files.search_until" (str (+ (time-now) 60.0)))
+      (sl-files-results (fv-results))
+      (sl-files-res-detail "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCBBB101")
+      (state-set "files.res.sel" "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCBBB101")
+      ; the first look, 10 s ago: the speed comes from what changed since
+      (state-set "files.rates" (json-encode (dict "1" (list 0 (- (time-now) 10.0) 0.0) "2" (list 0 (- (time-now) 10.0) 0.0))))
+      (state-set "files.known" (json-encode (dict "1" "running" "2" "running" "7" "running")))
+      (sl-files-show (fv-queue))
+      (sl-files-tx-detail "3")
+      (state-set "files.tx.sel" "3")
+      (state-set "sessions.site.state" "in")
+      (state-set "sessions.site.site" "https://hub.example.org")
+      (state-set "sessions.site.origin" "https://hub.example.org")
+      (sl-files-fin-show (fv-finished))
+      (sl-files-storage-show (dict "used_bytes" 1288490188 "limit_bytes" 2147483648))
+      (sl-files-fin-detail "42")
+      (state-set "files.fin.sel" "42")
+      (sl-files-share-show (dict "ok" #t "roots" (list (dict "tag" "music" "name" "Music") (dict "tag" "photos" "name" "My Photos")
+                                                       (dict "tag" "sublevels:downloads" "name" "Downloads"))
+                                 "files" 412 "size" 3435973837 "skipped" (dict "name" 3 "unreadable" 1) "building" #f))
+      (state-set "edit.files.share" "music=Music, photos=My Photos, sublevels:downloads=Downloads")
+      (state-set "files.share.sel" "photos")
+      (sl-files-share-picked "photos")) #f)
 windows:
-  - window: Files
-    id: files
+  - window: sublevels
+    id: main
+    pos: [0, 0]
+    size: [900, 620]
     children:
-      - include: sl_files_view
-        args: { id: files }
+      - { text: "Hub connection", bind: relay.status }
+      - { text: "You are", bind: me.name }
+      - include: sl_files_summary
+      - type: tabs
+        id: views
+        bind: ui.view
+        children:
+          - type: group
+            tab: Hub
+            children: [{ text: "the hub" }]
+          - type: group
+            tab: Public hubs
+            children: [{ text: "public hubs" }]
+          - type: group
+            tab: Files
+            children:
+              - include: sl_files_view
+                args: { id: files }
+          - type: group
+            tab: Messages
+            children: [{ text: "messages" }]
 tests:
   share_roots: |
     (set r (sl-files-roots "music, photos = My Photos ,, "))
@@ -40,8 +146,94 @@ tests:
     (assert (= (get-attr (nth r 1) "tag") "photos"))
     (assert (= (get-attr (nth r 1) "name") "My Photos"))
     (assert (= (length (sl-files-roots "")) 0))
+    (assert (= (sl-files-roots-text r) "music, photos=My Photos") (sl-files-roots-text r))
   sizes: |
     (assert (= (sl-files-size 512) "512 B"))
     (assert (= (sl-files-size 1536) "1.5 KiB"))
     (assert (= (sl-files-size 23170049) "22.0 MiB") (sl-files-size 23170049))
     (assert (= (sl-files-size 5368709120) "5.0 GiB"))
+    (assert (= (sl-files-pair 12900000 60000000) "12.3 of 57.2 MiB") (sl-files-pair 12900000 60000000))
+  sizes_typed: |
+    (assert (= (sl-files-size-parse "") 0))
+    (assert (= (sl-files-size-parse "700") 734003200))
+    (assert (= (sl-files-size-parse "700 MB") 734003200))
+    (assert (= (sl-files-size-parse "1.5 GiB") 1610612736))
+    (assert (= (sl-files-size-parse "300k") 307200))
+    (assert (= (sl-files-size-parse "big") -1))
+  durations: |
+    (assert (= (sl-files-duration 45) "45 s"))
+    (assert (= (sl-files-duration 540) "9 min"))
+    (assert (= (sl-files-duration 4800) "1 h 20 min"))
+  plain_words: |
+    ; the hub's words, without an exception's class or the protocol's names
+    (assert (= (sl-files-words "ValueError: searching too often") "Searching too often: wait a few seconds"))
+    (assert (= (sl-files-words "KeyError: 'x'") "'x'"))
+    (assert (= (sl-files-words "this hub's DC proxy is off") "This hub's file sharing is off"))
+    (assert (= (sl-files-why-words "sign in to search and download NMDC users' files")
+               "Sign in to search other people's files and download them."))
+    (assert (not (string.contains (sl-files-why-words "only TX.WTF accounts have storage to download into") "NMDC")))
+  hashes_folders_kinds: |
+    (assert (= (sl-files-tth-of "magnet:?xt=urn:tree:tiger:LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCLNQ&xl=1&dn=a")
+               "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCLNQ"))
+    (assert (= (sl-files-tth-of "pink floyd") ""))
+    (assert (= (sl-files-folder-of "Music/Pink Floyd/01.flac") "Music/Pink Floyd"))
+    (assert (= (sl-files-folder-of "01.flac") ""))
+    (assert (= (sl-files-kind "a.FLAC") "audio"))
+    (assert (= (sl-files-kind "readme") "other"))
+  results_in_words: |
+    ; what on_tick made of the fixture's 120 results (fv.done): one row per file hash
+    (while (is-null (state-get "fv.done")) (sleep 0.05))
+    (assert (= (state-get "files.res.total") "120") (state-get "files.res.total"))
+    (assert (= (state-get "files.found_users") "8") (state-get "files.found_users"))
+    (set x (sl-files-row "files.res" "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCBBB101"))
+    (assert (= (get-attr x "folder") "Music/Lossless/Pink Floyd/1973 - The Dark Side of the Moon [2011 Remaster]"))
+    (assert (= (get-attr x "users_text") "2, 1 free") (get-attr x "users_text"))
+    (assert (= (get-attr x "type") "audio"))
+    (assert (= (state-get "files.res.detail.who") "alice, bob (1 free slot)") (state-get "files.res.detail.who"))
+    (assert (string.starts-with (state-get "files.status") "Searching… 120 files from 8 users") (state-get "files.status"))
+    (assert (string.starts-with (sl-files-magnet x) "magnet:?xt=urn:tree:tiger:LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCBBB101&xl=30510082&dn=Pink%20Floyd") (sl-files-magnet x))
+  transfers_in_words: |
+    ; status in words, each source's failure in words, the speed from the change in bytes
+    (while (is-null (state-get "fv.done")) (sleep 0.05))
+    (set s (lambda (id) (get-attr (sl-files-row "files.tx" id) "status")))
+    (assert (= (s "1") "Downloading from 4 users") (s "1"))
+    (assert (= (s "3") "Waiting: no free slot, retry in 9 min") (s "3"))
+    (assert (= (s "4") "Queued #1") (s "4"))
+    (assert (= (s "5") "Failed: nobody has it any more") (s "5"))
+    (assert (string.starts-with (s "6") "Failed: Your TX.WTF storage has") (s "6"))
+    (assert (is-null (sl-files-row "files.tx" "7")) "a finished one is in Finished, not here")
+    (assert (= (get-attr (sl-files-row "files.tx" "3") "sources") "frank (no free slot), grace (couldn't connect)"))
+    (set one (sl-files-row "files.tx" "1"))
+    (assert (string.starts-with (get-attr one "speed_text") "1.2 MiB/s") (get-attr one "speed_text"))
+    (assert (!= (get-attr one "left_text") "") "a time left")
+    (assert (= (get-attr one "progress_text") "12.3 of 57.2 MiB"))
+    (assert (string.starts-with (state-get "files.summary") "Files: 2 downloading, 14 %") (state-get "files.summary"))
+    (assert (string.contains (state-get "files.summary") "1 finished") (state-get "files.summary"))
+    (assert (= (state-get "files.fin_stale") "1") "a download that finished marks Finished for a reload")
+  finished_from_txwtf: |
+    (while (is-null (state-get "fv.done")) (sleep 0.05))
+    (assert (= (state-get "files.fin.total") "10") (state-get "files.fin.total"))
+    (assert (is-null (sl-files-row "files.fin" "41")) "cleared up to 41")
+    (assert (is-null (sl-files-row "files.fin" "44")) "cleared one by one")
+    (set x (sl-files-row "files.fin" "42"))
+    (assert (= (get-attr x "when_text") "2026-12-10 02:12") (get-attr x "when_text"))
+    (assert (= (get-attr x "folder") "/Downloads/Music"))
+    (assert (= (get-attr x "url") "https://hub.example.org/uploads/abc2?exp=1&sig=2") (get-attr x "url"))
+    (assert (= (state-get "files.storage") "1.1 of 2.0 GiB used (60 %)") (state-get "files.storage"))
+  share_in_words: |
+    (while (is-null (state-get "fv.done")) (sleep 0.05))
+    (assert (= (state-get "files.share_status") "412 files, 3.2 GiB, open to everyone on this hub") (state-get "files.share_status"))
+    (assert (= (state-get "files.share_skipped") "Left out: 3 files whose names can't be shared; 1 file that couldn't be read.")
+            (state-get "files.share_skipped"))
+    (assert (= (state-get "edit.files.share_name") "My Photos") "a picked root fills the fields")
+  share_is_sent_again_when_the_hub_has_none: |
+    ; the share_sent bug: a proxy dropped after 90 s without a call comes back with no roots
+    (set keep (state-get "edit.files.share"))
+    (state-set "files.can_download" "1")
+    (state-set "edit.files.share" "music")
+    (assert (sl-files-share-resend? (dict "ok" #t "roots" (list))) "none on the hub: send again")
+    (assert (not (sl-files-share-resend? (dict "ok" #t "roots" (list (dict "tag" "music" "name" "music"))))))
+    (assert (not (sl-files-share-resend? (dict "ok" #f "error" "x"))))
+    (state-set "edit.files.share" "")
+    (assert (not (sl-files-share-resend? (dict "ok" #t "roots" (list)))) "nothing to send")
+    (state-set "edit.files.share" keep)

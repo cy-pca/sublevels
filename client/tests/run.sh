@@ -100,21 +100,42 @@ for backend in ftxui tvision; do
   else fail "$backend: Public hubs: missing ${missing[*]}"; cat "$out"; fi
 done
 
-# Files (D20 F1): a search's results, transfers and finished downloads.
+# Files (CLIENT_FILES FU1): each sub-tab in the app's 900x620 main window, at 80x24 and 140x44 in
+# both terminal backends, over 120 results with real-length names; an account that can only search,
+# and a guest. VIEW|SIZE|what it must show|...: VIEW is a sub-tab, or `search` or `guest` (--who);
+# a !TEXT must not show. At 80 columns a table shows its first columns (Search: name, size and
+# users) and cuts the rest at the window's edge, the selected row's details under it. No render may
+# say NMDC, TTH, tag=Name or an exception's class.
+files_checks=(
+  "Search|80x24|Searching… 120 files from 8 users|name|size|users|22.0 MiB|2, 1 free|Pink Floyd - The Dark Side of the Moon (1973) [2011…|Any type|At least|any size|[ Search ]|[ Clear ]|Files: 2 downloading, 14 %|(*) Search|!audio"
+  "Search|140x44|type|folder|audio|Music/Lossless/Pink Fl|[ Next > ]|05 - The Great Gig in the Sky.flac|Who has it: alice, bob (1 free slot)|File hash: LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCBBB101|[ Download ]|[ Other copies ]"
+  "Transfers|80x24|Download into: [/Downloads]|[ Save ]|Downloading from 4 users|21 %, 12.3 of 57.2 MiB|Waiting: no free slot,…|Queued #1|Failed: nobody has it any…|Status: Waiting: no free slot, retry in 9 min|From: frank (no free slot), grace (couldn't connect)|!204.7 KiB/s"
+  "Transfers|140x44|speed|time left|1.2 MiB/s|204.7 KiB/s|36 s|Failed: Your TX.WTF…|Tried: 2 times|[ Retry now ]|[ Remove… ]"
+  "Finished|80x24|Your TX.WTF storage: 1.1 of 2.0 GiB used (60 %)|10 files, 733.3 MiB|finished|2026-12-11 09:13|81.0 MiB|alice, bob|Ubuntu 24.04.1 LTS (Noble Numbat) Desktop amd64.iso"
+  "Finished|140x44|folder|/Downloads/Music|Finished: 2026-12-10 02:12|[ Delete from storage… ]|[ Clear the list ]"
+  "Share|80x24|Files you share here can be found and downloaded by anyone on this hub.|Your share: 412 files, 3.2 GiB, open to everyone on this hub|Left out: 3 files whose names can't be shared; 1 file that couldn't be read.|name in your share|My Photos|sublevels:downloads|[ Add ]|[ Rename ]|[ Remove ]"
+  "search|80x24|You can search here. To download, sign in with a TX.WTF account|[ Search ]|Searching… 120 files from 8 users|!( ) Transfers|!Files: "
+  "guest|80x24|Sign in to search other people's files and download them.|!( ) Search|![ Search ]"
+)
 for backend in ftxui tvision; do
-  out=$work/files-$backend.txt
-  "$ari" snapshot --backend "$backend" --component-path "$client" --frames 8 --width 200 \
-    --height 44 "$here/files_view.ari" >"$out" 2>&1
-  missing=()
-  for w in "01 Speak to Me.flac" "22.0 MiB" "alice, bob" "[ Download ]" "Transfers" \
-           "02 Breathe.flac" "1.0 MiB of 28.6 MiB" "waiting (60 s)" "Finished" \
-           "/Downloads/Music/04 Time.flac" "nobody has it" "[ Retry ]" "Sharing" \
-           "downloaded by anyone on this hub" "sharing 12 files, 340.0 MiB" "[ Share ]"; do
-    grep -qF -- "$w" "$out" || missing+=("$w")
+  for c in "${files_checks[@]}"; do
+    IFS='|' read -r view size want <<<"$c"
+    out=$work/files-$backend-$view-$size.txt
+    who=account tab=$view
+    [[ $view == search || $view == guest ]] && who=$view tab=Search
+    "$ari" snapshot --net --backend "$backend" --component-path "$client" --frames 8 \
+      --width "${size%x*}" --height "${size#*x}" "$here/files_view.ari" --tab "$tab" --who "$who" >"$out" 2>&1
+    missing=()
+    IFS='|' read -ra wants <<<"$want"
+    for w in "${wants[@]}"; do
+      if [[ $w == '!'* ]]; then grep -qF -- "${w#!}" "$out" && missing+=("(not) ${w#!}")
+      else grep -qF -- "$w" "$out" || missing+=("$w"); fi
+    done
+    if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
+    if grep -qE 'NMDC|\bTTH\b|tag=|[A-Za-z]+Error:' "$out"; then missing+=("(NMDC, TTH, tag= or an exception's class)"); fi
+    if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: Files, $view at $size"
+    else fail "$backend: Files, $view at $size: missing ${missing[*]}"; cat "$out"; fi
   done
-  if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
-  if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: Files"
-  else fail "$backend: Files: missing ${missing[*]}"; cat "$out"; fi
 done
 
 # The op's view: the same console, read-only where the server owns the setting.
@@ -136,6 +157,18 @@ if [[ -x "$arigl" && -n "${DISPLAY:-}" ]]; then
   else
     fail "arigl snapshot"; cat "$work/arigl.log"
   fi
+  for view in Search Transfers Finished Share guest; do
+    who=account tab=$view
+    [[ $view == guest ]] && who=guest tab=Search
+    if "$arigl" snapshot --net --component-path "$client" --frames 12 --png "$work/files-$view.png" \
+         "$here/files_view.ari" --tab "$tab" --who "$who" >"$work/files-arigl-$view.log" 2>&1 \
+       && [[ -s "$work/files-$view.png" ]] && ! grep -q "warning" "$work/files-arigl-$view.log"; then
+      pass "arigl snapshot (Files, $view, the 900x620 window)"
+      [[ -n "${CLIENT_OUT:-}" ]] && cp "$work/files-$view.png" "$CLIENT_OUT/files-$view-arigl.png"
+    else
+      fail "arigl snapshot (Files, $view)"; cat "$work/files-arigl-$view.log"
+    fi
+  done
 else
   echo "client: SKIP arigl snapshot (no arigl or no DISPLAY)"
 fi

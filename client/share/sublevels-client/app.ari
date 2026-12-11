@@ -112,14 +112,8 @@ init: |
   (state-set "me.event_seq" "")
   (state-set "me.link_count" "0")
   (state-set "me.admin" "")
-  ; Files (files.ari): what the hub lets this user do, and where downloads go
-  (state-set "files.can_search" "")
-  (state-set "files.can_download" "")
-  (state-set "files.why" "")
-  (state-set "edit.files.folder" "/Downloads")
-  (state-set-tree "files.results" (list))
-  (state-set-tree "files.active" (list))
-  (state-set-tree "files.finished" (list))
+  ; Files (files.ari): what the hub lets this user do, where downloads go, and the sub-tabs' tables
+  (sl-files-init)
   ; the admin console's state (components/sublevels/admin.ari, over room-call: admin_rpc.ari)
   (state-set "ui.admin_open" "")
   (state-set "rpc.link" "")
@@ -205,7 +199,7 @@ menubar:
       - menu_item: Public hubs
         on: (begin (state-set "ui.view" "Public hubs") (sl-lists-load))
       - menu_item: Files
-        on: (begin (state-set "ui.view" "Files") (sl-files-load))
+        on: (begin (state-set "ui.view" "Files") (state-set "files.next_load" "0"))
       - menu_item: Messages
         on: (state-set "ui.view" "Messages")
       - menu_item: Hub admin
@@ -245,6 +239,7 @@ windows:
       - { text: "", bind: me.name_error }
       - { text: "", bind: me.link_error }
       - { text: "Your roles on the hub", bind: me.roles, visible_when: (!= (state-get "me.roles") "") }
+      - include: sl_files_summary    # "Files: 2 downloading, 38 % · 1 finished", outside the tabs
       - type: tabs
         id: views
         bind: ui.view

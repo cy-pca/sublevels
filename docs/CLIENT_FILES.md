@@ -1,10 +1,11 @@
 # The hub app's Files tab: a redesign (FU1 to FU5)
 
-Status: AGREED for FU1 (Joe, 2026-12-11), nothing built; FU1 is starting. Q1 is open. Joe,
-2026-12-10: "the NMDC file download and share UI needs a lot of work, it's basically unusable right
-now". This plan comes from a survey of cy-pca/sublevels main at ea3029c, with renders of the current
-view at 80x24, 120x40 and in the 900x620 app window. The download machinery underneath (D20 F1 and
-F2, [FILES.md](FILES.md)) works; the problem is the view and a few hub gaps.
+Status: FU1 BUILT (2026-12-11; §3.1 says where it differs from this plan), agreed by Joe on
+2026-12-11. FU2 to FU5 PROPOSED; Q1 is open. Joe, 2026-12-10: "the NMDC file download and share UI
+needs a lot of work, it's basically unusable right now". This plan comes from a survey of
+cy-pca/sublevels main at ea3029c, with renders of the current view at 80x24, 120x40 and in the
+900x620 app window. The download machinery underneath (D20 F1 and F2, [FILES.md](FILES.md)) works;
+the problem is the view and a few hub gaps.
 
 ## 1. What's wrong today
 
@@ -81,6 +82,7 @@ Rules for all of them:
      send the roots again when the hub reports none.
    - Snapshot tests at 80x24, 140x44 and arigl 900x620 with real-length names, replacing the
      200-column one.
+   - **As built**, where this plan was wrong or libcvc 4.0.14 couldn't do it (§3.1).
 2. **FU2: transfers you can rely on** (hub).
    - The queue and settings (download folder, share roots) per account, kept in the database, and
      applied whenever a proxy starts.
@@ -105,6 +107,41 @@ Rules for all of them:
 
 FU1 needs nothing from anyone else and fixes most of what makes the tab unusable, so it goes
 first. FU2 and FU3 can run in parallel after it.
+
+### 3.1 FU1 as built
+
+`files.ari` is the four sub-tabs, `sl_files_summary` the main window's line, and
+`client/tests/files_view.ari` the fixture that `run.sh` renders at 80x24 and 140x44 in FTXUI and
+tvision, and in arigl's 900x620 window. Where it differs from §2:
+
+- **Preview and Open.** An `image:`'s `auth:` is a credential name fixed when the document loads,
+  and the app's (`txwtf.<host>`) is known only at run time. So a picture's preview and Open use the
+  link TX.WTF's own search signs for a private file (`url`, good for a day). Save to this device is
+  `save-url` with the credential, as planned; Copy link copies the file's `/content` URL.
+- **No count on the Transfers tab.** A tab bar's titles are fixed text in 4.0.14. The counts are in
+  the Transfers totals line and the main window's line.
+- **"Downloading from 2 of 4"** needs the hub to say which sources are active (FU2). FU1 says
+  "Downloading from 4 users", and the details give each source's failure in its last attempt.
+- **The narrow rule.** 4.0.14 tells a document nothing of a terminal's width. So each table's first
+  columns fit 80 columns (Search: name, size, users) and the rest are cut at the window's edge.
+  Each table's columns add up to more than the 900 px window, because a narrower table is squeezed
+  column by column by FTXUI in a smaller terminal. A terminal also has no panes: there the details
+  are under a page of 10 rows, where a window has a table pane and a details pane with a seam.
+- **The search row** is one row in a window. In a terminal a field is as wide as its text, so the
+  filters and buttons go on a second row there.
+- **Not in FU1:** Download to… (a folder picker) and Browse this user's files (FU3) in the results'
+  menu; Pause, Priority and the priority column (FU2); Add from a list of your tags, Refresh, and
+  "indexing 412 of 2,000" (FU4: the hub says only whether it is building). Share my downloads is in.
+- **The 90 s gap** happens only when the client stops calling the hub: `whoami` touches the proxy
+  every 30 s, so a sleeping laptop, a hidden browser tab or a hub restart does it. The client now
+  reads the share every 60 s while it shares something (on first opening Files too) and sends the
+  roots again when the hub has none; a failed send is not marked sent.
+- **Steps.** An `on:` action may take 5000 steps, and a call of a document's function about 30.
+  Rebuilding 500 results took about 460 000. So actions only ask the hub or TX.WTF and mark what
+  changed, and the app's `on_tick` rebuilds: a results poll whose answer is unchanged (by its
+  SHA-256) costs about 250 steps, and one where a few files changed rebuilds only their rows.
+- **Clear from list** is kept per device, as the other Files settings are (`prefs.files_cleared`,
+  under the hub's 256 characters a value: every file up to an id, and the last 30 cleared).
 
 ## 4. Questions
 
