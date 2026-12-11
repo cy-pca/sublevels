@@ -1,17 +1,21 @@
-# The Files tab (components/sublevels/files.ari, docs/CLIENT_FILES.md FU1) in the app's main window
-# (900x620, as app.ari draws it), over what the hub and TX.WTF answer, written where the tab's calls
-# would put them: a search's 120 results with real-length names, downloads in every state, the
-# finished files in TX.WTF, and a share. For `ari snapshot` in FTXUI and tvision at 80x24 and 140x44,
-# and `arigl snapshot` (client/tests/run.sh):
+# The Files tab (components/sublevels/files.ari, docs/CLIENT_FILES.md FU1) in the app's main window,
+# app.ari's own header above the tabs (so a terminal has only the room the app leaves it), over
+# what the hub and TX.WTF answer: a search's 120 results with real-length names, 40 downloads in
+# every state, 60 finished files in TX.WTF, and a share. The hub and TX.WTF are fakes here
+# (sl-files-call and sl-files-http, defined again below), so the tests drive the real paths: the
+# jobs an action leaves for the tick, the share sent again after a gap, a relay that dropped.
+# For `ari snapshot` in FTXUI and tvision, and `arigl snapshot` (client/tests/run.sh):
 #   ari snapshot --net --component-path client --frames 8 --width 80 --height 24 \
 #     client/tests/files_view.ari --tab Transfers
-#   --who search: an account that can only search; --who guest: a guest.
+#   --who search: an account that can only search; --who guest: a guest. --wide 1: the window as
+#   wide as the terminal (the app's is 900 px, 112 columns), for a real 140 columns.
 meta: { name: sublevels files view test, min_libcvc: 4.0.14 }
 requires: [state-set-tree]
 import: [cvc://components/sublevels/files.ari]
 args:
   tab: { type: string, default: Search, help: "the sub-tab to show: Search, Transfers, Finished or Share" }
   who: { type: string, default: account, help: "account (a TX.WTF account), search (search only) or guest" }
+  wide: { type: string, default: "", help: "1: the window maximized, as wide as the terminal" }
 functions: |
   (defun fv-name (i)
     (nth (list "Pink Floyd - The Dark Side of the Moon (1973) [2011 Remaster 24-96 FLAC] - 04 - Time.flac"
@@ -21,49 +25,96 @@ functions: |
                "Ubuntu 24.04.1 LTS (Noble Numbat) Desktop amd64.iso"
                "Hofstadter - Gödel, Escher, Bach - An Eternal Golden Braid (20th Anniversary Edition).epub")
          (% i 6)))
+  (defun fv-tth (i) (str-concat "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWC" (nth (list "AAA" "BBB" "CCC" "DDD" "EEE" "FFF") (% i 6)) (str (+ 100 i))))
   (defun fv-sources (n)
     (collections.map (collections.range 0 n)
       (lambda (k) (dict "nick" (nth (list "alice" "bob" "carol" "dave" "erin" "frank" "grace" "heidi") (% k 8))
                         "free" (% k 3) "total" 3))))
   (defun fv-results ()
     (collections.map (collections.range 0 120)
-      (lambda (i) (dict "tth" (str-concat "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWC" (nth (list "AAA" "BBB" "CCC" "DDD" "EEE" "FFF") (% i 6)) (str (+ 100 i)))
-                        "name" (fv-name i)
+      (lambda (i) (dict "tth" (fv-tth i) "name" (fv-name i)
                         "path" (str-concat "Music/Lossless/Pink Floyd/1973 - The Dark Side of the Moon [2011 Remaster]/" (fv-name i))
                         "size" (+ 23170049 (* i 7340033)) "sources" (fv-sources (+ 1 (% i 8)))
                         "free" (+ (collections.map (fv-sources (+ 1 (% i 8))) (lambda (s) (get-attr s "free"))))))))
+  ; 40 downloads: one of each state (one finished, which is Finished's), then 32 more queued
   (defun fv-queue ()
-    (list (dict "id" 1 "name" (fv-name 0) "state" "running" "received" 12900000 "size" 60000000
-                "sources" (list "alice" "bob" "carol" "dave") "failed" (dict) "tries" 1 "folder" "/Downloads/Music")
-          (dict "id" 2 "name" (fv-name 1) "state" "running" "received" 2097152 "size" 44040192
-                "sources" (list "erin") "failed" (dict) "tries" 1 "folder" "/Downloads/Music")
-          (dict "id" 3 "name" (fv-name 2) "state" "waiting" "retry_in" 540 "received" 0 "size" 120586240
-                "sources" (list "frank" "grace") "failed" (dict "frank" "maxedout" "grace" "connect")
-                "tries" 2 "error" "no source delivered the file" "folder" "/Downloads/Music")
-          (dict "id" 4 "name" (fv-name 3) "state" "queued" "received" 0 "size" 1610612736
-                "sources" (list "heidi") "failed" (dict) "tries" 0 "folder" "/Downloads")
-          (dict "id" 5 "name" (fv-name 4) "state" "failed" "received" 0 "size" 6203355136
-                "sources" (list "alice" "bob") "failed" (dict "alice" "not_available" "bob" "not_available")
-                "tries" 1 "error" "no source delivered the file" "folder" "/Downloads")
-          (dict "id" 6 "name" (fv-name 5) "state" "failed" "received" 0 "size" 3145728
-                "sources" (list "carol") "failed" (dict) "tries" 1
-                "error" "StorageError: your TX.WTF storage has 1,048,576 bytes left of 2,147,483,648; this file is 3,145,728"
-                "folder" "/Downloads")
-          (dict "id" 7 "name" "Pink Floyd - Money.flac" "state" "done" "received" 40000000 "size" 40000000
-                "sources" (list "alice") "failed" (dict) "tries" 1 "folder" "/Downloads/Music")))
+    (set q (list (dict "id" 1 "name" (fv-name 0) "state" "running" "received" 12900000 "size" 60000000
+                       "sources" (list "alice" "bob" "carol" "dave") "failed" (dict) "tries" 1 "folder" "/Downloads/Music")
+                 (dict "id" 2 "name" (fv-name 1) "state" "running" "received" 2097152 "size" 44040192
+                       "sources" (list "erin") "failed" (dict) "tries" 1 "folder" "/Downloads/Music")
+                 (dict "id" 3 "name" (fv-name 2) "state" "waiting" "retry_in" 540 "received" 0 "size" 120586240
+                       "sources" (list "frank" "grace") "failed" (dict "frank" "maxedout" "grace" "connect")
+                       "tries" 2 "error" "no source delivered the file" "folder" "/Downloads/Music")
+                 (dict "id" 4 "name" (fv-name 3) "state" "queued" "received" 0 "size" 1610612736
+                       "sources" (list "heidi") "failed" (dict) "tries" 0 "folder" "/Downloads")
+                 (dict "id" 5 "name" (fv-name 4) "state" "failed" "received" 0 "size" 6203355136
+                       "sources" (list "alice" "bob") "failed" (dict "alice" "not_available" "bob" "not_available")
+                       "tries" 1 "error" "no source delivered the file" "folder" "/Downloads")
+                 (dict "id" 6 "name" (fv-name 5) "state" "failed" "received" 0 "size" 3145728
+                       "sources" (list "carol") "failed" (dict) "tries" 1
+                       "error" "StorageError: your TX.WTF storage has 1,048,576 bytes left of 2,147,483,648; this file is 3,145,728"
+                       "folder" "/Downloads")
+                 (dict "id" 7 "name" "Pink Floyd - Money.flac" "state" "done" "received" 40000000 "size" 40000000
+                       "sources" (list "alice") "failed" (dict) "tries" 1 "folder" "/Downloads/Music")
+                 (dict "id" 8 "name" "Pink Floyd - Us and Them.flac" "state" "failed" "received" 0 "size" 47000000
+                       "sources" (list "bob") "failed" (dict "bob" "protocol") "tries" 5 "error" "TimeoutError: "
+                       "folder" "/Downloads/Music")))
+    (for i (collections.range 9 41)
+      (append q (dict "id" i "name" (fv-name i) "state" "queued" "received" 0 "size" (* i 3000000)
+                      "sources" (list "heidi" "ivan") "failed" (dict) "tries" 0 "folder" "/Downloads")))
+    q)
   (defun fv-finished ()
-    (collections.map (collections.range 0 14)
+    (collections.map (collections.range 0 60)
       (lambda (i) (dict "id" (+ 40 i) "original_name" (fv-name (+ i 2)) "file_size" (+ 4000000 (* i 9000000))
                         "mime_type" (if (= (% i 6) 3) "video/x-matroska" "audio/flac")
                         "created_at" (str-concat "2026-12-1" (str (% i 2)) "T0" (str (% i 10)) ":1" (str (% i 6)) ":05.123456")
                         "url" (str-concat "/uploads/abc" (str i) "?exp=1&sig=2")
-                        "metadata" (dict "path" (str-concat "/Downloads/Music/" (fv-name (+ i 2))) "tth" "X"
+                        "metadata" (dict "path" (str-concat "/Downloads/Music/Pink Floyd/1973 - The Dark Side of the Moon/" (fv-name (+ i 2))) "tth" "X"
                                          "from" (list "alice" "bob"))))))
+  ; The fakes: what the hub answers each call (fv.* say how), and what TX.WTF answers. Each call is
+  ; counted at fv.n.<what>.
+  (defun fv-count (k) (state-set (str-concat "fv.n." k) (str (+ 1 (sl-files-int (state-get (str-concat "fv.n." k)))))))
+  (defun sl-files-call (name args)
+    (if (= (state-get "fv.relay_down") "1") (error "room-call: the relay closed this host's connection") #f)
+    (set op (if (> (length args) 0) (nth args 0) ""))
+    (if (= name "sublevels.files.search") (begin (fv-count "search") (dict "ok" #t "id" 7))
+      (if (= name "sublevels.files.queue")
+        (begin
+          (fv-count op)
+          (set every (sl-files-int (state-get "fv.fail_every")))
+          (if (and (> every 0) (= (% (sl-files-int (state-get (str-concat "fv.n." op))) every) 0))
+            (dict "ok" #f "error" (state-get "fv.fail_text"))
+            (dict "ok" #t "items" (list))))
+        (if (= name "sublevels.files.share")
+          (begin
+            (fv-count (str-concat "share_" op))
+            (if (= op "set")
+              (if (= (state-get "fv.share_fail") "1") (dict "ok" #f "error" "ValueError: two share roots with one name")
+                (begin (state-set "fv.share_roots" (json-encode (nth args 1)))
+                       (dict "ok" #t "roots" (nth args 1) "files" 3 "size" 3000 "skipped" (dict) "building" #f)))
+              (dict "ok" #t "roots" (sl-files-json (state-get "fv.share_roots") (list)) "files" 0 "size" 0
+                    "skipped" (dict) "building" #f)))
+          (dict "ok" #f "error" (str-concat "no fake for " name))))))
+  (defun sl-files-http (method path)
+    (fv-count (string.lower method))
+    (if (and (!= (sl-files-text (state-get "fv.http_fail")) "") (string.ends-with path (state-get "fv.http_fail")))
+      (dict "ok" #t "status" 404 "body" "")
+      (dict "ok" #t "status" 200 "body" "{}")))
+  (defun fv-wait (k v)
+    (set n 0)
+    (while (and (< n 200) (!= (sl-files-text (state-get k)) v)) (sleep 0.05) (set n (+ n 1)))
+    (assert (< n 200) (list "waited on" k "for" v "and read" (state-get k))))
 init: |
   (sl-files-init)
   (state-set "ui.view" "Files")
   (state-set "relay.status" "joined")
+  (state-set "sessions.site.state" (if (= (state-get "args.who") "guest") "out" "in"))
+  (state-set "sessions.site.me.username" "tfx")
   (state-set "me.name" (if (= (state-get "args.who") "guest") "guest-4f2a" "tfx"))
+  (state-set "me.roles" (if (= (state-get "args.who") "guest") "" "user"))
+  (state-set "me.name_error" "")
+  (state-set "me.link_error" "")
+  (if (= (state-get "args.wide") "1") (state-set "tree.main.maximized" "1") #f)
   (sl-files-whoami
     (dict "files" (if (= (state-get "args.who") "guest")
                     (dict "search" #f "download" #f "why" "sign in to search and download NMDC users' files")
@@ -72,53 +123,81 @@ init: |
                       (dict "search" #t "download" #t "why" "")))))
   (state-set "files.tab" (state-get "args.tab"))
   (state-set "files.fin_cleared" "41:44,45")
+  (state-set "files.prefs_loaded" "1")
+  (state-set "fv.share_roots" "[]")
 on_tick: |
-  (if (and (= (state-get "args.who") "guest") (is-null (state-get "fv.done"))) (state-set "fv.done" "1") #f)
-  ; an account that can only search has no queue, no finished files and no share
-  (if (and (= (state-get "args.who") "search") (is-null (state-get "fv.done")))
-    (begin (state-set "fv.done" "1")
-           (state-set "edit.files.query" "dark side of the moon flac")
-           (state-set "files.search_id" "7")
-           (state-set "files.searched" "“dark side of the moon flac”")
-           (state-set "files.search_until" (str (+ (time-now) 60.0)))
-           (sl-files-results (fv-results))) #f)
-  (if (is-null (state-get "fv.done"))
+  ; what the app's tick does: the jobs an action leaves, a re-sort or a page turn of Transfers
+  (if (!= (sl-files-text (state-get "files.jobs")) "") (sl-files-work) #f)
+  (if (= (state-get "files.tx.dirty") "1") (sl-files-tx-put) #f)
+  (if (and (!= (state-get "args.who") "account") (is-null (state-get "fv.done")))
     (begin
       (state-set "fv.done" "1")
+      ; an account that can only search has no queue, no finished files and no share
+      (if (= (state-get "args.who") "search")
+        (begin (state-set "edit.files.query" "dark side of the moon flac")
+               (state-set "files.search_id" "7")
+               (state-set "files.searched" "“dark side of the moon flac”")
+               (state-set "files.search_until" (str (+ (time-now) 60.0)))
+               (sl-files-results (fv-results))) #f)) #f)
+  (if (is-null (state-get "fv.done"))
+    (begin
       (state-set "edit.files.query" "dark side of the moon flac")
       (state-set "files.search_id" "7")
       (state-set "files.searched" "“dark side of the moon flac”")
       (state-set "files.search_until" (str (+ (time-now) 60.0)))
       (sl-files-results (fv-results))
-      (sl-files-res-detail "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCBBB101")
-      (state-set "files.res.sel" "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCBBB101")
+      (sl-files-res-detail (fv-tth 1))
+      (state-set "files.res.sel" (fv-tth 1))
       ; the first look, 10 s ago: the speed comes from what changed since
       (state-set "files.rates" (json-encode (dict "1" (list 0 (- (time-now) 10.0) 0.0) "2" (list 0 (- (time-now) 10.0) 0.0))))
       (state-set "files.known" (json-encode (dict "1" "running" "2" "running" "7" "running")))
       (sl-files-show (fv-queue))
       (sl-files-tx-detail "3")
       (state-set "files.tx.sel" "3")
-      (state-set "sessions.site.state" "in")
       (state-set "sessions.site.site" "https://hub.example.org")
       (state-set "sessions.site.origin" "https://hub.example.org")
+      (state-set "files.fin_total" "75")
       (sl-files-fin-show (fv-finished))
       (sl-files-storage-show (dict "used_bytes" 1288490188 "limit_bytes" 2147483648))
       (sl-files-fin-detail "42")
       (state-set "files.fin.sel" "42")
-      (sl-files-share-show (dict "ok" #t "roots" (list (dict "tag" "music" "name" "Music") (dict "tag" "photos" "name" "My Photos")
+      (sl-files-share-show (dict "ok" #t "roots" (list (dict "tag" "music" "name" "Music")
+                                                       (dict "tag" "photos-from-the-2019-family-trip" "name" "Family trip (2019)")
                                                        (dict "tag" "sublevels:downloads" "name" "Downloads"))
                                  "files" 412 "size" 3435973837 "skipped" (dict "name" 3 "unreadable" 1) "building" #f))
-      (state-set "edit.files.share" "music=Music, photos=My Photos, sublevels:downloads=Downloads")
-      (state-set "files.share.sel" "photos")
-      (sl-files-share-picked "photos")) #f)
+      (state-set "edit.files.share" "music=Music, photos-from-the-2019-family-trip=Family trip (2019), sublevels:downloads=Downloads")
+      (state-set "files.share.sel" "music")
+      (sl-files-share-picked "music")
+      (state-set "fv.done" "1")) #f)
 windows:
+  # app.ari's main window, its header as it is there
   - window: sublevels
     id: main
     pos: [0, 0]
     size: [900, 620]
     children:
+      - text: "Signed in to TX.WTF as"
+        visible_when: (= (state-get "sessions.site.state") "in")
+        bind: sessions.site.me.username
       - { text: "Hub connection", bind: relay.status }
       - { text: "You are", bind: me.name }
+      - type: group
+        layout: { kind: horizontal }
+        children:
+          - { input_text: "New name", bind: edit.name }
+          - button: Change name
+            on: (state-set "fv.clicked" "name")
+          - button: Public hubs
+            on: (state-set "ui.view" "Public hubs")
+          - button: Sign in
+            visible_when: (!= (state-get "sessions.site.state") "in")
+            on: (state-set "fv.clicked" "sign in")
+          - button: Hub admin
+            visible_when: (= (state-get "me.admin") "1")
+            on: (state-set "fv.clicked" "admin")
+      - { text: "", bind: me.name_error, visible_when: (!= (state-get "me.name_error") "") }
+      - { text: "", bind: me.link_error, visible_when: (!= (state-get "me.link_error") "") }
+      - { text: "Your roles on the hub", bind: me.roles, visible_when: (!= (state-get "me.roles") "") }
       - include: sl_files_summary
       - type: tabs
         id: views
@@ -158,8 +237,11 @@ tests:
     (assert (= (sl-files-size-parse "700") 734003200))
     (assert (= (sl-files-size-parse "700 MB") 734003200))
     (assert (= (sl-files-size-parse "1.5 GiB") 1610612736))
+    (assert (= (sl-files-size-parse "1,5 GB") 1610612736) "a decimal comma")
+    (assert (= (sl-files-size-parse "2 TB") 2199023255552) (sl-files-size-parse "2 TB"))
     (assert (= (sl-files-size-parse "300k") 307200))
     (assert (= (sl-files-size-parse "big") -1))
+    (assert (= (sl-files-size-parse "5 XB") -1) "a unit it doesn't know")
   durations: |
     (assert (= (sl-files-duration 45) "45 s"))
     (assert (= (sl-files-duration 540) "9 min"))
@@ -172,68 +254,181 @@ tests:
     (assert (= (sl-files-why-words "sign in to search and download NMDC users' files")
                "Sign in to search other people's files and download them."))
     (assert (not (string.contains (sl-files-why-words "only TX.WTF accounts have storage to download into") "NMDC")))
+  plain_words_for_failures: |
+    ; an exception with no message (queue.py's f"{type(e).__name__}: {e}"), the relay, the network
+    (assert (= (sl-files-words "TimeoutError: ") "It took too long") (sl-files-words "TimeoutError: "))
+    (assert (= (sl-files-words "ConnectionResetError: [Errno 104] Connection reset by peer") "The connection broke"))
+    (assert (= (sl-files-words "RuntimeError") "Something went wrong at the hub"))
+    (assert (= (sl-files-words "room-call: this document's host has joined no relay (a relay: block, or --relay)")
+               "Lost the connection to the hub; retrying."))
+    (assert (= (sl-files-words "room-call: the relay closed this host's connection") "Lost the connection to the hub; retrying."))
+    (assert (= (sl-files-words "room-call sublevels.files.queue: timed out after 5 s") "The hub didn't answer."))
+    (assert (= (sl-files-words "http: refused: http://127.0.0.1:1 is not allowed") "Couldn't reach TX.WTF."))
+    (assert (= (sl-files-http-why (dict "ok" #f "error" "http: refused: x") "it") "Couldn't reach TX.WTF."))
   hashes_folders_kinds: |
     (assert (= (sl-files-tth-of "magnet:?xt=urn:tree:tiger:LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCLNQ&xl=1&dn=a")
                "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCLNQ"))
     (assert (= (sl-files-tth-of "pink floyd") ""))
+    (assert (= (sl-files-tth-of "ANTIDISESTABLISHMENTARIANISMSOMEMORETEXT") "") "a 39-letter word with no digit")
+    (assert (= (sl-files-tth-of "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCLN1") "") "1 isn't base32")
     (assert (= (sl-files-folder-of "Music/Pink Floyd/01.flac") "Music/Pink Floyd"))
     (assert (= (sl-files-folder-of "01.flac") ""))
     (assert (= (sl-files-kind "a.FLAC") "audio"))
     (assert (= (sl-files-kind "readme") "other"))
+    (assert (= (sl-files-mid "Pink Floyd - The Dark Side of the Moon (1973) - 05 - The Great Gig in the Sky.flac" 40)
+               "Pink Floyd - The…eat Gig in the Sky.flac"))
+    (assert (= (sl-files-tail "Music/Lossless/Pink Floyd/1973 - The Dark Side" 24) "…yd/1973 - The Dark Side"))
   results_in_words: |
-    ; what on_tick made of the fixture's 120 results (fv.done): one row per file hash
-    (while (is-null (state-get "fv.done")) (sleep 0.05))
+    ; what on_tick made of the fixture's 120 results: one row per file hash
+    (fv-wait "fv.done" "1")
     (assert (= (state-get "files.res.total") "120") (state-get "files.res.total"))
     (assert (= (state-get "files.found_users") "8") (state-get "files.found_users"))
-    (set x (sl-files-row "files.res" "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCBBB101"))
+    (set x (sl-files-row "files.res" (fv-tth 1)))
     (assert (= (get-attr x "folder") "Music/Lossless/Pink Floyd/1973 - The Dark Side of the Moon [2011 Remaster]"))
+    (assert (= (get-attr x "folder_text") "…he Moon [2011 Remaster]") (get-attr x "folder_text"))
+    (assert (string.ends-with (get-attr x "name_text") "The Great Gig in the Sky.flac") (get-attr x "name_text"))
     (assert (= (get-attr x "users_text") "2, 1 free") (get-attr x "users_text"))
     (assert (= (get-attr x "type") "audio"))
     (assert (= (state-get "files.res.detail.who") "alice, bob (1 free slot)") (state-get "files.res.detail.who"))
     (assert (string.starts-with (state-get "files.status") "Searching… 120 files from 8 users") (state-get "files.status"))
-    (assert (string.starts-with (sl-files-magnet x) "magnet:?xt=urn:tree:tiger:LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCBBB101&xl=30510082&dn=Pink%20Floyd") (sl-files-magnet x))
+    (assert (string.starts-with (sl-files-magnet x) (str-concat "magnet:?xt=urn:tree:tiger:" (fv-tth 1) "&xl=30510082&dn=Pink%20Floyd"))
+            (sl-files-magnet x))
   transfers_in_words: |
     ; status in words, each source's failure in words, the speed from the change in bytes
-    (while (is-null (state-get "fv.done")) (sleep 0.05))
+    (fv-wait "fv.done" "1")
     (set s (lambda (id) (get-attr (sl-files-row "files.tx" id) "status")))
     (assert (= (s "1") "Downloading from 4 users") (s "1"))
-    (assert (= (s "3") "Waiting: no free slot, retry in 9 min") (s "3"))
+    (assert (= (s "3") "No free slot, retry in 9 min") (s "3"))
     (assert (= (s "4") "Queued #1") (s "4"))
     (assert (= (s "5") "Failed: nobody has it any more") (s "5"))
     (assert (string.starts-with (s "6") "Failed: Your TX.WTF storage has") (s "6"))
+    (assert (= (s "8") "Failed: It took too long") (s "8"))
     (assert (is-null (sl-files-row "files.tx" "7")) "a finished one is in Finished, not here")
+    (assert (= (state-get "files.tx.total") "39") (state-get "files.tx.total"))
     (assert (= (get-attr (sl-files-row "files.tx" "3") "sources") "frank (no free slot), grace (couldn't connect)"))
     (set one (sl-files-row "files.tx" "1"))
     (assert (string.starts-with (get-attr one "speed_text") "1.2 MiB/s") (get-attr one "speed_text"))
     (assert (!= (get-attr one "left_text") "") "a time left")
     (assert (= (get-attr one "progress_text") "12.3 of 57.2 MiB"))
+    (assert (= (get-attr one "progress_line") "21 % of 57.2 MiB") (get-attr one "progress_line"))
     (assert (string.starts-with (state-get "files.summary") "Files: 2 downloading, 14 %") (state-get "files.summary"))
     (assert (string.contains (state-get "files.summary") "1 finished") (state-get "files.summary"))
     (assert (= (state-get "files.fin_stale") "1") "a download that finished marks Finished for a reload")
+  a_page_of_transfers_turns_at_the_tick: |
+    (fv-wait "fv.done" "1")
+    (set page (sl-files-int (state-get "files.tx.page_size")))
+    (sl-files-tx-turn 1)
+    (fv-wait "files.tx.dirty" "")
+    (assert (= (state-get "files.tx.offset") (str page)) (state-get "files.tx.offset"))
+    (sl-files-tx-turn -1)
+    (fv-wait "files.tx.dirty" "")
+    (assert (= (state-get "files.tx.offset") "0"))
+  fifty_selected_download_in_one_job: |
+    ; 50 results picked and downloaded: one action leaves a job, the tick queues 8 a time
+    (fv-wait "fv.done" "1")
+    (state-set "fv.n.add" "0")
+    (state-set "fv.fail_every" "")
+    (state-set "files.res.sel" (string.join (collections.map (collections.range 0 50) (lambda (i) (fv-tth i))) "\n"))
+    (assert (sl-files-download-selected))
+    (assert (= (state-get "files.res.sel") "") "the selection is taken")
+    (fv-wait "fv.n.add" "50")
+    (fv-wait "files.jobs" "")
+    (assert (= (state-get "files.note") "Downloading 50 files. See Transfers.") (state-get "files.note"))
+  some_of_fifty_fail: |
+    (fv-wait "fv.done" "1")
+    (state-set "fv.n.add" "0")
+    (state-set "fv.fail_every" "4")
+    (state-set "fv.fail_text" "TimeoutError: ")
+    (state-set "files.res.sel" (string.join (collections.map (collections.range 0 50) (lambda (i) (fv-tth i))) "\n"))
+    (sl-files-download-selected)
+    (fv-wait "fv.n.add" "50")
+    (fv-wait "files.jobs" "")
+    (assert (= (state-get "files.note") "Downloading 38 files; 12 couldn't be queued: It took too long. See Transfers.")
+            (state-get "files.note"))
+    (state-set "fv.fail_every" "")
+  remove_and_delete_are_jobs_too: |
+    (fv-wait "fv.done" "1")
+    (state-set "fv.n.remove" "0")
+    (state-set "files.tx.sel" (string.join (collections.map (collections.range 9 29) (lambda (i) (str i))) "\n"))
+    (sl-files-job "remove" "files.tx")
+    (fv-wait "fv.n.remove" "20")
+    (fv-wait "files.jobs" "")
+    (assert (= (state-get "files.note") "Removed 20 downloads.") (state-get "files.note"))
+    (state-set "fv.n.delete" "0")
+    (state-set "fv.http_fail" "/social/files/50")
+    (state-set "files.fin.sel" (string.join (collections.map (collections.range 46 58) (lambda (i) (str i))) "\n"))
+    (sl-files-job "delete" "files.fin")
+    (fv-wait "fv.n.delete" "12")
+    (fv-wait "files.jobs" "")
+    (assert (= (state-get "files.note") "Deleted 11 files; 1 couldn't be deleted: TX.WTF couldn't give that file (error 404).")
+            (state-get "files.note"))
+    (assert (= (state-get "files.fin_stale") "1") "Finished is read again")
+    (state-set "fv.http_fail" "")
+  a_dropped_relay_in_words: |
+    (state-set "fv.relay_down" "1")
+    (assert (not (sl-files-search "anything")))
+    (assert (= (state-get "files.error") "Lost the connection to the hub; retrying.") (state-get "files.error"))
+    (state-set "fv.relay_down" "")
   finished_from_txwtf: |
-    (while (is-null (state-get "fv.done")) (sleep 0.05))
-    (assert (= (state-get "files.fin.total") "10") (state-get "files.fin.total"))
+    (fv-wait "fv.done" "1")
+    (assert (= (state-get "files.fin.total") "56") (state-get "files.fin.total"))
     (assert (is-null (sl-files-row "files.fin" "41")) "cleared up to 41")
     (assert (is-null (sl-files-row "files.fin" "44")) "cleared one by one")
     (set x (sl-files-row "files.fin" "42"))
     (assert (= (get-attr x "when_text") "2026-12-10 02:12") (get-attr x "when_text"))
-    (assert (= (get-attr x "folder") "/Downloads/Music"))
+    (assert (= (get-attr x "folder") "/Downloads/Music/Pink Floyd/1973 - The Dark Side of the Moon"))
     (assert (= (get-attr x "url") "https://hub.example.org/uploads/abc2?exp=1&sig=2") (get-attr x "url"))
+    (assert (string.contains (state-get "files.fin_status") "(the newest 60 of 75)") (state-get "files.fin_status"))
     (assert (= (state-get "files.storage") "1.1 of 2.0 GiB used (60 %)") (state-get "files.storage"))
   share_in_words: |
-    (while (is-null (state-get "fv.done")) (sleep 0.05))
+    (fv-wait "fv.done" "1")
     (assert (= (state-get "files.share_status") "412 files, 3.2 GiB, open to everyone on this hub") (state-get "files.share_status"))
     (assert (= (state-get "files.share_skipped") "Left out: 3 files whose names can't be shared; 1 file that couldn't be read.")
             (state-get "files.share_skipped"))
-    (assert (= (state-get "edit.files.share_name") "My Photos") "a picked root fills the fields")
-  share_is_sent_again_when_the_hub_has_none: |
-    ; the share_sent bug: a proxy dropped after 90 s without a call comes back with no roots
+    (assert (= (state-get "edit.files.share_name") "Music") "a picked root fills the fields")
+  the_share_is_sent_again_only_after_a_gap: |
+    ; the hub has none of this device's roots. After a gap (a first answer, 90 s without one, a
+    ; relay that dropped) its proxy may be new: they are sent again, and the user is told.
+    (fv-wait "fv.done" "1")
     (set keep (state-get "edit.files.share"))
-    (state-set "files.can_download" "1")
-    (state-set "edit.files.share" "music")
-    (assert (sl-files-share-resend? (dict "ok" #t "roots" (list))) "none on the hub: send again")
-    (assert (not (sl-files-share-resend? (dict "ok" #t "roots" (list (dict "tag" "music" "name" "music"))))))
-    (assert (not (sl-files-share-resend? (dict "ok" #f "error" "x"))))
-    (state-set "edit.files.share" "")
-    (assert (not (sl-files-share-resend? (dict "ok" #t "roots" (list)))) "nothing to send")
+    (state-set "fv.share_roots" "[]")
+    (state-set "fv.n.share_set" "0")
+    (state-set "files.share_retry" "0")
+    (state-set "edit.files.share" "music=Music")
+    (state-set "files.gap" "1")
+    (sl-files-share-load)
+    (assert (= (state-get "fv.n.share_set") "1") "sent again")
+    (assert (= (state-get "files.share_note") "Sharing Music again after reconnecting.") (state-get "files.share_note"))
+    (assert (= (state-get "files.gap") "") "the gap is over")
+    (assert (= (state-get "files.share_sent") "1"))
+    ; without a gap the hub's none is the account's own choice (another device took them away):
+    ; nothing is sent, and this device stops asking for them
+    (state-set "fv.share_roots" "[]")
+    (state-set "edit.files.share" "photos")
+    (sl-files-share-load)
+    (assert (= (state-get "fv.n.share_set") "1") "not sent")
+    (assert (= (state-get "edit.files.share") "") (state-get "edit.files.share"))
     (state-set "edit.files.share" keep)
+  a_failed_resend_is_not_marked_sent: |
+    (state-set "fv.share_roots" "[]")
+    (state-set "fv.share_fail" "1")
+    (state-set "files.share_sent" "")
+    (state-set "files.share_retry" "0")
+    (state-set "edit.files.share" "music")
+    (state-set "files.gap" "1")
+    (sl-files-share-load)
+    (assert (!= (state-get "files.share_sent") "1") "not marked sent")
+    (assert (= (state-get "files.gap") "1") "still to be sent")
+    (assert (= (state-get "files.share_error") "Two share roots with one name") (state-get "files.share_error"))
+    (state-set "fv.share_fail" "")
+  a_relay_drop_is_a_gap: |
+    ; (the tick, with Files out of view and nothing to download, does nothing else)
+    (state-set "files.gap" "")
+    (state-set "ui.view" "Hub")
+    (state-set "files.can_download" "")
+    (state-set "relay.status" "connecting")
+    (sl-files-tick)
+    (assert (= (state-get "files.gap") "1"))
+    (state-set "relay.status" "joined")
+    (state-set "files.can_download" "1")
+    (state-set "ui.view" "Files")

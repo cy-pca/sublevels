@@ -117,29 +117,48 @@ tvision, and in arigl's 900x620 window. Where it differs from §2:
 - **Preview and Open.** An `image:`'s `auth:` is a credential name fixed when the document loads,
   and the app's (`txwtf.<host>`) is known only at run time. So a picture's preview and Open use the
   link TX.WTF's own search signs for a private file (`url`, good for a day). Save to this device is
-  `save-url` with the credential, as planned; Copy link copies the file's `/content` URL.
+  `save-url` with the credential, as planned. Copy link is "Copy a day-long link": that signed link,
+  which anyone who has it can use for about a day, and the note after it says so. The file's
+  `/content` URL takes only a Bearer header, so in a browser it would be a 401 even for its owner.
 - **No count on the Transfers tab.** A tab bar's titles are fixed text in 4.0.14. The counts are in
   the Transfers totals line and the main window's line.
 - **"Downloading from 2 of 4"** needs the hub to say which sources are active (FU2). FU1 says
-  "Downloading from 4 users", and the details give each source's failure in its last attempt.
+  "Downloading from 4 users", and the details give each source's failure in its last attempt. A
+  waiting row says why first, to fit 80 columns: "No free slot, retry in 9 min".
 - **The narrow rule.** 4.0.14 tells a document nothing of a terminal's width. So each table's first
   columns fit 80 columns (Search: name, size, users) and the rest are cut at the window's edge.
   Each table's columns add up to more than the 900 px window, because a narrower table is squeezed
-  column by column by FTXUI in a smaller terminal. A terminal also has no panes: there the details
-  are under a page of 10 rows, where a window has a table pane and a details pane with a seam.
+  column by column by FTXUI in a smaller terminal. A long name keeps its start and its end (an
+  album's tracks differ at the end), a folder its last part. A terminal also has no panes: there a
+  page holds 7 rows, what app.ari's header leaves of 24 lines (its two error lines now take none
+  while empty), with the pager and the actions on a line above it. A window has a table pane and a
+  details pane with a seam.
 - **The search row** is one row in a window. In a terminal a field is as wide as its text, so the
   filters and buttons go on a second row there.
 - **Not in FU1:** Download to… (a folder picker) and Browse this user's files (FU3) in the results'
   menu; Pause, Priority and the priority column (FU2); Add from a list of your tags, Refresh, and
   "indexing 412 of 2,000" (FU4: the hub says only whether it is building). Share my downloads is in.
 - **The 90 s gap** happens only when the client stops calling the hub: `whoami` touches the proxy
-  every 30 s, so a sleeping laptop, a hidden browser tab or a hub restart does it. The client now
-  reads the share every 60 s while it shares something (on first opening Files too) and sends the
-  roots again when the hub has none; a failed send is not marked sent.
+  every 30 s, so a sleeping laptop, a hidden browser tab or a hub restart does it. The client reads
+  the share every 60 s while it shares something (on first opening Files too). Share roots are kept
+  per device but shared per account, so it sends its roots again only when the hub has none *after
+  a gap of its own*: its first `whoami`, one more than 90 s after the last, or a relay that dropped.
+  It then says so ("Sharing Music again after reconnecting.", and a notification). Without a gap
+  the hub's roots are the account's (another device may have changed them), and this device takes
+  them as its own, so it never puts back what was taken away. A failed send is not marked sent.
+  Until FU2 keeps them per account, a device that starts with roots another device has since
+  removed shares them again, and says so.
 - **Steps.** An `on:` action may take 5000 steps, and a call of a document's function about 30.
   Rebuilding 500 results took about 460 000. So actions only ask the hub or TX.WTF and mark what
   changed, and the app's `on_tick` rebuilds: a results poll whose answer is unchanged (by its
-  SHA-256) costs about 250 steps, and one where a few files changed rebuilds only their rows.
+  SHA-256) costs about 250 steps, and one where a few files changed rebuilds only their rows (keyed
+  by their users). An action on many rows (Download, Retry, Remove, Delete, Clear from list) is a
+  job the tick does 8 rows at a time, saying at the end what came of it ("Downloading 38 files; 12
+  couldn't be queued: …"). The hub's queue takes one file a call. A queue poll whose answer is
+  unchanged is skipped too, and a Transfers sort or page turn happens at the next tick.
+- **Finished** shows times in UTC (the header says so), and the newest 200 files, saying "the newest
+  200 of N" when TX.WTF has more. "N finished" in the main window counts this session's finished
+  downloads, until Finished is opened.
 - **Clear from list** is kept per device, as the other Files settings are (`prefs.files_cleared`,
   under the hub's 256 characters a value: every file up to an id, and the last 30 cleared).
 
