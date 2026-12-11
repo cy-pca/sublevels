@@ -10,6 +10,11 @@ from .limits import Limits
 
 DEFAULT_MOTD = ("Welcome to this sublevels hub.",
                 "This is a test hub: the message of the day is a placeholder.")
+# What a registered user hears after logging in with a password over plain NMDC (P2 §4), when the
+# hub has an NMDCS address: {nick} is their nick and {nmdcs} that address. "" says nothing.
+DEFAULT_PLAIN_PASSWORD_WARNING = (
+    "{nick}, you logged in with your password over an unencrypted connection, so it could be read "
+    "on its way here. To keep it private, connect over TLS instead: {nmdcs}")
 DEFAULT_RULES = ("1. Be civil.",
                  "2. No flooding of chat, private messages or searches.",
                  "These rules are a placeholder until the operator writes the hub's own.")
@@ -51,6 +56,15 @@ def check_media_number(name: str, value) -> int:
     return v
 
 
+def check_plain_password_warning(text: str) -> str:
+    """The warning after a password over plain NMDC: one line of at most 500 characters ("" for
+    none)."""
+    text = str(text).strip()
+    if len(text) > 500 or any(ord(c) < 32 for c in text):
+        raise ValueError("plain_password_warning: one line of at most 500 characters")
+    return text
+
+
 @dataclass(frozen=True)
 class HubConfig:
     hub_id: str = "main"  # its node under sublevels.hubs
@@ -68,7 +82,11 @@ class HubConfig:
     max_users: int = 10000  # online and logging in; past it, $HubIsFull
     reserved_nicks: tuple[str, ...] = ()
     strict_key: bool = False  # P1 §5: a wrong $Key closes the connection
-    password_requires_tls: bool = True  # P2 §4
+    # P2 §4: refuse a password over plain NMDC (only NMDCS takes one). Off by default (Joe,
+    # 2026-12-11): a plain login is taken, and warned (plain_password_warning). An admin may
+    # change both while the hub runs; the change is kept with the documents.
+    password_requires_tls: bool = False
+    plain_password_warning: str = DEFAULT_PLAIN_PASSWORD_WARNING
     tls_required: bool = False  # P7 §1
     nmdcs_address: str = ""  # the nmdcs:// address the bot names, e.g. nmdcs://hub.example:4111
     # The hub's own country (ISO 3166 alpha-2) for its own hub-list entries, where the pinger's
@@ -337,6 +355,9 @@ class HubConfig:
             raise ValueError(f"SUBLEVELS_P2P_TLS {kw['p2p_tls']!r}: require or prefer")
         if env.get("SUBLEVELS_ZPIPE_MIN"):
             kw["zpipe_min"] = int(env["SUBLEVELS_ZPIPE_MIN"])
+        if "SUBLEVELS_PLAIN_PASSWORD_WARNING" in env:
+            kw["plain_password_warning"] = check_plain_password_warning(
+                env["SUBLEVELS_PLAIN_PASSWORD_WARNING"])
         if env.get("SUBLEVELS_MAX_USERS"):
             kw["max_users"] = int(env["SUBLEVELS_MAX_USERS"])
         if env.get("SUBLEVELS_TXWTF_SESSION_SECONDS"):

@@ -31,6 +31,7 @@ from .config import HubConfig
 from .counters import Counters
 from .analytics import Analytics
 from .bans import Bans, until_text
+from . import documents as documents_mod
 from .documents import Documents
 from .geo import UNKNOWN, GeoDB, LocationPolicy
 from .limits import Bucket, Rate, Window, client_group
@@ -934,6 +935,14 @@ class Hub:
             s.hubinfo_due = False
             self._write(s, self.pinger_answer())
 
+    def plain_password_warning(self, s: Session) -> str:
+        """What ``s`` hears after logging in with its password over plain NMDC (P2 §4), when the
+        hub has an NMDCS address to point at; "" when it says nothing."""
+        text = self.config.plain_password_warning
+        if not text or s.tls or not s.account or not self.config.nmdcs_address:
+            return ""
+        return text.replace("{nick}", s.nick).replace("{nmdcs}", self.nmdcs_url())
+
     def _version(self, s: Session, text: str) -> None:
         pass  # accepted and ignored (P2 §2 step 7)
 
@@ -1025,6 +1034,11 @@ class Hub:
             s.login_timer.cancel()
             s.login_timer = None
         self.users[s.key] = s
+        # A relay client or a DC proxy listed under this nick (an online NMDC user's nick wins
+        # over it) leaves the lists now, with no $Quit: the nick stays online, as this user. A
+        # $Quit at the next sync would make every client drop this user (EiskaltDC++ does).
+        if self.participants.pop(s.key, None) is not None:
+            self.participant_bytes.pop(s.key, None)
         self._regroup(s)
         self.counters.add("logins")
         self.counters.add(f"login.{self._login_method(s)}")
@@ -1043,6 +1057,9 @@ class Hub:
         self.send(s, self._topic_line(s))
         self.bot_say_lines(s, self.documents.lines("motd")
                            + ["Type +rules to read the rules, +help for the hub's commands."])
+        warning = self.plain_password_warning(s)
+        if warning:
+            self.bot_say(s, warning)
         if "UserCommand" in s.supports:  # P6 §5
             for line in self.ops.menus(s.role):
                 self.send(s, line)
@@ -1489,6 +1506,14 @@ class Hub:
             except ValueError as e:
                 log.warning("the stored bot nick %r can't be used (%s): keeping %r", nick, e,
                             self.config.bot_nick)
+        stored = {}  # an admin's password settings (P2 §4) win over the configured ones too
+        tls = self.documents.setting("password_requires_tls", "")
+        if tls in ("0", "1"):
+            stored["password_requires_tls"] = tls == "1"
+        if "plain_password_warning" in self.documents.settings:
+            stored["plain_password_warning"] = self.documents.setting("plain_password_warning", "")
+        if stored:
+            self.config = self.config.with_(**stored)
         if "accounts" in snap:
             self.accounts.load(snap["accounts"])
         self.recent.clear()
@@ -1516,6 +1541,7 @@ class Hub:
         "location_exempt": "list", "location_exempt_accounts": "list",
         "dc_proxy": "bool", "dc_proxy_slots": "int", "dc_proxy_downloads": "int",
         "dc_proxy_rate": "int",
+        "password_requires_tls": "bool", "plain_password_warning": "plain_warning",
         "media_relay": "bool", "media_relay_ticket_seconds": "media_number",
         "media_relay_tickets": "media_number", "media_relay_concurrent": "media_number",
         "media_relay_hourly_bytes": "media_number", "media_relay_image_max": "media_number",
@@ -1546,7 +1572,8 @@ class Hub:
                                                      "search_window", "output_queue_max")},
             "tls": {"nmdcs_address": self.nmdcs_url(), "keyprint": self.keyprint,
                     "tls_required": c.tls_required,
-                    "password_requires_tls": c.password_requires_tls},
+                    "password_requires_tls": c.password_requires_tls,
+                    "plain_password_warning": c.plain_password_warning},
             "policy": {"mode": p.mode, "countries": sorted(p.countries),
                        "exempt": [str(n) for n in p.exempt], "unknown": p.unknown,
                        "exempt_roles": sorted(p.exempt_roles),
@@ -1594,6 +1621,9 @@ class Hub:
         elif kind == "media_number":
             from .config import check_media_number
             v = check_media_number(key, value)
+        elif kind == "plain_warning":
+            from .config import check_plain_password_warning
+            v = check_plain_password_warning(value)
         elif kind in ("media_types", "media_ports", "media_networks"):
             from .. import media
             v = {"media_types": media.check_types, "media_ports": media.check_ports,
@@ -1612,6 +1642,8 @@ class Hub:
                     raise ValueError("the location policy needs the GeoLite2 database loaded")
                 self.policy = policy
             self.config = cfg
+            if key in documents_mod.SETTINGS:  # kept with the documents: it outlives a restart
+                self.documents.set_setting(key, ("1" if v else "0") if isinstance(v, bool) else v, by)
             self._dirty()
             if key.startswith("dc_proxy") and self.dc is not None:
                 self.dc.settings_changed()

@@ -155,9 +155,16 @@ hub     the user list (§6), $HubTopic, the message of the day (§7)
 ## 4. Passwords
 
 - `$GetPass|` asks for the account's password. The client answers `$MyPass <password>|`. The
-  password is sent in clear inside the connection, so a hub that accepts passwords SHOULD require
-  TLS for them (P7). The setting `password_requires_tls` (default on) refuses `$MyPass` over a
-  plain connection with a bot message pointing at the `nmdcs://` address.
+  password is sent in clear inside the connection, so it is safe only over TLS (P7). But a regular
+  client's favorite is often a plain `dchub://` address, so by default the hub takes a password
+  over plain NMDC too (Joe, 2026-12-11), and once the user is in, the hub bot tells them, last, to
+  connect over TLS: the setting `plain_password_warning`, with `{nick}` and `{nmdcs}` (the hub's
+  `nmdcs://` address with its keyprint) filled in, sent only when the hub has an NMDCS address; ""
+  says nothing.
+- The setting `password_requires_tls` (default off) takes passwords over TLS only: a registered
+  nick on a plain connection then gets a bot message pointing at the `nmdcs://` address, and the
+  connection is closed. An admin changes either setting while the hub runs (`sublevels client set`,
+  the admin console), and the change is kept with the documents over a restart.
 - **A wrong password:** `$BadPass|`, then close. Repeated failures from one address or identity
   hash are rate-limited (5 per 10 minutes by default), and further attempts are refused before
   `$GetPass`.
@@ -173,8 +180,11 @@ hub     the user list (§6), $HubTopic, the message of the day (§7)
     - **A registered nick is a TX.WTF username** (§3). The hub learns this from its cached list
       (#94), or else from `GET /.well-known/webfinger?resource=acct:<nick>@<TX.WTF domain>` (public:
       200 is an account, 404 is not).
-    - **A login with such a nick needs a password.** The hub sends `$GetPass`, over TLS only
-      (`password_requires_tls`).
+    - **A login with such a nick needs a password.** The hub sends `$GetPass` (over TLS only when
+      `password_requires_tls` is on).
+    - **The username as TX.WTF spells it.** TX.WTF matches a username exactly, while the hub folds
+      nicks (§3), so the hub logs in with the account's own spelling from its list (`TFX` logs in
+      as `tfx`). Where two accounts fold to one nick, it uses the nick as typed.
     - **On `$MyPass`,** the hub calls `POST /user/login` with `{username, password, expire_delta}`,
       off the hub loop, sending `X-Forwarded-For: <client address>` so that TX.WTF's per-address
       login limit counts the user, not the hub.
@@ -209,7 +219,8 @@ hub     the user list (§6), $HubTopic, the message of the day (§7)
     - passwords are stored hashed (argon2id), and compared in constant time;
     - the registered nicks are these accounts' names.
   - **In both cases:**
-    - `$GetPass` and `$MyPass` go over TLS only (`password_requires_tls`);
+    - `$GetPass` and `$MyPass` go over plain NMDC with a warning, or over TLS only
+      (`password_requires_tls`, `plain_password_warning`);
     - the rate limit below applies;
     - the hub never logs a password;
     - the account is recorded on the login (connection log, registry).

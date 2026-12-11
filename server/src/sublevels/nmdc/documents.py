@@ -9,8 +9,9 @@ With a database (``sublevels.db``, D17) an edit outlives a restart: the hub read
 startup and writes each edit back through the database's writer. Without one, edits last for the
 run. Until an operator edits one, a document is the configured text (``HubConfig.motd``,
 ``HubConfig.rules``). An admin's topic (P6 §3) is kept with them, as the document ``topic``, and so
-are the hub bot's nick and description (P3 §4: ``bot_nick``, ``bot_description``), which win over
-the configured ones once an admin sets them.
+are the hub bot's nick and description (P3 §4: ``bot_nick``, ``bot_description``) and the password
+settings (P2 §4: ``password_requires_tls``, ``plain_password_warning``), which win over the
+configured ones once an admin sets them.
 """
 
 from __future__ import annotations
@@ -21,7 +22,9 @@ import time
 log = logging.getLogger("sublevels.documents")
 
 NAMES = ("motd", "rules")
-SETTINGS = ("bot_nick", "bot_description")  # kept beside the documents (P3 §4)
+# kept beside the documents: the bot (P3 §4), and whether a password may come over plain NMDC
+# and what its user hears then (P2 §4)
+SETTINGS = ("bot_nick", "bot_description", "password_requires_tls", "plain_password_warning")
 MAX_BYTES = 8192  # each, as UTF-8
 MAX_LINES = 100
 

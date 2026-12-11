@@ -135,8 +135,9 @@ the relay's principals from 3.2: same account, same name, no second login.
   It is never the account's own password. A client that keeps the password in its favorites file
   then holds something that opens only the hub.
 - **The nick is the TX.WTF username.** At `$ValidateNick` the hub asks whether the nick is an
-  account's name (3.7). If it is, the login is registered: `$GetPass`, then `$MyPass` over TLS
-  (P2 §4, `password_requires_tls`). The hub checks the password with TX.WTF:
+  account's name (3.7). If it is, the login is registered: `$GetPass`, then `$MyPass`, over plain
+  NMDC with a warning to use NMDCS, or over TLS only (P2 §4: `plain_password_warning`,
+  `password_requires_tls`). The hub checks the password with TX.WTF:
   - embedded: in process (T2's `check_app_password(username, password, scope="nmdc")`);
   - external: `POST` to a TX.WTF route authenticated as the hub's own confidential client, which
     txwtf's client authentication already supports (as `/oauth/introspect` uses it).

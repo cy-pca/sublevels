@@ -258,11 +258,12 @@
   "name_warning": "",
   "public_address": "hub.example.org",
   "public_lists": "",
-  "settable": "allow_guests, bot_description, bot_nick, dc_proxy, dc_proxy_downloads, dc_proxy_rate, dc_proxy_slots, description, hub_category, hub_icon_url, hub_logo_url, kick_notice_all, location_countries, location_exempt, location_exempt_accounts, location_policy, location_unknown, media_relay, media_relay_concurrent, media_relay_deny, media_relay_hourly_bytes, media_relay_image_max, media_relay_ports, media_relay_redirects, media_relay_ticket_seconds, media_relay_tickets, media_relay_types, media_relay_video_max, name, public_lists, topic",
+  "settable": "allow_guests, bot_description, bot_nick, dc_proxy, dc_proxy_downloads, dc_proxy_rate, dc_proxy_slots, description, hub_category, hub_icon_url, hub_logo_url, kick_notice_all, location_countries, location_exempt, location_exempt_accounts, location_policy, location_unknown, media_relay, media_relay_concurrent, media_relay_deny, media_relay_hourly_bytes, media_relay_image_max, media_relay_ports, media_relay_redirects, media_relay_ticket_seconds, media_relay_tickets, media_relay_types, media_relay_video_max, name, password_requires_tls, plain_password_warning, public_lists, topic",
   "tls": {
    "keyprint": "",
    "nmdcs_address": "",
    "password_requires_tls": "false",
+   "plain_password_warning": "{nick}, you logged in with your password over an unencrypted connection, so it could be read on its way here. To keep it private, connect over TLS instead: {nmdcs}",
    "tls_required": "false"
   },
   "topic": "the example topic",

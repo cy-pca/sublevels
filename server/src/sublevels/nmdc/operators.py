@@ -269,7 +269,7 @@ class Operators:
     def passwd(self, s, rest: str, private: bool = True) -> list[str]:
         """``+passwd [<current>] <new>``: a registered user, logged in with their password, sets a
         new one (a password from !reg or the CLI is changed this way). Over TLS when the hub takes
-        passwords only over TLS; the line goes to no one else (P6 §3), and neither password is
+        passwords only over TLS (``password_requires_tls``); the line goes to no one else (P6 §3), and neither password is
         logged. The current one, when given, is checked; a wrong one counts as a wrong login
         password. The hashing runs off the hub's loop, and the answer follows."""
         hub = self.hub

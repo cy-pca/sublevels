@@ -3,11 +3,13 @@ password (docs/MIGRATION_FROM_VERLIHUB.md 3.2 option B), with the clients as bla
 
     python interop/passwd_probe.py [--airdcppd PATH] [--ncdc PATH] [--out DIR]
 
-The hub (tools/run_hub.py, TLS only on NMDCS, passwords only over TLS) has one account per client,
-each with a one-time password. Each client logs in over nmdcs:// with ?kp= and its password,
-types `+passwd <one-time> <new>` in main chat, and reads the bot's answer. It then logs in again
-with the new password, and once more with the old one, which the hub refuses. The hub's operator
-log must hold neither password.
+The hub (tools/run_hub.py, on NMDCS and on plain NMDC) has one account per client, each with a
+one-time password. Each client logs in over nmdcs:// with ?kp= and its password, types
+`+passwd <one-time> <new>` in main chat, and reads the bot's answer. It then logs in again with the
+new password, and once more with the old one, which the hub refuses. Last, it logs in with its
+registered nick and the new password over plain NMDC, as a regular client's dchub:// favorite
+does: the hub takes it (P2 §4, Joe 2026-12-11) and its bot warns, pointing at nmdcs://. The hub's
+operator log must hold neither password.
 """
 
 from __future__ import annotations
@@ -34,9 +36,10 @@ from ncdc_interop import check, free_ports, results  # noqa: E402
 
 class Hub:
     def __init__(self, out, accounts, cert, key):
-        self.port, = free_ports(1)
+        self.port, self.plain = free_ports(2)
         self.stats_path = os.path.join(out, "hub-stats.json")
-        env = dict(os.environ, SUBLEVELS_NMDC_LISTEN="off",
+        env = dict(os.environ, SUBLEVELS_NMDC_LISTEN=f"127.0.0.1:{self.plain}",
+                   SUBLEVELS_NMDCS_ADDRESS=f"nmdcs://127.0.0.1:{self.port}",
                    SUBLEVELS_NMDCS_LISTEN=f"127.0.0.1:{self.port}", SUBLEVELS_TLS_CERT=cert,
                    SUBLEVELS_TLS_KEY=key, SUBLEVELS_HUBLISTS="off",
                    SUBLEVELS_ACCOUNTS_FILE=accounts, SUBLEVELS_HUB_NAME="passwd probe")
@@ -128,6 +131,22 @@ def airdcpp(binary, root, url, nick, one_time, new, findings, hub) -> None:
               and after == before + 1, f"state {st}, the hub's bad_password {before} -> {after}")
         findings.append(f"- AirDC++: the new password logs in; the old one leaves it {st!r}")
         dc.api("DELETE", f"/hubs/{sid}")
+        time.sleep(1.5)
+        # its registered nick over plain NMDC (an address with no scheme is an NMDC hub)
+        sid = dc.api("POST", "/hubs", {"hub_url": f"127.0.0.1:{hub.plain}"})["id"]
+        st = dc.poll(lambda: (s := dc.api("GET", f"/hubs/{sid}")["connect_state"]["id"])
+                     in ("password", "connected", "disconnected") and s, 30)
+        if st == "password":
+            dc.api("POST", f"/hubs/{sid}/password", {"password": new})
+            st = dc.poll(lambda: (s := dc.api("GET", f"/hubs/{sid}")["connect_state"]["id"])
+                         in ("connected", "disconnected", "password") and s != "password" and s,
+                         30)
+        check("AirDC++: logs in with its registered nick over plain NMDC", st == "connected", str(st))
+        warned = dc.poll(lambda: next((t for t in texts(sid) if "unencrypted" in t), None), 15)
+        check("AirDC++: the bot warns it to connect over nmdcs://",
+              bool(warned and f"nmdcs://127.0.0.1:{hub.port}" in warned), str(warned))
+        findings.append(f"- AirDC++ over plain NMDC: {st!r}, warned {warned!r}")
+        dc.api("DELETE", f"/hubs/{sid}")
     finally:
         dc.stop()
 
@@ -135,13 +154,13 @@ def airdcpp(binary, root, url, nick, one_time, new, findings, hub) -> None:
 def ncdc(binary, root, url, nick, one_time, new, out, findings, hub) -> None:
     from ncdc_interop import Ncdc
 
-    def login(password, again=False):
-        where = os.path.join(root, "second" if again else "first")  # ncdc's own directory each
+    def login(password, again=False, where_to=None):
+        where = os.path.join(root, again or "first")  # ncdc's own directory each
         os.makedirs(where, exist_ok=True)
         n = Ncdc(nick, binary, where)
         n.cmd(f"/set nick {nick}")
         n.cmd("/set active false")
-        n.cmd(f"/open h {url}", 1.5)
+        n.cmd(f"/open h {where_to or url}", 1.5)
         asked = n.wait_screen(r"[Pp]assword", 20)
         n.cmd(f"/password {password}", 2.0)
         return n, asked
@@ -155,7 +174,7 @@ def ncdc(binary, root, url, nick, one_time, new, out, findings, hub) -> None:
         findings.append(f"- ncdc: asked for a password {asked}; +passwd answered {changed}")
     finally:
         n.stop(out)
-    n, _ = login(new, again=True)
+    n, _ = login(new, again="second")
     try:
         users = 0
         for _ in range(10):
@@ -163,6 +182,15 @@ def ncdc(binary, root, url, nick, one_time, new, out, findings, hub) -> None:
             if users:
                 break
         check("ncdc: logs in again with the new password", users == 1, f"{users} online")
+    finally:
+        n.stop(out)
+    # its registered nick over plain NMDC: taken, and warned
+    n, asked = login(new, again="third", where_to=f"127.0.0.1:{hub.plain}")
+    try:
+        warned = n.wait_screen(r"unencrypted", 15)
+        check("ncdc: logs in with its registered nick over plain NMDC, and is warned",
+              asked and warned, f"asked {asked}, warned {warned}")
+        findings.append(f"- ncdc over plain NMDC: asked for its password {asked}; warned {warned}")
     finally:
         n.stop(out)
 

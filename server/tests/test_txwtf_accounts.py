@@ -48,7 +48,7 @@ class StubTxwtf:
         token = request.headers.get("authorization", "")[len("Bearer "):]
         if path == "/user/login":
             body = json.loads(request.content)
-            u = self.users.get(body["username"].casefold())
+            u = self.users.get(body["username"])  # exactly, as TX.WTF matches a username
             if u is None or body["password"] != u["password"]:
                 return httpx.Response(401, json={"detail": "Invalid username or password"})
             if u["2fa"]:
@@ -56,7 +56,7 @@ class StubTxwtf:
                                                  "challenge": "c", "expires_in": 300})
             self.made += 1
             t = f"tok{self.made}"
-            self.tokens[t] = body["username"].casefold()
+            self.tokens[t] = body["username"]
             secs = self.expires_in if self.expires_in is not None else body["expire_delta"]
             expires = datetime.fromtimestamp(time.time() + secs, timezone.utc).isoformat()
             return httpx.Response(200, json={"user": self.user_json(self.tokens[t]), "token": t,
@@ -81,6 +81,7 @@ class StubTxwtf:
 def names(*usernames):
     r = ReservedNames(None)
     r.names = {fold(n) for n in usernames}
+    r.spellings = {fold(n): n for n in usernames}
     return r
 
 
@@ -123,7 +124,8 @@ def test_a_txwtf_login_with_its_own_password(caplog):
         assert s.online and s.account == "TFX" and s.role == "admin" and s.is_op
         (req,) = stub.seen("/user/login")
         assert req.headers["x-forwarded-for"] == "10.0.0.7"  # TX.WTF's limit counts the user
-        assert json.loads(req.content) == {"username": "TFX", "password": "tx-pw-1",
+        # as TX.WTF spells the account (it matches exactly; the client typed TFX)
+        assert json.loads(req.content) == {"username": "tfx", "password": "tx-pw-1",
                                            "expire_delta": 3600}
         assert s.grant.token in stub.tokens and s.grant.expires > time.time() + 3500
         d, cd = await login(w, "dora", "dora-pw-1")
@@ -172,13 +174,27 @@ def test_a_wrong_password_is_badpass_and_two_factor_says_why():
     asyncio.run(go())
 
 
-def test_over_a_plain_connection_the_bot_points_at_nmdcs():
+def test_over_a_plain_connection_the_bot_points_at_nmdcs_when_the_hub_takes_tls_only():
     async def go():
-        w, acc, stub = hub(nmdcs_address="nmdcs://hub.example:411")
+        w, acc, stub = hub(nmdcs_address="nmdcs://hub.example:411", password_requires_tls=True)
         s, conn = await login(w, "tfx", None, tls=False)
         out = conn.messages()
         assert any("Log in over TLS" in m for m in out) and "$GetPass|" not in out
         assert s.state == "closed" and not stub.seen("/user/login")
+    asyncio.run(go())
+
+
+def test_a_txwtf_login_over_plain_nmdc_is_taken_and_warned():
+    # Joe, 2026-12-11: a regular NMDC client logs in with its TX.WTF username on plain dchub://
+    # too, and is told to use nmdcs://
+    async def go():
+        w, acc, stub = hub(nmdcs_address="nmdcs://hub.example:411")
+        s, conn = await login(w, "tfx", "tx-pw-1", tls=False)
+        out = conn.messages()
+        assert s.online and s.role == "admin"
+        assert any("unencrypted connection" in m and "nmdcs://hub.example:411" in m for m in out)
+        s2, c2 = await login(w, "tfx", "wrong", tls=False)
+        assert "$BadPass|" in c2.messages() and not s2.online
     asyncio.run(go())
 
 
