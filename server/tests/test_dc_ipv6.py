@@ -3,6 +3,7 @@ given to a user is of the user's family, and active-search results reach an IPv6
 over IPv6."""
 
 import asyncio
+import errno
 import os
 import socket
 import time
@@ -100,8 +101,23 @@ def test_outbound_refuses_a_mapped_metadata_address():
     assert X.outbound_ok("::ffff:127.0.0.1", allow_private=True)
 
 
+def test_a_proxys_search_gives_each_user_its_familys_address(cert):
+    w, m = world(cert)
+    p, _ = m.open(JOE)
+    b, cb = w.login("bob", ip="2001:db8:1:2::7")
+    c, cc = w.login("carl", ip="10.0.0.2")
+    cb.take(), cc.take()
+    p.search("floyd")
+    assert [x for x in cb.take() if x.startswith("$Search")] == \
+        ["$Search [2001:db8::5]:412 F?F?0?1?floyd|"]
+    assert [x for x in cc.take() if x.startswith("$Search")] == \
+        ["$Search 203.0.113.5:412 F?F?0?1?floyd|"]
+
+
 def test_public_addresses(cert, monkeypatch):
     w, m = world(cert, dc_proxy_address="203.0.113.5:412, [2001:db8::5]:412")
+    assert m._public_addresses({4, 6}) == ("203.0.113.5:412", "[2001:db8::5]:412")
+    w, m = world(cert, dc_proxy_address="203.0.113.5, 2001:db8::5")  # bare: the listener's port
     assert m._public_addresses({4, 6}) == ("203.0.113.5:412", "[2001:db8::5]:412")
     w, m = world(cert, dc_proxy_address="[2001:db8::5]:412")
     assert m._public_addresses({6}) == ("", "[2001:db8::5]:412")
@@ -151,6 +167,41 @@ def test_the_listener_on_both_families():
         finally:
             await v4.close()
             await v6.close()
+
+    asyncio.run(asyncio.wait_for(go(), 30))
+
+
+def test_the_listener_without_ipv6_falls_back_to_ipv4(monkeypatch):
+    real = P.socket.create_server
+
+    def no_v6(address, *, family=socket.AF_INET, **kw):
+        if family == socket.AF_INET6:
+            raise OSError(errno.EAFNOSUPPORT, "Address family not supported by protocol")
+        return real(address, family=family, **kw)
+
+    monkeypatch.setattr(P.socket, "create_server", no_v6)
+
+    async def go():
+        for host in ("::", "0::0"):
+            listener = P.Listener(P.Config(nick=""), P.Expected(), lambda inb: None)
+            await listener.start(host, 0)
+            try:
+                assert listener.families == {4}
+            finally:
+                await listener.close()
+
+    asyncio.run(asyncio.wait_for(go(), 30))
+
+
+@needs_ipv6
+def test_zero_spelled_out_is_the_wildcard_too():
+    async def go():
+        listener = P.Listener(P.Config(nick=""), P.Expected(), lambda inb: None)
+        await listener.start("0::0", 0)
+        try:
+            assert listener.families == {4, 6}
+        finally:
+            await listener.close()
 
     asyncio.run(asyncio.wait_for(go(), 30))
 

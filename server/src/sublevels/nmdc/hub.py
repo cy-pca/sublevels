@@ -162,7 +162,8 @@ class Session:
                  "last_search", "sr_sent", "ctm_rate", "ctm_remote", "bytes_in", "bytes_out",
                  "close_reason", "login_timer", "fanout", "groups", "pinger", "pinger_timer",
                  "visit", "location", "account", "opened_wall", "role", "last_pm",
-                 "location_refusal", "refusal", "keyed", "hubinfo_due", "supports_sent", "pass_pending", "grant", "grant_timer")
+                 "location_refusal", "refusal", "keyed", "hubinfo_due", "supports_sent", "pass_pending", "grant", "grant_timer",
+                 "legacy_identity")
 
     def __init__(self, sid: int, conn: Conn, ip: str, port: int, protocol: str, tls: bool,
                  now: float, limits):
@@ -185,6 +186,7 @@ class Session:
         self.info_timer = None
         self.is_op = False
         self.identity = ""
+        self.legacy_identity = ""  # the pre-/64 id of an IPv6 connection (Hub.legacy_identity_of)
         self.connected_at = now
         self.online_at = 0.0
         self.want_nicklist = False
@@ -474,6 +476,14 @@ class Hub:
         /64 keeps its id; an IPv4 address's id is unchanged."""
         return hashlib.sha256(f"{self.salt}|{client_group(ip)}".encode()).hexdigest()[:16]
 
+    def legacy_identity_of(self, ip: str) -> str:
+        """The id an IPv6 connection had before ids were per /64: the hash of the whole address.
+        Bans made then (``id:``, or a ``nick:`` ban's recorded id) are checked against it too. ""
+        for IPv4, whose id never changed."""
+        if client_group(ip) == ip:
+            return ""
+        return hashlib.sha256(f"{self.salt}|{ip}".encode()).hexdigest()[:16]
+
     def set_keyprint(self, keyprint: str) -> None:
         """The NMDCS listener loaded a certificate: clients pin this keyprint with ``?kp=``."""
         self.keyprint = keyprint
@@ -531,6 +541,7 @@ class Hub:
         self._ids += 1
         s = Session(self._ids, conn, ip, port, protocol, tls, now, self.limits)
         s.identity = self.identity_of(s.ip)
+        s.legacy_identity = self.legacy_identity_of(s.ip)
         self.sessions[s.id] = s
         self.counters.add(f"connections.{protocol}")
         s.location = self.geo.lookup(s.ip)
@@ -550,7 +561,7 @@ class Hub:
             # Held (D12): only an exempt account, with its password, gets past $ValidateNick.
             s.location_refusal = why
             self.counters.add("location_held")
-        ban = self.bans.at_connect(s.ip, s.identity)  # P6 §4 step 1
+        ban = self.bans.at_connect(s.ip, s.identity, s.legacy_identity)  # P6 §4 step 1
         if ban is not None:
             self._refuse_ban(s, ban)
             return s
@@ -2057,11 +2068,20 @@ class Hub:
     def proxy_search(self, proxy, query: str) -> int:
         """A DC proxy's search for its client (P5 §6.3, P4 §1): active, from the proxy's own
         address (no rewrite: it is the hub's), to every user who takes searches, passive ones
-        included; returns how many it went to."""
+        included; returns how many it went to. With an IPv6 proxy address too, a user on IPv6 is
+        given that one, so its UDP results come from the address its hub connection has."""
         if not self.query_ok(query):
             raise ValueError("a malformed search")
         self.counters.add("search_active")
-        n = self.group_send(SEARCH, self._enc(f"$Search {self.dc.address} {query}|"))
+        v6 = getattr(self.dc, "address6", "")
+        if not v6:
+            n = self.group_send(SEARCH, self._enc(f"$Search {self.dc.address} {query}|"))
+        else:
+            n = 0
+            for u in list(self.members[SEARCH]):
+                if u.state != CLOSED:
+                    self.send(u, f"$Search {self.dc.address_for(u.ip)} {query}|")
+                    n += 1
         self.dc.search_in(query, searcher_proxy=proxy)
         self.counters.add("search_fanout", n)
         return n

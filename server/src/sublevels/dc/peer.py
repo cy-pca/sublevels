@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import logging
 import socket
 import ssl
@@ -419,13 +420,22 @@ class Listener:
         self._conns: set[asyncio.Task] = set()
 
     async def start(self, host: str, port: int) -> int:
-        """Listen on HOST:PORT (0 picks one); returns the port. ``::`` is one socket for both
-        families where the host allows it (an IPv4 peer is then seen as ``::ffff:a.b.c.d``, and
-        taken as ``a.b.c.d``); another IPv6 address is IPv6 only; an IPv4 one IPv4 only."""
-        if host == "::":
-            sock = socket.create_server((host, port), family=socket.AF_INET6,
-                                        dualstack_ipv6=socket.has_dualstack_ipv6(),
-                                        reuse_port=False)
+        """Listen on HOST:PORT (0 picks one); returns the port. ``::`` (or ``0::0``) is one socket
+        for both families where the host allows it (an IPv4 peer is then seen as
+        ``::ffff:a.b.c.d``, and taken as ``a.b.c.d``), or IPv4 alone on a kernel without IPv6;
+        another IPv6 address is IPv6 only; an IPv4 one IPv4 only."""
+        from ..nmdc.listener import any_family
+
+        if any_family(host) is None:
+            try:
+                sock = socket.create_server(("::", port), family=socket.AF_INET6,
+                                            dualstack_ipv6=socket.has_dualstack_ipv6(),
+                                            reuse_port=False)
+            except OSError as e:
+                if e.errno not in (errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL):
+                    raise
+                log.warning("dc: no IPv6 on this host (%s): listening on IPv4 only", e)
+                sock = socket.create_server(("0.0.0.0", port), reuse_port=False)
         elif ":" in host:
             sock = socket.create_server((host, port), family=socket.AF_INET6, reuse_port=False)
         else:

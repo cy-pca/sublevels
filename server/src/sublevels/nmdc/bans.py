@@ -204,8 +204,11 @@ class Bans:
 
     # -- the checks (P6 §4) ------------------------------------------------------------------------
 
-    def at_connect(self, ip: str, client_id: str) -> Ban | None:
-        """``ip:``, ``net:`` and ``id:`` bans (and ``nick:`` bans that recorded this id)."""
+    def at_connect(self, ip: str, client_id: str, legacy_id: str = "") -> Ban | None:
+        """``ip:``, ``net:`` and ``id:`` bans (and ``nick:`` bans that recorded this id).
+        ``legacy_id``: an IPv6 connection's id from before ids were per /64 (the hash of the whole
+        address), so a ban made under it still holds."""
+        ids = {client_id, legacy_id} - {""}
         now = self.wall()
         try:
             addr = _unmapped(ipaddress.ip_address(ip))
@@ -219,9 +222,9 @@ class Bans:
                 return b  # the address, or for IPv6 its /64
             if b.kind == "net" and addr is not None and addr in ipaddress.ip_network(b.value):
                 return b
-            if b.kind == "id" and b.value == client_id:
+            if b.kind == "id" and b.value in ids:
                 return b
-            if b.kind == "nick" and b.client_id and b.client_id == client_id:
+            if b.kind == "nick" and b.client_id and b.client_id in ids:
                 return b
             if b.kind in ("id", "nick") and _covers(b, group):
                 return b  # an id's ban covers the addresses it was last seen at (D9)
@@ -247,13 +250,14 @@ class Bans:
         """Whether ``ban`` covers session ``s`` (to close its connections when it is made)."""
         if ban.kind in ("id", "nick") and _covers(ban, client_group(s.ip)):
             return True
+        ids = {s.identity, getattr(s, "legacy_identity", "")} - {""}
         if ban.kind == "nick":
             return s.nick.casefold() == ban.value.casefold() or \
-                bool(ban.client_id and ban.client_id == s.identity)
+                bool(ban.client_id and ban.client_id in ids)
         if ban.kind == "account":
             return bool(s.account) and s.account.casefold() == ban.value.casefold()
         if ban.kind == "id":
-            return s.identity == ban.value
+            return ban.value in ids
         if ban.kind == "ip":
             return client_group(s.ip) == client_group(ban.value)
         try:

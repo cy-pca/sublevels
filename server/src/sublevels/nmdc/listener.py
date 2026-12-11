@@ -11,9 +11,11 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import ipaddress
 import logging
 import os
 import re
+import socket
 import ssl
 from dataclasses import dataclass, field
 
@@ -134,12 +136,55 @@ def split_listen(address: str) -> tuple[str, int]:
 
 
 def any_family(host: str) -> str | None:
-    """The host to give asyncio's ``create_server``/``start_server`` for a listen address's host.
+    """None when a listen address's host is the IPv6 wildcard (``[::]:PORT``, or ``[0::0]``),
+    which means both families; else the host as given (``0.0.0.0``, the default, is IPv4 only)."""
+    try:
+        a = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    return None if a.version == 6 and a.is_unspecified else host
 
-    ``::`` (``[::]:PORT``) means both families. asyncio sets IPV6_V6ONLY on a socket it binds to
-    ``::``, so that alone would be IPv6 only; with host None it binds every family the host has,
-    one socket each. Every other host (``0.0.0.0`` included, the IPv4-only default) is as given."""
-    return None if host == "::" else host
+
+def both_family_sockets(port: int) -> list[socket.socket]:
+    """For ``[::]:PORT``: a socket bound for each family on one port, IPv6 (IPV6_V6ONLY) and IPv4,
+    so an IPv4 peer is plain IPv4. asyncio alone sets IPV6_V6ONLY on ``::``, and with host None it
+    binds each family to its own port when PORT is 0. Where the kernel has no IPv6, the IPv4
+    socket alone. Raises OSError when the port can't be bound."""
+    reuse = os.name != "nt"  # as asyncio's create_server
+    for _ in range(20):
+        try:
+            v6 = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        except OSError:  # no IPv6 here
+            v6 = None
+        socks = []
+        try:
+            if v6 is not None:
+                socks.append(v6)
+                v6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                if reuse:
+                    v6.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                v6.bind(("::", port))
+            v4 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            socks.append(v4)
+            if reuse:
+                v4.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            v4.bind(("0.0.0.0", v6.getsockname()[1] if v6 is not None else port))
+            return socks
+        except OSError:
+            for s in socks:
+                s.close()
+            if port:
+                raise
+    raise OSError(f"no port free on both IPv4 and IPv6 for [::]:{port}")
+
+
+async def serve_any(factory, host: str, port: int, **kw) -> list[asyncio.base_events.Server]:
+    """``loop.create_server(factory, host, port, **kw)``, with ``[::]`` as both families on one
+    port (both_family_sockets): one server for each socket."""
+    loop = asyncio.get_running_loop()
+    if any_family(host) is not None:
+        return [await loop.create_server(factory, host, port, **kw)]
+    return [await loop.create_server(factory, sock=s, **kw) for s in both_family_sockets(port)]
 
 
 _PEM_CERT = re.compile(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", re.S)
@@ -304,10 +349,9 @@ async def start_listeners(hub: Hub, *, cert_check_every: float = 30.0, net=None)
         own = False
     elif cfg.nmdc_listen != "off":
         h, p = split_listen(cfg.nmdc_listen)
-        server = await loop.create_server(lambda: NmdcConnection(hub, "nmdc", False),
-                                          any_family(h), p,
-                                          backlog=cfg.listen_backlog)
-        out.servers.append(("nmdc", server))
+        for server in await serve_any(lambda: NmdcConnection(hub, "nmdc", False), h, p,
+                                      backlog=cfg.listen_backlog):
+            out.servers.append(("nmdc", server))
     if cfg.nmdcs_listen != "off":
         from .engine import tls_available
 
@@ -328,10 +372,9 @@ async def start_listeners(hub: Hub, *, cert_check_every: float = 30.0, net=None)
                          "NMDCS stays on the loop's own sockets")
             out.tls = TlsContext(cfg.tls_cert, cfg.tls_key, on_reload=hub.set_keyprint)
             h, p = split_listen(cfg.nmdcs_listen)
-            server = await loop.create_server(lambda: NmdcConnection(hub, "nmdcs", True),
-                                              any_family(h), p,
-                                              ssl=out.tls.context, backlog=cfg.listen_backlog)
-            out.servers.append(("nmdcs", server))
+            for server in await serve_any(lambda: NmdcConnection(hub, "nmdcs", True), h, p,
+                                          ssl=out.tls.context, backlog=cfg.listen_backlog):
+                out.servers.append(("nmdcs", server))
             out.watcher = loop.create_task(_watch_cert(out.tls, cert_check_every))
     if on_engine and own:  # the engine is ours, but no listener took it: stop it
         await asyncio.to_thread(net.stop)

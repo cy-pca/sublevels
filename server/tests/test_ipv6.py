@@ -14,7 +14,8 @@ from sublevels.links import _loopback as links_loopback
 from sublevels.nmdc import HubConfig, start_listeners
 from sublevels.nmdc.bans import Bans
 from sublevels.nmdc.limits import client_group, plain_ip
-from sublevels.nmdc.listener import any_family
+from sublevels.nmdc import listener as listener_mod
+from sublevels.nmdc.listener import any_family, both_family_sockets
 
 from test_nmdc_p6 import login, world
 
@@ -158,6 +159,42 @@ def test_bans_match_by_64():
     assert bans.at_connect("2001:db8:9:9:1234::5", "x").reason == "id"
 
 
+def test_a_net_128_ban_is_one_ipv6_address():
+    w = world(roles={"boss": "admin"})
+    b, cb = login(w, "boss")
+    w.send(b, f"<boss> !ban net:{V6}/128 1h one address|")
+    s, c = w.connect(V6)
+    assert c.closed and "banned" in c.messages()[0]
+    s, c = w.connect(SAME_64)
+    assert not c.closed
+
+
+def test_bans_on_the_old_per_address_id_still_hold():
+    """Bans made when an IPv6 client's id was the hash of its whole address (before the /64)."""
+    w = world(roles={"boss": "admin"})
+    old = hashlib.sha256(f"{w.hub.salt}|{V6}".encode()).hexdigest()[:16]
+    assert w.hub.identity_of(V6) != old and w.hub.legacy_identity_of(V6) == old
+    assert w.hub.legacy_identity_of("203.0.113.7") == ""  # IPv4 ids never changed
+    w.hub.bans.add("id", old, None, "old id", "test")
+    s, c = w.connect(V6)
+    assert c.closed and "old id" in c.messages()[0]
+    s, c = w.connect(SAME_64)  # another address: another old id, so not this ban
+    assert not c.closed
+    w.hub.bans.remove(1)
+    w.hub.bans.add("nick", "mallory", None, "old nick ban", "test", client_id=old)
+    s, c = w.connect(V6)
+    assert c.closed and "old nick ban" in c.messages()[0]
+
+
+def test_a_ban_on_the_old_id_closes_the_online_user():
+    w = world(roles={"boss": "admin"})
+    a, ca = login(w, "alice", ip=V6)
+    b, cb = login(w, "boss")
+    old = hashlib.sha256(f"{w.hub.salt}|{V6}".encode()).hexdigest()[:16]
+    w.send(b, f"<boss> !ban id:{old} 1h|")
+    assert ca.closed
+
+
 def test_repeated_attempts_from_one_64_are_silenced():
     w = world(roles={"boss": "admin"})
     b, cb = login(w, "boss")
@@ -198,11 +235,11 @@ def test_the_registrar_on_both_families():
 
     async def go():
         reg = RegistrationServer(Store(None))
-        port = _free_port()
-        assert await reg.start("::", port) == port
+        port = await reg.start("::", 0)  # port 0: one free port, the same for both families
         try:
-            families = {s.family for s in reg.server.sockets}
-            assert families == {socket.AF_INET, socket.AF_INET6}
+            socks = [s for srv in reg.servers for s in srv.sockets]
+            assert {s.family for s in socks} == {socket.AF_INET, socket.AF_INET6}
+            assert {s.getsockname()[1] for s in socks} == {port}
             for host in ("127.0.0.1", "::1"):
                 reader, writer = await asyncio.open_connection(host, port)
                 assert (await reader.readuntil(b"|")).startswith(b"$Lock ")
@@ -216,25 +253,38 @@ def test_the_registrar_on_both_families():
 # -- [::] on the loop's own NMDC listeners (P5 §4) ---------------------------------------------
 
 
-def _free_port() -> int:
-    """A port free on both families (asyncio binds [::] as one socket each, on one port)."""
-    for _ in range(50):
-        with socket.socket(socket.AF_INET6) as s6:
-            s6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-            s6.bind(("::", 0))
-            port = s6.getsockname()[1]
-        try:
-            with socket.socket(socket.AF_INET) as s4:
-                s4.bind(("0.0.0.0", port))
-            return port
-        except OSError:
-            continue
-    raise RuntimeError("no port free on both families")
-
-
 def test_any_family():
-    assert any_family("::") is None
+    assert any_family("::") is None and any_family("0::0") is None
+    assert any_family("0:0:0:0:0:0:0:0") is None
     assert any_family("0.0.0.0") == "0.0.0.0" and any_family("::1") == "::1"
+
+
+@needs_ipv6
+def test_both_family_sockets_share_one_port():
+    socks = both_family_sockets(0)
+    try:
+        assert [s.family for s in socks] == [socket.AF_INET6, socket.AF_INET]
+        assert len({s.getsockname()[1] for s in socks}) == 1
+    finally:
+        for s in socks:
+            s.close()
+
+
+def test_both_family_sockets_without_ipv6(monkeypatch):
+    real = socket.socket
+
+    def no_v6(family=socket.AF_INET, *a, **kw):
+        if family == socket.AF_INET6:
+            raise OSError(97, "Address family not supported by protocol")
+        return real(family, *a, **kw)
+
+    monkeypatch.setattr(listener_mod.socket, "socket", no_v6)
+    socks = both_family_sockets(0)
+    try:
+        assert [s.family for s in socks] == [socket.AF_INET]
+    finally:
+        for s in socks:
+            s.close()
 
 
 @needs_ipv6
@@ -242,12 +292,14 @@ def test_the_asyncio_listener_on_both_families():
     async def go():
         from sublevels.nmdc import Hub
 
-        port = _free_port()
-        hub = Hub(HubConfig(nmdc_listen=f"[::]:{port}", nmdcs_listen="off", transport="asyncio"))
+        hub = Hub(HubConfig(nmdc_listen="[::]:0", nmdcs_listen="off", transport="asyncio"))
         listeners = await start_listeners(hub)
         try:
-            families = {s.family for _, server in listeners.servers for s in server.sockets}
-            assert families == {socket.AF_INET, socket.AF_INET6}
+            socks = [s for _, server in listeners.servers for s in server.sockets]
+            assert {s.family for s in socks} == {socket.AF_INET, socket.AF_INET6}
+            ports = {s.getsockname()[1] for s in socks}
+            assert len(ports) == 1  # one port for both, port 0 included
+            port = ports.pop()
             a, b = Client("alice"), Client("bob")
             await a.connect("127.0.0.1", port)
             await b.connect("::1", port)

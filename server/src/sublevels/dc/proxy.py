@@ -377,13 +377,22 @@ class ProxyManager:
     def _public_addresses(self, families=frozenset({4})) -> tuple[str, str]:
         """The ip:port NMDC users are told to connect to, for IPv4 and for IPv6 ("" for none).
         ``dc_proxy_address`` is one address or a comma-separated pair (``a.b.c.d:412,
-        [v6]:412``); without it, public_address's host, resolved for each family in FAMILIES
+        [v6]:412``); an address there without a port (``a.b.c.d``, a bare ``2001:db8::5``) takes
+        the listener's. Without it, public_address's host, resolved for each family in FAMILIES
         (the ones the listener takes)."""
         c = self.hub.config
         v4 = v6 = ""
         if c.dc_proxy_address:
             for part in (p.strip() for p in c.dc_proxy_address.split(",")):
-                if part.startswith("["):
+                try:  # a bare address: no port, and an IPv6 one with no brackets
+                    bare = ipaddress.ip_address(part)
+                except ValueError:
+                    bare = None
+                if bare is not None and bare.version == 6:
+                    v6 = v6 or f"[{bare}]:{self.port}"
+                elif bare is not None:
+                    v4 = v4 or f"{bare}:{self.port}"
+                elif part.startswith("["):
                     v6 = v6 or part
                 elif part:
                     v4 = v4 or part

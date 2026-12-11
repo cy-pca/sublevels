@@ -59,20 +59,27 @@ class RegistrationServer:
         self.counts: Counter = Counter()
         self.by_source: dict[str, Window] = {}
         self.by_address: dict[str, Window] = {}
-        self.server = None
+        self.server = None  # the first of self.servers
+        self.servers: list = []  # one, or one per family for [::]
 
     async def start(self, host: str, port: int) -> int:
-        """Listen on HOST:PORT (0 picks one); ``::`` is both families (listener.any_family).
-        Returns the port."""
-        from ..nmdc.listener import any_family
+        """Listen on HOST:PORT (0 picks one); ``[::]`` is both families on one port
+        (listener.both_family_sockets). Returns the port."""
+        from ..nmdc.listener import any_family, both_family_sockets
 
-        self.server = await asyncio.start_server(self._handle, any_family(host), port)
+        if any_family(host) is None:
+            self.servers = [await asyncio.start_server(self._handle, sock=s)
+                            for s in both_family_sockets(port)]
+        else:
+            self.servers = [await asyncio.start_server(self._handle, host, port)]
+        self.server = self.servers[0]
         return self.server.sockets[0].getsockname()[1]
 
     async def close(self) -> None:
-        if self.server is not None:
-            self.server.close()
-            await self.server.wait_closed()
+        for server in self.servers:
+            server.close()
+        for server in self.servers:
+            await server.wait_closed()
 
     def _allow(self, table: dict, key: str) -> bool:
         if len(table) > 10000:
