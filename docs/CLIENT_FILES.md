@@ -1,10 +1,10 @@
 # The hub app's Files tab: a redesign (FU1 to FU5)
 
-Status: PROPOSED (2026-12-10), nothing built. Joe, 2026-12-10: "the NMDC file download and share
-UI needs a lot of work, it's basically unusable right now". This plan comes from a survey of
-cy-pca/sublevels main at ea3029c, with renders of the current view at 80x24, 120x40 and in the
-900x620 app window. The download machinery underneath (D20 F1 and F2, [FILES.md](FILES.md)) works;
-the problem is the view and a few hub gaps.
+Status: AGREED for FU1 (Joe, 2026-12-11), nothing built; FU1 is starting. Q1 is open. Joe,
+2026-12-10: "the NMDC file download and share UI needs a lot of work, it's basically unusable right
+now". This plan comes from a survey of cy-pca/sublevels main at ea3029c, with renders of the current
+view at 80x24, 120x40 and in the 900x620 app window. The download machinery underneath (D20 F1 and
+F2, [FILES.md](FILES.md)) works; the problem is the view and a few hub gaps.
 
 ## 1. What's wrong today
 
