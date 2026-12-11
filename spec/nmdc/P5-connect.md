@@ -49,9 +49,17 @@ A passive sender asks `<remote>` to send it a `$ConnectToMe`.
 
 - With the `IP64` feature [NMDC] §4.6.18, a tag's mode is two characters, for IPv4 then IPv6, each
   `A`, `P`, `5`, or `N` (not supported).
-- The hub's listeners accept IPv4 and IPv6. The address the hub writes into a request is the
-  family of the sender's hub connection. Translating between families for dual-stack users, as
-  [NMDC] describes, is not done in M1.
+- The hub's listeners take the families their listen address names. The defaults (`0.0.0.0:411`,
+  `0.0.0.0:4111`, the proxy's `0.0.0.0:412`, the hub list's `0.0.0.0:2501`) are IPv4 only.
+  `[::]:PORT` is IPv4 and IPv6 on that port (port 0 too): one dual-stack socket for the native
+  engine and the DC proxy, one socket per family on the loop's own listeners and the hub list. Another IPv6 address is IPv6 only.
+  An IPv4 peer on a dual-stack socket (`::ffff:a.b.c.d`) is taken as its IPv4 address.
+- The address the hub writes into a request is the family of the sender's hub connection.
+  Translating between families for dual-stack users, as [NMDC] describes, is not done in M1.
+- The DC proxy (§6.4) gives a user on IPv6 its IPv6 address, when it has one, in `$ConnectToMe`
+  and in the proxy's own searches, and answers an IPv6 searcher's active search by UDP over IPv6.
+- `[::]` on a host whose kernel has no IPv6 listens on IPv4 alone.
+- Limits, bans, client ids and clone groups count an IPv6 address as its /64 (P6 §3).
 
 ## 5. `$CTM` and `$RCTM`
 
@@ -136,8 +144,8 @@ connection cap and bandwidth cap that the operator can set (Q4).
 | Setting | Meaning | Default |
 |---|---|---|
 | `SUBLEVELS_DC_PROXY` | the proxy on or off (Q4); the operator can change it while the hub runs | on |
-| `SUBLEVELS_DC_PROXY_LISTEN` | the listener's address and port | `0.0.0.0:412` |
-| `SUBLEVELS_DC_PROXY_ADDRESS` | the address peers are told to connect to | the host of `public_address` |
+| `SUBLEVELS_DC_PROXY_LISTEN` | the listener's address and port; `[::]:412` for IPv4 and IPv6 (§4) | `0.0.0.0:412` |
+| `SUBLEVELS_DC_PROXY_ADDRESS` | the address peers are told to connect to, or an IPv4 and an IPv6 one, comma-separated (`a.b.c.d:412,[v6]:412`); one without a port takes the listener's | the host of `public_address`, resolved for each family the listener takes |
 | `SUBLEVELS_P2P_TLS` | `require` or `prefer` (P8 §10) | `require` |
 | `SUBLEVELS_DC_PROXY_CHECK_ADDRESS` | an inbound peer must come from its hub address (P8 §2.2) | on |
 | `SUBLEVELS_DC_PROXY_SLOTS`, `…_DOWNLOADS`, `…_CONNECTS`, `…_RATE` | per-account caps (Q4) | see SERVER_SETUP |

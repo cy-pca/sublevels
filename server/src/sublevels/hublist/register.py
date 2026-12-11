@@ -16,7 +16,7 @@ from collections import Counter
 
 from .. import __version__
 from ..nmdc.codec import code_page, dcn_unescape, legacy_magic, lock_to_key, make_lock, unescape
-from ..nmdc.limits import Window
+from ..nmdc.limits import Window, client_group
 from .store import normalise
 
 log = logging.getLogger("sublevels.hublist")
@@ -59,16 +59,27 @@ class RegistrationServer:
         self.counts: Counter = Counter()
         self.by_source: dict[str, Window] = {}
         self.by_address: dict[str, Window] = {}
-        self.server = None
+        self.server = None  # the first of self.servers
+        self.servers: list = []  # one, or one per family for [::]
 
     async def start(self, host: str, port: int) -> int:
-        self.server = await asyncio.start_server(self._handle, host, port)
+        """Listen on HOST:PORT (0 picks one); ``[::]`` is both families on one port
+        (listener.both_family_sockets). Returns the port."""
+        from ..nmdc.listener import any_family, both_family_sockets
+
+        if any_family(host) is None:
+            self.servers = [await asyncio.start_server(self._handle, sock=s)
+                            for s in both_family_sockets(port)]
+        else:
+            self.servers = [await asyncio.start_server(self._handle, host, port)]
+        self.server = self.servers[0]
         return self.server.sockets[0].getsockname()[1]
 
     async def close(self) -> None:
-        if self.server is not None:
-            self.server.close()
-            await self.server.wait_closed()
+        for server in self.servers:
+            server.close()
+        for server in self.servers:
+            await server.wait_closed()
 
     def _allow(self, table: dict, key: str) -> bool:
         if len(table) > 10000:
@@ -118,7 +129,9 @@ class RegistrationServer:
         old = self.store.get(address)
         if old is not None and old["state"] == "banned":
             return "banned"
-        if not self._allow(self.by_source, peer[0]) or not self._allow(self.by_address, address):
+        # The source limit is per client_group: an IPv6 hub's /64 is one source.
+        if not self._allow(self.by_source, client_group(peer[0])) or \
+                not self._allow(self.by_address, address):
             return "rate_limited"
         entry = self.store.register(address, peer[0], rec)
         log.info("hublist: %s %s (%s, %d users) from %s", "updated" if old else "new", address,

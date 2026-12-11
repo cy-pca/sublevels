@@ -179,8 +179,10 @@ class HubConfig:
     # The DC proxy (D20, P5 §6, FILES §2.3, Q4): a hub-side NMDC peer for each signed-in account,
     # so NMDC users see it as active and it downloads for it. Guests never get one.
     # dc_proxy: the operator's switch. dc_proxy_listen: the one listener for every proxy (plain
-    # and TLS, by the first byte), "off" for none. dc_proxy_address: the ip:port NMDC users are
-    # told to connect to ("" is public_address's host, resolved, and the listener's port).
+    # and TLS, by the first byte), "off" for none; "[::]:412" is both families (P5 §4).
+    # dc_proxy_address: the ip:port NMDC users are told to connect to, or an IPv4 and an IPv6 one
+    # comma-separated ("" is public_address's host, resolved for each family the listener takes,
+    # and the listener's port).
     # p2p_tls: "require" (TLS both ways, P8 §2.4) or "prefer". dc_proxy_check_address: an
     # inbound connection must come from its nick's hub address (P8 §2.2). The rest are per
     # account: upload slots shown in $MyINFO, files downloaded at once, connection requests a
