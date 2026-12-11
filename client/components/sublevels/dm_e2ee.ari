@@ -1,0 +1,195 @@
+# dm_e2ee.ari: end-to-end encrypted conversations in the hub app's Messages (DM1, messages.ari),
+# with the host's e2ee-* verbs (libcvc ARIADNE §10.8; a host has them with --e2ee-store, which
+# bin/sublevels-client passes: nicotina's store, so the keys are the ones nicotina keeps on this
+# device). A fragment the app loads beside its session, with no widgets:
+#
+#   - load: components/sublevels/dm_e2ee.ari
+#     as: dm_e2ee
+#     link:
+#       session: {to: sessions.site, mode: ro}   # nicotina's components/session.ari's subtree
+#       dms: {to: dms, mode: rw}                 # messages.ari's state
+#
+# The host makes dms.* first, dms.e2ee.line "" among it (app.ari's init): a link to a key that
+# isn't there yet can't be written through. messages.ari hands it a conversation: dms.e2ee.cmd
+# "open" (dms.e2ee.id), or "send" (and dms.e2ee.text). It writes the thread (dms.thread), whether a
+# message can be written (dms.conv.can_send, dms.conv.note), any error (dms.error), the
+# conversation once something in it could be read here (dms.e2ee.read: messages.ari marks it read
+# then, never while it stays locked), and a line on what this host does with encrypted
+# conversations (dms.e2ee.line, printed once as "sublevels: encrypted messages: ...").
+#
+# It reads and writes with the keys the store holds, and never makes, publishes, backs up or
+# replaces them: nicotina does that (its Messages' keys), in one place. A browser keeps no keys yet,
+# so the page has dm_e2ee_web.ari in this file's place (client/web/build.sh), and declares no
+# e2ee-* verb it would warn about.
+#
+# The store is locked to one process: in sublevels-client's shell the hub app and nicotina's app
+# share it (one host, the launcher's --e2ee-store); a nicotina run on its own at the same time gets
+# none, and its encrypted conversations say the store is in use (and so would this, the other way).
+
+meta: { name: sublevels encrypted messages, min_libcvc: 4.0.14 }
+
+requires:
+  - net
+  - net.auth
+  - json-parse
+  - state-set-tree
+  - {name: e2ee-status, optional: true}
+  - {name: e2ee-identity, optional: true}
+  - {name: e2ee-open, optional: true}
+  - {name: e2ee-seal, optional: true}
+  - {name: "e2ee-session?", optional: true}
+  - {name: e2ee-sent, optional: true}
+
+functions: |
+  (defun dk-text (v) (if (is-null v) "" (if (is-string v) v (str v))))
+  (defun dk-sget (k) (if (state-exists k) (dk-text (state-get k)) ""))
+  (defun dk-opt (d k dflt)
+    (if (= (type-of d) "dict")
+      (try (begin (set v (get-attr d k)) (if (= (type-of v) "nil") dflt v)) (catch (e) dflt))
+      dflt))
+  (defun dk-json (r) (try (json-parse (get-attr r "body")) (catch (e) (dict))))
+  (defun dk-status (r) (int (dk-opt r "status" 0)))
+  (defun dk-ok? (r) (and (>= (dk-status r) 200) (< (dk-status r) 300)))
+  (defun dk-get (path q)
+    (http-get (str-concat (dk-sget "session.site") path)
+              (dict "auth" (dk-sget "session.cred") "headers" (dict "Accept" "application/json") "query" q)))
+  (defun dk-post (path body)
+    (http-request "POST" (str-concat (dk-sget "session.site") path)
+                  (dict "auth" (dk-sget "session.cred")
+                        "headers" (dict "Accept" "application/json" "Content-Type" "application/json")
+                        "body" (json-encode body))))
+  (defun dk-when (iso)
+    (set s (dk-text iso))
+    (if (>= (string.length s) 16) (str-concat (string.substring s 0 10) " " (string.substring s 11 5)) s))
+  (defun dk-here () (if (has? "e2ee-status") (get-attr (e2ee-status) "ok") #f))
+  (defun dk-why ()
+    (if (has? "e2ee-status")
+      (begin (set e (dk-text (get-attr (e2ee-status) "error")))
+             (if (= e "") "the host's key store did not open" e))
+      "this host keeps no encryption keys (sublevels-client passes --e2ee-store)"))
+  ; The account's handle in the key store, exactly as nicotina names it (its site.ari site-name,
+  ; ui/dm.ari e2ee-handle), so the two find the same keys: txwtf.<host>.<user id>, every character
+  ; but A-Z a-z 0-9 . _ - made "-", the host its SHA-256's first 16 hex digits past 64 characters.
+  (defun dk-clean (raw)
+    (set out raw)
+    (for c (list ":" "[" "]" "@" "%" "+" "!" "~" "*" "'" "(" ")" "," ";" "=" "&" "$" "/" "?" "#" " ")
+      (set out (string.replace out c "-")))
+    out)
+  (defun dk-handle ()
+    (set host (dk-sget "session.host"))
+    (set tail (str-concat "." (dk-sget "session.me.id")))
+    (set whole (dk-clean (str-concat "txwtf." host tail)))
+    (if (> (string.length whole) 64)
+      (dk-clean (str-concat "txwtf." (string.substring (sha256-hex host) 0 16) tail))
+      whole))
+  ; This device's keys against the account's published ones (GET /e2ee/keys/me): "ok", "none"
+  ; (none here), "unpublished" (none at TX.WTF), "elsewhere" (another device's), "" (no answer).
+  (defun dk-keys ()
+    (set mine (e2ee-identity (dk-handle)))
+    (if (= (type-of mine) "nil") (return "none"))
+    (set r (dk-get "/e2ee/keys/me" (dict)))
+    (if (= (dk-status r) 404) (return "unpublished"))
+    (if (not (dk-ok? r)) (return ""))
+    (if (= (dk-text (dk-opt (dk-json r) "identity_key_ed25519" "")) (dk-text (get-attr mine "identity_key_ed25519")))
+      "ok" "elsewhere"))
+  (defun dk-show (lines)
+    (state-set "dms.thread" (string.join lines "\n"))
+    #t)
+  (defun dk-who (id)
+    (set u (dk-sget (str-concat "dms.who." (dk-text id) ".username")))
+    (if (= u "") (str-concat "user " (dk-text id)) u))
+  (defun dk-open (id)
+    (state-set "dms.conv.can_send" "")
+    (state-set "dms.conv.note" "")
+    (if (not (dk-here))
+      (return (dk-show (list "These messages are end-to-end encrypted, and stay locked here:"
+                             (str-concat "  " (dk-why))
+                             "  Open the conversation in nicotina, which keeps your keys."))))
+    (set keys (dk-keys))
+    (if (or (= keys "none") (= keys "unpublished"))
+      (return (dk-show (list "This device has no encryption keys for your account yet."
+                             "  nicotina makes them: open this conversation once in its Messages (TX.WTF)."))))
+    (if (= keys "elsewhere")
+      (return (dk-show (list "Your account's encryption keys are on another device."
+                             "  Restore them from your backup in nicotina's Messages (TX.WTF), or read it there."))))
+    (if (= keys "") (return (state-set "dms.error" "Couldn't check your encryption keys with TX.WTF.")))
+    (set r (dk-get (str-concat "/e2ee/dm/conversations/" id "/messages") (dict "limit" "50")))
+    (if (not (dk-ok? r))
+      (return (state-set "dms.error" (str-concat "Couldn't load the encrypted messages (HTTP " (str (dk-status r)) ")."))))
+    (set msgs (dk-opt (dk-json r) "messages" (list)))
+    (if (!= (type-of msgs) "list") (set msgs (list)) #f)
+    (set h (dk-handle))
+    (set me (dk-sget "session.me.id"))
+    (set out (list))
+    (set opened 0)
+    ; oldest first: a ratchet opens them in the order they were sent
+    (for m (collections.reverse msgs)
+      (set o (e2ee-open h id m))
+      (set st (dk-text (get-attr o "status")))
+      (if (get-attr o "ok") (set opened (+ opened 1)) #f)
+      (set sid (dk-text (dk-opt m "sender_id" "")))
+      (set out (append out (str-concat (dk-when (dk-opt m "created_at" "")) "  " (if (= sid me) "you" (dk-who sid)))))
+      (set out (append out (str-concat "  "
+        (if (get-attr o "ok") (dk-text (get-attr o "text"))
+          (if (= st "own") "(sent from another device: its text is there)"
+            (if (= st "no-session") "(encrypted on another device: read it there)"
+              (if (= st "locked") "(locked: a paid message)"
+                (str-concat "(could not be decrypted: " (dk-text (get-attr o "error")) ")")))))))))
+    ; Write only from a session this host holds, or into a conversation with no encrypted messages
+    ; yet: a new session where another device holds one would break the other person's copy.
+    (if (= (dk-sget "dms.conv.group") "1")
+      (state-set "dms.conv.note" "Writing in an encrypted group isn't in the hub app yet: write from TX.WTF's web app.")
+      (if (or (e2ee-session? h id) (= (length msgs) 0))
+        (state-set "dms.conv.can_send" "1")
+        (state-set "dms.conv.note" "Its session is on another device: write from there.")))
+    ; read (messages.ari's sl-dm-read) only when something here could be read
+    (if (or (= (length msgs) 0) (> opened 0)) (state-set "dms.e2ee.read" id) #f)
+    (dk-show (if (= (length out) 0) (list "No messages yet.") out)))
+  ; Seal dms.e2ee.text for the conversation's other person, then post it.
+  (defun dk-send (id txt)
+    (state-set "dms.e2ee.text" "")  ; the plaintext stays in state no longer than this
+    (if (= (dk-sget "dms.conv.group") "1")
+      (return (state-set "dms.error" "Writing in an encrypted group isn't in the hub app yet.")))
+    (if (not (dk-here)) (return (state-set "dms.error" (str-concat "Not sent: " (dk-why)))))
+    (set h (dk-handle))
+    (set peer (try (int (dk-sget "dms.conv.peer")) (catch (e) 0)))
+    (if (= peer 0) (return (state-set "dms.error" "Not sent: who this conversation is with isn't known.")))
+    (set user (dk-sget "dms.conv.username"))
+    (set s (e2ee-seal h id peer txt))
+    (if (and (get-attr s "need_bundle") (= user ""))
+      (return (state-set "dms.error" "Not sent: their username isn't known here, to fetch their keys.")) #f)
+    (if (get-attr s "need_bundle")
+      (begin
+        (set b (dk-get (str-concat "/e2ee/keys/" user) (dict)))
+        (set s (if (dk-ok? b) (e2ee-seal h id peer txt (dk-json b))
+                 (dict "ok" #f "error" (if (= (dk-status b) 409) (str-concat user " has no encryption keys yet")
+                                         (str-concat "no keys (HTTP " (str (dk-status b)) ")"))))))
+      #f)
+    (if (not (get-attr s "ok"))
+      (return (state-set "dms.error" (str-concat "Couldn't encrypt it: " (dk-text (get-attr s "error"))))))
+    (set r (dk-post (str-concat "/e2ee/dm/conversations/" id "/messages") (get-attr s "body")))
+    (if (not (dk-ok? r)) (return (state-set "dms.error" (str-concat "Couldn't send it (HTTP " (str (dk-status r)) ")."))))
+    (e2ee-sent h (int (dk-opt (dk-json r) "id" 0)) txt)
+    (state-set "dms.draft" "")
+    (state-set "dms.error" "")
+    (dk-open id))
+  (defun dk-line ()
+    (if (dk-here) "Encrypted conversations are read here, with this device's keys (nicotina's)."
+      (str-concat "Encrypted conversations stay locked here: " (dk-why))))
+
+on_tick: |
+  ; the host made dms.* first (an unresolved link can't be written through): until then, wait
+  (if (and (state-exists "dms.e2ee.line") (= (dk-sget "dms.e2ee.line") ""))
+    (begin (state-set "dms.e2ee.line" (dk-line))
+           (print (str-concat "sublevels: encrypted messages: " (if (dk-here) "read here" (str-concat "locked: " (dk-why))))))
+    #f)
+  (set cmd (dk-sget "dms.e2ee.cmd"))
+  (if (!= cmd "")
+    (begin
+      (state-set "dms.e2ee.cmd" "")
+      (try
+        (begin
+          (if (= cmd "open") (dk-open (dk-sget "dms.e2ee.id")) #f)
+          (if (= cmd "send") (dk-send (dk-sget "dms.e2ee.id") (dk-sget "dms.e2ee.text")) #f))
+        (catch (e) (state-set "dms.error" (str-concat "Something went wrong: " (dk-text (get-attr e "message")))))))
+    #f)

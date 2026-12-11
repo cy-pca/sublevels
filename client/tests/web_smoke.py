@@ -6,6 +6,8 @@ client/web/build.sh (NICOTINA: nicotina's share/nicotina; ARIGL_WEB: arigl-web's
 and serves the page, the relay's WebSocket and TX.WTF on one origin, as thistledown does. Then, in
 the browser, it checks that:
   - the relay joins and the hub's name arrives (the app prints "sublevels: hub: <name>");
+  - Messages' encrypted conversations are the page's copy, which keeps no keys (DM1: "sublevels:
+    encrypted messages: locked: a browser keeps no keys");
   - the page runs libcvc's shell (SHELL_DOC, its shell.ari) with the hub app and nicotina's full
     app as its catalog's applications, the hub app joined through its own relay: block;
   - the shell's Windows menu (libcvc 4.0.14's SH19: grouped per application) brings nicotina's Sign
@@ -198,7 +200,9 @@ async def browse(url: str, password: str, shots: str, seen: list, helpers: list[
         page = await browser.new_page(viewport={"width": 800, "height": 600})
         page.on("console", lambda m: lines.append(m.text))
         await page.goto(url)
-        checks = [("relay: joined", 90), (f"sublevels: hub: {HUB_NAME}", 60)]
+        # ... and Messages' encrypted conversations, the page's copy (DM1: no keys in a browser)
+        checks = [("relay: joined", 90), (f"sublevels: hub: {HUB_NAME}", 60),
+                  ("sublevels: encrypted messages: locked: a browser keeps no keys", 30)]
         for text, seconds in checks:
             if not await until(text, seconds):
                 failures.append(f"never saw {text!r}")

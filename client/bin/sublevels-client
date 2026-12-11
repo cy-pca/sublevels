@@ -10,8 +10,8 @@
 #         origin only: the document never holds it, and no other origin can be sent it.
 #
 #   sublevels-client app --txwtf URL --relay URL [--room NAME] --nicotina DIR [--window]
-#                        [--sign-in] [--conference DOC] [--credential-store S] [--snapshot FRAMES]
-#                        [-- host flags...]
+#                        [--sign-in] [--conference DOC] [--credential-store S] [--e2ee-store S]
+#                        [--snapshot FRAMES] [-- host flags...]
 #
 # app     libcvc's shell (shell.ari) with two applications side by side, as the web page has them
 #         (docs/CLIENT_UI.md §8.5): the sublevels app (share/sublevels-client/app.ari), the hub's
@@ -25,7 +25,12 @@
 #         installed beside the host, PREFIX/share/libcvc/ariadne/components/shell.ari; it needs a
 #         libcvc whose mounted applications join their relay: blocks, transfix/libcvc#1715).
 #         --credential-store keeps the sign-in across runs (default: sublevels, in the user's
-#         config dir).
+#         config dir). --e2ee-store keeps the keys of end-to-end encrypted DMs, which the hub
+#         app's Messages and nicotina's both read (default: nicotina's own, <config>/nicotina/e2ee,
+#         so they are the keys nicotina keeps on this device; only for a host that has the flag;
+#         SUBLEVELS_E2EE=0 or --e2ee-store "" leaves it out, and encrypted DMs stay locked). The
+#         store is locked to one process: both apps here share it, and a nicotina run on its own
+#         at the same time finds it in use (its encrypted DMs stay locked until this one quits).
 #
 #   sublevels-client web OUT --nicotina DIR --arigl-web DIR --origin URL [build.sh's options]
 #
@@ -48,7 +53,7 @@ else
 fi
 docs=$root/share/sublevels-client
 
-usage() { sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 app=${1:-}
 [[ -n "$app" ]] || { usage; exit 2; }
@@ -59,6 +64,7 @@ case "$app" in
   web) exec bash "$webdir/build.sh" "$@" ;;
   app)
     txwtf="" relay="" room=standup nicotina="" window="" conference="" store=sublevels signin="" snapshot="" shell_doc="" extra=()
+    e2ee=default
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --txwtf) txwtf=${2:?--txwtf needs a URL}; shift 2 ;;
@@ -70,6 +76,7 @@ case "$app" in
         --snapshot) snapshot=${2:?}; shift 2 ;;  # tests: ari snapshot after FRAMES frames
         --conference) conference=${2:?}; shift 2 ;;
         --credential-store) store=${2:?}; shift 2 ;;
+        --e2ee-store) e2ee=${2?}; shift 2 ;;
         --shell-doc) shell_doc=${2:?}; shift 2 ;;
         --) shift; extra+=("$@"); break ;;
         *) echo "sublevels-client: unknown option $1" >&2; exit 2 ;;
@@ -90,6 +97,20 @@ case "$app" in
       shell_doc=$(cd "$(dirname "$hostbin")/.." && pwd)/share/libcvc/ariadne/components/shell.ari
     fi
     [[ -f "$shell_doc" ]] || { echo "sublevels-client: no shell.ari at $shell_doc (--shell-doc FILE)" >&2; exit 2; }
+    # The DMs' keys (DM1): nicotina's store, as bin/nicotina passes it, for a host that has
+    # --e2ee-store (an older one refuses a flag it doesn't know).
+    if [[ "$e2ee" == default ]]; then
+      e2ee=""
+      config=${XDG_CONFIG_HOME:-}
+      case $config in /*) ;; *) config=${HOME:+$HOME/.config} ;; esac
+      # its --help read whole, then matched: grep -q on a pipe could stop the host with SIGPIPE,
+      # which pipefail would read as no flag
+      hosthelp=$("${host[0]}" --help 2>&1 || true)
+      if [[ -n "$config" && "${SUBLEVELS_E2EE:-1}" != 0 && "$hosthelp" == *--e2ee-store* ]]; then
+        e2ee=$config/nicotina/e2ee
+      fi
+    fi
+    keys=(); [[ -n "$e2ee" ]] && keys=(--e2ee-store "$e2ee")
     work=$(mktemp -d)  # the shell's tree (no secret) and its policy; removed on exit
     # The documents are copied, not linked: a host resolves a document's imports, and its data:
     # files, beside its real path. nicotina is copied too: its main.ari reads shell_entry.json
@@ -109,8 +130,8 @@ credential %s %s
       "$cred" "$txwtf" "$cred" "$relay_origin" >"$work/policy"
     join=(--relay "$relay" --relay-room "$room"); [[ -n "$signin" ]] && join+=(--relay-credential "$cred")
     rc=0
-    (cd "$work" && "${host[@]}" --net-policy policy --credential-store "$store" "${join[@]}" \
-       "${extra[@]}" shell.ari --catalog apps.json --open sublevels,nicotina) || rc=$?
+    (cd "$work" && "${host[@]}" --net-policy policy --credential-store "$store" "${keys[@]}" \
+       "${join[@]}" "${extra[@]}" shell.ari --catalog apps.json --open sublevels,nicotina) || rc=$?
     rm -rf "$work"
     exit $rc ;;
   help|-h|--help) usage; exit 0 ;;

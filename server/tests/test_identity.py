@@ -252,3 +252,15 @@ def test_an_op_acts_over_room_call_under_p6s_rules(server, harness):
         with pytest.raises(CallError) as e:
             op.call(name, *args)
         assert e.value.code == "forbidden", name
+
+
+def test_whoami_notes_no_account_for_an_unverified_record(server, harness):
+    """DM1: a relay row's account comes from that connection's own whoami, keyed by the relay's
+    record of the caller (ctx.client, libcvc 4.0.14), and only for a record whose device proved
+    its key with one connection open (Hub.note_client; test_participants has the rest). A
+    harness client's record is unverified: whoami still says the account, and no row gets it."""
+    hub = server.hub
+    ada = harness.client({"id": "txwtf:42", "account": "42", "name": "ada", "roles": []})
+    assert ada.client["verified"] is False
+    assert ada.call("sublevels.whoami")["account"] == "42"
+    assert hub.client_account(ada.client["client_id"]) == ""

@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "tests"))
 from nmdc_fakes import World, myinfo  # noqa: E402
 from sublevels.nmdc import HubConfig  # noqa: E402
 from sublevels.nmdc.geo import Location  # noqa: E402
+from sublevels.nmdc.txwtf_accounts import Grant  # noqa: E402
 
 FIXED = 1_800_000_000.0  # 2027-01-15T08:00:00Z
 
@@ -76,6 +77,9 @@ def build() -> dict:
         w.send(s, "$Supports NoHello|", f"$Key {w.key_for(conn)}|", "$ValidateNick mod|",
                "$MyPass pw|", myinfo("mod", share=1 << 20))
         a = next(u for u in w.hub.users.values() if u.nick == "alice")
+        # alice logged in as a TX.WTF account (P2 §4), user 5: her row's account, for the app's
+        # Message (DM1); bob is a guest and mod a hub account, so theirs have none
+        a.grant = Grant("not-a-token", "alice", [], user_id="5")
         w.send(a, "<alice> hello everyone|")
         w.hub.publish()
         return tree.values[w.hub.tree_path]

@@ -52,6 +52,7 @@ class Grant:
     username: str
     roles: list[str]
     expires: float | None = None  # epoch seconds, from the login's answer
+    user_id: str = ""  # the account's TX.WTF id, from GET /user/: its user row's ``account`` (DM1)
 
 
 class Denied:
@@ -164,7 +165,7 @@ class TxwtfAccounts:
             await self.logout(token)
             return Denied()
         grant = Grant(token, str(user["username"]), roles_of(user, self.mapping),
-                      _epoch(body.get("expires")))
+                      _epoch(body.get("expires")), str(user.get("id") or ""))
         self.roles_now[fold(nick)] = grant.roles
         return grant
 
