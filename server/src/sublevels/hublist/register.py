@@ -16,7 +16,7 @@ from collections import Counter
 
 from .. import __version__
 from ..nmdc.codec import code_page, dcn_unescape, legacy_magic, lock_to_key, make_lock, unescape
-from ..nmdc.limits import Window
+from ..nmdc.limits import Window, client_group
 from .store import normalise
 
 log = logging.getLogger("sublevels.hublist")
@@ -62,7 +62,11 @@ class RegistrationServer:
         self.server = None
 
     async def start(self, host: str, port: int) -> int:
-        self.server = await asyncio.start_server(self._handle, host, port)
+        """Listen on HOST:PORT (0 picks one); ``::`` is both families (listener.any_family).
+        Returns the port."""
+        from ..nmdc.listener import any_family
+
+        self.server = await asyncio.start_server(self._handle, any_family(host), port)
         return self.server.sockets[0].getsockname()[1]
 
     async def close(self) -> None:
@@ -118,7 +122,9 @@ class RegistrationServer:
         old = self.store.get(address)
         if old is not None and old["state"] == "banned":
             return "banned"
-        if not self._allow(self.by_source, peer[0]) or not self._allow(self.by_address, address):
+        # The source limit is per client_group: an IPv6 hub's /64 is one source.
+        if not self._allow(self.by_source, client_group(peer[0])) or \
+                not self._allow(self.by_address, address):
             return "rate_limited"
         entry = self.store.register(address, peer[0], rec)
         log.info("hublist: %s %s (%s, %d users) from %s", "updated" if old else "new", address,

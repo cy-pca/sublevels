@@ -268,8 +268,8 @@ for them. Guests never get one.
 | Setting | Default | What |
 |---|---|---|
 | `SUBLEVELS_DC_PROXY` | `on` | the operator's switch; off drops every proxy (also in the admin console) |
-| `SUBLEVELS_DC_PROXY_LISTEN` | `0.0.0.0:412` | one listener for every proxy: TCP, plain and TLS by the first byte, **and UDP on the same port number** for search results; `off` for none |
-| `SUBLEVELS_DC_PROXY_ADDRESS` | the host of `SUBLEVELS_PUBLIC_ADDRESS`, resolved, with the listener's port | the `ip:port` NMDC users connect and send results to |
+| `SUBLEVELS_DC_PROXY_LISTEN` | `0.0.0.0:412` | one listener for every proxy: TCP, plain and TLS by the first byte, **and UDP on the same port number** for search results; `off` for none. `[::]:412` takes IPv4 and IPv6 (one dual-stack TCP socket, a UDP socket per family) |
+| `SUBLEVELS_DC_PROXY_ADDRESS` | the host of `SUBLEVELS_PUBLIC_ADDRESS`, resolved for each family the listener takes, with the listener's port | the `ip:port` NMDC users connect and send results to; an IPv4 and an IPv6 one comma-separated (`203.0.113.5:412,[2001:db8::5]:412`), and users on IPv6 get the IPv6 one |
 | `SUBLEVELS_P2P_TLS` | `require` | TLS both ways between peers; `prefer` also takes plain |
 | `SUBLEVELS_DC_PROXY_CHECK_ADDRESS` | `on` | a connection or a UDP result must come from its nick's hub address |
 | `SUBLEVELS_DC_PROXY_SLOTS` | `3` | upload slots shown in each proxy's `$MyINFO` |

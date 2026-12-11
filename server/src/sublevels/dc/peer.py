@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 
 from .. import __version__
 from ..nmdc.codec import code_page, key_matches, lock_to_key, make_lock
+from ..nmdc.limits import client_group, plain_ip
 from . import tls as T
 from .wire import (ProtocolError, Snd, Stats, Stream, adcget, direction_number, direction_outcome,
                    lock_of, parse_adcsnd, parse_direction)
@@ -418,12 +419,34 @@ class Listener:
         self._conns: set[asyncio.Task] = set()
 
     async def start(self, host: str, port: int) -> int:
-        """Listen on HOST:PORT (0 picks one); returns the port."""
-        sock = socket.create_server((host, port), reuse_port=False)
+        """Listen on HOST:PORT (0 picks one); returns the port. ``::`` is one socket for both
+        families where the host allows it (an IPv4 peer is then seen as ``::ffff:a.b.c.d``, and
+        taken as ``a.b.c.d``); another IPv6 address is IPv6 only; an IPv4 one IPv4 only."""
+        if host == "::":
+            sock = socket.create_server((host, port), family=socket.AF_INET6,
+                                        dualstack_ipv6=socket.has_dualstack_ipv6(),
+                                        reuse_port=False)
+        elif ":" in host:
+            sock = socket.create_server((host, port), family=socket.AF_INET6, reuse_port=False)
+        else:
+            sock = socket.create_server((host, port), reuse_port=False)
         sock.setblocking(False)
         self._sock = sock
         self._task = asyncio.get_running_loop().create_task(self._accept_loop())
         return sock.getsockname()[1]
+
+    @property
+    def families(self) -> set[int]:
+        """The address families the listener takes: {4}, {6}, or {4, 6} for a dual-stack ``::``."""
+        if self._sock is None:
+            return set()
+        if self._sock.family != socket.AF_INET6:
+            return {4}
+        try:
+            v6only = self._sock.getsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY)
+        except OSError:
+            v6only = 1
+        return {6} if v6only else {4, 6}
 
     async def close(self) -> None:
         if self._task is not None:
@@ -438,13 +461,14 @@ class Listener:
         loop = asyncio.get_running_loop()
         while True:
             conn, addr = await loop.sock_accept(self._sock)
-            ip = addr[0]
-            if self.handshaking.get(ip, 0) >= self.per_address:
+            ip = plain_ip(addr[0])
+            key = client_group(ip)  # §8's per-address cap: an IPv6 peer's /64 is one address
+            if self.handshaking.get(key, 0) >= self.per_address:
                 self.stats.add("inbound_refused:per_address")
                 conn.close()
                 continue
-            self.handshaking[ip] = self.handshaking.get(ip, 0) + 1
-            t = loop.create_task(self._serve(conn, ip))
+            self.handshaking[key] = self.handshaking.get(key, 0) + 1
+            t = loop.create_task(self._serve(conn, ip, key))
             self._conns.add(t)
             t.add_done_callback(self._conns.discard)
 
@@ -458,17 +482,18 @@ class Listener:
             loop.remove_reader(conn.fileno())
         return conn.recv(1, socket.MSG_PEEK)
 
-    async def _serve(self, conn: socket.socket, ip: str) -> None:
+    async def _serve(self, conn: socket.socket, ip: str, key: str | None = None) -> None:
         loop = asyncio.get_running_loop()
         released = False
+        key = ip if key is None else key
 
         def release():
             nonlocal released
             if not released:
                 released = True
-                self.handshaking[ip] -= 1
-                if not self.handshaking[ip]:
-                    del self.handshaking[ip]
+                self.handshaking[key] -= 1
+                if not self.handshaking[key]:
+                    del self.handshaking[key]
 
         stream = None
         try:

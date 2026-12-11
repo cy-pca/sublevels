@@ -73,7 +73,9 @@ Typed in main chat or in a private message to the hub bot (P3 §1). The hub answ
 
 - **Targets:** `nick:<nick>` (matches the nick's account when it has one, and the online user's
   client id), `id:<client id>`, `ip:<address>`, `net:<cidr>` and `account:<name>`. A bare nick
-  means `nick:`.
+  means `nick:`. `ip:` on an IPv4 address matches that address; on an IPv6 address it matches the
+  address's /64, since one host can use any address in its /64. The addresses an `id:` or `nick:`
+  ban records match the same way.
 - **Durations:** `<n>m`, `<n>h`, `<n>d` or `perm`.
 - **Malformed commands** get a bot line with the usage.
 

@@ -133,6 +133,15 @@ def split_listen(address: str) -> tuple[str, int]:
     return host.strip("[]") or "0.0.0.0", int(port)
 
 
+def any_family(host: str) -> str | None:
+    """The host to give asyncio's ``create_server``/``start_server`` for a listen address's host.
+
+    ``::`` (``[::]:PORT``) means both families. asyncio sets IPV6_V6ONLY on a socket it binds to
+    ``::``, so that alone would be IPv6 only; with host None it binds every family the host has,
+    one socket each. Every other host (``0.0.0.0`` included, the IPv4-only default) is as given."""
+    return None if host == "::" else host
+
+
 _PEM_CERT = re.compile(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", re.S)
 
 
@@ -295,7 +304,8 @@ async def start_listeners(hub: Hub, *, cert_check_every: float = 30.0, net=None)
         own = False
     elif cfg.nmdc_listen != "off":
         h, p = split_listen(cfg.nmdc_listen)
-        server = await loop.create_server(lambda: NmdcConnection(hub, "nmdc", False), h, p,
+        server = await loop.create_server(lambda: NmdcConnection(hub, "nmdc", False),
+                                          any_family(h), p,
                                           backlog=cfg.listen_backlog)
         out.servers.append(("nmdc", server))
     if cfg.nmdcs_listen != "off":
@@ -318,7 +328,8 @@ async def start_listeners(hub: Hub, *, cert_check_every: float = 30.0, net=None)
                          "NMDCS stays on the loop's own sockets")
             out.tls = TlsContext(cfg.tls_cert, cfg.tls_key, on_reload=hub.set_keyprint)
             h, p = split_listen(cfg.nmdcs_listen)
-            server = await loop.create_server(lambda: NmdcConnection(hub, "nmdcs", True), h, p,
+            server = await loop.create_server(lambda: NmdcConnection(hub, "nmdcs", True),
+                                              any_family(h), p,
                                               ssl=out.tls.context, backlog=cfg.listen_backlog)
             out.servers.append(("nmdcs", server))
             out.watcher = loop.create_task(_watch_cert(out.tls, cert_check_every))

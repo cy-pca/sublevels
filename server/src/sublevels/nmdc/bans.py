@@ -1,9 +1,11 @@
 """Bans (P6 §4): who may not connect, until when, and why.
 
 A ban's target is ``nick:<nick>``, ``id:<client id>``, ``ip:<address>``, ``net:<cidr>`` or
-``account:<name>`` (P6 §3). A ``nick:`` ban made while the user is online also records its client
-id, so it holds at connect too. Bans have a start, an end or none (permanent), a reason and who
-made it. With a database (``sublevels.db``, D17) they survive restarts: the hub reads them at
+``account:<name>`` (P6 §3). An ``ip:`` ban on an IPv6 address covers its /64, since one host can use
+any address in it (``limits.client_group``); on an IPv4 address it is that address alone. The same
+holds for the addresses an ``id:`` or ``nick:`` ban records. A ``nick:`` ban made while the user is
+online also records its client id, so it holds at connect too. Bans have a start, an end or none
+(permanent), a reason and who made it. With a database (``sublevels.db``, D17) they survive restarts: the hub reads them at
 startup, checks them in memory, and writes each change back through the database's writer, so a
 check never waits for the database. An expired ban stops applying and stays, marked ``expired`` in
 listings, until it is removed.
@@ -16,6 +18,8 @@ import logging
 import re
 import time
 from dataclasses import asdict, dataclass, field
+
+from .limits import client_group
 
 log = logging.getLogger("sublevels.bans")
 
@@ -81,6 +85,18 @@ class Ban:
     def as_dict(self, now: float) -> dict:
         return {**asdict(self), "target": self.target, "permanent": self.end is None,
                 "expired": not self.active(now)}
+
+
+def _unmapped(a):
+    """An IPv4-mapped IPv6 address as its IPv4 address, so ``net:`` bans on IPv4 match it."""
+    mapped = getattr(a, "ipv4_mapped", None)
+    return mapped if mapped is not None else a
+
+
+def _covers(ban: Ban, group: str) -> bool:
+    """Whether an ``id:`` or ``nick:`` ban's recorded addresses include ``group``
+    (``limits.client_group`` of the connecting address)."""
+    return any(client_group(a) == group for a in ban.extra.get("addresses", ()))
 
 
 def until_text(ban: Ban) -> str:
@@ -192,21 +208,22 @@ class Bans:
         """``ip:``, ``net:`` and ``id:`` bans (and ``nick:`` bans that recorded this id)."""
         now = self.wall()
         try:
-            addr = ipaddress.ip_address(ip)
+            addr = _unmapped(ipaddress.ip_address(ip))
         except ValueError:
             addr = None
+        group = client_group(ip)
         for b in self.bans.values():
             if not b.active(now):
                 continue
-            if b.kind == "ip" and b.value == ip:
-                return b
+            if b.kind == "ip" and client_group(b.value) == group:
+                return b  # the address, or for IPv6 its /64
             if b.kind == "net" and addr is not None and addr in ipaddress.ip_network(b.value):
                 return b
             if b.kind == "id" and b.value == client_id:
                 return b
             if b.kind == "nick" and b.client_id and b.client_id == client_id:
                 return b
-            if b.kind in ("id", "nick") and ip in b.extra.get("addresses", ()):
+            if b.kind in ("id", "nick") and _covers(b, group):
                 return b  # an id's ban covers the addresses it was last seen at (D9)
         return None
 
@@ -228,7 +245,7 @@ class Bans:
 
     def matches(self, ban: Ban, s) -> bool:
         """Whether ``ban`` covers session ``s`` (to close its connections when it is made)."""
-        if ban.kind in ("id", "nick") and s.ip in ban.extra.get("addresses", ()):
+        if ban.kind in ("id", "nick") and _covers(ban, client_group(s.ip)):
             return True
         if ban.kind == "nick":
             return s.nick.casefold() == ban.value.casefold() or \
@@ -238,8 +255,8 @@ class Bans:
         if ban.kind == "id":
             return s.identity == ban.value
         if ban.kind == "ip":
-            return s.ip == ban.value
+            return client_group(s.ip) == client_group(ban.value)
         try:
-            return ipaddress.ip_address(s.ip) in ipaddress.ip_network(ban.value)
+            return _unmapped(ipaddress.ip_address(s.ip)) in ipaddress.ip_network(ban.value)
         except ValueError:
             return False

@@ -21,7 +21,7 @@ Computed when asked, from the users online at that moment. Nothing is kept.
 | **By country** | users and total share per country, and the number of countries, sorted by users | country (code and name) | everyone |
 | **By city** | users per city | city, within its country | operators |
 | **By network (ASN)** | users per autonomous system or ISP | ASN / ISP name | operators |
-| **By address** | users per IP address, with clone groups: several nicks on one address | IP | operators |
+| **By address** | users per IP address, with clone groups: several nicks on one address (an IPv6 address counts as its /64) | IP, or IPv6 /64 | operators |
 | **Online users, in detail** | one row per user: nick, class, IP, reverse host name, country, region, city, ASN, description, tag, e-mail, share, connection, client and version, mode, slots, hub counts (normal / registered / operator), status flag, `$Supports` list, login time and time online, a clone mark and its group, other users on the same IP | sortable by any column | operators |
 
 ## 2. What the fork shows: protocol counters

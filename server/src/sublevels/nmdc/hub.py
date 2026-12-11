@@ -33,7 +33,7 @@ from .analytics import Analytics
 from .bans import Bans, until_text
 from .documents import Documents
 from .geo import UNKNOWN, GeoDB, LocationPolicy
-from .limits import Bucket, Rate, Window
+from .limits import Bucket, Rate, Window, client_group
 from .operators import OpError, Operators
 from ..media import MediaSettings
 from ..participants import Participant, clean_version, declared_label, nick_safe, with_label
@@ -469,8 +469,10 @@ class Hub:
     def identity_of(self, ip: str) -> str:
         """[D-9]: an NMDC connection's client id, until the registry gives engine connections
         theirs: the shape of the registry's address fallback, a salted hash of the address with
-        the salt per server. Every caller goes through here, so it can switch in one place."""
-        return hashlib.sha256(f"{self.salt}|{ip}".encode()).hexdigest()[:16]
+        the salt per server. Every caller goes through here, so it can switch in one place. An
+        IPv6 address is hashed as its /64 (limits.client_group), so a client moving within its
+        /64 keeps its id; an IPv4 address's id is unchanged."""
+        return hashlib.sha256(f"{self.salt}|{client_group(ip)}".encode()).hexdigest()[:16]
 
     def set_keyprint(self, keyprint: str) -> None:
         """The NMDCS listener loaded a certificate: clients pin this keyprint with ``?kp=``."""
@@ -1344,8 +1346,8 @@ class Hub:
             out["asns"] = by(lambda u: f"AS{u.location.asn} {u.location.asn_org}".strip()
                              if u.location.asn else "")
         clones: dict[str, list[str]] = {}
-        for u in users:
-            clones.setdefault(u.ip, []).append(u.nick)
+        for u in users:  # IPv6 users by their /64: one host can use any address in it
+            clones.setdefault(client_group(u.ip), []).append(u.nick)
         out["addresses"] = sorted(
             ({"address": ip, "users": len(n), "nicks": ", ".join(sorted(n, key=str.casefold)),
               "clone": len(n) > 1} for ip, n in clones.items()),
@@ -1811,11 +1813,12 @@ class Hub:
     def _refuse_ban(self, s: Session, ban) -> None:
         """P6 §4: one line, then the close; past three tries a minute from an address, no line."""
         now = self.clock()
-        w = self._ban_hits.get(s.ip)
+        key = client_group(s.ip)
+        w = self._ban_hits.get(key)
         if w is None:
             if len(self._ban_hits) > 4096:
                 self._ban_hits.clear()
-            w = self._ban_hits[s.ip] = Window(3, 60.0)
+            w = self._ban_hits[key] = Window(3, 60.0)
         if w.allow(now):
             self.bot_say(s, f"You are banned {until_text(ban)} because: {ban.reason}")
         self._refused(s, "banned")
