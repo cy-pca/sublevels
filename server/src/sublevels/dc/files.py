@@ -9,7 +9,9 @@ rpc.py exports them as ``sublevels.files.search``, ``sublevels.files.results`` a
 - **queue** lists, adds (``{tth, size, name, sources, folder}``), removes and retries downloads
   into the caller's TX.WTF storage (queue.py).
 - **share** gets or sets the caller's share roots (F2, FILES §2.4): TX.WTF tags whose files NMDC
-  users may then browse and download. Nothing is shared until the user names a tag here.
+  users may then browse and download. Nothing is shared until the user names a tag here. The roots
+  are kept with the account (keep.py, FU2) and shared again whenever its proxy starts.
+- **settings** gets or sets the account's other settings: its download folder (FU2).
 
 Only signed-in TX.WTF accounts on a hub with the DC proxy and the embedded TX.WTF can download;
 :func:`available` says whether, and why not, for the client to show.
@@ -101,6 +103,8 @@ def share(hub, principal, op: str = "get", roots=None) -> dict:
             p.set_roots(parsed)
         except ValueError as e:
             return {"ok": False, "error": str(e)}
+        hub.dc.kept.save_settings(p.key, p.user_id,
+                                  share_roots=[{"tag": r.tag, "name": r.name} for r in parsed])
     elif op != "get":
         return {"ok": False, "error": f"no share operation {op!r}"}
     idx = p.index
@@ -109,6 +113,33 @@ def share(hub, principal, op: str = "get", roots=None) -> dict:
             "size": idx.size if idx is not None else 0,
             "skipped": dict(idx.skipped) if idx is not None else {},
             "building": bool(p.building is not None and not p.building.done())}
+
+
+def settings(hub, principal, op: str = "get", value=None) -> dict:
+    """The account's DC proxy settings (FU2): ``get``, or ``set`` with ``{downloads_folder}``. The
+    answer says whether the account has any kept yet (``kept``), so a client may bring a device's
+    own once, and holds the share roots too (set through :func:`share`)."""
+    from .storage import StorageError, clean_folder
+
+    p, why = _proxy(hub, principal)
+    if p is None:
+        return {"ok": False, "error": why}
+    kept = hub.dc.kept
+    if op == "set":
+        v = value if isinstance(value, dict) else {}
+        changes = {}
+        if "downloads_folder" in v:
+            try:
+                changes["downloads_folder"] = clean_folder(str(v["downloads_folder"] or ""))
+            except (StorageError, ValueError) as e:
+                return {"ok": False, "error": str(e)}
+        kept.save_settings(p.key, p.user_id, **changes)
+    elif op != "get":
+        return {"ok": False, "error": f"no settings operation {op!r}"}
+    s = kept.settings.get(p.key)
+    return {"ok": True, "kept": s is not None,
+            "downloads_folder": (s or {}).get("downloads_folder") or "",
+            "share_roots": list((s or {}).get("share_roots") or [])}
 
 
 def queue(hub, principal, op: str = "list", arg=None) -> dict:

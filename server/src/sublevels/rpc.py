@@ -41,7 +41,7 @@ ACCOUNTS = ("sublevels.accounts", "sublevels.account_add", "sublevels.account_re
 # NMDC users' files through the caller's DC proxy (D20, P5 §6.5): search, its results, and the
 # download queue into the caller's TX.WTF storage. Signed-in accounts only (Q4).
 FILES = ("sublevels.files.search", "sublevels.files.results", "sublevels.files.queue",
-         "sublevels.files.share")
+         "sublevels.files.share", "sublevels.files.settings")
 # Who has been here, and from where (D13), for ops as well as admins (Joe, 2026-11-30).
 PEOPLE = ("sublevels.people", "sublevels.person", "sublevels.geo", "sublevels.console_people",
           "sublevels.console_person", "sublevels.console_geo", "sublevels.series",
@@ -439,6 +439,14 @@ def register(service: Service) -> list[str]:
         set [{tag, name}, …]."""
         from .dc import files
         return files.share(service.hub, await acting(service, ctx), str(op or "get"), roots)
+
+    @export(name=FILES[4], clients=True, timeout=10)
+    @with_link
+    async def files_settings(ctx, op="get", value=None):
+        """The caller's DC proxy settings, the account's on every device (FU2): get, or set
+        {downloads_folder}. ``kept`` says whether the account has any yet."""
+        from .dc import files
+        return files.settings(service.hub, await acting(service, ctx), str(op or "get"), value)
 
     @op("sublevels.register_lists")
     async def register_lists(ctx):

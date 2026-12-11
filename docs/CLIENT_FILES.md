@@ -90,7 +90,16 @@ Rules for all of them:
    - Pause, resume, priority and move. Report cumulative bytes, rate, start and finish times, and
      active sources.
    - Results served incrementally (`results_since`), then pushed as events (P5).
-   - Needs Joe's call (Q1).
+   - Q1 is answered (§4). In three parts:
+     - **FU2a (built):** the queue and settings kept per account, downloads into TX.WTF storage
+       going on while the client is away, proxies of accounts with downloads to do started again at
+       startup, and `sublevels.files.settings`. The client takes the account's settings from the
+       hub, and a device's own (FU1 kept them per device) only once, for an account with none kept.
+       FU1's "send the roots again after a gap" is gone: the hub shares them itself whenever the
+       account's proxy starts.
+     - **FU2b:** partial files resumed across attempts and restarts; pause, resume, priority and
+       move; cumulative bytes, rate, times and active sources; the client's controls for them.
+     - **FU2c:** `results_since`, then events.
 3. **FU3: browsing** (hub and client).
    - `sublevels.files.list {user, base}`, paged under the 1 MiB room-call cap. The pieces exist:
      the list fetch, `filelist.parse` and `ShareIndex.listing`.
@@ -164,9 +173,16 @@ tvision, and in arigl's 900x620 window. Where it differs from §2:
 
 ## 4. Questions
 
-- **Q1: may downloads outlive the client?** FILES.md says a proxy lives only while its client's hub
-  session does. Proposed: yes. The per-account queue runs on the hub while the user is away,
-  within their storage quota, and they see the results next time. The alternative keeps today's
-  rule, with FU2 persisting the queue so it resumes when they come back.
+- **Q1: may downloads outlive the client?** Decided (Joe, 2026-12-11): "only downloads to txwtf
+  storage may continue downloading if the client is disconnected. Logged in users on native
+  sublevels clients can have the option to download to txwtf storage or locally. Regular NMDC
+  clients that don't speak sublevels are forced to resume on return." So an account's proxy is
+  kept, and started again after a restart, while a download into its TX.WTF storage is still to do.
+  A local download (native only, which waits for libcvc's folders and writes at offsets, like
+  native sharing: FILES §2.4) needs its client there.
+- **Native sharing without signing in** (Joe, 2026-12-11): a native user should share local files
+  directly from their machine, like a regular NMDC client. libcvc 4.0.16 has no folder picker, range
+  reads, TTH or document sockets, and none are in progress: Joe chose to wait for libcvc (F4, F5)
+  over a Python helper process or relay streams through the hub.
 - **Q2: the finished list's source.** Proposed: TX.WTF's `sublevels:downloads` files, the truth
   already, rather than the hub's history.

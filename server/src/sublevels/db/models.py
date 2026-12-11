@@ -192,6 +192,41 @@ class ShareFile(Model, table=True):
     hashed_at: float = Field(sa_type=Time)
 
 
+# -- each account's DC proxy: its queue and its settings (FU2, docs/CLIENT_FILES.md) ----------------
+
+class DcQueueItem(Model, table=True):
+    """A download in an account's DC proxy queue (P5 §6.5). Kept so that a download into TX.WTF
+    storage goes on while its client is away and after a restart (Joe, 2026-12-11, CLIENT_FILES Q1),
+    and so that the queue and its recent history are the account's on every device."""
+    __tablename__ = "dc_queue"
+    account: str = Field(sa_column=sa.Column(sa.String(191), primary_key=True))  # the proxy's key
+    id: int = Field(sa_column=sa.Column(sa.BigInteger, primary_key=True, autoincrement=False))
+    user_id: int = Field(sa_type=sa.BigInteger)  # the TX.WTF user the file goes to
+    username: str = Field(max_length=191)  # the account's name, to list its proxy under
+    tth: str = Field(max_length=39)
+    size: int = Field(sa_type=sa.BigInteger)
+    name: str = Field(sa_type=sa.Text)
+    folder: str = Field(sa_type=sa.Text)
+    sources: str = Field(sa_type=sa.Text)  # JSON: the users' nicks
+    state: str = Field(max_length=16)  # queued, running, waiting, done, failed
+    tries: int = 0
+    added_at: float = Field(sa_type=Time)
+    error: str = Field(default="", sa_type=sa.Text)
+    failed: str = Field(default="{}", sa_type=sa.Text)  # JSON: each source's last failure
+    result: str = Field(default="{}", sa_type=sa.Text)  # JSON: the stored file (done)
+
+
+class DcAccount(Model, table=True):
+    """An account's DC proxy settings (FU2): its download folder and its share roots (TX.WTF tags,
+    FILES §2.4), applied whenever its proxy starts, on whichever device it was set."""
+    __tablename__ = "dc_accounts"
+    account: str = Field(primary_key=True, max_length=191)  # the proxy's key
+    user_id: int = Field(sa_type=sa.BigInteger)
+    downloads_folder: str = Field(default="", sa_type=sa.Text)
+    share_roots: str = Field(default="[]", sa_type=sa.Text)  # JSON: [{tag, name}]
+    updated_at: float = Field(sa_type=Time)
+
+
 # -- bookkeeping ----------------------------------------------------------------------------------
 
 class Meta(Model, table=True):
@@ -203,4 +238,5 @@ class Meta(Model, table=True):
 
 TABLES = {m.__tablename__: m.__table__ for m in (Connection, OperatorAction, AnalyticsSample,
                                                   Account, Ban, Document, HublistEntry,
-                                                  HublistPing, ShareFile, Meta)}
+                                                  HublistPing, ShareFile, DcQueueItem,
+                                                  DcAccount, Meta)}

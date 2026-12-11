@@ -161,7 +161,9 @@ bytes.
 | `sublevels.files.search` | client | `{query, type, size, tth?}` | Routes it to every online participant who shares, through that participant's proxy index, and to NMDC users as the proxy's active `$Search` (§6.3). Results come back as `sublevels.files.results` events to the caller. |
 | `sublevels.files.list` | client | `{user, base?}` | From a participant: their `files.xml.bz2` from the share index. From an NMDC user: fetched by the proxy (P8 `list`). |
 | `sublevels.files.offer` | client | `{to, tth, start, length, type?}` | Checks that the holder is online and shares that TTH, and that the caller may download. Answers `{offer, expires}` (60 s), and sends the holder an event `{offer, from, tth, start, length, type}`. The holder then opens an X8 relay stream to the caller, tagged with `offer`, and the hub's `@stream_admit` lets only that stream through. `type` is `file` (the default) or `tthl`. Under §2.7, a direct offer is `{candidates, keyprint}` instead, address candidates for a TLS connection keyed to the device. FILES §2.8. |
-| `sublevels.files.queue` | client | `{op, …}` | Downloads that the proxy runs (NMDC sources). |
+| `sublevels.files.queue` | client | `{op, …}` | Downloads that the proxy runs (NMDC sources). They are kept with the account in the hub's database, and a download into TX.WTF storage goes on while the client is away and after a restart (FU2, CLIENT_FILES Q1). |
+| `sublevels.files.share` | client | `get`, or `set [{tag, name}]` | The account's share roots, kept with it and shared again whenever its proxy starts (FU2). |
+| `sublevels.files.settings` | client | `get`, or `set {downloads_folder}` | The account's other proxy settings, the same on every device (FU2); `kept` says whether it has any yet. |
 
 **End-to-end encryption.** Each stream is end-to-end encrypted (X9, transfix/libcvc
 docs/roadmap/RELAY_STREAMS.md):

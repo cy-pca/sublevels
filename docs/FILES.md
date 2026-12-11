@@ -124,8 +124,10 @@ and share size, and the TLS flag. The proxy does everything the client can't do 
 - **Safety:**
   - Outbound connects go only to addresses the hub itself rewrote to the sender's IP (P5). They
     never go to private, loopback or metadata ranges, and the #92 SSRF rules apply.
-  - Rate, slot and bandwidth limits are per account. A proxy lives only while its client's hub
-    session does.
+  - Rate, slot and bandwidth limits are per account. A proxy lives while its client's hub session
+    does, and longer while a download into the account's TX.WTF storage is still to do (FU2,
+    CLIENT_FILES Q1): its queue and settings are kept in the hub's database, and it is started
+    again at startup for such a download.
   - It isn't a general TCP tunnel. It speaks only P8.
 - **Analytics (D14):** the bytes go into `bytes.relay` with `mode=proxy`, plus transfers and
   failures.

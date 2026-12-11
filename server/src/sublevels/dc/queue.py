@@ -5,7 +5,11 @@ Each item is one file by TTH, from one or more NMDC users, into the account's TX
 attempt that fails for a reason that may pass (no slot, no connection, a broken connection) waits
 §2.3's backoff (60 s, doubling to 10 minutes) and is tried again, up to ``MAX_TRIES``; one that
 can't succeed from these sources (none has the file, bad data, too old a client, no room) fails.
-The queue lives with the proxy: it ends when the proxy does.
+
+The queue is kept in the hub's database (keep.py, FU2): each change of an item is written through,
+and a proxy starting takes its account's rows back (:meth:`Queue.restore`). Since every download
+goes into TX.WTF storage, the proxy is kept while one is still to do (:meth:`Queue.busy`), with or
+without its client, and comes back at startup (CLIENT_FILES Q1).
 """
 
 from __future__ import annotations
@@ -36,7 +40,8 @@ class Item:
     folder: str
     sources: list[str]
     state: str = "queued"  # queued, running, waiting, done, failed
-    added: float = 0.0
+    added: float = 0.0  # on the queue's clock
+    created: float = field(default_factory=time.time)  # wall time, kept (keep.py)
     tries: int = 0
     next_try: float = 0.0
     received: int = 0  # bytes this attempt
@@ -45,6 +50,21 @@ class Item:
     result: dict = field(default_factory=dict)
     backoff: Backoff = field(default_factory=Backoff, repr=False)
     task: asyncio.Task | None = field(default=None, repr=False)
+
+    def row(self) -> dict:
+        """What the hub keeps of it (keep.py): a running attempt is queued again on a restore."""
+        return {"id": self.id, "tth": self.tth, "size": self.size, "name": self.name,
+                "folder": self.folder, "sources": list(self.sources), "state": self.state,
+                "tries": self.tries, "added_at": self.created, "error": self.error,
+                "failed": dict(self.failed), "result": dict(self.result)}
+
+    @classmethod
+    def from_row(cls, r: dict) -> "Item":
+        state = r["state"] if r["state"] in ("queued", "done", "failed") else "queued"
+        return cls(int(r["id"]), r["tth"], int(r["size"]), r["name"], r["folder"],
+                   list(r["sources"]), state=state, created=float(r["added_at"]),
+                   tries=int(r["tries"]), error=r["error"] if state == "failed" else "",
+                   failed=dict(r["failed"]), result=dict(r["result"]))
 
     def view(self, now: float) -> dict:
         out = {"id": self.id, "tth": self.tth, "size": self.size, "name": self.name,
@@ -65,6 +85,38 @@ class Queue:
         self.items: dict[int, Item] = {}
         self.next_id = 1
 
+    # -- what the hub keeps (keep.py) --------------------------------------------------------------
+
+    def _kept(self):
+        return getattr(getattr(self.proxy, "manager", None), "kept", None)
+
+    def _keep(self, it: Item) -> None:
+        kept = self._kept()
+        if kept is not None:
+            kept.save_item(self.proxy.key, self.proxy.account, self.proxy.user_id, it.row())
+
+    def _forget(self, item_id: int) -> None:
+        kept = self._kept()
+        if kept is not None:
+            kept.drop_item(self.proxy.key, item_id)
+
+    def restore(self, rows: list[dict]) -> int:
+        """The account's kept rows back into the queue (an attempt that was running is queued
+        again); returns how many are still to do."""
+        for r in rows:
+            try:
+                it = Item.from_row(r)
+            except (KeyError, TypeError, ValueError):
+                continue
+            it.added = self.clock() - max(0.0, time.time() - it.created)  # on this clock
+            self.items[it.id] = it
+            self.next_id = max(self.next_id, it.id + 1)
+        return sum(1 for it in self.items.values() if it.state in ("queued", "waiting"))
+
+    def busy(self) -> bool:
+        """Whether a download is still to do: then the proxy is kept, its client there or not."""
+        return any(it.state in ("queued", "running", "waiting") for it in self.items.values())
+
     def add(self, tth: str, size, name: str, sources, folder: str = "/Downloads") -> Item:
         """Queue one file; ValueError/StorageError for a bad request."""
         tth = T.base32(T.from_base32(str(tth)))
@@ -79,6 +131,7 @@ class Queue:
         for it in self.items.values():
             if it.tth == tth and it.state in ("queued", "running", "waiting"):
                 it.sources = list(dict.fromkeys(it.sources + srcs))[:16]
+                self._keep(it)
                 return it  # already queued: its sources grow
         if sum(1 for it in self.items.values()
                if it.state not in ("done", "failed")) >= self.max_items:
@@ -87,6 +140,7 @@ class Queue:
                   added=self.clock())
         self.items[it.id] = it
         self.next_id += 1
+        self._keep(it)
         self._trim()
         return it
 
@@ -94,6 +148,7 @@ class Queue:
         ended = [it for it in self.items.values() if it.state in ("done", "failed")]
         for it in sorted(ended, key=lambda i: i.id)[:-KEEP_DONE or None]:
             del self.items[it.id]
+            self._forget(it.id)
 
     def remove(self, item_id) -> bool:
         it = self.items.pop(int(item_id), None)
@@ -101,6 +156,7 @@ class Queue:
             return False
         if it.task is not None:
             it.task.cancel()
+        self._forget(it.id)
         return True
 
     def retry(self, item_id) -> Item:
@@ -112,6 +168,7 @@ class Queue:
                 it.tries = 0
             it.state, it.next_try, it.error = "queued", 0.0, ""
             it.backoff.ok()
+            self._keep(it)
         return it
 
     def list(self) -> list[dict]:
@@ -131,6 +188,7 @@ class Queue:
                 break
             if it.state == "queued" or (it.state == "waiting" and it.next_try <= now):
                 it.state, it.received, it.tries = "running", 0, it.tries + 1
+                self._keep(it)
                 it.task = self.proxy.spawn(self._run(it))
                 started += 1
         return started
@@ -144,6 +202,7 @@ class Queue:
                                          progress=progress)
         except StorageError as e:
             it.state, it.error = "failed", str(e)
+            self._keep(it)
             return
         except asyncio.CancelledError:
             raise
@@ -154,8 +213,10 @@ class Queue:
             it.task = None
         it.failed = dict(out.get("failed") or {})
         if out.get("ok"):
-            it.state, it.error, it.result = "done", "", out
+            it.state, it.error = "done", ""
+            it.result = {k: out[k] for k in ("file_id", "path", "url", "sha256") if k in out}
             it.backoff.ok()
+            self._keep(it)
             self._trim()
             return
         it.error = out.get("error") or "the download failed"
@@ -164,6 +225,8 @@ class Queue:
             it.state, it.next_try = "waiting", self.clock() + it.backoff.fail()
         else:
             it.state = "failed"
+        self._keep(it)
+        if it.state == "failed":
             self._trim()
         self.pump()
 
