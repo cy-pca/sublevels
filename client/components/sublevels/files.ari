@@ -791,7 +791,19 @@ functions: |
         (set r (try (sl-files-call "sublevels.files.settings"
                       (list "set" (if (= f "") (dict) (dict "downloads_folder" f))))
                     (catch (e) #f)))
-        (if (or (not r) (not (sl-files-of r "ok" #f))) (return #f))
+        (if (not r) (return #f))
+        ; the hub read its settings (above) and refused this device's folder: it isn't brought, and
+        ; the next try brings nothing
+        (if (not (sl-files-of r "ok" #f))
+          (begin
+            (if (!= f "")
+              (begin
+                (sl-files-pref-save "downloads_folder" "")
+                (state-set "files.device_folder" "")
+                (state-set "files.note" (str-concat "This device's download folder " f " wasn't kept: "
+                                                    (sl-files-text (get-attr r "error")))))
+              #f)
+            (return #f)))
         (if (!= (get-attr r "downloads_folder") "") (state-set "edit.files.folder" (get-attr r "downloads_folder")) #f)
         (if (!= f "") (sl-files-pref-save "downloads_folder" "") #f)
         (if (!= sh "")

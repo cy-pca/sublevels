@@ -136,6 +136,7 @@ class Proxy:
         self.away = False  # kept for its downloads without its client (FU2): shares nothing
         self.hold_until = 0.0  # restored: no download starts before this (the queue's clock)
         self.checked_at = manager.clock()  # its account last checked (away)
+        self.served = 0  # when it last got a hub-wide away slot (ProxyManager.pump_away's turn)
         # its share (F2): roots (TX.WTF tags), the index built from them, and its upload slots
         self.roots: list = []
         self.index = None  # share.ShareIndex, once built
@@ -368,6 +369,8 @@ class ProxyManager:
         self.kept = Kept(getattr(hub, "db", None))  # each account's queue and settings (FU2)
         self.away_max, self.away_downloads = AWAY_MAX, AWAY_DOWNLOADS
         self._restored_at = -1e9
+        self._turn = 0  # pump_away's counter: who was served least recently
+        self._tending: asyncio.Task | None = None
 
     # -- running -----------------------------------------------------------------------------------
 
@@ -394,9 +397,10 @@ class ProxyManager:
         if 6 in families:
             self._udp6 = await self._udp_endpoint(socket.AF_INET6, host if ":" in host else "::")
         self._sweeper = asyncio.get_running_loop().create_task(self._sweep_loop())
+        # what the hub keeps, read now; the restore runs beside the service, never before it
+        # (#200 re-review, S-2)
         await self.kept.load()
-        self._restored_at = self.clock()
-        await self.restore()
+        self._spawn_tend()
         if not self.address:
             log.warning("dc proxy: no public address (dc_proxy_address, or public_address's "
                         "host): NMDC users can't be asked to connect, so no proxies")
@@ -497,20 +501,37 @@ class ProxyManager:
             await asyncio.sleep(every)
             try:
                 self.sweep()
-                await self.tend()
+                self._spawn_tend()
             except Exception:  # noqa: BLE001 - logged; the next sweep tries again
                 log.exception("dc proxy: sweep failed")
 
+    def _spawn_tend(self) -> None:
+        """:meth:`tend` as a task, one at a time: a slow TX.WTF never holds up the sweep."""
+        if self._tending is not None and not self._tending.done():
+            return
+        try:
+            self._tending = asyncio.get_running_loop().create_task(self.tend())
+        except RuntimeError:  # no loop (a test's world): the next sweep does it
+            pass
+
     async def tend(self) -> None:
-        """The kept side, each sweep: read it again after a failed read, and every
-        ``RESTORE_EVERY`` start the proxies of accounts with downloads to do, while there's room."""
-        if not self.kept.ok:
-            if not await self.kept.load():
-                return
-            self._restored_at = -1e9
-        if self.clock() - self._restored_at >= RESTORE_EVERY:
-            self._restored_at = self.clock()
-            await self.restore()
+        """The kept side: read it again after a failed read (then each open proxy takes its rows
+        back), and every ``RESTORE_EVERY`` start the proxies of accounts with downloads to do,
+        while there's room."""
+        try:
+            if not self.kept.ok:
+                if not await self.kept.load():
+                    return
+                for p in list(self.proxies.values()):  # opened during the outage (S-3)
+                    self._take_kept(p, client=False)
+                    if not p.away:
+                        self._load_history(p)
+                self._restored_at = -1e9
+            if self.clock() - self._restored_at >= RESTORE_EVERY:
+                self._restored_at = self.clock()
+                await self.restore()
+        except Exception:  # noqa: BLE001 - logged; the next sweep tries again
+            log.exception("dc proxy: tending the kept queues failed")
 
     def settings_changed(self) -> None:
         """An operator changed a dc_proxy setting: the caps for new requests and downloads, the
@@ -525,10 +546,7 @@ class ProxyManager:
         self.sweep()
         if self.on:  # switched back on: the downloads still to do go on
             self._restored_at = -1e9
-            try:
-                asyncio.get_running_loop().create_task(self.tend())
-            except RuntimeError:  # no loop (a test's world): the next sweep does it
-                pass
+            self._spawn_tend()
         self.refresh()
 
     # -- proxies -----------------------------------------------------------------------------------
@@ -563,10 +581,11 @@ class ProxyManager:
                 self._take_kept(p, client=True)
                 self.refresh()
             self.by_pid[pid] = p
-        self._client_here(p)
         if self.hub.users.get(self._nick_key(p.nick)) is not None:
+            p.last_seen = self.clock()  # its client is here, but its share isn't taken back
             return None, (f"{p.nick} is online over NMDC: NMDC users reach that connection, "
                           "not this proxy")
+        self._client_here(p)
         return p, ""
 
     @staticmethod
@@ -588,6 +607,31 @@ class ProxyManager:
     def away_running(self) -> int:
         """Downloads running for proxies without their clients, hub-wide (``AWAY_DOWNLOADS``)."""
         return sum(p.queue.running() for p in self.proxies.values() if p.away)
+
+    def pump_away(self) -> int:
+        """Hand out the hub-wide slots of proxies without their clients (``AWAY_DOWNLOADS``), one
+        at a time, each to the away proxy served least recently that has a download due, within
+        its own ``dc_proxy_downloads`` (#200 re-review, S-1); returns how many started."""
+        now = self.clock()
+        limit = max(1, self.hub.config.dc_proxy_downloads)
+        away = [p for p in self.proxies.values() if p.away]
+        for p in away:
+            p.queue.expire()  # the age first, whether or not a slot is free
+        started = 0
+        while self.away_running() < self.away_downloads:
+            for p in sorted(away, key=lambda p: p.served):
+                if now < p.hold_until or p.queue.running() >= limit:
+                    continue
+                it = p.queue.due(now)
+                if it is not None:
+                    self._turn += 1
+                    p.served = self._turn
+                    p.queue.start(it)
+                    started += 1
+                    break
+            else:
+                break  # nobody has a download due
+        return started
 
     def _away_count(self) -> int:
         return sum(1 for p in self.proxies.values() if p.away)
@@ -612,8 +656,9 @@ class ProxyManager:
             try:
                 why = await self.account_problem(uid, username)
             except Exception as e:  # noqa: BLE001 - TX.WTF can't be asked now: a later round
-                log.info("dc proxy: user %s not checked (%s)", uid, e)
-                continue
+                log.info("dc proxy: TX.WTF can't be asked about user %s (%s): the restore "
+                         "waits for the next round", uid, e)
+                break  # not each account in turn while it doesn't answer (S-2)
             if why:
                 n_failed = self.kept.fail_pending(uid, why)
                 log.info("dc proxy: %s's %d downloads failed: %s", username, n_failed, why)
@@ -728,7 +773,8 @@ class ProxyManager:
             if idle and not p.away:
                 if self._away_count() >= self.away_max:
                     self.drop(p, "its client is gone, and too many proxies work without theirs: "
-                                 "its downloads wait for its client")
+                                 "its downloads go on once there is room (checked every "
+                                 f"{RESTORE_EVERY / 60:.0f} minutes) or its client is back")
                     continue
                 p.away, p.checked_at = True, now
                 log.info("dc proxy: %s works on without its client (its downloads)", p.nick)

@@ -92,6 +92,8 @@ functions: |
             (dict "ok" #f "error" "the hub can't read its kept download settings right now: try again shortly")
           (begin
             (fv-count (str-concat "settings_" op))
+            (if (and (= op "set") (= (sl-files-text (sl-files-of (nth args 1) "downloads_folder" "")) "/a/../b"))
+              (return (dict "ok" #f "error" "a folder has no . or .. parts")) #f)
             (if (= op "set")
               (begin (state-set "fv.kept" "1")
                      (if (> (length (collections.dict-keys (nth args 1))) 0)
@@ -444,6 +446,19 @@ tests:
     (assert (sl-files-settings-load))
     (assert (= (state-get "fv.n.settings_set") "1") "nothing to bring: the account's are kept from now on")
     (assert (= (state-get "fv.n.pref_save") "0") "nothing to clear")
+  a_device_folder_the_hub_refuses_is_dropped_after_one_try: |
+    ; a folder FU1 kept that the hub's clean_folder refuses: not brought, not tried forever
+    (state-set "fv.kept" "")
+    (state-set "fv.settings_fail" "")
+    (state-set "files.device_folder" "/a/../b")
+    (state-set "files.device_share" "")
+    (state-set "fv.n.settings_set" "0")
+    (assert (not (sl-files-settings-load)))
+    (assert (= (state-get "files.device_folder") "") "dropped")
+    (assert (= (state-get "fv.pref.downloads_folder") "") "and cleared on the device")
+    (assert (string.contains (state-get "files.note") "wasn't kept") (state-get "files.note"))
+    (assert (sl-files-settings-load))
+    (assert (= (state-get "fv.kept") "1") "the next try keeps the account's, with no folder")
   a_hub_that_cant_answer_is_asked_again_less_often: |
     ; a failed read on the hub is ok:false, never "nothing kept": no device's folder goes then, and
     ; the client asks again, 10 s later, then 20 s, up to every 5 minutes (an older hub, too)

@@ -208,30 +208,53 @@ class Queue:
     def running(self) -> int:
         return sum(1 for it in self.items.values() if it.state == "running")
 
-    def pump(self) -> int:
-        """Start what may start now; returns how many started."""
+    def expire(self) -> int:
+        """Fail the downloads still to do that were queued more than keep.MAX_AGE ago (their
+        sources are gone). Run before any slot is handed out, so the age is checked whether or
+        not a slot is free (#200 re-review, S-1)."""
         from .keep import MAX_AGE
 
-        now = self.clock()
-        if now < getattr(self.proxy, "hold_until", 0.0):
-            return 0  # just restored: the NMDC users reconnect first
-        m = self.proxy.manager
-        limit = max(1, m.hub.config.dc_proxy_downloads)
-        away = getattr(self.proxy, "away", False)
         old = time.time() - MAX_AGE
-        started = 0
-        for it in sorted(self.items.values(), key=lambda i: i.id):
-            if self.running() >= limit or (away and m.away_running() >= m.away_downloads):
-                break
+        n = 0
+        for it in self.items.values():
             if it.state in ("queued", "waiting") and it.created < old:
                 it.state, it.error = "failed", "it waited more than 7 days for its sources"
                 self._keep(it)
-                continue
+                n += 1
+        return n
+
+    def due(self, now: float) -> Item | None:
+        """The next download that may start now, oldest first."""
+        for it in sorted(self.items.values(), key=lambda i: i.id):
             if it.state == "queued" or (it.state == "waiting" and it.next_try <= now):
-                it.state, it.received, it.tries = "running", 0, it.tries + 1
-                self._keep(it)
-                it.task = self.proxy.spawn(self._run(it))
-                started += 1
+                return it
+        return None
+
+    def start(self, it: Item) -> None:
+        it.state, it.received, it.tries = "running", 0, it.tries + 1
+        self._keep(it)
+        it.task = self.proxy.spawn(self._run(it))
+
+    def pump(self) -> int:
+        """Start what may start now; returns how many started. A proxy without its client
+        (away) gets its downloads from the hub-wide share (``ProxyManager.pump_away``), handed
+        out fairly, so a download finishing here frees a slot for whoever was served least
+        recently, not for this proxy again."""
+        self.expire()
+        m = self.proxy.manager
+        if getattr(self.proxy, "away", False):
+            return m.pump_away()
+        now = self.clock()
+        if now < getattr(self.proxy, "hold_until", 0.0):
+            return 0  # just restored: the NMDC users reconnect first
+        limit = max(1, m.hub.config.dc_proxy_downloads)
+        started = 0
+        while self.running() < limit:
+            it = self.due(now)
+            if it is None:
+                break
+            self.start(it)
+            started += 1
         return started
 
     async def _run(self, it: Item) -> None:
@@ -259,6 +282,7 @@ class Queue:
             it.backoff.ok()
             self._keep(it)
             self._trim()
+            self.pump()  # its slot goes on at once (to whoever's turn it is, when away)
             return
         it.error = str(out.get("error") or "the download failed")[:500]
         whys = set(it.failed.values())

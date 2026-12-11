@@ -35,6 +35,13 @@ ROW_FIELDS = ("id", "tth", "size", "name", "folder", "sources", "state", "tries"
               "error", "failed", "result")
 
 
+def _dump(v) -> str:
+    """JSON as UTF-8, not \\u escapes: MySQL's TEXT holds 65,535 bytes, and an escaped emoji
+    takes 12 (#200 re-review, S-4). At the call's own limits (queue.py, share.Root.parse) a row's
+    longest JSON is then about 25 KB."""
+    return json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+
+
 def _json(text, default):
     try:
         v = json.loads(text) if text else default
@@ -172,8 +179,8 @@ class Kept:
         from ..db.models import DcQueueItem
         t = DcQueueItem.__table__
         row = {**{k: item[k] for k in ROW_FIELDS}, "user_id": user_id, "username": username,
-               "sources": json.dumps(item["sources"]), "failed": json.dumps(item["failed"]),
-               "result": json.dumps(item["result"])}
+               "sources": _dump(item["sources"]), "failed": _dump(item["failed"]),
+               "result": _dump(item["result"])}
 
         async def put(conn):
             await conn.execute(t.delete().where(t.c.user_id == user_id, t.c.id == item["id"]))
@@ -219,7 +226,7 @@ class Kept:
         t = DcAccount.__table__
         row = {"user_id": user_id, "username": username,
                "downloads_folder": s["downloads_folder"],
-               "share_roots": json.dumps(s["share_roots"]), "updated_at": self.clock()}
+               "share_roots": _dump(s["share_roots"]), "updated_at": self.clock()}
 
         async def put(conn):
             await conn.execute(t.delete().where(t.c.user_id == user_id))

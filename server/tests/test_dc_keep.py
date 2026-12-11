@@ -442,3 +442,162 @@ def test_what_a_user_sends_is_bounded_before_it_is_kept(cert):
     assert len(row["failed"]) == 16 and all(len(k) <= 64 and len(v) <= 200
                                             for k, v in row["failed"].items())
     assert m.kept.queues == {}
+
+
+# -- the re-review (S-1 to S-4) ----------------------------------------------------------------------
+
+def finishing(monkeypatch):
+    """Downloads that run until the test finishes them, by (user id, name)."""
+    gates, started = {}, []
+
+    async def fetch(self, tth, size, name, *a, **kw):
+        started.append((self.user_id, name))
+        ev = gates.setdefault((self.user_id, name), asyncio.Event())
+        await ev.wait()
+        return {"ok": True, "file_id": 1, "failed": {}}
+    monkeypatch.setattr(X.Proxy, "fetch", fetch)
+    return gates, started
+
+
+def test_the_away_slots_go_round_fairly_and_age_comes_first(cert, monkeypatch):
+    # S-1: three away accounts with ten downloads each share the 4 hub-wide slots fairly, and a
+    # download finishing gives its slot to the account served least recently, not to its own
+    async def go():
+        gates, started = finishing(monkeypatch)
+        k, store = Kept(), Store()
+        for uid in (1, 2, 3):
+            store.users[uid] = {"username": f"u{uid}", "enabled": True}
+            for i in range(1, 11):
+                k.save_item(uid, f"u{uid}", Item(i, TTH, 1000, f"u{uid}-{i}", "/D",
+                                                 ["alice"]).row())
+        w, m = world(cert, kept=k, store=store, dc_proxy_downloads=3)
+        assert await m.restore() == 3
+        w.clock.advance(X.RESTORE_GRACE + 1)
+        m.sweep()
+        await settle()
+        run = {uid: m.proxies[f"u{uid}"].queue.running() for uid in (1, 2, 3)}
+        assert sum(run.values()) == 4 and min(run.values()) >= 1, run
+        first = started[0]
+        twice = next(uid for uid, n in run.items() if n == 2)
+        assert first[0] == twice  # served first, and again when its turn came round
+        gates[first].set()  # its download finishes: the slot goes to someone else
+        await settle()
+        run2 = {uid: m.proxies[f"u{uid}"].queue.running() for uid in (1, 2, 3)}
+        assert run2[twice] == 1 and sum(run2.values()) == 4, run2
+        # the age is checked before the cap: an old download fails though no slot is free
+        p = m.proxies["u3"]
+        oldest = min(i for i, it in p.queue.items.items() if it.state == "queued")
+        p.queue.items[oldest].created -= MAX_AGE + 60
+        m.sweep()
+        assert p.queue.items[oldest].state == "failed" and "7 days" in p.queue.items[oldest].error
+        stop_all(m)
+    asyncio.run(go())
+
+
+def test_a_restore_round_stops_at_the_first_tx_wtf_error_and_never_holds_up_the_sweep(cert):
+    # S-2: TX.WTF slow and failing: one lookup, not one per account; the sweep loop's tend runs
+    # as a task
+    class Slow:
+        asked = 0
+
+        async def account(self, uid):
+            Slow.asked += 1
+            await asyncio.sleep(0.2)
+            raise OSError("TX.WTF's database doesn't answer")
+
+    async def go():
+        k = Kept()
+        for uid in range(1, 11):
+            k.save_item(uid, f"u{uid}", item(1))
+        w, m = world(cert, kept=k, store=Slow())
+        t = time.monotonic()
+        await m.tend()
+        assert Slow.asked == 1 and time.monotonic() - t < 1.0
+        assert k.pending() and not m.proxies  # nothing failed: a later round tries again
+        m._restored_at = -1e9
+        t = time.monotonic()
+        m._spawn_tend()
+        m._spawn_tend()  # one at a time
+        assert time.monotonic() - t < 0.05 and m._tending is not None
+        await m._tending
+        assert Slow.asked == 2
+    asyncio.run(go())
+
+
+def test_a_proxy_opened_while_the_read_failed_takes_its_rows_when_it_recovers(cert, monkeypatch):
+    # S-3: no new download may reuse a kept row's id
+    class Res:
+        def __init__(self, v):
+            self.v = v
+
+        def mappings(self):
+            return self
+
+        def all(self):
+            return self.v
+
+    class Db:
+        fail = True
+        rows = [dict(user_id=42, username="Joe",
+                     **{**item(1), "name": "pending.flac", "sources": '["alice"]',
+                        "failed": "{}", "result": "{}"})]
+
+        async def read(self, fn):
+            if self.fail:
+                raise OSError("transient")
+
+            class Conn:
+                n = 0
+
+                async def execute(c, q):
+                    c.n += 1
+                    return Res([] if c.n == 1 else (Db.rows if c.n == 2 else [(42, 1)]))
+            return await fn(Conn())
+
+        def op(self, fn):
+            pass
+
+    async def go():
+        hold(monkeypatch)
+        db = Db()
+        k = Kept(db)
+        await k.load()
+        w, m = world(cert, kept=k, store=Store())
+        p, _ = m.open(JOE)
+        assert p.queue.next_id == 1 and not k.ok
+        db.fail = False
+        await m.tend()
+        assert k.ok and sorted(p.queue.items) == [1] and p.queue.next_id == 2
+        r = files.queue(w.hub, JOE, "add", {"tth": "A" * 39, "size": 5, "name": "new.flac",
+                                            "sources": ["a"]})
+        assert r["ok"], r
+        assert [(x["id"], x["name"]) for x in k.queues[42]] == [(1, "pending.flac"),
+                                                                 (2, "new.flac")]
+        stop_all(m)
+    asyncio.run(go())
+
+
+def test_kept_json_fits_mysql_text_in_bytes(cert):
+    # S-4: 16 roots of emoji at the call's limits; escaped, they came to 73,936 bytes
+    written = []
+
+    class Db:
+        def op(self, fn):
+            class Conn:
+                async def execute(c, stmt, params=None):
+                    if params:
+                        written.extend(params)
+            asyncio.run(fn(Conn()))
+    w, m = world(cert, kept=Kept(Db()), store=Store())
+    roots = [{"tag": f"{i:02d}" + "😀" * 126, "name": f"{i:02d}" + "😀" * 253} for i in range(16)]
+    from sublevels.dc.share import Root
+    assert all(Root.parse(r) for r in roots)
+    m.kept.save_settings(42, "Joe", share_roots=roots)
+    m.kept.save_item(42, "Joe", Item(1, TTH, 1, "😀" * 60, "/" + "😀" * 500, ["😀" * 64] * 16,
+                                     error="😀" * 500,
+                                     failed={f"{i:02d}" + "😀" * 62: "😀" * 200
+                                             for i in range(16)}).row())
+    big = max(len(v.encode("utf-8")) for row in written for v in row.values()
+              if isinstance(v, str))
+    assert big < 30_000, big  # MySQL's TEXT: 65,535 bytes
+    assert "😀" in written[0]["share_roots"]  # UTF-8, not \u escapes
