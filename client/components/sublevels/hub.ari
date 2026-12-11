@@ -22,6 +22,11 @@
 #   (sl-hub-op HUB VERB ARGS)  an operator's action on the user picked in the user table (P6 §6:
 #                           kick, redirect, ban, info), as room-call sublevels.<VERB>; what came of
 #                           it in view.<HUB>.op_result. The hub decides who may (ops and admins).
+#   (sl-hub-message HUB ROWS)  Message (DM1): a TX.WTF DM with the picked user, whose row in ROWS
+#                           carries their TX.WTF account (the hub's `account`, for TX.WTF accounts
+#                           only), handed to the app's Messages (messages.ari: dms.cmd "with"),
+#                           which it shows (ui.view). Offered for a row with an account that isn't
+#                           this user's own (me.account, from sublevels.whoami).
 #
 # The hub publishes the chat as ready lines (chat.lines) and the users as names (users.names), so
 # the view draws them with no program walking rows each frame.
@@ -65,12 +70,25 @@ functions: |
     (for i (range 0 (int (state-get rows)))
       (if (= (state-get (str-concat rows "." (str i) ".nick")) nick)
         (for f (list "software" "tag" "connection" "email" "share" "share_exact" "slots" "hubs"
-                     "mode" "country" "description")
+                     "mode" "country" "description" "account")
           (set v (state-get (str-concat rows "." (str i) "." f)))
           (state-set (str-concat out f) (if (is-null v) "" v))) #f))
     (if (or (string.contains (str (state-get "me.roles")) "op")
             (string.contains (str (state-get "me.roles")) "admin"))
       (sl-hub-op hub "info" (list nick)) #f)
+    #t)
+  (defun sl-hub-message (hub rows)
+    (set nick (state-get (str-concat "view." hub ".user")))
+    (set account "")
+    (for i (range 0 (int (state-get rows)))
+      (if (= (state-get (str-concat rows "." (str i) ".nick")) nick)
+        (set account (state-get (str-concat rows "." (str i) ".account"))) #f))
+    (if (or (is-null account) (= account ""))
+      (return (state-set (str-concat "view." hub ".op_result")
+                         (str-concat (if (is-null nick) "nobody" nick) " has no TX.WTF account to write to."))))
+    (state-set "dms.arg" account)
+    (state-set "dms.cmd" "with")
+    (state-set "ui.view" "Messages")
     #t)
   (defun sl-hub-op (hub verb args)
     (set out (str-concat "view." hub ".op_result"))
@@ -152,6 +170,10 @@ units:
             context_menu:
               id: "{id}_user_menu"
               items:
+                # DM1: a TX.WTF DM, with a user whose row has a TX.WTF account other than yours
+                - menu_item: Message
+                  visible_when: (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (not (is-null (state-get "me.account"))) (!= (state-get "me.account") "") (!= (state-get "view.{hub}.picked.account") (state-get "me.account")))
+                  on: (sl-hub-message "{hub}" "{root}.users.rows")
                 - menu_item: Info
                   on: (sl-hub-op "{hub}" "info" (list (state-get "view.{hub}.user")))
                 - menu_item: Kick
@@ -179,6 +201,9 @@ units:
                   - text: "Address"
                     bind: "view.{hub}.picked.address"
                     visible_when: (or (string.contains (str (state-get "me.roles")) "op") (string.contains (str (state-get "me.roles")) "admin"))
+                  - button: Message
+                    visible_when: (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (not (is-null (state-get "me.account"))) (!= (state-get "me.account") "") (!= (state-get "view.{hub}.picked.account") (state-get "me.account")))
+                    on: (sl-hub-message "{hub}" "{root}.users.rows")
               - type: group
                 visible_when: (or (string.contains (str (state-get "me.roles")) "op") (string.contains (str (state-get "me.roles")) "admin"))
                 children:

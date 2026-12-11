@@ -60,6 +60,10 @@ cred=${cred:-txwtf.$(printf '%s' "$host" | sed 's/[^A-Za-z0-9._-]/-/g')}
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 bash "$here/stage.sh" "$out" "$nicotina" >/dev/null
+# A browser keeps no end-to-end encryption keys yet: the page's dm_e2ee.ari (Messages' encrypted
+# conversations, DM1) is dm_e2ee_web.ari, which declares no e2ee-* verb the page would warn about
+# and says to open them in nicotina on a computer.
+install -m 0644 "$out/components/sublevels/dm_e2ee_web.ari" "$out/components/sublevels/dm_e2ee.ari"
 for f in index.html arigl-web.js arigl-web.css arigl.js arigl.wasm LICENSE THIRD_PARTY_NOTICES.md; do
   [[ -f "$web/$f" ]] && install -m 0644 "$web/$f" "$out/$f"
 done

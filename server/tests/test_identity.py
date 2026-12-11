@@ -252,3 +252,16 @@ def test_an_op_acts_over_room_call_under_p6s_rules(server, harness):
         with pytest.raises(CallError) as e:
             op.call(name, *args)
         assert e.value.code == "forbidden", name
+
+
+def test_whoami_ties_a_relay_client_to_the_txwtf_account_it_acts_as(server, harness):
+    """DM1: a relay client's user row carries the TX.WTF account its own calls act as, keyed by the
+    client id of the relay's record of the caller (ctx.client, libcvc 4.0.14), never by anything
+    the caller says. A guest's calls tie it to none."""
+    hub = server.hub
+    ada = harness.client({"id": "txwtf:42", "account": "42", "name": "ada", "roles": []})
+    assert ada.call("sublevels.whoami")["account"] == "42"
+    assert hub.client_account(ada.client["client_id"]) == "42"
+    guest = harness.client({"id": "guest:ws:127.0.0.1:7000", "roles": []})
+    guest.call("sublevels.whoami")
+    assert hub.client_account(guest.client["client_id"]) == ""

@@ -100,18 +100,34 @@ built (P2 §2).
     trusted. The hub publishes no message text in shared state, and keeps no history. A pid
     belongs to one connection, so a later connection that reuses a guest's principal (see the
     guest link, docs/CLIENT_UI.md §1) never receives earlier messages.
-  - **History** lives only in the app, per device (STATE `conversations`).
+  - **History** lives only in the app, per device (STATE `conversations`), until DM3 below.
   - **Not chosen:** state scoped per principal, which would be readable by a reused principal and
     needs a new scope mechanism, and polling, which is slow.
   - **Blocked in libcvc 4.0.11.** A `relay:` document has no room or chat verbs in any host (`ari`,
-    `arigl` terminal and window, arigl-web). This waits for transfix/libcvc#1655, or for a pid on
-    CallContext (transfix/libcvc#1653), which would allow a delivery scoped to one connection.
+    `arigl` terminal and window, arigl-web). This waits for transfix/libcvc#1655, now
+    transfix/libcvc#1805 and #1807 (CR2a: the room and chat verbs on `relay:` documents), in a
+    release.
   - **Until then:**
     - an NMDC private message to an app user's nick gets a bot answer saying that user is on the
       sublevels app and can't receive private messages yet, not "not online", because they are
       online;
-    - the app's conversations area says private messages aren't available in this client yet;
+    - the app's Messages tab holds the signed-in user's TX.WTF DMs (below), and NMDC private
+      messages aren't in it yet;
     - main chat works both ways as before.
+- **One set of DMs** (D21's C-D5, docs/CALLS.md §4; docs/CLIENT_DMS.md). TX.WTF's conversations are
+  the store of every private conversation, and the room DMs above are a way into them, not a
+  second store:
+  - **DM1 (built):** the app shows and writes the signed-in user's TX.WTF DMs (its Messages tab),
+    and the hub publishes each TX.WTF account's id on its user row (`account`) for the app's
+    Message. NMDC users aren't in them yet.
+  - **DM2:** the room DMs above, once a libcvc release carries #1805 and #1807, in the same
+    Messages list, marked as NMDC users; the hub routes an NMDC user's PM to `sublevels` and
+    `nicotina` participants too, not only `cyprty`. History stays in the app until DM3.
+  - **DM3:** the hub bridges `$To:` to and from the TX.WTF DM between the same two identities: an
+    NMDC account through the session the hub holds for its login (P2 §4), an NMDC guest as a hub
+    guest of TX.WTF's (`/guest/login/hub`, cy-pca/txwtf#61). The hub then keeps no history of its
+    own: the conversation is TX.WTF's. A conversation with an NMDC member is never end-to-end
+    encrypted (Joe, 2026-12-11): NMDC carries plaintext.
 
 ## Captured in M1
 

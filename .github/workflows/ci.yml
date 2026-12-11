@@ -741,6 +741,8 @@ jobs:
                     if f.endswith(".ari")} - {c["src"]}
           assert staged <= set(c["preload"]), f"staged but not preloaded: {sorted(staged - set(c['preload']))}"
           assert "nicotina/ui/app.ari" in c["preload"]
+          # Messages' encrypted conversations: the page's copy, with no e2ee-* verb (DM1)
+          assert "(e2ee-" not in open("components/sublevels/dm_e2ee.ari").read()
           # libcvc's shell runs the page, the hub app and nicotina's its catalog (CLIENT_UI §8.5)
           assert c["src"] == "shell.ari" and "app.ari" in c["preload"], c["src"]
           assert c["args"] == ["--catalog", "apps.json", "--open", "sublevels,nicotina"], c["args"]

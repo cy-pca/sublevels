@@ -303,3 +303,63 @@ def test_a_hub_accounts_name_is_owned_too():
             return nick.casefold() == "hubop"
     w = World(HubConfig(), accounts=Accounts())
     assert w.hub.name_owned("HubOp") and not w.hub.name_owned("someone")
+
+
+# -- the account on a row (DM1) --------------------------------------------------------------------
+
+def rows_of(tree):
+    users = next(v for k, v in tree.values.items() if k.startswith("sublevels.hubs."))["users"]
+    return {r["nick"]: r for r in users["rows"]}
+
+
+def test_a_relay_row_carries_the_txwtf_account_its_own_calls_act_as():
+    """The account comes from the relay's record of the caller (ctx.client), keyed by client id:
+    signed in, or linked (``via``). A guest's or a hub account's calls clear it."""
+    tree = Tree()
+    w = World(HubConfig(), tree=tree)
+    w.hub.set_participants([Participant("ada", "ari_1", "sublevels", client_id="c1"),
+                            Participant("guest-0c3d", "ari_2", "sublevels", client_id="c2"),
+                            Participant("linked", "ari_3", "sublevels", client_id="c3"),
+                            Participant("hubby", "ari_4", "sublevels", client_id="c4")])
+    w.hub.note_client({"client_id": "c1"}, {"id": "txwtf:7", "account": "7", "name": "ada"})
+    w.hub.note_client({"client_id": "c2"}, {"id": "guest:grpc:127.0.0.1:5000"})
+    w.hub.note_client({"client_id": "c3"}, {"id": "txwtf:9", "account": "9", "name": "bea",
+                                            "via": "guest:ws:127.0.0.1:6000"})
+    w.hub.note_client({"client_id": "c4"}, {"id": "account:Hubby", "account": "Hubby"})
+    w.hub.note_client(None, {"id": "txwtf:8", "account": "8"})  # no record: nothing to key on
+    w.hub.publish()
+    rows = rows_of(tree)
+    assert rows["ada"]["account"] == "7" and rows["linked"]["account"] == "9"
+    assert "account" not in rows["guest-0c3d"] and "account" not in rows["hubby"]
+    assert all(isinstance(v, str) for r in rows.values() for v in r.values())
+    # signed out (or unlinked): the next call acts as the guest, and the account goes
+    w.hub.note_client({"client_id": "c3"}, {"id": "guest:ws:127.0.0.1:6000"})
+    w.hub.publish()
+    assert "account" not in rows_of(tree)["linked"]
+
+
+def test_a_relay_rows_account_goes_once_its_client_is_quiet():
+    """libcvc tells the hub nothing when a connection closes: a client not heard from for
+    CLIENT_ACCOUNT_TTL seconds loses its account, so a later guest on that device doesn't show it."""
+    from sublevels.nmdc.hub import CLIENT_ACCOUNT_TTL
+
+    tree = Tree()
+    w = World(HubConfig(), tree=tree)
+    w.hub.set_participants([Participant("ada", "ari_1", "sublevels", client_id="c1")])
+    w.hub.note_client({"client_id": "c1"}, {"id": "txwtf:7", "account": "7"})
+    w.clock.advance(CLIENT_ACCOUNT_TTL - 1)
+    w.hub.note_client({"client_id": "c1"}, {"id": "txwtf:7", "account": "7"})  # the app's whoami
+    w.clock.advance(CLIENT_ACCOUNT_TTL - 1)
+    w.hub.publish()
+    assert rows_of(tree)["ada"]["account"] == "7"
+    w.clock.advance(2)
+    w.hub.publish()
+    assert "account" not in rows_of(tree)["ada"]
+
+
+def test_a_dc_proxys_row_carries_its_account():
+    tree = Tree()
+    w = World(HubConfig(), tree=tree)
+    w.hub.set_participants([Participant("ada", "proxy:ada", "sublevels", proxy=True, account="7")])
+    w.hub.publish()
+    assert rows_of(tree)["ada"]["account"] == "7"

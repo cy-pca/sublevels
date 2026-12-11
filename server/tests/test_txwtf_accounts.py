@@ -25,10 +25,12 @@ class StubTxwtf:
     """POST /user/login, GET /user/, POST /user/logout and webfinger, as TX.WTF answers them."""
 
     def __init__(self):
-        self.users = {"tfx": {"password": "tx-pw-1", "is_admin": True, "groups": [], "2fa": False},
-                      "dora": {"password": "dora-pw-1", "is_admin": False,
+        self.users = {"tfx": {"id": 1, "password": "tx-pw-1", "is_admin": True, "groups": [],
+                              "2fa": False},
+                      "dora": {"id": 2, "password": "dora-pw-1", "is_admin": False,
                                "groups": ["sublevels-ops"], "2fa": False},
-                      "ada": {"password": "ada-pw-1", "is_admin": False, "groups": [], "2fa": True}}
+                      "ada": {"id": 3, "password": "ada-pw-1", "is_admin": False, "groups": [],
+                              "2fa": True}}
         self.tokens: dict[str, str] = {}  # live token -> username
         self.requests: list[httpx.Request] = []
         self.expires_in = None  # seconds, to cap expire_delta as TX.WTF might
@@ -36,7 +38,7 @@ class StubTxwtf:
 
     def user_json(self, name):
         u = self.users[name]
-        return {"id": 1, "username": name, "enabled": True, "is_admin": u["is_admin"],
+        return {"id": u["id"], "username": name, "enabled": True, "is_admin": u["is_admin"],
                 "groups": [{"group_id": 1, "group_name": g, "is_group_admin": False}
                            for g in u["groups"]]}
 
@@ -129,6 +131,31 @@ def test_a_txwtf_login_with_its_own_password(caplog):
         # the token and the password: in memory only, never logged
         assert "tx-pw-1" not in caplog.text and s.grant.token not in caplog.text
         assert not any(s.grant.token in str(e) or "tx-pw-1" in str(e) for e in w.hub.actions)
+    asyncio.run(go())
+
+
+def test_a_txwtf_logins_user_row_carries_its_account():
+    """DM1: the app's Message opens a TX.WTF DM with a row's ``account``, the TX.WTF user id the
+    login's own GET /user/ gave. A guest's row has none."""
+    class Tree:
+        def __init__(self):
+            self.values = {}
+
+        def set_tree(self, key, value):
+            self.values[key] = value
+
+    async def go():
+        w, acc, stub = hub()
+        w.hub.tree = tree = Tree()
+        d, _ = await login(w, "dora", "dora-pw-1")
+        assert d.online and d.grant.user_id == "2"
+        g, _ = await login(w, "visitor", None, ip="10.0.0.8")
+        w.send(g, "$Version 1,0091|", myinfo("visitor"))
+        assert g.online and not g.account
+        w.hub.publish()
+        rows = {r["nick"]: r for r in tree.values[w.hub.tree_path]["users"]["rows"]}
+        assert rows["dora"]["account"] == "2"
+        assert "account" not in rows["visitor"] and "account" not in rows[w.hub.config.bot_nick]
     asyncio.run(go())
 
 

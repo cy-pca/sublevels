@@ -82,6 +82,17 @@ for backend in ftxui tvision; do
   if has "$user" "Signed in to TX.WTF as: ada" && ! grep -qF "Hub admin" "$user"; then
     pass "signed in, neither op nor admin ($backend): no Hub admin, no console"
   else fail "signed in, neither op nor admin ($backend)"; cat "$user"; fi
+  # Messages (DM1): ada's TX.WTF DMs from the app's own session (nicotina's session.ari at
+  # sessions.site), nicotina's stub's three: grace's plaintext one, and charles's and mary's
+  # encrypted, which stay locked on a host with no key store.
+  msgs=$work/messages-$backend.txt
+  (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
+     --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
+     --click Messages app.ari --instance "$stub" --fake_roles "user" >"$msgs" 2>&1) || true
+  if has "$msgs" "3 conversations" && has "$msgs" "grace" && has "$msgs" "charles" \
+     && has "$msgs" "· encrypted" && has "$msgs" "sublevels: encrypted messages: locked"; then
+    pass "signed in ($backend): Messages lists the TX.WTF DMs from the app's own session"
+  else fail "Messages, signed in ($backend)"; cat "$msgs"; fi
 done
 
 # --- 2. a real hub with TX.WTF embedded -------------------------------------------------------------
@@ -374,13 +385,15 @@ else
   PATH="$(dirname "$shell_ari"):$prefix/bin:$PATH" bash "$client/bin/sublevels-client" app --txwtf "$txwtf" \
     --relay "grpc://127.0.0.1:$st" --room standup --nicotina "$nicotina/share/nicotina" \
     ${SHELL_DOC:+--shell-doc "$SHELL_DOC"} --credential-store "$work/launcher-store" --snapshot 600 \
+    --e2ee-store "$work/launcher-e2ee" \
     ${SHELL_DOC:+-- --component-path "$(dirname "$SHELL_DOC")"} >"$work/launcher.txt" 2>&1 || true
   # the hub app's own lines (it prints each milestone) and nicotina's sign-in at this TX.WTF; the
   # shell's own dev/processes.ari is left to the host
   if has "$work/launcher.txt" "sublevels shares" && has "$work/launcher.txt" "sublevels: hub: App Test Hub" \
      && has "$work/launcher.txt" "sublevels: you are: visitor42" && has "$work/launcher.txt" "Site: < $txwtf >" \
+     && has "$work/launcher.txt" "sublevels: encrypted messages: read here" \
      && ! grep -v "processes" "$work/launcher.txt" | grep -qF -e "could not be resolved" -e "unknown unit"; then
-    pass "sublevels-client app from this checkout: the shell, the hub app as a guest beside nicotina's, every import resolved"
+    pass "sublevels-client app from this checkout: the shell, the hub app as a guest beside nicotina's, every import resolved, the DMs' key store passed"
   else fail "sublevels-client app"; cat "$work/launcher.txt"; fi
   # The shell's bar is Apps, Settings, Help, Windows (libcvc 4.0.14, SH19), each running application
   # a submenu of Apps. The Views menu is role: app, so Apps › sublevels holds its items straight in
@@ -389,7 +402,7 @@ else
   PATH="$(dirname "$shell_ari"):$prefix/bin:$PATH" bash "$client/bin/sublevels-client" app --txwtf "$txwtf" \
     --relay "grpc://127.0.0.1:$st" --room standup --nicotina "$nicotina/share/nicotina" \
     ${SHELL_DOC:+--shell-doc "$SHELL_DOC"} --credential-store "$work/launcher-store" --snapshot 300 \
-    -- --set tree.launcher.open=0 --set tree.settings.open=0 --click Apps --click "sublevels ▸" \
+    --e2ee-store "" -- --set tree.launcher.open=0 --set tree.settings.open=0 --click Apps --click "sublevels ▸" \
     ${SHELL_DOC:+--component-path "$(dirname "$SHELL_DOC")"} >"$work/launcher-menu.txt" 2>&1 || true
   item() { grep -qE "│ $1 +│" "$work/launcher-menu.txt" || { echo "  (no menu item '$1')"; return 1; }; }
   if item Hub && item "Public hubs" && item Files && item Messages && item "Restart sublevels" \

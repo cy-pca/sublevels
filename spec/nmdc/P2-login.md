@@ -116,6 +116,9 @@ hub     the user list (§6), $HubTopic, the message of the day (§7)
       - `sublevels.nick` also refuses the relay name of a listed conference client.
     - **What closes the gap:** transfix/libcvc#1657 (`ctx.client`, a username verdict hook, and
       program-side rename and kick).
+    - **`ctx.client` (libcvc 4.0.14) ties a call to its entry.** DM1 uses it for one thing: a
+      relay row's `account`, the TX.WTF user id that entry's own whoami and hello act as (signed
+      in or linked), for the app's Message (docs/CLIENT_DMS.md). Names and labels are unchanged.
   - **The list of usernames** is read from TX.WTF without blocking the hub (D17): cached, refreshed
     at least every 5 minutes and when the hub's embedded TX.WTF creates or renames an account.
   - **A failed refresh** keeps the last list. With no list at all, logins go ahead unchecked, and

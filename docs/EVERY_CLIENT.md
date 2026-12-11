@@ -52,21 +52,36 @@ others, and which parts are built and which wait on other work.
 
 ## 3. Private messages
 
+There is one set of DMs (D21's C-D5, [CALLS.md](CALLS.md) §4): TX.WTF's conversations are the
+store, and every way of writing privately lands in them. [CLIENT_DMS.md](CLIENT_DMS.md) has the
+phases.
+
 | Between | How | State |
 |---|---|---|
 | NMDC and NMDC | `$To:` | works |
-| NMDC and a room user (cyprty) | room DMs through the bridge (P3 §5) | works in the bridge today |
-| NMDC and an app user | room DMs to the app's connection (P3 §5) | waits on transfix/libcvc#1655 (relay documents get the room verbs) or #1653; until then an honest bot answer |
-| an app user who joined the conference (§4) and anyone above | as a room user | follows from §4 |
+| NMDC and a room user (cyprty) | room DMs through the bridge (P3 §5) | works in the bridge today; the TX.WTF conversation in DM3 |
+| an app user and an app or nicotina user, both signed in | the TX.WTF DM between their accounts (§4) | works (DM1): Message in the hub's Users tab, or the Messages tab |
+| NMDC and an app user | room DMs to the app's connection (P3 §5), shown in the same Messages list | DM2: waits on a libcvc release with the room and chat verbs on `relay:` documents (transfix/libcvc#1805, #1807); until then an honest bot answer |
+| NMDC and anyone, kept | the hub bridges `$To:` to and from the TX.WTF DM between the same two identities (CALLS.md §3: an NMDC guest gets one too) | DM3 |
+| an app user who joined the conference (§5) and anyone above | as a room user | follows from §5 |
 
 ## 4. TX.WTF DMs
 
-TX.WTF DMs are end-to-end encrypted messages between TX.WTF accounts, in nicotina's DM
-component. They work between any clients that mount it: nicotina, and the sublevels app for a
-signed-in user (CLIENT_UI §4.3). They stay separate from NMDC private messages (CU-D6). NMDC users
-have no TX.WTF account in the conversation, so they aren't part of them.
-- **Needs:** nicotina's `dm` component made self-contained, as signin was in N5a. Today it still
-  imports every view.
+TX.WTF DMs are the conversations of TX.WTF accounts: one to one, or a group, plaintext or end-to-end
+encrypted. Since C-D5 they are *the* conversations, and NMDC private messages join them
+(CU-D6 as amended, CLIENT_UI §4.3):
+- **nicotina** reads and writes them in its own Messages.
+- **The hub app** (DM1) reads and writes them in its Messages tab
+  (`components/sublevels/messages.ari`), from the TX.WTF session it keeps with nicotina's
+  `session.ari`, so it polls nothing of its own. Groups are shown as groups. A user row whose
+  principal is a TX.WTF account carries that account's id (`account`, from the hub), and Message
+  in the Users tab opens or starts the DM with it.
+- **Encrypted ones** are the host's (the `e2ee-*` verbs, with `--e2ee-store`): natively the hub app
+  reads and writes them with the keys nicotina keeps on that device (`bin/sublevels-client` passes
+  nicotina's store); a browser keeps no keys yet, so the page says to open them in nicotina on a
+  computer. A conversation with an NMDC member is never encrypted (Joe, 2026-12-11; DM3's guard).
+- **NMDC users** take part from DM2 (app ↔ NMDC through room DMs) and DM3 (the hub bridges them
+  to the TX.WTF conversation).
 
 ## 5. The conference in sublevels: audio, video and the world
 
@@ -97,5 +112,6 @@ have no TX.WTF account in the conversation, so they aren't part of them.
 | a pure cyprty client against thistledown | test only | nothing: the relay is public over TLS |
 | cyprty's conference components, mountable on the shell's relay link | cy-pca/cyprty (IDENTITY I4) | cyprty componentization, libcvc shell mounts |
 | "Join the conference" in the app | sublevels | the row above |
-| nicotina's `dm` component, self-contained | cy-pca/nicotina | nothing |
-| app to NMDC private messages | sublevels | transfix/libcvc#1655 or #1653, or §5's opt-in if it brings the room verbs |
+| TX.WTF DMs in the hub app (DM1) | sublevels | nothing: built |
+| app to NMDC private messages (DM2) | sublevels | a libcvc release with transfix/libcvc#1805 and #1807 |
+| NMDC PMs bridged to TX.WTF DMs (DM3) | sublevels, TX.WTF's guests (cy-pca/txwtf#61) | DM2 |

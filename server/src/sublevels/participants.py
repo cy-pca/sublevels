@@ -64,6 +64,9 @@ class Participant:
     slots: int = 0
     share: int = 0
     tls: bool = False
+    # Its TX.WTF user id where the hub itself knows it (a DC proxy's, from its principal). A relay
+    # client's is the hub's Hub.client_accounts, from its own calls (DM1), never a field here.
+    account: str = ""
 
 
 def nick_safe(name: str) -> str:

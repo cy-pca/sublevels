@@ -146,7 +146,8 @@ class Proxy:
         return Participant(self.nick, f"proxy:{self.account}", "sublevels", self.version,
                            proxy=True, slots=self.manager.hub.config.dc_proxy_slots,
                            share=self.index.size if self.index is not None else 0,
-                           tls=self.manager.tls)
+                           tls=self.manager.tls,
+                           account="" if self.user_id is None else str(self.user_id))
 
     # -- sharing (F2) ------------------------------------------------------------------------------
 
@@ -422,7 +423,9 @@ class ProxyManager:
             if k in self.proxies:  # the same account from another principal id
                 p = self.proxies[k]
             else:
+                from .storage import txwtf_user
                 p = Proxy(self, account, pid)
+                p.user_id = txwtf_user(principal)  # before refresh: its row's account (DM1)
                 self.proxies[p.key] = p
                 log.info("dc proxy: %s's proxy started", p.nick)
                 self.hub.counters.add("proxies_started")

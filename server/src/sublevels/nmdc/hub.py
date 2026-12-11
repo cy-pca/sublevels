@@ -64,6 +64,7 @@ CLIENT_NAMES = {"++": "DC++"}
 BOT_TAG = f"<sublevels V:{__version__},M:A,H:0/0/1,S:0>"  # the bot's client tag (P3 §4, #118)
 RECENT = 4096  # connections' rows kept in memory (Hub.recent)
 CHAT_KEEP = 100  # main-chat lines published for native clients (Hub.chat_log)
+CLIENT_ACCOUNT_TTL = 120.0  # seconds a relay client's account is kept unheard (Hub.note_client)
 
 
 def _size(n: int) -> str:
@@ -293,6 +294,9 @@ class Hub:
         self._ban_hits: dict[str, Window] = {}  # address -> refused-by-ban attempts
         self._native_chat: dict[str, Window] = {}  # principal id -> sublevels.say lines
         self.native_names: dict[str, str] = {}  # a guest principal id -> the name it chats as
+        # A relay client id -> (the TX.WTF user id its calls act as, when): its user row's
+        # ``account``, which the app's Message needs (note_client, DM1).
+        self.client_accounts: dict[str, tuple[str, float]] = {}
         self.reserved = None  # reserved.ReservedNames: TX.WTF's usernames, no guest's (P2 §3)
         self.app_speakers: dict[str, str] = {}  # casefolded name -> name, of the app's speakers
         # D18: the relay's clients, listed to NMDC as users of the hub's writing (participants.py),
@@ -2330,6 +2334,37 @@ class Hub:
                 p, label=label, version=self.declared[key][1]) for q in self.participants.values()])
         return {"ok": True, "label": label, "name": who}
 
+    def note_client(self, client, principal: dict) -> None:
+        """Which TX.WTF account a relay client's calls act as, for its user row's ``account`` (DM1:
+        the app's Message opens a TX.WTF DM with it). ``client`` is the call's ``ctx.client``, the
+        relay's own record of the caller (libcvc 4.0.14, ID4c), never anything the caller says;
+        ``principal`` is who the call acts as (rpc.acting): a ``txwtf:`` account, signed in or
+        linked. Any other (a guest, a hub account) clears it, so a sign-out shows on the next
+        whoami, and so does a client not heard from for ``CLIENT_ACCOUNT_TTL`` seconds (the app
+        asks whoami every 30 s; libcvc tells the hub nothing when a connection closes)."""
+        from ..dc.storage import txwtf_user
+
+        cid = str(client.get("client_id") or "") if isinstance(client, dict) else ""
+        if not cid:
+            return
+        uid = txwtf_user(principal)
+        now = self.clock()
+        old = self.client_accounts.get(cid)
+        if uid is None:
+            if self.client_accounts.pop(cid, None) is not None:
+                self._dirty()
+            return
+        if old is None and len(self.client_accounts) >= 4096:
+            self.client_accounts.pop(next(iter(self.client_accounts)))
+        self.client_accounts[cid] = (str(uid), now)
+        if old is None or old[0] != str(uid) or now - old[1] > CLIENT_ACCOUNT_TTL:
+            self._dirty()
+
+    def client_account(self, client_id: str) -> str:
+        """The TX.WTF user id a relay client's calls last acted as (note_client), or ""."""
+        got = self.client_accounts.get(client_id or "")
+        return got[0] if got is not None and self.clock() - got[1] <= CLIENT_ACCOUNT_TTL else ""
+
     def name_owned(self, name: str) -> bool:
         """Whether ``name`` is an account's (P2 §3): a hub account's, or a TX.WTF username."""
         return bool(name) and (self.accounts.is_registered(name) or (
@@ -2403,6 +2438,12 @@ class Hub:
                     "tag": tag, "connection": connection, "email": email,
                     "share_exact": str(int(share))}
 
+        # ``account``: the TX.WTF user id, on the rows of accounts the hub knows to be TX.WTF's (a
+        # TX.WTF login over NMDC, a relay client whose calls act as one, a DC proxy), for the
+        # app's Message (DM1). Never a guest's or a hub account's: the key is left out.
+        def account(a) -> dict:
+            return {"account": str(a)} if a else {}
+
         rows = [{"nick": self.config.bot_nick, "share": "0 B", "description":
                  self.config.bot_description, "mode": "A", "country": "", "tls": "", "op": "bot",
                  **tagged("sublevels", __version__, "0", "0/0/1",
@@ -2415,12 +2456,14 @@ class Hub:
                          "op": "op" if u.is_op else "",
                          **(tagged(i.client, i.version,
                                    "" if i.slots is None else str(i.slots), i.hubs, i.tag,
-                                   i.connection, i.email, i.share) if i else tagged("", ""))})
+                                   i.connection, i.email, i.share) if i else tagged("", "")),
+                         **account(getattr(u.grant, "user_id", ""))})
         for p in sorted(self.participants.values(), key=lambda p: p.name.casefold()):
             rows.append({"nick": p.name, "share": "0 B", "description": f"[{p.label}]",
                          "mode": "P", "country": "", "tls": "", "op": "",
                          **tagged(p.label, p.version, "0", "1/0/0", self._participant_tag(p),
-                                  "Ariadne")})
+                                  "Ariadne"),
+                         **account(p.account or self.client_account(p.client_id))})
         share_total = sum((u.info.share if u.info else 0) for u in self.users.values())
         self.tree.set_tree(self.tree_path, {
             "name": self.config.name, "topic": self.topic, "bot": self.config.bot_nick,
