@@ -62,7 +62,7 @@ for backend in ftxui tvision; do
 done
 # The hub view (C2): every tab, in both terminal backends, over what a hub publishes.
 hub_checks=(
-  "Chat|Hub: Example Hub|Topic: the example topic|Users online: 3|Shared: 5.0 GiB|alice: hello everyone|@mod"
+  "Chat|Hub: Example Hub|Topic: the example topic|Users online: 4|Shared: 5.0 GiB|alice: hello everyone|@mod"
   "Users|pick|nick|5.0 GiB|EiskaltDC++|GB|DE|bot|op"
   "Users (op)|Picked: alice|Reason|Ban for|[ Kick ]|[ Redirect ]|[ Ban ]|[ Info ]"
   "Users (picked)|User: alice|Client: EiskaltDC++ 2.6.4|Tag: <EiskaltDC++ V:2.6.4,M:A,H:1/0/2,S:5>|Connection: LAN(T3)|E-mail: alice@example.org|Share (bytes): 5368709120|Slots: 5|Hubs: 1/0/2"
@@ -172,12 +172,13 @@ dm_checks=(
   "encrypted, keys here: an empty one|ada|--open 902|mary (Mary Somerville)|End-to-end encrypted|No messages yet.|Message:"
   "encrypted, the page|ada|--open 901|These messages are end-to-end encrypted|a browser keeps no keys yet|in nicotina on your computer.|Encrypted conversations stay locked in a browser|!Message:"
   "a new message while Messages isn't shown: a notification|ada|--view Hub --news 1|Notified: Message from grace: Thursday at noon, then?|Messages (1)"
-  "Message offered on a TX.WTF account's row|ada|--view Hub --pick alice|User: alice|[ Message ]"
+  "Message offered on a TX.WTF account's row|ada|--view Hub --pick carol|User: carol|[ Message ]"
+  "no Message for an NMDC user's row before the room is joined|ada|--view Hub --pick alice|User: alice|![ Message ]"
   "no Message for a guest's row|ada|--view Hub --pick bob|User: bob|![ Message ]"
-  "no Message for your own row|alice|--view Hub --pick alice|User: alice|![ Message ]"
-  "no TX.WTF session: no Message|ada|--view Hub --pick alice --out 1|User: alice|![ Message ]"
-  "no TX.WTF session: no Messages|ada|--out 1|Sign in to TX.WTF for your messages|!conversation"
-  "Message: the 1:1 made and shown|ada|--view Hub --pick alice --message 1|5 conversations|alice (Alice Ball)|No messages yet.|Message:"
+  "no Message for your own row|carol|--view Hub --pick carol|User: carol|![ Message ]"
+  "no TX.WTF session: no Message|ada|--view Hub --pick carol --out 1|User: carol|![ Message ]"
+  "no TX.WTF session: no TX.WTF conversations|ada|--out 1|Sign in to TX.WTF for your TX.WTF messages|No conversations yet|!grace"
+  "Message: the 1:1 made and shown|ada|--view Hub --pick carol --message 1|5 conversations|carol (Carol Shaw)|No messages yet.|Message:"
   "a user who refuses DMs|ada|--with 7|Couldn't start the conversation: This user doesn't take direct messages (HTTP 403)"
 )
 for backend in ftxui tvision; do
@@ -210,12 +211,12 @@ for backend in ftxui tvision; do
     else fail "$backend: Messages, $what: missing ${missing[*]}"; cat "$out"; fi
   done
 done
-# What the tab asked TX.WTF, across the cases: Message asked for the 1:1 with alice's account (her
-# row's, 5) as the signed-in user; names came from each conversation's participants, never
+# What the tab asked TX.WTF, across the cases: Message asked for the 1:1 with carol's account (her
+# row's, 8) as the signed-in user; names came from each conversation's participants, never
 # /user/profile (UserListRead, and a view counted); no key was ever made or published; and an
 # encrypted conversation that stayed locked (901) was never marked read, while one opened was (902).
 log=$work/dm-stub.log
-if grep -q '"path": "/social/dm/conversations", "query": "other_user_id=5", "user": "ada"' "$log" \
+if grep -q '"path": "/social/dm/conversations", "query": "other_user_id=8", "user": "ada"' "$log" \
    && grep -q '"path": "/social/dm/conversations/905/participants"' "$log" \
    && ! grep -q '"path": "/user/profile' "$log" && ! grep -q '"path": "/e2ee/keys", \|"path": "/e2ee/keys/one-time"' "$log" \
    && ! grep -q '"path": "/social/dm/conversations/901/read"' "$log" \

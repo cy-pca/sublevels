@@ -1,0 +1,95 @@
+# DM2 end to end (client/tests/nmdc_dms.py runs it): the hub app's Messages (messages.ari, with
+# dm_nmdc.ari loaded as app.ari loads it) and the hub view's Message (hub.ari), as a guest of a
+# real hub whose bridge puts its NMDC users in the relay's room, while an NMDC client, zed, is in
+# the hub. No TX.WTF: NMDC users' private messages need none.
+#
+#   1. it takes the name dmapp (sublevels.nick, then the relay's server.set), and once Messages has
+#      joined the room it says in sublevels.hello that it reads room DMs ("dm");
+#   2. zed's private message to dmapp arrives as a room DM: the list has "zed · NMDC", unread;
+#   3. Message on zed's row (the Users tab, zed's row's via "nmdc") opens that conversation, with
+#      zed's words in it, and it is read;
+#   4. a reply from the box reaches zed as $To: zed From: dmapp (nmdc_dms.py checks that side).
+#
+# It prints "nmdc_dms: <phase>" lines and "nmdc_dms: ok", then quits 0; out of time (60 s), it
+# quits 1 saying where it was.
+meta: { name: sublevels NMDC messages test, min_libcvc: 4.0.14 }
+requires: [room-call, net, net.auth, json-parse, state-set-tree, {name: notify, optional: true},
+           {name: notify-read, optional: true}]
+import: [cvc://components/sublevels/messages.ari, cvc://components/sublevels/hub.ari]
+relay: { room: standup, subscribe: [sublevels] }
+functions: |
+  (defun t-phase (p) (state-set "t.phase" p) (print (str-concat "nmdc_dms: " p)))
+  (defun t-row (title)
+    (set hit "")
+    (for i (range 0 (int (sl-dm-sget "dms.rows")))
+      (if (= (sl-dm-sget (str-concat "dms.rows." (str i) ".title")) title)
+        (set hit (str-concat "dms.rows." (str i))) #f))
+    hit)
+init: |
+  (state-set-tree "dms" (dict "rows" (list) "conv" (dict "id" "") "count" ""
+                              "e2ee" (dict "line" "" "cmd" "" "id" "" "text" "")
+                              "nrows" (list) "nunread" "0" "nrev" "0" "nmdc_ready" ""))
+  (state-set "me.name" "")
+  (state-set "ui.view" "Hub")
+  (state-set "view.main.tab" "Users")
+  (state-set "t.until" (str (+ (time-now) 60.0)))
+  (t-phase "join")
+on_tick: |
+  (if (> (time-now) (float (state-get "t.until")))
+    (begin (print (str-concat "nmdc_dms: gave up at " (sl-dm-sget "t.phase") ", relay " (sl-dm-sget "relay.status")
+                              ", ready " (sl-dm-sget "dms.nmdc_ready") ", error " (sl-dm-sget "dms.error")))
+           (quit 1)) #f)
+  (if (and (= (sl-dm-sget "t.phase") "join") (= (sl-dm-sget "relay.status") "joined"))
+    (begin
+      (set r (room-call "sublevels.nick" "dmapp"))
+      (room-call "server.set" (dict "username" (get-attr r "name")))
+      (state-set "me.name" (get-attr r "name"))
+      (t-phase "named")) #f)
+  (if (and (= (sl-dm-sget "t.phase") "named") (= (sl-dm-sget "dms.nmdc_ready") "1"))
+    (begin (room-call "sublevels.hello" "sublevels" "" "dm") (t-phase "ready")) #f)
+  (if (and (= (sl-dm-sget "t.phase") "ready") (!= (t-row "zed · NMDC") ""))
+    (begin
+      (print (str-concat "nmdc_dms: list " (sl-dm-sget "dms.head") " | " (sl-dm-sget (str-concat (t-row "zed · NMDC") ".mark"))
+                         " zed · NMDC | count " (sl-dm-sget "dms.count")))
+      (sl-hub-pick "main" "sublevels.hubs.main.users.rows" "zed")
+      (sl-hub-message "main" "sublevels.hubs.main.users.rows")
+      (t-phase "message")) #f)
+  (if (and (= (sl-dm-sget "t.phase") "message") (string.contains (sl-dm-sget "dms.thread") "hello app"))
+    (begin
+      (print (str-concat "nmdc_dms: opened " (sl-dm-sget "dms.conv.title") " | " (sl-dm-sget "dms.conv.sub")
+                         " | view " (sl-dm-sget "ui.view") " | can send " (sl-dm-sget "dms.conv.can_send")))
+      (state-set "dms.send" "hi zed")
+      (state-set "dms.cmd" "send")
+      (t-phase "sent")) #f)
+  (if (and (= (sl-dm-sget "t.phase") "sent") (string.contains (sl-dm-sget "dms.thread") "hi zed"))
+    (begin
+      (print (str-concat "nmdc_dms: thread " (string.replace (sl-dm-sget "dms.thread") "\n" " / ")))
+      (print (str-concat "nmdc_dms: after reading, count " (sl-dm-sget "dms.count") " head " (sl-dm-sget "dms.head")))
+      (t-phase "ok")
+      (quit 0)) #f)
+  (sl-dm-tick "sessions.site" (= (state-get "ui.view") "Messages") #f)
+windows:
+  - load: cvc://components/sublevels/dm_nmdc.ari
+    as: dm_nmdc
+    link:
+      relay: {to: relay, mode: ro}
+      conf: {to: conf, mode: ro}
+      dms: {to: dms, mode: rw}
+      ui: {to: ui, mode: rw}
+  - window: sublevels
+    id: main
+    children:
+      - type: tabs
+        id: views
+        bind: ui.view
+        children:
+          - type: group
+            tab: Hub
+            children:
+              - include: sl_hub_view
+                args: { hub: "main", id: hub, root: sublevels.hubs.main }
+          - type: group
+            tab: Messages
+            children:
+              - include: sl_messages_view
+                args: { id: messages, session: sessions.site }

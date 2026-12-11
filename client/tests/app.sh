@@ -22,7 +22,7 @@ prefix=$(cd "$1" && pwd) nicotina=$(cd "$2" && pwd)
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 client=$(cd "$here/.." && pwd)
 server=$(cd "$client/../server" && pwd)
-ari=$prefix/bin/ari
+ari=${ARI:-$prefix/bin/ari}  # ARI: another ari, a local libcvc build's (its relay: documents' room verbs)
 py=$prefix/bin/python3.12
 work=$(mktemp -d)
 pids=()
@@ -301,6 +301,11 @@ if has "$work/linked.txt" "Signed in to TX.WTF as: hubadmin" && has "$work/linke
    && has "$work/linked.txt" "Name: App Test Hub" && grep -q "links: .* is now hubadmin" "$work/hub.log"; then
   pass "a guest that signs in is linked to its account, and the admin console mounts"
 else fail "a guest's link to its account"; cat "$work/linked.txt"; grep "links:" "$work/hub.log"; fi
+# DM2: an NMDC user's private messages in the app's Messages, over room DMs through the hub's bridge,
+# both ways (tests/nmdc_dms.py: a hub of its own, an NMDC client, messages_nmdc.ari in this ari).
+if "$py" -I -B "$here/nmdc_dms.py" "$prefix" "$ari" "$work/nmdc_dms" >"$work/nmdc_dms.txt" 2>&1; then
+  pass "NMDC users' private messages: a room DM to the app, listed and opened with Message, the reply a \$To: back (DM2)"
+else fail "NMDC users' private messages (DM2)"; cat "$work/nmdc_dms.txt"; fi
 # nicotina's sign-in events (COMPONENTS.md §3.11) drive the link: each kind (tests/app_events.ari).
 sed "s#@TXWTF@#$txwtf#" "$here/app_events.ari" >"$work/app_events.ari"
 if "$ari" test --net-policy "$work/real.policy" --credential-env txwtf=TXWTF_TOKEN \

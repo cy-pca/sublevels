@@ -2,19 +2,21 @@
 # (hub.ari), against client/tests/stub_dms.py, a stub TX.WTF. The TX.WTF session is written here
 # as nicotina's components/session.ari keeps it (its subtree at sessions.site: site, cred, me, the
 # conversations at dm.rows, dm.unread, news), from the stub's own answers, so the view runs as it
-# does in the app; the hub's users are client/tests/fixtures/hub_main.json (alice's row carries her
-# TX.WTF account, 5). For `ari snapshot` (client/tests/run.sh), one case at a time:
+# does in the app; the hub's users are client/tests/fixtures/hub_main.json (carol's row, a DC
+# proxy's, carries her TX.WTF account, 8). For `ari snapshot` (client/tests/run.sh), one case at a
+# time:
 #
 #   --view Messages                    the list (--unread "900": its unread conversations)
 #   --open 900                         ... and 900 opened (905 is the group, 901 encrypted)
-#   --view Hub --pick alice            the Users tab, alice picked (her row has an account)
-#   --pick alice --message 1           ... and Message: the 1:1 with her made, Messages shown
+#   --view Hub --pick carol            the Users tab, carol picked (her row has an account)
+#   --pick carol --message 1           ... and Message: the 1:1 with her made, Messages shown
 #   --news 1                           a new message while Messages isn't shown: a notification
 #   --with N                           the 1:1 with TX.WTF user N asked for (7 refuses DMs)
 #   --out 1                            no TX.WTF session (a guest): no Messages, no Message
 #
-# The stub's token picks the user (STUB_TOKEN): ada, ivy (no conversations) or alice (whose own
-# row Message isn't offered on).
+# The stub's token picks the user (STUB_TOKEN): ada, ivy (no conversations) or carol (whose own
+# row Message isn't offered on). alice is an NMDC user, written to over room DMs (dm_nmdc.ari,
+# which this document doesn't load: Message isn't offered on her row here).
 #
 # The credential is txwtf, bound to the stub by the policy run.sh writes.
 meta: { name: sublevels messages test, min_libcvc: 4.0.14 }
@@ -51,8 +53,9 @@ functions: |
     (state-set-tree "sessions.site.dm.rows" rows)
     (state-set "sessions.site.dm.n" (str (length rows))))
 init: |
-  (state-set-tree "dms" (dict "rows" (list) "conv" (dict "id" "")
-                              "e2ee" (dict "line" "" "cmd" "" "id" "" "text" "")))
+  (state-set-tree "dms" (dict "rows" (list) "conv" (dict "id" "") "count" ""
+                              "e2ee" (dict "line" "" "cmd" "" "id" "" "text" "")
+                              "nrows" (list) "nunread" "0" "nrev" "0" "nmdc_ready" ""))
 on_tick: |
   (if (and (is-null (state-get "test.step")) (!= (state-get "args.instance") "") (= (data-status "hub") "ready"))
     (begin
@@ -120,7 +123,7 @@ windows:
         bind: test.notified
         visible_when: (= (state-get "args.news") "1")
       - text: "Messages menu"
-        bind: '(if (or (is-null (state-get "sessions.site.dm.count")) (= (state-get "sessions.site.dm.count") "")) "Messages" (string.join (list "Messages (" (state-get "sessions.site.dm.count") ")") ""))'
+        bind: '(if (or (is-null (state-get "dms.count")) (= (state-get "dms.count") "")) "Messages" (string.join (list "Messages (" (state-get "dms.count") ")") ""))'
       - type: tabs
         id: views
         bind: ui.view

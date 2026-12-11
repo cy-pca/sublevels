@@ -7,7 +7,8 @@
 #   (sl-me-name)          ask the relay for this client's name and claim it at the hub: me.name;
 #                         with the settings the hub keeps for this client id (a nick it chose)
 #   (sl-me-rename NAME)   take NAME: me.name, or why not in me.name_error
-#   (sl-me-hello)         say this is the sublevels app, for its label in NMDC (D18)
+#   (sl-me-hello)         say this is the sublevels app, for its label in NMDC (D18), and that
+#                         it reads room DMs once Messages has joined the room (DM2)
 #   (sl-me-link SITE CRED)  link this guest connection to the account signed in at SITE, whose
 #                         session the host holds as credential CRED (server/src/sublevels/links.py)
 #   (sl-me-unlink)        sign-out: a guest again
@@ -57,10 +58,13 @@ functions: |
   ; user list ("[sublevels]"). The hub keeps it by the name it knows this connection by (the one
   ; sl-me-name and sl-me-rename take there), so again after each rename, and on the app's whoami
   ; tick.
+  ; Once Messages has joined the room (dm_nmdc.ari's dms.nmdc_ready), it says it reads room DMs
+  ; ("dm"), so NMDC users' private messages reach it (DM2) rather than the bot's "can't receive".
   (defun sl-me-hello ()
     (if (= (sl-me-text (state-get "me.name")) "") (return #f))
-    (try (if (sl-me-key) (room-call "sublevels.hello" "sublevels" "" (sl-me-key))
-           (room-call "sublevels.hello" "sublevels" ""))
+    (set reads (if (= (sl-me-text (state-get "dms.nmdc_ready")) "1") "dm" ""))
+    (try (if (sl-me-key) (room-call "sublevels.hello" "sublevels" "" reads (sl-me-key))
+           (room-call "sublevels.hello" "sublevels" "" reads))
          (catch (e) #f)))
   (defun sl-me-link (site cred)
     (set r (try (room-call "sublevels.link_begin") (catch (e) #f)))

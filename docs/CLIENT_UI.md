@@ -161,7 +161,11 @@ and its logic as `functions:`, so the sublevels app, or another app, can mount i
      Encrypted conversations are a fragment of their own (`dm_e2ee.ari`, the host's `e2ee-*`
      verbs and nicotina's keys, natively); the page stages `dm_e2ee_web.ari` in its place, which
      says to open them in nicotina on a computer, so the page declares no verb it lacks.
-   - **DM2:** an NMDC user's private messages in the same list, marked as NMDC, over room DMs.
+   - **DM2 (built, for the libcvc release with transfix/libcvc#1807):** an NMDC user's private
+     messages in the same list, marked "· NMDC", over room DMs, for guests too
+     (`components/sublevels/dm_nmdc.ari`, a fragment for the room verbs it requires). Message on
+     an NMDC user's row (the hub's `via: "nmdc"`) opens one; the unread count on Views ›
+     Messages counts both kinds.
    - **DM3:** the hub bridges them to the TX.WTF conversation, so one person is one conversation
      (CU-D6 as amended by C-D5: merging is the hub's bridge, between the same two identities, not
      a guess from names). A conversation with an NMDC member is never encrypted.

@@ -61,7 +61,7 @@ phases.
 | NMDC and NMDC | `$To:` | works |
 | NMDC and a room user (cyprty) | room DMs through the bridge (P3 §5) | works in the bridge today; the TX.WTF conversation in DM3 |
 | an app user and an app or nicotina user, both signed in | the TX.WTF DM between their accounts (§4) | works (DM1): Message in the hub's Users tab, or the Messages tab |
-| NMDC and an app user | room DMs to the app's connection (P3 §5), shown in the same Messages list | DM2: waits on a libcvc release with the room and chat verbs on `relay:` documents (transfix/libcvc#1805, #1807); until then an honest bot answer |
+| NMDC and an app user | room DMs to the app's connection (P3 §5), shown in the same Messages list, guests included; Message on an NMDC user's row | DM2: built, and ships with the libcvc release that has the room and chat verbs on `relay:` documents (transfix/libcvc#1805, #1807); until then an honest bot answer |
 | NMDC and anyone, kept | the hub bridges `$To:` to and from the TX.WTF DM between the same two identities (CALLS.md §3: an NMDC guest gets one too) | DM3 |
 | an app user who joined the conference (§5) and anyone above | as a room user | follows from §5 |
 
@@ -114,5 +114,5 @@ encrypted. Since C-D5 they are *the* conversations, and NMDC private messages jo
 | cyprty's conference components, mountable on the shell's relay link | cy-pca/cyprty (IDENTITY I4) | cyprty componentization, libcvc shell mounts |
 | "Join the conference" in the app | sublevels | the row above |
 | TX.WTF DMs in the hub app (DM1) | sublevels | nothing: built |
-| app to NMDC private messages (DM2) | sublevels | a libcvc release with transfix/libcvc#1805 and #1807 |
+| app to NMDC private messages (DM2) | sublevels (built) | a libcvc release with transfix/libcvc#1805 and #1807, then sublevels' pins |
 | NMDC PMs bridged to TX.WTF DMs (DM3) | sublevels, TX.WTF's guests (cy-pca/txwtf#61) | DM2 |
