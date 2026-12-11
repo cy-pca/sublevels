@@ -1,6 +1,6 @@
 # DMs in the hub app (DM1 to DM4)
 
-Status: PROPOSED (2026-12-10), nothing built. Joe, 2026-12-10: "We need to support DMs in the
+Status: AGREED (Joe, 2026-12-11), nothing built; DM1 is starting. Joe, 2026-12-10: "We need to support DMs in the
 sublevels client." The target is D21's C-D5 ([CALLS.md](CALLS.md) §4): one set of DMs. In the
 sublevels and NMDC context, nicotina and TX.WTF DMs are the same conversations as sublevels DMs and
 NMDC private messages, and TX.WTF's conversations are the source of truth. This plan comes from a
@@ -65,7 +65,7 @@ transfix/libcvc 327c15a.
      refusals (`dms.guests`, blocks) into bot PMs.
    - **E2EE guard:** an encrypted conversation can't be bridged to NMDC, which is plaintext.
      TX.WTF refuses to encrypt a conversation with a bridged identity, or the hub tells the NMDC
-     side "this conversation is encrypted; read it in the app". Proposed: the first (Q2).
+     side "this conversation is encrypted; read it in the app". Decided: the first (Q2).
    - DM2's relay-memory history becomes the TX.WTF conversation.
 4. **DM4: later.**
    - Group DMs reaching NMDC as chatroom bots (CALLS.md §6).
@@ -79,6 +79,6 @@ first. DM2 follows the next libcvc release, and DM3 builds on both.
 
 - **Q1: NMDC PM history before DM3.** Proposed: relay memory only, as P3 §5 already says. The
   alternative waits for DM3 and skips DM2's stopgap.
-- **Q2: the E2EE guard.** Proposed: TX.WTF refuses to encrypt a conversation that has a bridged
-  (NMDC) member, and says why. The alternative lets it encrypt and has the hub tell the NMDC side
-  to read it in the app.
+- **Q2, decided (Joe, 2026-12-11): refuse to encrypt.** TX.WTF refuses to encrypt a
+  conversation that has a bridged (NMDC) member, and says why. The conversation stays readable on
+  both sides.
