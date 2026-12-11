@@ -759,6 +759,7 @@ jobs:
           for f in helpers:
               assert os.path.isfile(f) and filecmp.cmp(os.path.join(pkg, f), f, shallow=False), f"not staged: {f}"
           assert "--relay-credential" not in c["flags"], "the page joins as a guest (Joe, 2026-11-30)"
+          assert c["device_identity"] is True, "each browser its own client id (DM1's account)"
           assert "credential txwtf.thistledown.sublevels.net" in open("app.policy").read()
           print("web page:", len(c["preload"]), "documents preloaded; flags", c["flags"], "helpers", helpers)
           PY

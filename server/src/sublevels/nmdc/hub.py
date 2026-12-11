@@ -65,6 +65,7 @@ BOT_TAG = f"<sublevels V:{__version__},M:A,H:0/0/1,S:0>"  # the bot's client tag
 RECENT = 4096  # connections' rows kept in memory (Hub.recent)
 CHAT_KEEP = 100  # main-chat lines published for native clients (Hub.chat_log)
 CLIENT_ACCOUNT_TTL = 120.0  # seconds a relay client's account is kept unheard (Hub.note_client)
+ACCOUNT_CLIENTS = 8  # client ids one TX.WTF account may hold an account on at once
 
 
 def _size(n: int) -> str:
@@ -294,9 +295,12 @@ class Hub:
         self._ban_hits: dict[str, Window] = {}  # address -> refused-by-ban attempts
         self._native_chat: dict[str, Window] = {}  # principal id -> sublevels.say lines
         self.native_names: dict[str, str] = {}  # a guest principal id -> the name it chats as
-        # A relay client id -> (the TX.WTF user id its calls act as, when): its user row's
-        # ``account``, which the app's Message needs (note_client, DM1).
-        self.client_accounts: dict[str, tuple[str, float]] = {}
+        # A relay client id -> (the TX.WTF user id its calls act as, when, the one connection's
+        # pid): its user row's ``account``, which the app's Message needs (note_client, DM1).
+        self.client_accounts: dict[str, tuple[str, float, str]] = {}
+        self.registry = None  # the relay's tree, for its client registry (participants.Sync)
+        self._account_timer = None  # a re-publish when a row's account expires
+        self._relay_cids: set[str] = set()  # the relay participants' client ids, last read
         self.reserved = None  # reserved.ReservedNames: TX.WTF's usernames, no guest's (P2 §3)
         self.app_speakers: dict[str, str] = {}  # casefolded name -> name, of the app's speakers
         # D18: the relay's clients, listed to NMDC as users of the hub's writing (participants.py),
@@ -2277,6 +2281,12 @@ class Hub:
         NMDC user's nick wins over a relay client of the same name. The DC proxies (P5 §6) are
         listed with them, ahead of a relay client of the same name."""
         self._relay_participants = [p for p in got if not p.proxy]
+        # A client id gone from the registry takes its account with it (note_client).
+        cids = {p.client_id for p in self._relay_participants if p.client_id}
+        for cid in self._relay_cids - cids:
+            if self.client_accounts.pop(cid, None) is not None:
+                self._dirty()
+        self._relay_cids = cids
         if self.dc is not None:
             got = self.dc.participants() + self._relay_participants
         new: dict[str, Participant] = {}
@@ -2335,35 +2345,83 @@ class Hub:
         return {"ok": True, "label": label, "name": who}
 
     def note_client(self, client, principal: dict) -> None:
-        """Which TX.WTF account a relay client's calls act as, for its user row's ``account`` (DM1:
-        the app's Message opens a TX.WTF DM with it). ``client`` is the call's ``ctx.client``, the
-        relay's own record of the caller (libcvc 4.0.14, ID4c), never anything the caller says;
-        ``principal`` is who the call acts as (rpc.acting): a ``txwtf:`` account, signed in or
-        linked. Any other (a guest, a hub account) clears it, so a sign-out shows on the next
-        whoami, and so does a client not heard from for ``CLIENT_ACCOUNT_TTL`` seconds (the app
-        asks whoami every 30 s; libcvc tells the hub nothing when a connection closes)."""
+        """Which TX.WTF account a relay connection's calls act as, for its user row's ``account``
+        (DM1: the app's Message opens a TX.WTF DM with it). ``client`` is the call's ``ctx.client``,
+        the relay's record of the caller (libcvc 4.0.14, ID4c), and ``principal`` who the call acts
+        as (rpc.acting): a ``txwtf:`` account, signed in or linked.
+
+        A record is a device's (its client id), not a connection's, and it is an identifier, not a
+        credential: a device with no device id is hashed on its addresses, so every page behind
+        the site's proxy could share one, and one device may hold several connections. libcvc
+        4.0.14 doesn't say which connection made a call (transfix/libcvc#1653 would). So the hub
+        takes it only when the record is verified (its device proved its key) and has exactly one
+        open relay connection, which must then be the caller's, and keeps that connection's pid:
+        the row shows it only while it is still that connection and still the only one
+        (relay_account). Anything else (a guest, a hub account, two connections, an unverified
+        record) clears it. A sign-out shows on the next whoami, a quiet connection after
+        ``CLIENT_ACCOUNT_TTL`` seconds, and a record that leaves the registry at once."""
         from ..dc.storage import txwtf_user
+        from ..participants import connections
 
         cid = str(client.get("client_id") or "") if isinstance(client, dict) else ""
         if not cid:
             return
         uid = txwtf_user(principal)
-        now = self.clock()
+        pid = ""
+        if uid is not None and client.get("verified") in (True, 1, "1", "true") \
+                and self.registry is not None:
+            pids, verified = connections(self.registry, cid)
+            pid = pids[0] if verified and len(pids) == 1 else ""
         old = self.client_accounts.get(cid)
-        if uid is None:
+        if not pid:
             if self.client_accounts.pop(cid, None) is not None:
                 self._dirty()
             return
-        if old is None and len(self.client_accounts) >= 4096:
-            self.client_accounts.pop(next(iter(self.client_accounts)))
-        self.client_accounts[cid] = (str(uid), now)
-        if old is None or old[0] != str(uid) or now - old[1] > CLIENT_ACCOUNT_TTL:
+        now = self.clock()
+        account = str(uid)
+        if old is None and not self._room_for(cid, account, now):
+            return  # full: none here rather than someone else's dropped
+        self.client_accounts[cid] = (account, now, pid)
+        if old is None or old[0] != account or old[2] != pid or now - old[1] > CLIENT_ACCOUNT_TTL:
             self._dirty()
 
+    def _room_for(self, cid: str, account: str, now: float) -> bool:
+        """Whether client id ``cid`` may be noted: the expired entries go first, an account keeps
+        at most ``ACCOUNT_CLIENTS`` client ids (its oldest goes), and a full map takes no more."""
+        for c, (_, seen, _) in list(self.client_accounts.items()):
+            if now - seen > CLIENT_ACCOUNT_TTL:
+                del self.client_accounts[c]
+        mine = [c for c, e in self.client_accounts.items() if e[0] == account]
+        if len(mine) >= ACCOUNT_CLIENTS:
+            del self.client_accounts[min(mine, key=lambda c: self.client_accounts[c][1])]
+        return len(self.client_accounts) < 4096
+
+    def relay_account(self, p: Participant) -> str:
+        """The TX.WTF user id on relay participant ``p``'s row: noted from its own connection
+        (note_client), not expired, and that connection still the record's only one, verified."""
+        from ..participants import connections
+
+        got = self.client_accounts.get(p.client_id or "")
+        if got is None or self.registry is None:
+            return ""
+        account, seen, pid = got
+        if self.clock() - seen > CLIENT_ACCOUNT_TTL or pid != p.pid:
+            return ""
+        pids, verified = connections(self.registry, p.client_id)
+        return account if verified and pids == [pid] else ""
+
     def client_account(self, client_id: str) -> str:
-        """The TX.WTF user id a relay client's calls last acted as (note_client), or ""."""
+        """The TX.WTF user id last noted for a relay client id (note_client), unexpired, or ""."""
         got = self.client_accounts.get(client_id or "")
         return got[0] if got is not None and self.clock() - got[1] <= CLIENT_ACCOUNT_TTL else ""
+
+    def _accounts_expire(self) -> None:
+        self._account_timer = None
+        now = self.clock()
+        for c, (_, seen, _) in list(self.client_accounts.items()):
+            if now - seen > CLIENT_ACCOUNT_TTL:
+                del self.client_accounts[c]
+        self._dirty()
 
     def name_owned(self, name: str) -> bool:
         """Whether ``name`` is an account's (P2 §3): a hub account's, or a TX.WTF username."""
@@ -2463,7 +2521,16 @@ class Hub:
                          "mode": "P", "country": "", "tls": "", "op": "",
                          **tagged(p.label, p.version, "0", "1/0/0", self._participant_tag(p),
                                   "Ariadne"),
-                         **account(p.account or self.client_account(p.client_id))})
+                         **account(p.account or self.relay_account(p))})
+        # A relay row's account lapses CLIENT_ACCOUNT_TTL after its last whoami: publish again
+        # then, so it doesn't linger in the tree.
+        now = self.clock()
+        shown = [self.client_accounts[p.client_id][1] for p in self.participants.values()
+                 if not p.account and p.client_id in self.client_accounts
+                 and now - self.client_accounts[p.client_id][1] <= CLIENT_ACCOUNT_TTL]
+        if shown and self._account_timer is None:
+            wait = max(0.5, min(shown) + CLIENT_ACCOUNT_TTL - now + 0.5)
+            self._account_timer = self.call_later(wait, self._accounts_expire)
         share_total = sum((u.info.share if u.info else 0) for u in self.users.values())
         self.tree.set_tree(self.tree_path, {
             "name": self.config.name, "topic": self.topic, "bot": self.config.bot_nick,

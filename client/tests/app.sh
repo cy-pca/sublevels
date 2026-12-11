@@ -83,14 +83,16 @@ for backend in ftxui tvision; do
     pass "signed in, neither op nor admin ($backend): no Hub admin, no console"
   else fail "signed in, neither op nor admin ($backend)"; cat "$user"; fi
   # Messages (DM1): ada's TX.WTF DMs from the app's own session (nicotina's session.ari at
-  # sessions.site), nicotina's stub's three: grace's plaintext one, and charles's and mary's
-  # encrypted, which stay locked on a host with no key store.
+  # sessions.site), nicotina's stub's three: grace's plaintext one (its last message 09:10), and
+  # charles's and mary's encrypted, which stay locked on a host with no key store. (That stub has
+  # no .../participants, so they show as "user <id>" here; tests/run.sh checks the names.)
   msgs=$work/messages-$backend.txt
   (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
      --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
      --click Messages app.ari --instance "$stub" --fake_roles "user" >"$msgs" 2>&1) || true
-  if has "$msgs" "3 conversations" && has "$msgs" "grace" && has "$msgs" "charles" \
-     && has "$msgs" "· encrypted" && has "$msgs" "sublevels: encrypted messages: locked"; then
+  if has "$msgs" "3 conversations" && has "$msgs" "2026-10-31 09:10" && has "$msgs" "· encrypted" \
+     && has "$msgs" "Encrypted conversations stay locked here" \
+     && has "$msgs" "sublevels: encrypted messages: locked"; then
     pass "signed in ($backend): Messages lists the TX.WTF DMs from the app's own session"
   else fail "Messages, signed in ($backend)"; cat "$msgs"; fi
 done
@@ -233,7 +235,7 @@ guest "$work/guest.txt"
 if has "$work/guest.txt" "Hub connection: joined" && has "$work/guest.txt" "You are: guest-" \
    && has "$work/guest.txt" "[ Sign in ]" && has "$work/guest.txt" "ncuser" \
    && has "$work/guest.txt" "(*) Hub  ( ) Public hubs  ( ) Files  ( ) Messages" && has "$work/guest.txt" " Views " \
-   && has "$work/guest.txt" "Private messages aren't available in this client yet" \
+   && has "$work/guest.txt" "sublevels: encrypted messages: locked" \
    && ! grep -qF "waiting for credential" "$work/guest.txt" && ! grep -qF "Create an account" "$work/guest.txt" \
    && ! grep -qF "Hub admin" "$work/guest.txt" \
    && ! grep -qF "which this host does not provide" "$work/guest.txt"; then

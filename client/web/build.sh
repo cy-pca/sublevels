@@ -134,6 +134,10 @@ config = {
     "args": ["--catalog", "apps.json", "--open", "sublevels,nicotina"],
     "preload": ["app.policy"] + preload,
     "fullscreen_button": True,
+    # A device id and key of this browser's own (arigl-web keeps them in localStorage), which the
+    # relay pins: each browser its own client id. Without them every page behind the site's proxy
+    # hashes to one (ARISRV_IDENTITY 2.1), and the hub could tell no two apart (DM1's account).
+    "device_identity": True,
 }
 with open(f"{out}/ariadne.config.json", "w") as f:
     json.dump(config, f, indent=1)

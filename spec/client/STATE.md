@@ -96,8 +96,15 @@ conversations, from the session the app keeps with nicotina's `session.ari` at `
 | `sessions.site.dm.count` | the unread count, which Views › Messages shows |
 
 A user row's `account` (above) is the TX.WTF user id the hub publishes for a `txwtf:` principal
-only: a TX.WTF login over NMDC, a relay client whose own calls act as one (`ctx.client`), a DC
-proxy. It is left out for a guest and a hub account. The Users tab's Message takes it.
+only:
+- a TX.WTF login over NMDC;
+- a DC proxy;
+- a relay connection whose own whoami acts as one. It counts only when the relay's record of it
+  (`ctx.client`, a device's, not a connection's) is verified and has that one connection open
+  (docs/CLIENT_DMS.md, DM1 as built).
+
+It is left out for a guest and a hub account. Every relay client sees it, a signed-in user's
+guest-named row included. The Users tab's Message takes it.
 
 An NMDC conversation with a hub's user arrives over room DMs (P3 §5). The adapter shows it as
 source `nmdc`, with the NMDC nick that the bridge carries as `peer`, and no `[room]` prefix. Until

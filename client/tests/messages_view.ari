@@ -11,7 +11,10 @@
 #   --pick alice --message 1           ... and Message: the 1:1 with her made, Messages shown
 #   --news 1                           a new message while Messages isn't shown: a notification
 #   --with N                           the 1:1 with TX.WTF user N asked for (7 refuses DMs)
-#   --me_account N                     me.account (the hub's whoami): Message isn't offered for N
+#   --out 1                            no TX.WTF session (a guest): no Messages, no Message
+#
+# The stub's token picks the user (STUB_TOKEN): ada, ivy (no conversations) or alice (whose own
+# row Message isn't offered on).
 #
 # The credential is txwtf, bound to the stub by the policy run.sh writes.
 meta: { name: sublevels messages test, min_libcvc: 4.0.14 }
@@ -27,7 +30,7 @@ args:
   message: { type: string, default: "", help: "1: Message the picked user" }
   news: { type: string, default: "", help: "1: a new message from grace in 900 comes" }
   with: { type: string, default: "", help: "ask for the 1:1 with this TX.WTF user id" }
-  me_account: { type: string, default: "1", help: "me.account, the hub's word on who this is" }
+  out: { type: string, default: "", help: "1: the session stays out (a guest)" }
 data:
   hub: { uri: fixtures/hub_main.json, as: text }
 functions: |
@@ -56,7 +59,6 @@ on_tick: |
       (state-set "test.step" "1")
       (state-set-tree "sublevels.hubs.main" (json-parse (state-get "data.hub.text")))
       (state-set "view.main.tab" "Users")
-      (state-set "me.account" (state-get "args.me_account"))
       (state-set "sessions.site.site" (state-get "args.instance"))
       (state-set "sessions.site.host" "127.0.0.1")
       (state-set "sessions.site.cred" "txwtf")
@@ -70,10 +72,10 @@ on_tick: |
       (state-set "sessions.site.news.seq" "0")
       (state-set "sessions.site.news.items" "[]")
       (state-set "sessions.site.gen" "1")
-      (state-set "sessions.site.state" "in")
+      (state-set "sessions.site.state" (if (= (state-get "args.out") "1") "out" "in"))
       (state-set "ui.view" (state-get "args.view")))
     #f)
-  (if (and (= (state-get "test.step") "1") (!= (sl-dm-sget "dms.sig") ""))
+  (if (and (= (state-get "test.step") "1") (or (!= (sl-dm-sget "dms.sig") "") (= (state-get "args.out") "1")))
     (begin
       (state-set "test.step" "2")
       (if (!= (state-get "args.open") "")
@@ -99,7 +101,7 @@ on_tick: |
     (begin (state-set "sessions.site.cmd" "") (t-rows)
            (state-set "sessions.site.news.next" (str (+ 1 (int (if (= (sl-dm-sget "sessions.site.news.next") "") "0" (sl-dm-sget "sessions.site.news.next"))))))))
     #f)
-  (sl-dm-tick "sessions.site" (= (state-get "ui.view") "Messages"))
+  (sl-dm-tick "sessions.site" (= (state-get "ui.view") "Messages") #t)
   (if (and (= (state-get "args.news") "1") (has? "notify-list"))
     (begin
       (set l (notify-list 1))

@@ -25,8 +25,8 @@
 #   (sl-hub-message HUB ROWS)  Message (DM1): a TX.WTF DM with the picked user, whose row in ROWS
 #                           carries their TX.WTF account (the hub's `account`, for TX.WTF accounts
 #                           only), handed to the app's Messages (messages.ari: dms.cmd "with"),
-#                           which it shows (ui.view). Offered for a row with an account that isn't
-#                           this user's own (me.account, from sublevels.whoami).
+#                           which it shows (ui.view). Offered while the app's TX.WTF session
+#                           (sessions.site) is in, for a row with an account that isn't its own.
 #
 # The hub publishes the chat as ready lines (chat.lines) and the users as names (users.names), so
 # the view draws them with no program walking rows each frame.
@@ -83,9 +83,13 @@ functions: |
     (for i (range 0 (int (state-get rows)))
       (if (= (state-get (str-concat rows "." (str i) ".nick")) nick)
         (set account (state-get (str-concat rows "." (str i) ".account"))) #f))
+    (set out (str-concat "view." hub ".op_result"))
     (if (or (is-null account) (= account ""))
-      (return (state-set (str-concat "view." hub ".op_result")
-                         (str-concat (if (is-null nick) "nobody" nick) " has no TX.WTF account to write to."))))
+      (return (state-set out (str-concat (if (is-null nick) "nobody" nick) " has no TX.WTF account to write to."))))
+    (if (!= (state-get "sessions.site.state") "in")
+      (return (state-set out "Sign in to TX.WTF to write to them.")))
+    (if (= (int account) (int (state-get "sessions.site.me.id")))
+      (return (state-set out "That's you.")))
     (state-set "dms.arg" account)
     (state-set "dms.cmd" "with")
     (state-set "ui.view" "Messages")
@@ -172,7 +176,7 @@ units:
               items:
                 # DM1: a TX.WTF DM, with a user whose row has a TX.WTF account other than yours
                 - menu_item: Message
-                  visible_when: (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (not (is-null (state-get "me.account"))) (!= (state-get "me.account") "") (!= (state-get "view.{hub}.picked.account") (state-get "me.account")))
+                  visible_when: (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (= (state-get "sessions.site.state") "in") (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id"))))
                   on: (sl-hub-message "{hub}" "{root}.users.rows")
                 - menu_item: Info
                   on: (sl-hub-op "{hub}" "info" (list (state-get "view.{hub}.user")))
@@ -202,7 +206,7 @@ units:
                     bind: "view.{hub}.picked.address"
                     visible_when: (or (string.contains (str (state-get "me.roles")) "op") (string.contains (str (state-get "me.roles")) "admin"))
                   - button: Message
-                    visible_when: (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (not (is-null (state-get "me.account"))) (!= (state-get "me.account") "") (!= (state-get "view.{hub}.picked.account") (state-get "me.account")))
+                    visible_when: (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (= (state-get "sessions.site.state") "in") (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id"))))
                     on: (sl-hub-message "{hub}" "{root}.users.rows")
               - type: group
                 visible_when: (or (string.contains (str (state-get "me.roles")) "op") (string.contains (str (state-get "me.roles")) "admin"))

@@ -74,8 +74,9 @@ encrypted. Since C-D5 they are *the* conversations, and NMDC private messages jo
 - **The hub app** (DM1) reads and writes them in its Messages tab
   (`components/sublevels/messages.ari`), from the TX.WTF session it keeps with nicotina's
   `session.ari`, so it polls nothing of its own. Groups are shown as groups. A user row whose
-  principal is a TX.WTF account carries that account's id (`account`, from the hub), and Message
-  in the Users tab opens or starts the DM with it.
+  principal is a TX.WTF account carries that account's id (`account`, from the hub; a relay
+  row's only from a verified device's single connection, CLIENT_DMS.md), visible to every relay
+  client, and Message in the Users tab opens or starts the DM with it.
 - **Encrypted ones** are the host's (the `e2ee-*` verbs, with `--e2ee-store`): natively the hub app
   reads and writes them with the keys nicotina keeps on that device (`bin/sublevels-client` passes
   nicotina's store); a browser keeps no keys yet, so the page says to open them in nicotina on a

@@ -6,8 +6,9 @@
 # sessions.site in the app; COMPONENTS.md 3.2): S.dm.rows, the conversations it polls (id, peer_id,
 # last_message_at, encrypted), S.dm.unread ("12;30") and S.dm.count, and S.news.items for what is
 # new. So it polls nothing itself: it asks TX.WTF only for what the session doesn't keep (who a
-# conversation is with, a group's name and members, a thread's messages) and only when a
-# conversation is new to it or opened. Its own state is under dms.*.
+# conversation is with, a group's name, its members: GET .../participants, which any member may
+# read; a thread's messages) and only when a conversation is new to it or opened. Its own state is
+# under dms.*.
 #
 # End-to-end encrypted conversations are the host's (the e2ee-* verbs, with --e2ee-store): the
 # fragment dm_e2ee.ari opens and seals them, which the app loads beside its session (a fragment has
@@ -18,10 +19,11 @@
 #   sl_messages_view   the conversations (a table: unread mark, who, last message) and the thread
 #                      shown beside them, with its box to write in (args id, session: S)
 # Functions:
-#   (sl-dm-tick S SHOWN)   from the app's on_tick, SHOWN when the Messages tab is the one shown:
-#                          the list again when the session's conversations change, what's new
-#                          (a notification for a new message while the tab isn't shown, the
-#                          thread again when it's the one open), then one command off dms.cmd
+#   (sl-dm-tick S SHOWN TELL)  from the app's on_tick, SHOWN when the Messages tab is the one
+#                          shown: the list again when the session's conversations change, what's
+#                          new (the thread again when it's the one open; with TELL, a
+#                          notification for one while the tab isn't shown: not in the shell,
+#                          whose nicotina app notifies the same DMs), then one command off dms.cmd
 #   dms.cmd, dms.arg       what a widget asks for: open (dms.arg a conversation id), send
 #                          (dms.send its text), refresh, with (dms.arg a TX.WTF user id: the 1:1
 #                          with them, made if need be; hub.ari's Message), back
@@ -79,25 +81,23 @@ functions: |
     (for x (sl-dm-ids (str-concat S ".dm.unread")) (if (= x id) (set yes #t) #f))
     yes)
 
-  ; Someone on TX.WTF: {username name}, asked once a run (GET /user/profile/ID), kept at dms.who.
-  (defun sl-dm-who (S id)
+  ; Someone in conversation CONV: {username name}, from its participants (sl-dm-members), which
+  ; any member may read. Not GET /user/profile/ID: that needs UserListRead or a shared group, and
+  ; counts a view. "" for one not known (shown as "user ID").
+  (defun sl-dm-who (S id conv)
     (set id (sl-dm-id id))
     (set k (str-concat "dms.who." id))
-    (if (!= (sl-dm-sget (str-concat k ".username")) "")
-      (return (dict "username" (sl-dm-sget (str-concat k ".username")) "name" (sl-dm-sget (str-concat k ".name")))))
-    (if (= id "") (return (dict "username" "someone" "name" "")))
-    (set r (sl-dm-get S (str-concat "/user/profile/" id) (dict)))
-    (if (not (sl-dm-ok? r)) (return (dict "username" (str-concat "user " id) "name" "")))
-    (set p (sl-dm-json r))
-    (set w (dict "username" (sl-dm-text (sl-dm-opt p "username" (str-concat "user " id)))
-                 "name" (sl-dm-text (sl-dm-opt p "name" ""))))
-    (state-set-tree k w)
-    w)
-  (defun sl-dm-person (S id)
-    (set w (sl-dm-who S id))
+    (if (and (= (sl-dm-sget (str-concat k ".username")) "") (!= id "") (!= (sl-dm-id conv) ""))
+      (sl-dm-members S (sl-dm-id conv)) #f)
+    (dict "username" (sl-dm-sget (str-concat k ".username")) "name" (sl-dm-sget (str-concat k ".name"))))
+  (defun sl-dm-handle (S id conv)
+    (set u (get-attr (sl-dm-who S id conv) "username"))
+    (if (= u "") (if (= (sl-dm-id id) "") "someone" (str-concat "user " (sl-dm-id id))) u))
+  (defun sl-dm-person (S id conv)
+    (set w (sl-dm-who S id conv))
     (set name (get-attr w "name"))
-    (str-concat (get-attr w "username") (if (or (= name "") (= name (get-attr w "username"))) ""
-                                            (str-concat " (" name ")"))))
+    (str-concat (sl-dm-handle S id conv)
+                (if (or (= name "") (= name (get-attr w "username"))) "" (str-concat " (" name ")"))))
   ; What the session's rows don't say: whether each conversation is a group, its name, the other
   ; person in a 1:1 (GET /social/dm/conversations, once a conversation is new here). dms.convs.<id>.
   (defun sl-dm-learn (S)
@@ -120,11 +120,12 @@ functions: |
     (state-set (str-concat k ".peer") (if (= p1 me) p2 p1))
     (state-set (str-concat k ".encrypted") (if (sl-dm-opt c "is_encrypted" #f) "1" ""))
     id)
-  ; A group's other members, by username (GET .../participants, once a run), their names kept at
-  ; dms.who for its thread's lines.
+  ; A conversation's other members, by username (GET .../participants, once a run, a failure
+  ; too): each one's name kept at dms.who for the list, its thread's lines and the fragment.
   (defun sl-dm-members (S id)
     (set k (str-concat "dms.convs." id ".members"))
     (if (state-exists k) (return (sl-dm-sget k)))
+    (state-set k "")
     (set r (sl-dm-get S (str-concat "/social/dm/conversations/" id "/participants") (dict)))
     (if (not (sl-dm-ok? r)) (return ""))
     (set l (sl-dm-json r))
@@ -149,7 +150,7 @@ functions: |
         (set name (sl-dm-sget (str-concat "dms.convs." id ".name")))
         (set m (sl-dm-members S id))
         (str-concat "Group: " (if (= name "") "(no name)" name) (if (= m "") "" (str-concat " (" m ")"))))
-      (sl-dm-person S peer)))
+      (sl-dm-person S peer id)))
 
   ; The list (dms.rows) from the session's conversations, the latest first as it keeps them.
   (defun sl-dm-list (S)
@@ -200,17 +201,22 @@ functions: |
     (state-set "dms.error" "")
     (state-set-tree "dms.conv"
       (dict "id" id "peer" peer "group" (if group "1" "") "encrypted" (if enc "1" "")
-            "username" (if group "" (get-attr (sl-dm-who S peer) "username"))
+            "username" (if group "" (get-attr (sl-dm-who S peer id) "username"))
             "title" title "can_send" "" "note" ""
             "sub" (if enc "End-to-end encrypted: the server sees ciphertext only."
                     "Not encrypted: the server can read these messages.")))
+    ; Read (sl-dm-read) only once its messages were shown: a plaintext one loaded here; an
+    ; encrypted one when the fragment opened it (dms.e2ee.read), not while it stays locked.
     (if enc
       (begin (state-set "dms.thread" "Opening the encrypted conversation...")
              (state-set "dms.e2ee.id" id)
              (state-set "dms.e2ee.cmd" "open"))
-      (sl-dm-plain S id))
-    (sl-dm-read S id (if (= row "") "" (sl-dm-sget (str-concat row ".last_message_at"))))
+      (if (sl-dm-plain S id) (sl-dm-read S id (sl-dm-lm S id)) #f))
     #t)
+  ; Conversation ID's last message's time, as the session last saw it, or "".
+  (defun sl-dm-lm (S id)
+    (set row (sl-dm-row S id))
+    (if (= row "") "" (sl-dm-sget (str-concat row ".last_message_at"))))
   ; The session's row for conversation ID ("S.dm.rows.N"), or "".
   (defun sl-dm-row (S id)
     (set n (try (int (sl-dm-sget (str-concat S ".dm.rows"))) (catch (e) 0)))
@@ -234,7 +240,7 @@ functions: |
     (set out (list))
     (for m (collections.reverse msgs)
       (set sid (sl-dm-id (sl-dm-opt m "sender_id" "")))
-      (set out (sl-dm-lines out (if (= sid me) "you" (get-attr (sl-dm-who S sid) "username"))
+      (set out (sl-dm-lines out (if (= sid me) "you" (sl-dm-handle S sid id))
                             (sl-dm-opt m "created_at" "")
                             (if (sl-dm-opt m "is_locked" #f) "(locked: a paid message)" (sl-dm-opt m "content" "")))))
     (state-set "dms.thread" (if (= (length out) 0) "No messages yet." (string.join out "\n")))
@@ -287,7 +293,7 @@ functions: |
   ; What the session found new (S.news.items after dms.news_seq): a message in the conversation
   ; shown, shown again and read; one while the tab isn't shown, a notification whose click opens
   ; it. The first look takes the queue as it is (nothing older is notified).
-  (defun sl-dm-news (S shown)
+  (defun sl-dm-news (S shown tell)
     (set seq (try (int (sl-dm-sget (str-concat S ".news.seq"))) (catch (e) 0)))
     (set had (sl-dm-sget "dms.news_seq"))
     (state-set "dms.news_seq" (str seq))
@@ -299,17 +305,17 @@ functions: |
     (if (!= (type-of items) "list") (return #f))
     (for it items
       (if (and (> (try (int (sl-dm-opt it "seq" 0)) (catch (e) 0)) seen) (= (sl-dm-opt it "kind" "") "dm"))
-        (sl-dm-news-item S it shown) #f))
+        (sl-dm-news-item S it shown tell) #f))
     #t)
-  (defun sl-dm-news-item (S it shown)
+  (defun sl-dm-news-item (S it shown tell)
     (set id (sl-dm-id (sl-dm-opt it "conversation" "")))
     (if (= id "") (return #f))
     (if shown
       (if (= (sl-dm-sget "dms.conv.id") id) (sl-dm-open S id) #f)
-      (sl-dm-notify S it id)))
+      (if tell (sl-dm-notify S it id) #f)))
   (defun sl-dm-notify (S it id)
     (if (not (has? "notify")) (return #f))
-    (set who (get-attr (sl-dm-who S (sl-dm-opt it "sender_id" "")) "username"))
+    (set who (sl-dm-handle S (sl-dm-opt it "sender_id" "") id))
     (set where (if (sl-dm-group? S id (sl-dm-sget (str-concat "dms.convs." id ".peer")))
                  (str-concat " in " (sl-dm-title S id "")) ""))
     (set n (notify (str-concat "Message from " who where
@@ -324,7 +330,7 @@ functions: |
 
   (defun sl-dm-run (S cmd)
     (if (= cmd "open") (sl-dm-open S (sl-dm-sget "dms.arg")) #f)
-    (if (= cmd "send") (sl-dm-send S (sl-dm-sget "dms.send")) #f)
+    (if (= cmd "send") (begin (set txt (sl-dm-sget "dms.send")) (state-set "dms.send" "") (sl-dm-send S txt)) #f)
     (if (= cmd "with") (sl-dm-with S (sl-dm-sget "dms.arg")) #f)
     (if (= cmd "back") (begin (state-set-tree "dms.conv" (dict "id" "")) (state-set "dms.thread" "")) #f)
     (if (= cmd "refresh")
@@ -339,19 +345,32 @@ functions: |
     (state-set "dms.sig" "")
     (state-set "dms.news_seq" "")
     (state-set "dms.cmd" "")
+    (state-set "dms.arg" "")
+    (state-set "dms.send" "")
     (state-set "dms.thread" "")
     (state-set "dms.error" "")
     (state-set "dms.draft" "")
+    (state-set "dms.e2ee.cmd" "")
+    (state-set "dms.e2ee.id" "")
+    (state-set "dms.e2ee.text" "")
+    (state-set "dms.e2ee.read" "")
+    (state-set-tree "dms.feed" (dict))
     (state-set-tree "dms.rows" (list))
     (state-set-tree "dms.conv" (dict "id" ""))
     (state-set-tree "dms.convs" (dict))
     (state-set-tree "dms.who" (dict))
     #t)
-  (defun sl-dm-tick (S shown)
-    (if (!= (sl-dm-sget (str-concat S ".state")) "in") (return (sl-dm-reset)))
+  (defun sl-dm-tick (S shown tell)
+    (if (!= (sl-dm-sget (str-concat S ".state")) "in")
+      (begin (if (!= (sl-dm-sget "dms.cmd") "") (state-set "dms.cmd" "") #f)  ; nothing waits
+             (return (sl-dm-reset))))
     (if (= (sl-dm-sget "dms.in") "") (state-set "dms.in" "1") #f)
     (if (= (sl-dm-sget (str-concat S ".busy")) "1") (return #f))  ; its rows are being written
-    (sl-dm-news S shown)
+    (sl-dm-news S shown tell)
+    (if (!= (sl-dm-sget "dms.e2ee.read") "")
+      (begin (set rid (sl-dm-id (sl-dm-sget "dms.e2ee.read"))) (state-set "dms.e2ee.read" "")
+             (if (!= rid "") (sl-dm-read S rid (sl-dm-lm S rid)) #f))
+      #f)
     ; the session's conversations changed: a look (news.next moves on each), a sign-in (gen), the
     ; unread ones, or something here (dms.rev)
     (set sig (string.join (list (sl-dm-sget (str-concat S ".me.id")) (sl-dm-sget (str-concat S ".gen"))

@@ -134,17 +134,21 @@ mkdir -p "$work/page"
 cp -r "$client/components" "$work/page/"
 cp "$work/page/components/sublevels/dm_e2ee_web.ari" "$work/page/components/sublevels/dm_e2ee.ari"
 dm_checks=(
-  "the list, one unread|ada|--unread 900|3 conversations, 1 unread|● grace (Grace Hopper)|Group: Engine crew (grace, charles)|charles (Charles Babbage)|· encrypted|Messages (1)|read here, with this device's keys"
+  "the list, one unread|ada|--unread 900|4 conversations, 1 unread|● grace (Grace Hopper)|Group: Engine crew (grace, charles)|charles (Charles Babbage)|mary (Mary Somerville)|· encrypted|Messages (1)|read here, with this device's keys"
   "no conversations|ivy||No conversations yet: Message someone from the hub's Users tab."
   "a thread, read|ada|--unread 900 --open 900|grace (Grace Hopper)|Not encrypted: the server can read these messages.|2026-10-31 08:58  grace|Ada, did you see Charles's engine post?|2026-10-31 09:02  you|Message:|!1 unread|!Messages (1)"
   "a group, as a group|ada|--open 905|Group: Engine crew (grace, charles)|2026-10-30 17:00  charles|The mill turns again.|2026-10-30 17:05  grace"
   "encrypted, no keys on this device|ada|--open 901|End-to-end encrypted: the server sees ciphertext only.|This device has no encryption keys|nicotina makes them|!Message:"
+  "encrypted, keys here: another device's messages|ada|--open 901|2026-10-29 12:00  charles|2026-10-29 12:05  you|(sent from another device: its text is there)|Its session is on another device: write from there.|!Message:"
+  "encrypted, keys here: an empty one|ada|--open 902|mary (Mary Somerville)|End-to-end encrypted|No messages yet.|Message:"
   "encrypted, the page|ada|--open 901|These messages are end-to-end encrypted|a browser keeps no keys yet|in nicotina on your computer.|Encrypted conversations stay locked in a browser|!Message:"
   "a new message while Messages isn't shown: a notification|ada|--view Hub --news 1|Notified: Message from grace: Thursday at noon, then?|Messages (1)"
   "Message offered on a TX.WTF account's row|ada|--view Hub --pick alice|User: alice|[ Message ]"
   "no Message for a guest's row|ada|--view Hub --pick bob|User: bob|![ Message ]"
-  "no Message for your own row|ada|--view Hub --pick alice --me_account 5|User: alice|![ Message ]"
-  "Message: the 1:1 made and shown|ada|--view Hub --pick alice --message 1|4 conversations|alice (Alice Ball)|No messages yet.|Message:"
+  "no Message for your own row|alice|--view Hub --pick alice|User: alice|![ Message ]"
+  "no TX.WTF session: no Message|ada|--view Hub --pick alice --out 1|User: alice|![ Message ]"
+  "no TX.WTF session: no Messages|ada|--out 1|Sign in to TX.WTF for your messages|!conversation"
+  "Message: the 1:1 made and shown|ada|--view Hub --pick alice --message 1|5 conversations|alice (Alice Ball)|No messages yet.|Message:"
   "a user who refuses DMs|ada|--with 7|Couldn't start the conversation: This user doesn't take direct messages (HTTP 403)"
 )
 for backend in ftxui tvision; do
@@ -152,8 +156,15 @@ for backend in ftxui tvision; do
     IFS='|' read -r what user args rest <<<"$c"
     curl -fsS -o /dev/null -X POST "$dm_url/stub/reset"
     out=$work/dm-$backend-$(printf '%s' "$what" | tr -c 'A-Za-z0-9' _).txt
-    dir=$client keys=(--e2ee-store "$work/e2ee-$backend-${#what}-$RANDOM")
+    store=$work/e2ee-$backend-$(printf '%s' "$what" | tr -c 'A-Za-z0-9' _)
+    dir=$client keys=(--e2ee-store "$store")
     [[ "$what" == *"the page"* ]] && dir=$work/page keys=()
+    # keys here: ada's identity in the case's store, its key published at the stub (as nicotina
+    # would): the tab reads with them and makes none
+    if [[ "$what" == *"keys here"* ]] && ! "$ari" test --e2ee-store "$store" --net-policy "$work/dm.policy" \
+         --set "test.stub=$dm_url" "$here/e2ee_keys.ari" >"$out.keys" 2>&1; then
+      fail "$backend: Messages, $what: the keys"; cat "$out.keys"; continue
+    fi
     # shellcheck disable=SC2086  # ARGS are words
     (cd "$here" && STUB_TOKEN="stub-dm-token-for-$user" "$ari" snapshot --backend "$backend" \
        --net-policy "$work/dm.policy" --credential-env txwtf=STUB_TOKEN --component-path "$dir" \
@@ -170,11 +181,18 @@ for backend in ftxui tvision; do
     else fail "$backend: Messages, $what: missing ${missing[*]}"; cat "$out"; fi
   done
 done
-# Message asked TX.WTF for the 1:1 with alice's account (her row's, 5); nobody was sent a token
-# but the stub.
-if grep -q '"path": "/social/dm/conversations", "query": "other_user_id=5", "user": "ada"' "$work/dm-stub.log"; then
-  pass "Message: POST /social/dm/conversations?other_user_id=5, as the signed-in user"
-else fail "Message: no POST for alice's account"; tail -20 "$work/dm-stub.log"; fi
+# What the tab asked TX.WTF, across the cases: Message asked for the 1:1 with alice's account (her
+# row's, 5) as the signed-in user; names came from each conversation's participants, never
+# /user/profile (UserListRead, and a view counted); no key was ever made or published; and an
+# encrypted conversation that stayed locked (901) was never marked read, while one opened was (902).
+log=$work/dm-stub.log
+if grep -q '"path": "/social/dm/conversations", "query": "other_user_id=5", "user": "ada"' "$log" \
+   && grep -q '"path": "/social/dm/conversations/905/participants"' "$log" \
+   && ! grep -q '"path": "/user/profile' "$log" && ! grep -q '"path": "/e2ee/keys", \|"path": "/e2ee/keys/one-time"' "$log" \
+   && ! grep -q '"path": "/social/dm/conversations/901/read"' "$log" \
+   && grep -q '"path": "/social/dm/conversations/902/read"' "$log"; then
+  pass "Messages asked TX.WTF only for what it should: Message's POST, participants, no profile, no keys made, no read of a locked conversation"
+else fail "Messages' requests"; grep -E 'other_user_id|/user/profile|/e2ee/keys|/read' "$log" | head -20; fi
 kill "$dm_stub" 2>/dev/null; wait "$dm_stub" 2>/dev/null
 
 # The op's view: the same console, read-only where the server owns the setting.

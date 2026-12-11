@@ -116,7 +116,6 @@ init: |
   (state-set "me.event_seq" "")
   (state-set "me.link_count" "0")
   (state-set "me.admin" "")
-  (state-set "me.account" "")
   ; Messages (messages.ari): its state, which dm_e2ee.ari's link needs before it writes through it
   (state-set-tree "dms" (dict "rows" (list) "conv" (dict "id" "")
                               "e2ee" (dict "line" "" "cmd" "" "id" "" "text" "")))
@@ -157,7 +156,6 @@ on_tick: |
             (if (= (state-get "me.name") "") (sl-me-name) #f)
             (state-set "me.name" (sl-me-text (get-attr who "name"))))
           (state-set "me.roles" (string.join (get-attr who "roles") ", "))
-          (state-set "me.account" (sl-me-text (get-attr who "account")))
           (sl-me-hello)
           (sl-files-whoami who)
           (state-set "me.admin" (if (sl-app-admin? (get-attr who "roles")) "1" ""))))))
@@ -196,9 +194,9 @@ on_tick: |
     (sl-files-prefs-load) #f)
   ; Files: a fresh search's results, and the download queue, while the view is open.
   (sl-files-tick)
-  ; Messages: the session's conversations, what's new (a notification unless the tab shows), and
-  ; what its widgets asked for.
-  (sl-dm-tick "sessions.site" (= (state-get "ui.view") "Messages"))
+  ; Messages: the session's conversations, what's new, and what its widgets asked for. A
+  ; notification for a new DM only alone: in the shell nicotina's app posts the same one.
+  (sl-dm-tick "sessions.site" (= (state-get "ui.view") "Messages") (!= (state-get "cfg.shell") "1"))
 
 # The layout (CLIENT_UI §8.5, LAYOUT §1): one central window shows one view at a time. The views
 # (the hub, Public hubs, Files, Messages) are tabs at ui.view, switched there, from the header's buttons,

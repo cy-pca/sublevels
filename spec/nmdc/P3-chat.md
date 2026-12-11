@@ -119,7 +119,9 @@ built (P2 §2).
   second store:
   - **DM1 (built):** the app shows and writes the signed-in user's TX.WTF DMs (its Messages tab),
     and the hub publishes each TX.WTF account's id on its user row (`account`) for the app's
-    Message. NMDC users aren't in them yet.
+    Message. That id is visible to every relay client, so it ties a signed-in user's row (even a
+    guest-named one) to their TX.WTF account. A relay row has it only from a verified device's
+    single connection (docs/CLIENT_DMS.md). NMDC users aren't in them yet.
   - **DM2:** the room DMs above, once a libcvc release carries #1805 and #1807, in the same
     Messages list, marked as NMDC users; the hub routes an NMDC user's PM to `sublevels` and
     `nicotina` participants too, not only `cyprty`. History stays in the app until DM3.

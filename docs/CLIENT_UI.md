@@ -153,9 +153,11 @@ and its logic as `functions:`, so the sublevels app, or another app, can mount i
      the session the app keeps with nicotina's `session.ari` (`sessions.site.dm.*`, so it polls
      nothing of its own): the list with unread marks and their count on Views › Messages, a thread
      with its box to write in, read marks sent back, and groups shown as groups. A new message
-     while the tab isn't shown is a notification (`notify`). The Users tab's Message (its context
-     menu, and the picked-user pane) opens or starts the 1:1 with a user whose row carries a TX.WTF
-     account (`account`, published by the hub for `txwtf:` principals only), never for yourself.
+     while the tab isn't shown is a notification (`notify`) when the app runs alone; in the shell
+     nicotina's app notifies it. The Users tab's Message (its context menu, and the picked-user
+     pane) opens or starts the 1:1 with a user whose row carries a TX.WTF account (`account`,
+     published by the hub for `txwtf:` principals only, a relay row's from a verified device's
+     single connection), while signed in to TX.WTF and never for yourself.
      Encrypted conversations are a fragment of their own (`dm_e2ee.ari`, the host's `e2ee-*`
      verbs and nicotina's keys, natively); the page stages `dm_e2ee_web.ari` in its place, which
      says to open them in nicotina on a computer, so the page declares no verb it lacks.

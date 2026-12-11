@@ -12,9 +12,10 @@
 # The host makes dms.* first, dms.e2ee.line "" among it (app.ari's init): a link to a key that
 # isn't there yet can't be written through. messages.ari hands it a conversation: dms.e2ee.cmd
 # "open" (dms.e2ee.id), or "send" (and dms.e2ee.text). It writes the thread (dms.thread), whether a
-# message can be written (dms.conv.can_send, dms.conv.note), any error (dms.error), and a line on
-# what this host does with encrypted conversations (dms.e2ee.line, printed once as "sublevels:
-# encrypted messages: ...").
+# message can be written (dms.conv.can_send, dms.conv.note), any error (dms.error), the
+# conversation once something in it could be read here (dms.e2ee.read: messages.ari marks it read
+# then, never while it stays locked), and a line on what this host does with encrypted
+# conversations (dms.e2ee.line, printed once as "sublevels: encrypted messages: ...").
 #
 # It reads and writes with the keys the store holds, and never makes, publishes, backs up or
 # replaces them: nicotina does that (its Messages' keys), in one place. A browser keeps no keys yet,
@@ -120,10 +121,12 @@ functions: |
     (set h (dk-handle))
     (set me (dk-sget "session.me.id"))
     (set out (list))
+    (set opened 0)
     ; oldest first: a ratchet opens them in the order they were sent
     (for m (collections.reverse msgs)
       (set o (e2ee-open h id m))
       (set st (dk-text (get-attr o "status")))
+      (if (get-attr o "ok") (set opened (+ opened 1)) #f)
       (set sid (dk-text (dk-opt m "sender_id" "")))
       (set out (append out (str-concat (dk-when (dk-opt m "created_at" "")) "  " (if (= sid me) "you" (dk-who sid)))))
       (set out (append out (str-concat "  "
@@ -139,19 +142,24 @@ functions: |
       (if (or (e2ee-session? h id) (= (length msgs) 0))
         (state-set "dms.conv.can_send" "1")
         (state-set "dms.conv.note" "Its session is on another device: write from there.")))
+    ; read (messages.ari's sl-dm-read) only when something here could be read
+    (if (or (= (length msgs) 0) (> opened 0)) (state-set "dms.e2ee.read" id) #f)
     (dk-show (if (= (length out) 0) (list "No messages yet.") out)))
   ; Seal dms.e2ee.text for the conversation's other person, then post it.
   (defun dk-send (id txt)
+    (state-set "dms.e2ee.text" "")  ; the plaintext stays in state no longer than this
     (if (= (dk-sget "dms.conv.group") "1")
       (return (state-set "dms.error" "Writing in an encrypted group isn't in the hub app yet.")))
     (if (not (dk-here)) (return (state-set "dms.error" (str-concat "Not sent: " (dk-why)))))
     (set h (dk-handle))
     (set peer (try (int (dk-sget "dms.conv.peer")) (catch (e) 0)))
     (if (= peer 0) (return (state-set "dms.error" "Not sent: who this conversation is with isn't known.")))
+    (set user (dk-sget "dms.conv.username"))
     (set s (e2ee-seal h id peer txt))
+    (if (and (get-attr s "need_bundle") (= user ""))
+      (return (state-set "dms.error" "Not sent: their username isn't known here, to fetch their keys.")) #f)
     (if (get-attr s "need_bundle")
       (begin
-        (set user (dk-sget "dms.conv.username"))
         (set b (dk-get (str-concat "/e2ee/keys/" user) (dict)))
         (set s (if (dk-ok? b) (e2ee-seal h id peer txt (dk-json b))
                  (dict "ok" #f "error" (if (= (dk-status b) 409) (str-concat user " has no encryption keys yet")
@@ -163,7 +171,6 @@ functions: |
     (if (not (dk-ok? r)) (return (state-set "dms.error" (str-concat "Couldn't send it (HTTP " (str (dk-status r)) ")."))))
     (e2ee-sent h (int (dk-opt (dk-json r) "id" 0)) txt)
     (state-set "dms.draft" "")
-    (state-set "dms.e2ee.text" "")
     (state-set "dms.error" "")
     (dk-open id))
   (defun dk-line ()

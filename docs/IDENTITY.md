@@ -258,7 +258,7 @@ by all three parts:
 | Who | Their guest id is made from | Stable across |
 |---|---|---|
 | a native client (the sublevels app, cyprty in `arigl`, `ari`) | the device id: OS machine id, host name and OS user, scoped to the relay | reconnects, restarts of the client, new networks (addresses aren't hashed in, ARISRV D1) |
-| a browser page | the random device id it keeps in `localStorage` | reconnects, until site data is cleared |
+| a browser page | the random device id it keeps in `localStorage` (arigl-web's `device_identity`, which client/web/build.sh sets since DM1; before that every page behind the site's proxy fell back to one address hash) | reconnects, until site data is cleared |
 | a vanilla NMDC client, or a page with no storage | the fallback: its public and local addresses | reconnects from the same addresses |
 | a TX.WTF guest over HTTP (T5) | the same fallback, from the request's address, with the local address empty (as a browser sends it) | requests from the same address |
 

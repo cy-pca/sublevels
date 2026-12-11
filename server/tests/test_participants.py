@@ -14,11 +14,14 @@ class Registry:
     def __init__(self):
         self.nodes: dict[str, str] = {}
 
-    def client(self, cid, name, *, active=True, conns=(), kind="unknown"):
+    def client(self, cid, name, *, active=True, conns=(), kind="unknown", verified=False):
         base = f"arisrv.clients.{cid}"
+        for k in [k for k in self.nodes if k.startswith(base + ".")]:
+            del self.nodes[k]
         self.nodes[f"{base}.active"] = "1" if active else "0"
         self.nodes[f"{base}.username"] = name
         self.nodes[f"{base}.kind"] = kind
+        self.nodes[f"{base}.verified"] = "1" if verified else "0"
         for i, c in enumerate(conns, 1):
             for k, v in {"active": "1", "pid": "", "transport": "grpc", "engine": "0",
                          "version": "", **c}.items():
@@ -312,49 +315,128 @@ def rows_of(tree):
     return {r["nick"]: r for r in users["rows"]}
 
 
-def test_a_relay_row_carries_the_txwtf_account_its_own_calls_act_as():
-    """The account comes from the relay's record of the caller (ctx.client), keyed by client id:
-    signed in, or linked (``via``). A guest's or a hub account's calls clear it."""
+def accounts(tree):
+    return {n: r.get("account", "") for n, r in rows_of(tree).items() if n != "sublevels"}
+
+
+def relay(*clients):
+    """A hub reading a registry of CLIENTS (cid, name, pids, verified), synced once."""
+    r = Registry()
+    for cid, name, pids, verified in clients:
+        r.client(cid, name, conns=[{"pid": pid} for pid in pids], verified=verified)
     tree = Tree()
     w = World(HubConfig(), tree=tree)
-    w.hub.set_participants([Participant("ada", "ari_1", "sublevels", client_id="c1"),
-                            Participant("guest-0c3d", "ari_2", "sublevels", client_id="c2"),
-                            Participant("linked", "ari_3", "sublevels", client_id="c3"),
-                            Participant("hubby", "ari_4", "sublevels", client_id="c4")])
-    w.hub.note_client({"client_id": "c1"}, {"id": "txwtf:7", "account": "7", "name": "ada"})
-    w.hub.note_client({"client_id": "c2"}, {"id": "guest:grpc:127.0.0.1:5000"})
-    w.hub.note_client({"client_id": "c3"}, {"id": "txwtf:9", "account": "9", "name": "bea",
-                                            "via": "guest:ws:127.0.0.1:6000"})
-    w.hub.note_client({"client_id": "c4"}, {"id": "account:Hubby", "account": "Hubby"})
+    sync = Sync(w.hub, r, "standup", w.clock.call_later)
+    sync.step()
+    return w, r, sync, tree
+
+
+def seen(cid, verified=True):
+    """A call's ctx.client, as libcvc 4.0.14 fills it."""
+    return {"client_id": cid, "username": "", "verified": verified}
+
+
+def test_a_relay_row_carries_the_txwtf_account_its_own_connection_acts_as():
+    """Signed in, or linked (``via``): the record's one open connection, its device verified.
+    A guest's or a hub account's calls clear it."""
+    w, r, sync, tree = relay(("c1", "ada", ["ari_1"], True), ("c2", "guest-0c3d", ["ari_2"], True),
+                             ("c3", "linked", ["ari_3"], True), ("c4", "hubby", ["ari_4"], True))
+    w.hub.note_client(seen("c1"), {"id": "txwtf:7", "account": "7", "name": "ada"})
+    w.hub.note_client(seen("c2"), {"id": "guest:grpc:127.0.0.1:5000"})
+    w.hub.note_client(seen("c3"), {"id": "txwtf:9", "account": "9", "name": "bea",
+                                   "via": "guest:ws:127.0.0.1:6000"})
+    w.hub.note_client(seen("c4"), {"id": "account:Hubby", "account": "Hubby"})
     w.hub.note_client(None, {"id": "txwtf:8", "account": "8"})  # no record: nothing to key on
     w.hub.publish()
-    rows = rows_of(tree)
-    assert rows["ada"]["account"] == "7" and rows["linked"]["account"] == "9"
-    assert "account" not in rows["guest-0c3d"] and "account" not in rows["hubby"]
-    assert all(isinstance(v, str) for r in rows.values() for v in r.values())
+    assert accounts(tree) == {"ada": "7", "guest-0c3d": "", "linked": "9", "hubby": ""}
+    assert all(isinstance(v, str) for row in rows_of(tree).values() for v in row.values())
     # signed out (or unlinked): the next call acts as the guest, and the account goes
-    w.hub.note_client({"client_id": "c3"}, {"id": "guest:ws:127.0.0.1:6000"})
+    w.hub.note_client(seen("c3"), {"id": "guest:ws:127.0.0.1:6000"})
     w.hub.publish()
-    assert "account" not in rows_of(tree)["linked"]
+    assert accounts(tree)["linked"] == ""
 
 
-def test_a_relay_rows_account_goes_once_its_client_is_quiet():
-    """libcvc tells the hub nothing when a connection closes: a client not heard from for
-    CLIENT_ACCOUNT_TTL seconds loses its account, so a later guest on that device doesn't show it."""
+def test_a_client_id_several_connections_share_shows_no_account():
+    """A client id is a device's, and an identifier, not a credential: every page behind the
+    site's proxy with no device id hashes to one. Another connection's whoami on it must never put
+    its account on this row, whose Message would then reach the caller."""
+    # unverified (the page with no device identity): never
+    w, r, sync, tree = relay(("cWEB", "victim", ["ari_v"], False))
+    w.hub.note_client(seen("cWEB", verified=False), {"id": "guest:ws:127.0.0.1:5001"})
+    w.hub.note_client(seen("cWEB", verified=False), {"id": "txwtf:666", "account": "666"})
+    w.hub.publish()
+    assert accounts(tree) == {"victim": ""}
+    # verified, but two connections open: whose call it was can't be told
+    w, r, sync, tree = relay(("cTAB", "tabs", ["ari_1", "ari_2"], True))
+    w.hub.note_client(seen("cTAB"), {"id": "txwtf:666", "account": "666"})
+    w.hub.publish()
+    assert accounts(tree) == {"tabs": ""}
+    # one connection when noted, then a second opens: the row is the newest, and shows none
+    w, r, sync, tree = relay(("cDEV", "dev", ["ari_1"], True))
+    w.hub.note_client(seen("cDEV"), {"id": "txwtf:7", "account": "7"})
+    w.hub.publish()
+    assert accounts(tree) == {"dev": "7"}
+    r.client("cDEV", "dev", conns=[{"pid": "ari_1"}, {"pid": "ari_2"}], verified=True)
+    sync.step()
+    w.hub.publish()
+    assert accounts(tree) == {"dev": ""}
+
+
+def test_a_connection_that_never_asked_inherits_nothing():
+    """The account belongs to the connection that asked: a later connection on the same record
+    (a cyprty client, say, which never calls whoami) doesn't show it, within the TTL or after."""
+    w, r, sync, tree = relay(("cDEV", "dev", ["ari_1"], True))
+    w.hub.note_client(seen("cDEV"), {"id": "txwtf:7", "account": "7"})
+    r.client("cDEV", "dev", conns=[{"pid": "gl_9"}], verified=True)  # ari_1 gone, gl_9 came
+    sync.step()
+    w.hub.publish()
+    assert accounts(tree) == {"dev": ""}
+
+
+def test_an_account_lapses_after_the_ttl_and_the_row_is_published_again():
+    """libcvc tells the hub nothing when a connection closes: a connection not heard from for
+    CLIENT_ACCOUNT_TTL seconds loses its account, and the hub publishes again then, unasked."""
     from sublevels.nmdc.hub import CLIENT_ACCOUNT_TTL
 
+    w, r, sync, tree = relay(("c1", "ada", ["ari_1"], True))
+    w.hub.note_client(seen("c1"), {"id": "txwtf:7", "account": "7"})
+    w.hub.publish()
+    w.clock.advance(CLIENT_ACCOUNT_TTL - 1)
+    w.hub.note_client(seen("c1"), {"id": "txwtf:7", "account": "7"})  # the app's whoami
+    w.clock.advance(CLIENT_ACCOUNT_TTL - 1)
+    assert accounts(tree) == {"ada": "7"}
+    w.clock.advance(5)  # no call, no publish asked for: the expiry's own
+    assert accounts(tree) == {"ada": ""}
+    assert w.hub.client_accounts == {}
+
+
+def test_a_client_id_gone_from_the_registry_loses_its_account_at_once():
+    w, r, sync, tree = relay(("c1", "ada", ["ari_1"], True))
+    w.hub.note_client(seen("c1"), {"id": "txwtf:7", "account": "7"})
+    r.client("c1", "ada", active=False)
+    sync.step()
+    assert "c1" not in w.hub.client_accounts
+
+
+def test_one_account_holds_a_bounded_number_of_client_ids():
+    from sublevels.nmdc.hub import ACCOUNT_CLIENTS
+
+    clients = [(f"c{i}", f"dev{i}", [f"ari_{i}"], True) for i in range(ACCOUNT_CLIENTS + 3)]
+    w, r, sync, tree = relay(*clients)
+    for i in range(ACCOUNT_CLIENTS + 3):
+        w.clock.advance(1)
+        w.hub.note_client(seen(f"c{i}"), {"id": "txwtf:7", "account": "7"})
+    assert len(w.hub.client_accounts) == ACCOUNT_CLIENTS
+    assert "c0" not in w.hub.client_accounts and f"c{ACCOUNT_CLIENTS + 2}" in w.hub.client_accounts
+
+
+def test_without_the_registry_no_relay_row_has_an_account():
     tree = Tree()
     w = World(HubConfig(), tree=tree)
     w.hub.set_participants([Participant("ada", "ari_1", "sublevels", client_id="c1")])
-    w.hub.note_client({"client_id": "c1"}, {"id": "txwtf:7", "account": "7"})
-    w.clock.advance(CLIENT_ACCOUNT_TTL - 1)
-    w.hub.note_client({"client_id": "c1"}, {"id": "txwtf:7", "account": "7"})  # the app's whoami
-    w.clock.advance(CLIENT_ACCOUNT_TTL - 1)
+    w.hub.note_client(seen("c1"), {"id": "txwtf:7", "account": "7"})
     w.hub.publish()
-    assert rows_of(tree)["ada"]["account"] == "7"
-    w.clock.advance(2)
-    w.hub.publish()
-    assert "account" not in rows_of(tree)["ada"]
+    assert accounts(tree) == {"ada": ""}
 
 
 def test_a_dc_proxys_row_carries_its_account():

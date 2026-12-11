@@ -5,7 +5,8 @@ components/sublevels/messages.ari and dm_e2ee.ari) asks of one, in the shapes of
 cy-pca/nicotina's tests/stub_txwtf.py does for nicotina. Python's standard library only.
 
   GET  /user/                          Bearer -> the signed-in account
-  GET  /user/profile/{id}              Bearer -> {id, username, name}
+  GET  /user/profile/{id}              403, as TX.WTF answers one who shares no group with that user
+                                       and lacks UserListRead: names come from .../participants
   GET  /social/dm/conversations        Bearer -> the user's conversations, latest first
   POST /social/dm/conversations?other_user_id=N  -> the 1:1 with N, made if need be (404: no such
                                        user; 403 for one who blocks DMs, as TX.WTF's blocks do)
@@ -14,13 +15,16 @@ cy-pca/nicotina's tests/stub_txwtf.py does for nicotina. Python's standard libra
                                        encrypted)
   POST /social/dm/conversations/{id}/messages {content}  -> DMResponse (409 once encrypted)
   POST /social/dm/conversations/{id}/read  -> {"message": ...}
-  GET  /e2ee/keys/me                   404: no keys published (the device makes none: nicotina does)
+  GET  /e2ee/keys/me                   the account's published identity key, or 404 for none
   GET  /e2ee/dm/conversations/{id}/messages  -> {"messages": [...]}, opaque ciphertext
   POST /stub/reset                     (tests only, no token) everything as it started
+  POST /stub/keys {user, identity_key_ed25519}  (tests only, no token) that user's published key,
+                                       as nicotina would publish it (POST /e2ee/keys, which the
+                                       hub app never sends: run.sh checks)
 
-ada (id 1) has three conversations: 900 with grace (plaintext, three messages), 905 the group
-"Engine crew" (ada, grace, charles; plaintext, two messages) and 901 with charles (end-to-end
-encrypted, two sealed messages from a device that isn't here). alice (id 5) has none with ada: the
+ada (id 1) has four conversations: 900 with grace (plaintext, three messages), 905 the group
+"Engine crew" (ada, grace, charles; plaintext, two messages), 901 with charles (end-to-end
+encrypted, two sealed messages from a device that isn't here) and 902 with mary (encrypted, empty). alice (id 5) has none with ada: the
 hub fixture's alice row carries her account, for the Users tab's Message. ivy (id 6) has none at
 all. A request's token picks its user (TOKENS); --log FILE gets a JSON line per request.
 
@@ -36,7 +40,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 # The tests' own tokens for a stub: no secret (the stub runs on loopback for one test run).
-TOKENS = {"stub-dm-token-for-ada": "ada", "stub-dm-token-for-ivy": "ivy"}
+TOKENS = {"stub-dm-token-for-ada": "ada", "stub-dm-token-for-ivy": "ivy",
+          "stub-dm-token-for-alice": "alice"}
 USERS = {
     "ada": {"id": 1, "name": "Ada Lovelace"},
     "grace": {"id": 2, "name": "Grace Hopper"},
@@ -61,6 +66,7 @@ CONVERSATIONS = [
      ]},
     {"id": 901, "members": ["ada", "charles"], "encrypted": True, "created_at": "2026-10-22T10:00:00",
      "sealed": [("charles", "2026-10-29T12:00:00"), ("ada", "2026-10-29T12:05:00")]},
+    {"id": 902, "members": ["ada", "mary"], "encrypted": True, "created_at": "2026-10-25T10:00:00"},
 ]
 
 
@@ -84,6 +90,7 @@ class State:
                       for c in CONVERSATIONS}
         self.next_conv = 950
         self.next_dm = 90000
+        self.keys = {}  # username -> its published identity key (POST /stub/keys)
 
 
 def conv_response(c):
@@ -148,6 +155,10 @@ def handler(state: State, log_path: str | None):
                 with state.lock:
                     state.reset()
                 return self.reply(200, {"reset": True})
+            if u.path == "/stub/keys" and method == "POST" and body:
+                with state.lock:
+                    state.keys[body.get("user")] = body.get("identity_key_ed25519")
+                return self.reply(200, {"kept": True})
             if user is None:
                 return self.reply(401, {"detail": "Not authenticated"})
             if body is None:
@@ -160,14 +171,13 @@ def handler(state: State, log_path: str | None):
             if parts == ["user"] and method == "GET":
                 return self.reply(200, {"id": USERS[user]["id"], "username": user,
                                         "name": USERS[user]["name"], "enabled": True})
-            if parts[:2] == ["user", "profile"] and len(parts) == 3 and parts[2].isdigit():
-                who = by_id(int(parts[2]))
-                if who is None:
-                    return self.reply(404, {"detail": "User not found"})
-                return self.reply(200, {"id": USERS[who]["id"], "username": who,
-                                        "name": USERS[who]["name"]})
+            if parts[:2] == ["user", "profile"]:
+                return self.reply(403, {"detail": "Access denied! (UserListRead)"})
             if parts == ["e2ee", "keys", "me"]:
-                return self.reply(404, {"detail": "No keys (E2EEKeysNotFound)"})
+                if user not in state.keys:
+                    return self.reply(404, {"detail": "No keys (E2EEKeysNotFound)"})
+                return self.reply(200, {"identity_key_ed25519": state.keys[user],
+                                        "available_one_time_prekeys": 20})
             if parts == ["social", "dm", "conversations"]:
                 if method == "GET":
                     mine = [conv_response(c) for c in state.convs.values() if user in c["members"]]

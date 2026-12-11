@@ -254,14 +254,13 @@ def test_an_op_acts_over_room_call_under_p6s_rules(server, harness):
         assert e.value.code == "forbidden", name
 
 
-def test_whoami_ties_a_relay_client_to_the_txwtf_account_it_acts_as(server, harness):
-    """DM1: a relay client's user row carries the TX.WTF account its own calls act as, keyed by the
-    client id of the relay's record of the caller (ctx.client, libcvc 4.0.14), never by anything
-    the caller says. A guest's calls tie it to none."""
+def test_whoami_notes_no_account_for_an_unverified_record(server, harness):
+    """DM1: a relay row's account comes from that connection's own whoami, keyed by the relay's
+    record of the caller (ctx.client, libcvc 4.0.14), and only for a record whose device proved
+    its key with one connection open (Hub.note_client; test_participants has the rest). A
+    harness client's record is unverified: whoami still says the account, and no row gets it."""
     hub = server.hub
     ada = harness.client({"id": "txwtf:42", "account": "42", "name": "ada", "roles": []})
+    assert ada.client["verified"] is False
     assert ada.call("sublevels.whoami")["account"] == "42"
-    assert hub.client_account(ada.client["client_id"]) == "42"
-    guest = harness.client({"id": "guest:ws:127.0.0.1:7000", "roles": []})
-    guest.call("sublevels.whoami")
-    assert hub.client_account(guest.client["client_id"]) == ""
+    assert hub.client_account(ada.client["client_id"]) == ""
