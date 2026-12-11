@@ -2,7 +2,43 @@
 
 from __future__ import annotations
 
+import ipaddress
 from dataclasses import dataclass
+from functools import lru_cache
+
+#: IPv6 clients are limited, banned and counted by this prefix rather than by address: a host
+#: normally holds a whole /64 (SLAAC and privacy addresses rotate within it), so keying on the
+#: address would give one client 2^64 keys.
+IPV6_CLIENT_PREFIX = 64
+
+
+def plain_ip(address: str) -> str:
+    """An IPv4-mapped IPv6 address (how a dual-stack socket sees an IPv4 peer) as its IPv4
+    address; anything else as given."""
+    try:
+        a = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped is not None:
+        return str(a.ipv4_mapped)
+    return address
+
+
+@lru_cache(maxsize=8192)
+def client_group(address: str) -> str:
+    """The key per-address limits, bans and counts use for ``address``: an IPv4 address itself,
+    an IPv6 address's /64 (``2001:db8:1:2::/64``), an IPv4-mapped address as its IPv4 address,
+    and anything that isn't an address as given."""
+    try:
+        a = ipaddress.ip_address(address.split("%", 1)[0])
+    except (ValueError, AttributeError):
+        return address
+    if isinstance(a, ipaddress.IPv6Address):
+        if a.ipv4_mapped is not None:
+            return str(a.ipv4_mapped)
+        shift = 128 - IPV6_CLIENT_PREFIX
+        return str(ipaddress.IPv6Network((int(a) >> shift << shift, IPV6_CLIENT_PREFIX)))
+    return str(a)
 
 
 @dataclass(frozen=True)

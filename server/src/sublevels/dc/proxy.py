@@ -45,7 +45,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from ..identity import signed_in
-from ..nmdc.limits import Rate, Window
+from ..nmdc.limits import Rate, Window, plain_ip
 from ..participants import Participant, nick_safe
 from . import download as D
 from . import peer as P
@@ -73,6 +73,8 @@ def outbound_ok(ip: str, allow_private: bool = False) -> bool:
         a = ipaddress.ip_address(ip)
     except ValueError:
         return False
+    if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped is not None:
+        a = a.ipv4_mapped  # ::ffff:169.254.169.254 is still the metadata address
     if any(a in n for n in METADATA if n.version == a.version):
         return False
     if allow_private and (a.is_private or a.is_loopback):
@@ -312,11 +314,13 @@ class ProxyManager:
         self.expected = P.Expected(clock=clock)
         self.stats = Stats()
         self.listener: P.Listener | None = None
-        self.address = ""  # ip:port, as $ConnectToMe gives it
+        self.address = ""  # ip:port, as $ConnectToMe gives it: the IPv4 one when there is one
+        self.address6 = ""  # [ip]:port, given to users on IPv6, when the listener takes IPv6
         self.port = 0
         self.tls = bool(cert)
         self._sweeper: asyncio.Task | None = None
-        self._udp = None
+        self._udp = None  # $SR by UDP over IPv4
+        self._udp6 = None  # and over IPv6
         self.store = None  # storage.TxwtfStore: the embedded TX.WTF's, when there is one
         self.partial_dir = ""  # where partial downloads are written (the state directory)
 
@@ -334,39 +338,94 @@ class ProxyManager:
         self.listener = P.Listener(cfg, self.expected, self._inbound, p2p_tls=c.p2p_tls,
                                    check_address=c.dc_proxy_check_address, stats=self.stats)
         self.port = await self.listener.start(host, port)
-        self.address = self._public_address()
-        try:  # $SR for the proxies' searches, by UDP on the same port number (P5 §6.3)
-            self._udp, _ = await asyncio.get_running_loop().create_datagram_endpoint(
-                lambda: _Udp(self), local_addr=(host, self.port))
-        except OSError as e:
-            log.warning("dc proxy: no UDP on port %d (%s): search results come through the hub "
-                        "only", self.port, e)
+        families = self.listener.families
+        v4, v6 = self._public_addresses(families)
+        self.address, self.address6 = v4 or v6, v6
+        # $SR for the proxies' searches, by UDP on the same port number (P5 §6.3), one socket for
+        # each family the listener takes, so a result reaches an IPv6 searcher too
+        if 4 in families:
+            self._udp = await self._udp_endpoint(socket.AF_INET,
+                                                 host if ":" not in host else "0.0.0.0")
+        if 6 in families:
+            self._udp6 = await self._udp_endpoint(socket.AF_INET6, host if ":" in host else "::")
         self._sweeper = asyncio.get_running_loop().create_task(self._sweep_loop())
         if not self.address:
             log.warning("dc proxy: no public address (dc_proxy_address, or public_address's "
                         "host): NMDC users can't be asked to connect, so no proxies")
         else:
             log.info("dc proxy: listening on %s:%d, given to NMDC users as %s (%s)", host,
-                     self.port, self.address, "TLS required" if c.p2p_tls == "require"
-                     else "TLS preferred")
+                     self.port, " and ".join(a for a in (v4, v6) if a),
+                     "TLS required" if c.p2p_tls == "require" else "TLS preferred")
 
-    def _public_address(self) -> str:
+    async def _udp_endpoint(self, family: int, host: str):
+        """A UDP endpoint for FAMILY on HOST and the listener's port, or None (logged)."""
+        sock = socket.socket(family, socket.SOCK_DGRAM)
+        try:
+            if family == socket.AF_INET6:  # the IPv4 socket has the port number on IPv4
+                sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            sock.bind((host, self.port))
+            sock.setblocking(False)
+            transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+                lambda: _Udp(self), sock=sock)
+            return transport
+        except OSError as e:
+            sock.close()
+            log.warning("dc proxy: no UDP on %s port %d (%s): search results come through the "
+                        "hub only", host, self.port, e)
+            return None
+
+    def _public_addresses(self, families=frozenset({4})) -> tuple[str, str]:
+        """The ip:port NMDC users are told to connect to, for IPv4 and for IPv6 ("" for none).
+        ``dc_proxy_address`` is one address or a comma-separated pair (``a.b.c.d:412,
+        [v6]:412``); an address there without a port (``a.b.c.d``, a bare ``2001:db8::5``) takes
+        the listener's. Without it, public_address's host, resolved for each family in FAMILIES
+        (the ones the listener takes)."""
         c = self.hub.config
+        v4 = v6 = ""
         if c.dc_proxy_address:
-            return c.dc_proxy_address
+            for part in (p.strip() for p in c.dc_proxy_address.split(",")):
+                try:  # a bare address: no port, and an IPv6 one with no brackets
+                    bare = ipaddress.ip_address(part)
+                except ValueError:
+                    bare = None
+                if bare is not None and bare.version == 6:
+                    v6 = v6 or f"[{bare}]:{self.port}"
+                elif bare is not None:
+                    v4 = v4 or f"{bare}:{self.port}"
+                elif part.startswith("["):
+                    v6 = v6 or part
+                elif part:
+                    v4 = v4 or part
+            return v4, v6
         pub = c.public_address.strip()
         if not pub:
-            return ""
+            return "", ""
         host = pub.split("://", 1)[-1].rsplit(":", 1)[0].strip("[]") if ":" in pub.split(
             "://", 1)[-1] else pub.split("://", 1)[-1]
         try:
-            ip = str(ipaddress.ip_address(host))
+            ips = [str(ipaddress.ip_address(host))]
         except ValueError:
-            try:
-                ip = socket.getaddrinfo(host, None, socket.AF_INET)[0][4][0]
-            except OSError:
-                return ""
-        return f"[{ip}]:{self.port}" if ":" in ip else f"{ip}:{self.port}"
+            ips = []
+            for family, n in ((socket.AF_INET, 4), (socket.AF_INET6, 6)):
+                if n not in families:
+                    continue
+                try:
+                    ips.append(socket.getaddrinfo(host, None, family)[0][4][0])
+                except OSError:
+                    pass
+        for ip in ips:
+            if ":" in ip:
+                v6 = v6 or f"[{ip}]:{self.port}"
+            else:
+                v4 = v4 or f"{ip}:{self.port}"
+        return v4, v6
+
+    def address_for(self, ip: str) -> str:
+        """The proxy address to give the NMDC user at IP: the IPv6 one to a user on IPv6 when
+        there is one, else the IPv4 one."""
+        if ":" in ip and self.address6:
+            return self.address6
+        return self.address
 
     @property
     def on(self) -> bool:
@@ -375,8 +434,9 @@ class ProxyManager:
     async def close(self) -> None:
         if self._sweeper is not None:
             self._sweeper.cancel()
-        if self._udp is not None:
-            self._udp.close()
+        for udp in (self._udp, self._udp6):
+            if udp is not None:
+                udp.close()
         for p in list(self.proxies.values()):
             self.drop(p, "the hub is stopping", refresh=False)
         if self.listener is not None:
@@ -518,7 +578,8 @@ class ProxyManager:
         p.wants[nick] = fut
         try:
             self.hub.counters.add("proxy_ctm")
-            self.hub.send(u, f"$ConnectToMe {nick} {self.address}{'S' if secure else ''}|")
+            self.hub.send(u, f"$ConnectToMe {nick} {self.address_for(u.ip)}"
+                             f"{'S' if secure else ''}|")
             return await asyncio.wait_for(fut, WAIT)
         except TimeoutError:
             p.stats.add("source_timeout")
@@ -597,7 +658,8 @@ class ProxyManager:
             self.hub.counters.drop("proxy_rctm_busy")
             return
         self.hub.counters.add("proxy_rctm_in")
-        self.hub.send(s, f"$ConnectToMe {s.nick} {self.address}{'S' if secure else ''}|")
+        self.hub.send(s, f"$ConnectToMe {s.nick} {self.address_for(s.ip)}"
+                         f"{'S' if secure else ''}|")
 
     def sr(self, p: Proxy, s, text: str) -> bool:
         """A search result for P from the NMDC user S through the hub (the target removed).
@@ -643,9 +705,10 @@ class ProxyManager:
                         sent += 1
                     continue
                 if address is not None:
-                    if self._udp is None:
+                    udp = self._udp6 if ":" in address[0] else self._udp
+                    if udp is None:
                         break
-                    self._udp.sendto(hub._enc(sr), address)
+                    udp.sendto(hub._enc(sr), address)
                 else:
                     hub.send(reply_to, sr)
                 sent += 1
@@ -669,7 +732,7 @@ class ProxyManager:
             if u is None:
                 self.hub.counters.drop("proxy_sr_offline")
                 continue
-            if self.hub.config.dc_proxy_check_address and addr and addr[0] != u.ip:
+            if self.hub.config.dc_proxy_check_address and addr and plain_ip(addr[0]) != u.ip:
                 self.hub.counters.drop("proxy_sr_address")
                 continue
             n = sum(p.take(r) for p in self.proxies.values())

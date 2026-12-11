@@ -75,9 +75,12 @@ def peer_address(peer: str) -> str:
 def _loopback(peer: str) -> bool:
     """Whether ``peer`` is the hub's own host."""
     try:
-        return ipaddress.ip_address(peer_address(peer)).is_loopback
+        a = ipaddress.ip_address(peer_address(peer))
     except ValueError:
         return False
+    if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped is not None:
+        a = a.ipv4_mapped
+    return a.is_loopback
 
 
 def parse_roles(text: str) -> dict[str, str]:
@@ -211,14 +214,14 @@ class Authenticator:
         import base64
         import binascii
 
-        from .nmdc.limits import Window
+        from .nmdc.limits import Window, client_group
 
         if not (self.relay_tls or _loopback(peer)):
             self.counts["refused"] += 1
             log.warning("identity: refused %s: a hub account's password over a relay without TLS "
                         "(sublevels serve --relay-tls)", who)
             return None
-        address = peer_address(peer)
+        address = client_group(peer_address(peer))  # an IPv6 peer's /64 is one address here
         now = self.clock()
         w = self._wrong.get(address)
         if w is not None and not w.room(now):

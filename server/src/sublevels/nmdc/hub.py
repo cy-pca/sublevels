@@ -33,7 +33,7 @@ from .analytics import Analytics
 from .bans import Bans, until_text
 from .documents import Documents
 from .geo import UNKNOWN, GeoDB, LocationPolicy
-from .limits import Bucket, Rate, Window
+from .limits import Bucket, Rate, Window, client_group
 from .operators import OpError, Operators
 from ..media import MediaSettings
 from ..participants import Participant, clean_version, declared_label, nick_safe, with_label
@@ -162,7 +162,8 @@ class Session:
                  "last_search", "sr_sent", "ctm_rate", "ctm_remote", "bytes_in", "bytes_out",
                  "close_reason", "login_timer", "fanout", "groups", "pinger", "pinger_timer",
                  "visit", "location", "account", "opened_wall", "role", "last_pm",
-                 "location_refusal", "refusal", "keyed", "hubinfo_due", "supports_sent", "pass_pending", "grant", "grant_timer")
+                 "location_refusal", "refusal", "keyed", "hubinfo_due", "supports_sent", "pass_pending", "grant", "grant_timer",
+                 "legacy_identity")
 
     def __init__(self, sid: int, conn: Conn, ip: str, port: int, protocol: str, tls: bool,
                  now: float, limits):
@@ -185,6 +186,7 @@ class Session:
         self.info_timer = None
         self.is_op = False
         self.identity = ""
+        self.legacy_identity = ""  # the pre-/64 id of an IPv6 connection (Hub.legacy_identity_of)
         self.connected_at = now
         self.online_at = 0.0
         self.want_nicklist = False
@@ -469,7 +471,17 @@ class Hub:
     def identity_of(self, ip: str) -> str:
         """[D-9]: an NMDC connection's client id, until the registry gives engine connections
         theirs: the shape of the registry's address fallback, a salted hash of the address with
-        the salt per server. Every caller goes through here, so it can switch in one place."""
+        the salt per server. Every caller goes through here, so it can switch in one place. An
+        IPv6 address is hashed as its /64 (limits.client_group), so a client moving within its
+        /64 keeps its id; an IPv4 address's id is unchanged."""
+        return hashlib.sha256(f"{self.salt}|{client_group(ip)}".encode()).hexdigest()[:16]
+
+    def legacy_identity_of(self, ip: str) -> str:
+        """The id an IPv6 connection had before ids were per /64: the hash of the whole address.
+        Bans made then (``id:``, or a ``nick:`` ban's recorded id) are checked against it too. ""
+        for IPv4, whose id never changed."""
+        if client_group(ip) == ip:
+            return ""
         return hashlib.sha256(f"{self.salt}|{ip}".encode()).hexdigest()[:16]
 
     def set_keyprint(self, keyprint: str) -> None:
@@ -529,6 +541,7 @@ class Hub:
         self._ids += 1
         s = Session(self._ids, conn, ip, port, protocol, tls, now, self.limits)
         s.identity = self.identity_of(s.ip)
+        s.legacy_identity = self.legacy_identity_of(s.ip)
         self.sessions[s.id] = s
         self.counters.add(f"connections.{protocol}")
         s.location = self.geo.lookup(s.ip)
@@ -548,7 +561,7 @@ class Hub:
             # Held (D12): only an exempt account, with its password, gets past $ValidateNick.
             s.location_refusal = why
             self.counters.add("location_held")
-        ban = self.bans.at_connect(s.ip, s.identity)  # P6 §4 step 1
+        ban = self.bans.at_connect(s.ip, s.identity, s.legacy_identity)  # P6 §4 step 1
         if ban is not None:
             self._refuse_ban(s, ban)
             return s
@@ -1344,8 +1357,8 @@ class Hub:
             out["asns"] = by(lambda u: f"AS{u.location.asn} {u.location.asn_org}".strip()
                              if u.location.asn else "")
         clones: dict[str, list[str]] = {}
-        for u in users:
-            clones.setdefault(u.ip, []).append(u.nick)
+        for u in users:  # IPv6 users by their /64: one host can use any address in it
+            clones.setdefault(client_group(u.ip), []).append(u.nick)
         out["addresses"] = sorted(
             ({"address": ip, "users": len(n), "nicks": ", ".join(sorted(n, key=str.casefold)),
               "clone": len(n) > 1} for ip, n in clones.items()),
@@ -1811,11 +1824,12 @@ class Hub:
     def _refuse_ban(self, s: Session, ban) -> None:
         """P6 §4: one line, then the close; past three tries a minute from an address, no line."""
         now = self.clock()
-        w = self._ban_hits.get(s.ip)
+        key = client_group(s.ip)
+        w = self._ban_hits.get(key)
         if w is None:
             if len(self._ban_hits) > 4096:
                 self._ban_hits.clear()
-            w = self._ban_hits[s.ip] = Window(3, 60.0)
+            w = self._ban_hits[key] = Window(3, 60.0)
         if w.allow(now):
             self.bot_say(s, f"You are banned {until_text(ban)} because: {ban.reason}")
         self._refused(s, "banned")
@@ -2054,11 +2068,20 @@ class Hub:
     def proxy_search(self, proxy, query: str) -> int:
         """A DC proxy's search for its client (P5 §6.3, P4 §1): active, from the proxy's own
         address (no rewrite: it is the hub's), to every user who takes searches, passive ones
-        included; returns how many it went to."""
+        included; returns how many it went to. With an IPv6 proxy address too, a user on IPv6 is
+        given that one, so its UDP results come from the address its hub connection has."""
         if not self.query_ok(query):
             raise ValueError("a malformed search")
         self.counters.add("search_active")
-        n = self.group_send(SEARCH, self._enc(f"$Search {self.dc.address} {query}|"))
+        v6 = getattr(self.dc, "address6", "")
+        if not v6:
+            n = self.group_send(SEARCH, self._enc(f"$Search {self.dc.address} {query}|"))
+        else:
+            n = 0
+            for u in list(self.members[SEARCH]):
+                if u.state != CLOSED:
+                    self.send(u, f"$Search {self.dc.address_for(u.ip)} {query}|")
+                    n += 1
         self.dc.search_in(query, searcher_proxy=proxy)
         self.counters.add("search_fanout", n)
         return n

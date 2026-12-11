@@ -259,7 +259,7 @@ by all three parts:
 |---|---|---|
 | a native client (the sublevels app, cyprty in `arigl`, `ari`) | the device id: OS machine id, host name and OS user, scoped to the relay | reconnects, restarts of the client, new networks (addresses aren't hashed in, ARISRV D1) |
 | a browser page | the random device id it keeps in `localStorage` | reconnects, until site data is cleared |
-| a vanilla NMDC client, or a page with no storage | the fallback: its public and local addresses | reconnects from the same addresses |
+| a vanilla NMDC client, or a page with no storage | the fallback: its public and local addresses (a public IPv6 address as its /64; the local one whole) | reconnects from the same addresses, or the same public IPv6 /64 |
 | a TX.WTF guest over HTTP (T5) | the same fallback, from the request's address, with the local address empty (as a browser sends it) | requests from the same address |
 
 **What has to change for it to hold:**

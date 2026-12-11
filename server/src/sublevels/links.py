@@ -42,7 +42,7 @@ import secrets
 import time
 from typing import Awaitable, Callable
 
-from .nmdc.limits import Window
+from .nmdc.limits import Window, client_group
 
 log = logging.getLogger("sublevels.links")
 
@@ -70,9 +70,12 @@ def parse_peer(peer: str) -> tuple[str, int | None]:
 
 def _loopback(address: str) -> bool:
     try:
-        return ipaddress.ip_address(address).is_loopback
+        a = ipaddress.ip_address(address)
     except ValueError:
         return False
+    if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped is not None:
+        a = a.ipv4_mapped  # a dual-stack socket's IPv4 peer, ::ffff:127.0.0.1
+    return a.is_loopback
 
 
 class Links:
@@ -182,7 +185,7 @@ class Links:
         """Link the connection that asked for ``nonce`` to the TX.WTF session ``token``. Returns
         the account's principal; raises LinkError."""
         now = self.clock()
-        w = self._by_address.setdefault(address or "?", Window(*PER_ADDRESS))
+        w = self._by_address.setdefault(client_group(address) or "?", Window(*PER_ADDRESS))
         if not w.allow(now):
             raise LinkError("too many link attempts from this address: wait a minute")
         got = self.nonces.pop(str(nonce or ""), None)  # used once, right or wrong
