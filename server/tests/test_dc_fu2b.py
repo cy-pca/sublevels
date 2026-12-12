@@ -433,3 +433,38 @@ def test_downloads_under_way_count_whole(tmp_path):
     held = ST.partial_bytes(str(d), 42, but=C, full={A: 100_000, C: 7})
     assert held == 100_000 + ST._allocated(str(d / f"42-{B}.part"))
     assert ST.partial_bytes(str(d), 42, but=C, full={"Z" * 39: 50_000}) >= 50_000 + 8192
+
+
+def test_a_full_storage_has_the_download_wait(cert, tmp_path):
+    async def go():
+        w, m = world(cert, tmp_path)
+        p, _ = m.open(JOE)
+
+        async def fetch(*a, **kw):
+            raise ST.NoRoom("your storage has 0 bytes left of 2,147,483,648; this file is 4,000: "
+                            "it waits until there's room")
+        p.fetch = fetch
+        a = add(w, A, "a.flac")
+        part = ST.partial_path(m.partial_dir, 42, A)
+        open(part, "wb").write(b"x")
+        for _ in range(8):
+            await settle()
+            w.clock.advance(700)
+            p.queue.pump()
+        await settle()
+        it = p.queue.items[a]
+        assert it.state == "waiting" and it.tries == 0 and os.path.exists(part)
+        assert "waits until there's room" in it.error
+    asyncio.run(go())
+
+
+def test_the_hashing_pools_are_sized_from_the_setting_or_the_cpus():
+    from sublevels.dc import download as D
+    assert 2 <= D.hash_threads(0) <= 8 and D.hash_threads(5) == 5
+    try:
+        assert D.configure_hashing(3) == 3
+        assert D.CHECKING._max_workers == 3 and D.STORING._max_workers == 3
+        assert D.CHECKING is not D.STORING  # resumes never hold up storing, nor the other way
+    finally:
+        D.configure_hashing(0)
+    assert HubConfig.from_env({"SUBLEVELS_DC_PROXY_HASH_THREADS": "6"}).dc_proxy_hash_threads == 6

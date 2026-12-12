@@ -208,6 +208,8 @@ class HubConfig:
     # account: upload slots shown in $MyINFO, files downloaded at once, connection requests a
     # minute (P8 §8), and bytes a second downloaded (0: no cap). dc_proxy_partials_max: the bytes
     # every account's partial downloads may hold on the hub's disk together (FU2b; 0: no cap).
+    # dc_proxy_hash_threads: threads in each of the two hashing pools, resume checks and stored
+    # files' checks (download.py; 0: half the CPUs, 2 to 8).
     dc_proxy: bool = True
     dc_proxy_listen: str = "0.0.0.0:412"
     dc_proxy_address: str = ""
@@ -219,6 +221,7 @@ class HubConfig:
     dc_proxy_connects: int = 10
     dc_proxy_rate: int = 0
     dc_proxy_partials_max: int = 64 << 30
+    dc_proxy_hash_threads: int = 0
     # The media relay (media.py; libcvc's ARIADNE_SHELL_SH18b §8): pictures and videos from other
     # sites for the browser page, through the hub's own origin, for signed-in TX.WTF users only.
     # media_relay: the operator's switch. Its limits: a ticket's life in seconds; per account,
@@ -336,7 +339,8 @@ class HubConfig:
                           "SUBLEVELS_DC_PROXY_DOWNLOADS": "dc_proxy_downloads",
                           "SUBLEVELS_DC_PROXY_CONNECTS": "dc_proxy_connects",
                           "SUBLEVELS_DC_PROXY_RATE": "dc_proxy_rate",
-                          "SUBLEVELS_DC_PROXY_PARTIALS_MAX": "dc_proxy_partials_max"}.items():
+                          "SUBLEVELS_DC_PROXY_PARTIALS_MAX": "dc_proxy_partials_max",
+                          "SUBLEVELS_DC_PROXY_HASH_THREADS": "dc_proxy_hash_threads"}.items():
             if env.get(var):
                 kw[name] = int(env[var])
         from ..media import check_networks, check_ports, check_types

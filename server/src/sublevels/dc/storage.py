@@ -60,6 +60,11 @@ class Later(StorageError):
     """It can't start now, for the hub's sake (its disk, its partial-file cap): tried again."""
 
 
+class NoRoom(Later):
+    """The account's storage is full for now: the download waits, its partial file kept, until
+    the user frees some (a file that could never fit is a StorageError: it fails)."""
+
+
 def clean_name(name: str) -> str:
     """A file name as stored: its last path component, no control characters or slashes, at most
     255 bytes of UTF-8."""
@@ -135,7 +140,7 @@ class TxwtfStore:
         from txwtf.core.model import User, UserFile
 
         max_size = int(self.backend().config.max_file_size)
-        if size > max_size:
+        if size > max_size:  # never: it fails
             raise StorageError(f"{size:,} bytes is over the file size limit of {max_size:,}")
         async with self._session(user_id) as session:
             user = (await session.exec(select(User).where(User.id == user_id))).first()
@@ -148,12 +153,15 @@ class TxwtfStore:
                 select(func.coalesce(func.sum(UserFile.file_size), 0)).where(
                     UserFile.user_id == user_id, UserFile.deleted == False))).one()  # noqa: E712
                 or 0)
+        if size > limit:  # bigger than the whole storage: never, so it fails
+            raise StorageError(f"this file is {size:,} bytes, more than your whole storage "
+                               f"({limit:,})")
         left = limit - used - partials - size
-        if left < 0:
+        if left < 0:  # full for now: the user can free some, so it waits (its progress kept)
             held = (f", and your other unfinished downloads hold {partials:,} of them"
                     if partials else "")
-            raise StorageError(f"your storage has {max(0, limit - used):,} bytes left of "
-                               f"{limit:,}{held}; this file is {size:,}")
+            raise NoRoom(f"your storage has {max(0, limit - used):,} bytes left of "
+                         f"{limit:,}{held}; this file is {size:,}: it waits until there's room")
         return left
 
     async def find(self, user_id: int, tth: str, name: str,
@@ -196,8 +204,8 @@ class TxwtfStore:
         with open(path, "rb") as f:
             data = f.read()
         if tth:  # the bytes stored are the file's, whatever wrote them (#202 review, B1)
-            from .download import HASHING
-            got = await asyncio.get_running_loop().run_in_executor(HASHING, T.tth, data)
+            from . import download
+            got = await asyncio.get_running_loop().run_in_executor(download.STORING, T.tth, data)
             if T.base32(got) != tth:
                 raise Corrupt(f"the downloaded file doesn't match its TTH {tth}")
         mime = mimetypes.guess_type(name)[0] or "application/octet-stream"

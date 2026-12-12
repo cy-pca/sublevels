@@ -371,6 +371,7 @@ class ProxyManager:
         # (user id, TTH) -> the attempt at it under way: one at a time, across pauses, removes and
         # proxies (queue.py; #202 review, B1)
         self.attempts: dict[tuple, asyncio.Task] = {}
+        D.configure_hashing(int(getattr(hub.config, "dc_proxy_hash_threads", 0) or 0))
         self.away_max, self.away_downloads = AWAY_MAX, AWAY_DOWNLOADS
         self._restored_at = -1e9
         self._turn = 0  # pump_away's counter: who was served least recently

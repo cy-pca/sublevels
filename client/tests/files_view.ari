@@ -585,3 +585,13 @@ tests:
     (fv-wait "files.jobs" "")
     (assert (= (state-get "fv.n.move") "2"))
     (assert (= (state-get "files.note") "Moved 2 downloads.") (state-get "files.note"))
+  a_download_waiting_for_room_says_why: |
+    ; the hub's own reason when no source failed: the account's storage, the hub's disk, its cap
+    (assert (= (sl-files-wait-text (dict "failed" (dict) "error" "your storage has 0 bytes left of 2,147,483,648; this file is 4,000: it waits until there's room"))
+               "Your storage is full: free some space"))
+    (assert (= (sl-files-wait-text (dict "failed" (dict) "error" "the hub has no disk space for this file now"))
+               "The hub's disk is full"))
+    (assert (= (sl-files-wait-text (dict "failed" (dict) "error" "the hub holds as many unfinished downloads as it takes now"))
+               "The hub is full of unfinished downloads"))
+    (assert (= (sl-files-wait-text (dict "failed" (dict "bob" "maxedout") "error" "no source delivered the file"))
+               "No free slot") "the sources' failures first")

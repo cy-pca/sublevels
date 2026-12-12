@@ -164,7 +164,8 @@ def test_fetch_into_txwtf(tmp_path):
         assert os.listdir(part) == [f"5-{tth}.part"]
         ST.discard_partial(part, 5, tth)
         assert os.listdir(part) == []
-        with pytest.raises(ST.StorageError, match="left"):  # nothing starts without room
+        # bigger than the account's whole storage: it fails, nothing starts
+        with pytest.raises(ST.StorageError, match="whole storage"):
             await ST.fetch_into_txwtf(px, store, 5, tth=tth, size=60_000, name="big",
                                       sources=["alice"], partial_dir=part)
         assert len(px.paths) == 1
@@ -325,6 +326,56 @@ def test_partial_files_count_against_the_quota_and_the_hubs_cap(tmp_path):
         out = await ST.fetch_into_txwtf(_Proxy(data), store, 5, tth=tth, size=20_000, name="a",
                                         sources=["x"], partial_dir=str(part))  # no cap
         assert out["ok"]
+        await engine.dispose()
+
+    run(go())
+
+
+def test_a_full_storage_waits_with_the_file_kept_and_a_too_big_one_fails(tmp_path):
+    # the account can free space, so a download that doesn't fit now waits (NoRoom, a Later) with
+    # its partial file kept; one that could never fit (over the whole storage) fails
+    async def go():
+        from sublevels.dc import download as D
+        store, engine = await _txwtf(tmp_path, limit=300_000, max_file=1 << 20)
+        with pytest.raises(ST.StorageError) as e:
+            await store.room(5, 400_000)
+        assert not isinstance(e.value, ST.Later) and "whole storage" in str(e.value)
+        block = 64 * 1024
+        data = os.urandom(200 * 1024)
+        leaves = []
+        for j in range(0, len(data), block):
+            t = T.Tree(block)
+            t.update(data[j:j + block])
+            leaves.append(t.done())
+        tth = T.base32(T.combine(leaves))
+        part = str(tmp_path / "partial")
+        os.makedirs(part)
+        path = ST.partial_path(part, 5, tth)
+        open(path, "wb").write(data)  # downloaded whole, with its tree
+        open(path + ".tthl", "wb").write(b"".join(leaves))
+
+        class FromDisk:  # the real downloader, with no source to ask
+            calls = 0
+
+            async def download(self, root, size, p, sources, progress=None, live=None):
+                FromDisk.calls += 1
+                return await D.download(root, size, p, [], live=live)
+        real_room, seen = store.room, []
+
+        async def room(user_id, size, partials=0):  # full by the time it is stored
+            seen.append(size)
+            if len(seen) == 2:
+                raise ST.NoRoom("your storage has 0 bytes left of 300,000; this file is "
+                                "204,800: it waits until there's room")
+            return await real_room(user_id, size, partials)
+        store.room = room
+        with pytest.raises(ST.Later, match="waits until there's room"):
+            await ST.fetch_into_txwtf(FromDisk(), store, 5, tth=tth, size=len(data),
+                                      name="big.bin", sources=[], partial_dir=part)
+        assert open(path, "rb").read() == data  # kept, whole
+        out = await ST.fetch_into_txwtf(FromDisk(), store, 5, tth=tth, size=len(data),
+                                        name="big.bin", sources=[], partial_dir=part)
+        assert out["ok"] and FromDisk.calls == 2 and os.listdir(part) == []
         await engine.dispose()
 
     run(go())
