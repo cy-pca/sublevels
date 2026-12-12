@@ -612,6 +612,16 @@ functions: |
                        "bad_tree" "sent a bad file hash")
                  (sl-files-text w) (sl-files-words w)))
   ; Why a download waits, as its status starts (it fits the status column at 80 columns)
+  ; Why download X waits: its sources' last failures, or else what the hub said (the room it waits
+  ; for: the account's storage, the hub's disk, the hub's cap on unfinished downloads)
+  (defun sl-files-wait-text (x)
+    (set failed (sl-files-of x "failed" (dict)))
+    (set e (string.lower (sl-files-text (sl-files-of x "error" ""))))
+    (if (> (length failed) 0) (sl-files-wait-why failed)
+      (if (string.contains e "your storage has") "Your storage is full: free some space"
+        (if (string.contains e "disk space") "The hub's disk is full"
+          (if (string.contains e "unfinished downloads as it takes") "The hub is full of unfinished downloads"
+            "Waiting")))))
   (defun sl-files-wait-why (failed)
     (set ws (str-concat " " (string.join (collections.dict-values failed) " ") " "))
     (if (string.contains ws " maxedout ") "No free slot"
@@ -696,7 +706,7 @@ functions: |
                                        (sl-files-count (length (get-attr x "sources")) "user"))))))
               (if (= st "waiting")
                 (begin (set nwait (+ nwait 1))
-                       (str-concat (sl-files-wait-why (get-attr x "failed")) ", retry in "
+                       (str-concat (sl-files-wait-text x) ", retry in "
                                    (sl-files-duration (try (get-attr x "retry_in") (catch (e) 0)))))
                 (if (= st "queued") (begin (set nq (+ nq 1)) (str-concat "Queued #" (str nq) (sl-files-prio-text x)))
                   (if (= st "paused")

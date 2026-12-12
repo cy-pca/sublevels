@@ -107,6 +107,10 @@ Rules for all of them:
        - **Bounds:** partial files count against the account's TX.WTF storage and a hub-wide
          `dc_proxy_partials_max`. A paused download expires 7 days after its last pause.
          Storing checks the file's TTH, so only its bytes are ever stored (#202 review).
+       - **Follow-ups (Joe, 2026-12-12):** a download that doesn't fit the account's storage now
+         waits, its partial file kept, until the user frees space ("Your storage is full: free
+         some space"). Only one that could never fit fails. Hashing has two pools, resume checks
+         and stored files' checks, sized by `dc_proxy_hash_threads` (half the CPUs by default).
        - **Pause and resume.** A paused download keeps its partial file.
        - **Priority:** low, normal or high, the order within the account's queue.
        - **Move:** another folder or name, for a download not yet running or done.

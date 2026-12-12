@@ -43,9 +43,34 @@ FIRST_REQUEST = 1 << 20
 MIN_REQUEST, MAX_REQUEST = 1 << 20, 64 << 20
 AIM = 60.0  # seconds per request after the first
 MAX_SOURCES = 4
-# hashing what's on disk (a resume, the stored file's check): a pool of its own, so big resumes
-# never take every thread of asyncio's default executor
-HASHING = ThreadPoolExecutor(max_workers=2, thread_name_prefix="dc-hash")
+# Hashing what's on disk, off the loop and off asyncio's default executor: CHECKING for a resume's
+# blocks (download), STORING for the stored file's TTH (storage.put). Two pools, so a burst of big
+# resumes never holds up storing finished files, nor the other way round. librhash is called
+# through ctypes.CDLL, which lets go of the GIL, so their threads hash in parallel. Sized by
+# configure_hashing (dc_proxy_hash_threads; 0: from the CPUs).
+
+
+def hash_threads(n: int = 0) -> int:
+    """Threads for each hashing pool: N, or for 0 half the CPUs, at least 2 and at most 8."""
+    return int(n) if int(n) > 0 else max(2, min(8, (os.cpu_count() or 2) // 2))
+
+
+CHECKING = ThreadPoolExecutor(max_workers=hash_threads(), thread_name_prefix="dc-check")
+STORING = ThreadPoolExecutor(max_workers=hash_threads(), thread_name_prefix="dc-store")
+
+
+def configure_hashing(threads: int = 0) -> int:
+    """Size both hashing pools (the hub's dc_proxy_hash_threads); returns the threads each has.
+    Work already given to the old pools finishes there."""
+    global CHECKING, STORING
+    n = hash_threads(threads)
+    if n != CHECKING._max_workers:
+        old = (CHECKING, STORING)
+        CHECKING = ThreadPoolExecutor(max_workers=n, thread_name_prefix="dc-check")
+        STORING = ThreadPoolExecutor(max_workers=n, thread_name_prefix="dc-store")
+        for pool in old:
+            pool.shutdown(wait=False)
+    return n
 
 
 class Source(Protocol):
@@ -170,7 +195,7 @@ def _keep_tree(path: str, leaves: list[bytes]) -> None:
 
 
 def file_root(path: str) -> bytes:
-    """The TTH root of the file at PATH (in a thread: HASHING)."""
+    """The TTH root of the file at PATH (in a thread: STORING)."""
     t = T.Tree()
     with open(path, "rb") as fh:
         while True:
@@ -229,7 +254,7 @@ async def download(root: bytes, size: int, path: str, sources: list[Source], *,
             if f.kept:
                 live.stage = "checking"
                 done = await asyncio.get_running_loop().run_in_executor(
-                    HASHING, _verified, path, leaves, block, size)
+                    CHECKING, _verified, path, leaves, block, size)
                 live.resumed = sum(min(block, size - j * block) for j in done)
                 live.done = live.resumed
             live.stage = "downloading"

@@ -213,6 +213,10 @@ Between sublevels clients, the bytes go client to client over the relay in every
   - An account's partial files count against its TX.WTF storage: a download starts only if its
     size fits beside what the account's other unfinished downloads hold (those under way at their
     whole size).
+  - When it doesn't fit, now or when it is stored, it waits until the user frees some space,
+    and its partial file is kept: a download already whole on disk is then stored without asking
+    any source. Each wait costs none of its tries, and the 7-day age is the limit. One that could
+    never fit, larger than the file size limit or than the account's whole storage, fails.
   - Every account's partial files together stay under `dc_proxy_partials_max` (64 GiB by
     default), and the hub's disk keeps 64 MiB free. A download that would pass either waits and
     is tried again, using none of its tries and keeping its partial file, for as long as its age
@@ -226,6 +230,10 @@ Between sublevels clients, the bytes go client to client over the relay in every
     renamed or banned). That includes an account whose downloads are all paused: it gets no proxy,
     but it is still checked.
   At startup the hub removes the partial files no kept download owns.
+- **Hashing** (the blocks a resume finds on disk, a stored file's TTH) runs off the hub's loop in
+  two pools of threads, one for each, so neither waits on the other: `dc_proxy_hash_threads`
+  each, half the CPUs (2 to 8) by default. librhash runs without Python's lock, so they hash in
+  parallel.
 - **Only the file's bytes are stored.**
   - An attempt that ends (done, failed, paused, removed) cancels and waits for every source
     connection it had open, and its file refuses writes once closed.
