@@ -510,7 +510,44 @@ Migrations run at start.
 
 ### What changes on upgrade
 
-- **After 0.3.13: IPv6 clients by /64** (P6 §3). This doesn't touch IPv4 clients, their client ids or their bans.
+- **0.3.14: back up first.** Two migrations run at start:
+  - 0008 adds `dc_queue` and `dc_accounts`: each account's downloads and DC settings, keyed by TX.WTF user id (FU2a,
+    #200);
+  - 0009 adds the queue's priority, resume and report columns and `paused_at` (FU2b, #202).
+
+  TX.WTF 0.7.2 migrates its own database too (below).
+- **0.3.14: TX.WTF 0.7.2** (txwtf-full 0.7.2 with txwtf-cp312 0.7.2). Install `txwtf-full==0.7.2` and
+  `txwtf-cp312==0.7.2` with the new version (§3): txwtf-full 0.7.2 accepts any txwtf-cp312 0.7.
+  - TX.WTF's web app comes only from txwtf-spa, which txwtf-full installs into the prefix; the hub points
+    `TXWTF_WEB_DIR` at it, so `/app` stays.
+  - On its first start, TX.WTF 0.7.2 copies its settings into its new settings tree (cy-pca/txwtf LC2). It reads the
+    old settings tables and doesn't change them. Its settings reads no longer write, so two first reads at once can't
+    make duplicate setting rows (cy-pca/txwtf#82).
+  - libcvc moves to 4.0.14 (#190): libcvc 4.0.14+cvc.2, and arisrvx and pycvc-cp312 4.0.14+cvc.1 (§3's pins). TX.WTF
+    0.7.2 pins the same builds.
+- **0.3.14: passwords (P2 §4, #198).**
+  - A TX.WTF account's password is taken over TLS only. A plain NMDC login is sent to `SUBLEVELS_NMDCS_ADDRESS`
+    (`$ForceMove`), so set it.
+  - The hub's own accounts may now log in over plain NMDC, and the bot warns them. `password_requires_tls` now
+    defaults off (it was on) and applies to those accounts only.
+  - New: `SUBLEVELS_PLAIN_PASSWORD_WARNING` replaces the warning. Both it and `password_requires_tls` are in the state
+    tree under `admin.<h>.settings.tls`. An admin can change either while the hub runs, from the console or with
+    `sublevels client set` (§7). The change is kept in the hub's database and wins over the variable.
+- **0.3.14: downloads into storage keep going** (FU2a/b, #200, #202, #204).
+  - A download into a user's TX.WTF storage goes on while the user is away, and after a restart. While away, the
+    account shares nothing.
+  - Partial downloads stay in `<data dir>/dc/partial`, under the state directory, between attempts.
+  - New (§7a): `SUBLEVELS_DC_PROXY_PARTIALS_MAX` caps every account's partial files together (default 64 GiB), and
+    `SUBLEVELS_DC_PROXY_HASH_THREADS` sizes the hashing pools (`0`, the default, is half the CPUs). Both are read at
+    start only. They're not in `admin.<h>.settings.dc_proxy` and can't be changed while the hub runs; set them in the
+    unit's env file.
+- **0.3.14: the media relay** (SH18b §8, #191, #201). `client/web/build.sh` writes the `media-relay` line into
+  `app.policy`. It needs the `/media/` proxy rule (§8) and arigl-web 4.0.16 or later; with an older one, build.sh
+  writes no line and warns.
+- **0.3.14: the provider's name** (#203, #205). The hub and the shell name its TX.WTF by host. Set
+  `TXWTF_LOCAL_DOMAIN` (§5); without it, the host comes from `SUBLEVELS_PUBLIC_ADDRESS`.
+- **0.3.14: TX.WTF DMs in the hub app** (DM1, #195) need nothing new on the server.
+- **0.3.14: IPv6 clients by /64** (P6 §3). This doesn't touch IPv4 clients, their client ids or their bans.
   - A stored `ip:` ban on an IPv6 address now covers that address's /64. To ban one address alone, replace it with
     `net:<address>/128`.
   - An IPv6 client's id is now a hash of its /64, so it changes once. `id:` bans, and `nick:` bans' recorded ids,
