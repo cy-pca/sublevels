@@ -422,9 +422,9 @@ else
     ${SHELL_DOC:+--component-path "$(dirname "$SHELL_DOC")"} >"$work/launcher-menu.txt" 2>&1 || true
   item() { grep -qE "│ $1 +│" "$work/launcher-menu.txt" || { echo "  (no menu item '$1')"; return 1; }; }
   if item Hub && item "Public hubs" && item Files && item Messages && item "Restart sublevels" \
-     && item "Quit sublevels" && has "$work/launcher-menu.txt" "TX.WTF ▸" \
+     && item "Quit sublevels" && has "$work/launcher-menu.txt" "${txwtf#http://} ▸" \
      && ! grep -qF "Views ▸" "$work/launcher-menu.txt" && ! grep -qE "│ Quit +│" "$work/launcher-menu.txt"; then
-    pass "the shell's Apps › sublevels: the Views menu's items straight in it (role: app), then the shell's Quit sublevels"
+    pass "the shell's Apps › sublevels: the Views menu's items straight in it (role: app), then the shell's Quit sublevels; nicotina's app titled by its site's host"
   else fail "the shell's Apps › sublevels"; cat "$work/launcher-menu.txt"; fi
 fi
 if grep -qF -e "$TXWTF_TOKEN" -e "$DM1_TOKEN" -e "$DM2_TOKEN" "$out" "$work/hub.log" "$work"/cli-*.txt; then fail "a session token was printed"; else

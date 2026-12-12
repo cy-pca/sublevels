@@ -748,7 +748,10 @@ jobs:
           # libcvc's shell runs the page, the hub app and nicotina's its catalog (CLIENT_UI §8.5)
           assert c["src"] == "shell.ari" and "app.ari" in c["preload"], c["src"]
           assert c["args"] == ["--catalog", "apps.json", "--open", "sublevels,nicotina"], c["args"]
-          assert [d["doc"] for d in json.load(open("apps.json"))["demos"]] == ["app.ari", "nicotina/main.ari"]
+          demos = json.load(open("apps.json"))["demos"]
+          assert [d["doc"] for d in demos] == ["app.ari", "nicotina/main.ari"]
+          # nicotina's app titled by its site's host, never "TX.WTF" (CLIENT_UI CU-D7)
+          assert [d["title"] for d in demos] == ["sublevels", "thistledown.sublevels.net"], demos
           assert json.load(open("sublevels_entry.json")) == {"instance": "https://thistledown.sublevels.net", "shell": "1"}
           assert json.load(open("nicotina/shell_entry.json")) == {"instance": "https://thistledown.sublevels.net"}
           for f in ("index.html", "arigl.wasm", "arigl-web.js", "app.policy"):
