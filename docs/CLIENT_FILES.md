@@ -1,7 +1,7 @@
 # The hub app's Files tab: a redesign (FU1 to FU5)
 
 Status: FU1 BUILT (2026-12-11; §3.1 says where it differs from this plan), agreed by Joe on
-2026-12-11. FU2a BUILT (cy-pca/sublevels#200); FU2b, FU2c and FU3 to FU5 PROPOSED. Q1 is decided
+2026-12-11. FU2a BUILT (cy-pca/sublevels#200); FU2b BUILT (2026-12-12); FU2c and FU3 to FU5 PROPOSED. Q1 is decided
 (§4). Joe, 2026-12-10: "the NMDC file download and share UI
 needs a lot of work, it's basically unusable right now". This plan comes from a survey of
 cy-pca/sublevels main at ea3029c, with renders of the current view at 80x24, 120x40 and in the
@@ -100,12 +100,22 @@ Rules for all of them:
        device). FU1's "send the roots again after a gap" is gone: the hub shares them again itself
        whenever the account's client opens its proxy, and shares nothing while the client is away
        (Joe, 2026-12-11: "no sharing while offline"; FILES §2.3).
-     - **FU2b:** partial files resumed across attempts and restarts (today a partial file is
-       deleted when its attempt ends, so a restored download starts from zero; orphaned `.part`
-       files from a crash are to be swept at startup); pause, resume, priority and move;
-       cumulative bytes, rate, times and active sources; the client's controls for them. Also
-       there: a crash after the file is stored but before "done" is written downloads it again,
-       a duplicate charged to the quota twice.
+     - **FU2b (built, 2026-12-12):**
+       - **Resume:** partial files are kept and resumed across attempts and restarts (FILES
+         §2.5), and orphaned `.part` files are swept at startup. A file stored before its "done"
+         was written (a crash) isn't downloaded again.
+       - **Pause and resume.** A paused download keeps its partial file.
+       - **Priority:** low, normal or high, the order within the account's queue.
+       - **Move:** another folder or name, for a download not yet running or done.
+       - **Reports:** each download's verified bytes, rate, start and finish times, stage, and
+         active sources ("Downloading from 2 of 4 users").
+       - **Migration 0009** adds `priority`, `done_bytes`, `started_at` and `finished_at` to
+         `dc_queue`.
+       - **The client:** Pause, Resume, the priorities and Move in Transfers (menu, buttons,
+         details). Its statuses add "Paused at 25 %", "Queued #1, high priority", "Checking
+         what's here from before" and "Storing in TX.WTF".
+       - **Not done:** moving a stored file (that's TX.WTF folders, FU4), and moving one while
+         it downloads (pause it first).
      - **FU2c:** `results_since`, then events.
 3. **FU3: browsing** (hub and client).
    - `sublevels.files.list {user, base}`, paged under the 1 MiB room-call cap. The pieces exist:

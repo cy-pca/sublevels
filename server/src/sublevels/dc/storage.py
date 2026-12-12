@@ -6,12 +6,18 @@
    account's storage limit (``User.storage_limit``, 2 GiB when unset, against the sizes of its
    files not deleted), and the hub's disk must hold the partial file. Otherwise nothing starts.
 2. **A partial file** under the hub's state directory (``<data_dir>/dc/partial``), written at its
-   offsets by the downloader, every block checked against the file's tree (P12).
+   offsets by the downloader, every block checked against the file's tree (P12). It is
+   ``<user id>-<TTH>.part``, with the tree beside it (``.tthl``), and is kept between attempts and
+   over a restart, so a download takes up where it was (FU2b). It goes when the download is
+   stored, removed, failed for good or expired (:func:`discard_partial`); at startup the hub
+   removes those no kept download owns (:func:`sweep_partials`).
+   Before an attempt the account's storage is looked at first (:meth:`TxwtfStore.find`): a file
+   stored by an attempt whose "done" was never written (a crash) isn't downloaded twice.
 3. **Stored** once complete, as TX.WTF's own uploads are (:class:`TxwtfStore`): its storage
    backend, a ``UserFile`` owned by the account and private to it, the room checked again.
    Until TX.WTF has folders (cy-pca/txwtf#43) the file is tagged ``sublevels:downloads`` and its
    path (``/Downloads/<name>``) is in its metadata, with its TTH and where it came from.
-4. The partial file is removed, whatever happened.
+4. The partial file is removed once the file is stored.
 
 TX.WTF runs in the hub's process (the embedded one), so this writes through its own modules
 (``txwtf.core.storage``, ``txwtf.core.model``, ``txwtf.core.blob_store``) on its database, as the
@@ -26,7 +32,6 @@ import logging
 import mimetypes
 import os
 import re
-import secrets
 import shutil
 
 from . import tth as T
@@ -137,6 +142,30 @@ class TxwtfStore:
             raise StorageError(f"your TX.WTF storage has {max(0, limit - used):,} bytes left of "
                                f"{limit:,}; this file is {size:,}")
         return left
+
+    async def find(self, user_id: int, tth: str, name: str,
+                   folder: str = DEFAULT_FOLDER) -> dict | None:
+        """The account's download of TTH already stored as FOLDER/NAME (by an attempt whose "done"
+        was never written, FU2b), as :meth:`put` gives it, or None."""
+        from sqlmodel import select
+        from txwtf.core import blob_store
+        from txwtf.core.model import UserFile, UserFileTag
+
+        name, folder = clean_name(name), clean_folder(folder)
+        path = folder.rstrip("/") + "/" + name
+        async with self._session(user_id) as session:
+            rows = (await session.exec(
+                select(UserFile).join(UserFileTag, UserFileTag.user_file_id == UserFile.id).where(
+                    UserFile.user_id == user_id, UserFileTag.owner_user_id == user_id,
+                    UserFileTag.tag == DOWNLOADS_TAG, UserFile.original_name == name,
+                    UserFile.deleted == False))).all()  # noqa: E712
+        for uf in rows:
+            meta = blob_store.parse_metadata(uf.blob_metadata)
+            if meta.get("tth") == tth and meta.get("path") == path:
+                return {"file_id": uf.id, "name": name, "path": path,
+                        "size": int(uf.file_size or 0), "sha256": uf.checksum_sha256 or "",
+                        "tth": tth, "url": uf.cached_url or ""}
+        return None
 
     async def put(self, user_id: int, path: str, name: str, *, folder: str = DEFAULT_FOLDER,
                   tth: str = "", sources: list[str] | None = None) -> dict:
@@ -253,33 +282,97 @@ def txwtf_user(principal: dict) -> int | None:
         return None
 
 
+PARTIAL = re.compile(r"^(\d+)-([A-Z2-7]{39})\.part(\.tthl)?$")
+
+
+def partial_path(partial_dir: str, user_id: int, tth: str) -> str:
+    """Where USER_ID's download of TTH is written, attempt after attempt (FU2b)."""
+    return os.path.join(partial_dir, f"{int(user_id)}-{T.base32(T.from_base32(tth))}.part")
+
+
+def discard_partial(partial_dir: str, user_id: int, tth: str) -> None:
+    """The partial file and its tree, when the download won't be tried again."""
+    if not partial_dir:
+        return
+    part = partial_path(partial_dir, user_id, tth)
+    for p in (part, part + ".tthl"):
+        try:
+            os.unlink(p)
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+
+
+def sweep_partials(partial_dir: str, keep: set[tuple[int, str]]) -> int:
+    """At startup: remove the partial files no kept download owns (KEEP: (user id, TTH) of
+    each one still to do or paused), and any of an older name (FU2a's random ones). Returns how
+    many files went."""
+    try:
+        names = os.listdir(partial_dir)
+    except OSError:
+        return 0
+    n = 0
+    for f in names:
+        m = PARTIAL.match(f)
+        if m and (int(m.group(1)), m.group(2)) in keep:
+            continue
+        if not (m or f.endswith(".part")):
+            continue  # not ours
+        try:
+            os.unlink(os.path.join(partial_dir, f))
+            n += 1
+        except OSError:
+            pass
+    if n:
+        log.info("dc: %d partial files no download owns removed", n)
+    return n
+
+
+def _allocated(path: str) -> int:
+    """The bytes a (sparse) partial file holds on disk already."""
+    try:
+        return os.stat(path).st_blocks * 512
+    except (OSError, AttributeError):
+        return 0
+
+
 async def fetch_into_txwtf(proxy, store: TxwtfStore, user_id: int, *, tth: str, size: int,
                            name: str, sources: list[str], partial_dir: str,
-                           folder: str = DEFAULT_FOLDER, progress=None) -> dict:
-    """One file by TTH from NMDC SOURCES, through PROXY, into the account's TX.WTF storage.
-    Returns ``{"ok": True, file_id, name, path, size, sha256, tth, url}`` or ``{"ok": False,
-    "error": …, "failed": {nick: why}}``; StorageError when it can't start (no room)."""
+                           folder: str = DEFAULT_FOLDER, progress=None, live=None) -> dict:
+    """One file by TTH from NMDC SOURCES, through PROXY, into the account's TX.WTF storage,
+    taking up what an earlier attempt left in its partial file (FU2b). Returns ``{"ok": True,
+    file_id, name, path, size, sha256, tth, url}`` (``already`` when an earlier attempt had stored
+    it) or ``{"ok": False, "error": …, "failed": {nick: why}}``, the partial file kept for the
+    next attempt; StorageError when it can't start (no room). LIVE (download.Live) is kept up to
+    date, its stage ``storing`` while the file goes into TX.WTF."""
+    from .download import Live
+
     root = T.from_base32(tth)
     tth = T.base32(root)
     name, folder = clean_name(name), clean_folder(folder)
     if size < 0:
         raise StorageError("a negative size")
+    live = live if live is not None else Live()
+    found = await store.find(user_id, tth, name, folder)
+    if found is not None:  # stored by an attempt whose "done" was never written (a crash)
+        discard_partial(partial_dir, user_id, tth)
+        live.done = size
+        return {"ok": True, **found, "failed": {}, "already": True}
     await store.room(user_id, size)
     os.makedirs(partial_dir, mode=0o700, exist_ok=True)
-    # the downloads under way have the room they were given, written or not (#200 review, S3)
-    if shutil.disk_usage(partial_dir).free - _reserved[0] < size + DISK_MARGIN:
+    part = partial_path(partial_dir, user_id, tth)
+    # the downloads under way have the room they were given, written or not (#200 review, S3);
+    # what a kept partial file holds already is on the disk, so isn't asked for again
+    need = max(0, size - _allocated(part))
+    if shutil.disk_usage(partial_dir).free - _reserved[0] < need + DISK_MARGIN:
         raise StorageError("the hub has no disk space for this file now")
-    _reserved[0] += size
-    part = os.path.join(partial_dir, f"{tth}-{secrets.token_hex(4)}.part")
+    _reserved[0] += need
     try:
-        out = await proxy.download(root, size, part, sources, progress=progress)
+        out = await proxy.download(root, size, part, sources, progress=progress, live=live)
         if not out.complete:
             return {"ok": False, "error": "no source delivered the file", "failed": out.failed}
+        live.stage = "storing"
         info = await store.put(user_id, part, name, folder=folder, tth=tth, sources=sources)
+        discard_partial(partial_dir, user_id, tth)
         return {"ok": True, **info, "failed": out.failed}
     finally:
-        _reserved[0] -= size
-        try:
-            os.unlink(part)
-        except FileNotFoundError:
-            pass
+        _reserved[0] -= need

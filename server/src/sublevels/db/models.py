@@ -215,6 +215,12 @@ class DcQueueItem(Model, table=True):
     error: str = Field(default="", sa_type=sa.Text)
     failed: str = Field(default="{}", sa_type=sa.Text)  # JSON: each source's last failure
     result: str = Field(default="{}", sa_type=sa.Text)  # JSON: the stored file (done), no URL
+    # FU2b (0009): its order in the account's queue, what its partial file holds verified, and
+    # when it started and finished; None in a row from before
+    priority: Optional[int] = Field(default=None)  # -1 low, 0 normal, 1 high
+    done_bytes: Optional[int] = Field(default=None, sa_type=sa.BigInteger)
+    started_at: Optional[float] = Field(default=None, sa_type=Time)
+    finished_at: Optional[float] = Field(default=None, sa_type=Time)
 
 
 class DcAccount(Model, table=True):

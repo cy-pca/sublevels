@@ -136,7 +136,7 @@ class _Proxy:
     def __init__(self, data, complete=True):
         self.data, self.complete, self.paths = data, complete, []
 
-    async def download(self, root, size, path, sources, progress=None):
+    async def download(self, root, size, path, sources, progress=None, live=None):
         from sublevels.dc.download import Outcome
         self.paths.append(path)
         with open(path, "wb") as f:
@@ -157,7 +157,11 @@ def test_fetch_into_txwtf(tmp_path):
         assert os.listdir(part) == []  # the partial file is gone
         out = await ST.fetch_into_txwtf(_Proxy(data, complete=False), store, 5, tth=tth,
                                         size=3000, name="g.bin", sources=["x"], partial_dir=part)
-        assert not out["ok"] and out["failed"] == {"x": "bad_data"} and os.listdir(part) == []
+        # not delivered: its partial file stays for the next attempt (FU2b)
+        assert not out["ok"] and out["failed"] == {"x": "bad_data"}
+        assert os.listdir(part) == [f"5-{tth}.part"]
+        ST.discard_partial(part, 5, tth)
+        assert os.listdir(part) == []
         with pytest.raises(ST.StorageError, match="left"):  # nothing starts without room
             await ST.fetch_into_txwtf(px, store, 5, tth=tth, size=60_000, name="big",
                                       sources=["alice"], partial_dir=part)
@@ -198,6 +202,54 @@ def test_downloads_under_way_keep_the_disk_room_they_were_given(tmp_path, monkey
         out = await ST.fetch_into_txwtf(_Proxy(data), store, 5, tth=tth, size=3000, name="c.bin",
                                         sources=["x"], partial_dir=part)
         assert out["ok"]
+        await engine.dispose()
+
+    run(go())
+
+
+def test_a_file_stored_before_its_done_was_written_isnt_downloaded_twice(tmp_path):
+    # FU2b: a crash after store.put but before the queue's "done" landed; the next attempt finds
+    # the file in the account's storage, at the same path with the same TTH, and stores nothing
+    async def go():
+        store, engine = await _txwtf(tmp_path, limit=50_000)
+        data = os.urandom(3000)
+        tth = T.base32(T.tth(data))
+        part = str(tmp_path / "partial")
+        out = await ST.fetch_into_txwtf(_Proxy(data), store, 5, tth=tth, size=3000,
+                                        name="f.bin", sources=["alice"], partial_dir=part)
+        assert out["ok"] and not out.get("already")
+        px = _Proxy(data)
+        again = await ST.fetch_into_txwtf(px, store, 5, tth=tth, size=3000, name="f.bin",
+                                          sources=["alice"], partial_dir=part)
+        assert again["ok"] and again["already"] and again["file_id"] == out["file_id"]
+        assert px.paths == []  # not downloaded
+        assert await store.find(5, tth, "f.bin", "/Downloads") is not None
+        assert await store.find(5, tth, "f.bin", "/Elsewhere") is None  # another path: a new one
+        other = await ST.fetch_into_txwtf(_Proxy(data), store, 5, tth=tth, size=3000,
+                                          name="f.bin", sources=["alice"], partial_dir=part,
+                                          folder="/Elsewhere")
+        assert other["ok"] and not other.get("already") and other["file_id"] != out["file_id"]
+        await engine.dispose()
+
+    run(go())
+
+
+def test_an_attempt_leaves_its_partial_file_for_the_next(tmp_path):
+    async def go():
+        store, engine = await _txwtf(tmp_path, limit=50_000)
+        data = os.urandom(3000)
+        tth = T.base32(T.tth(data))
+        part = str(tmp_path / "partial")
+        cut = _Proxy(data[:1000] + bytes(2000), complete=False)
+        out = await ST.fetch_into_txwtf(cut, store, 5, tth=tth, size=3000, name="g.bin",
+                                        sources=["x"], partial_dir=part)
+        assert not out["ok"]
+        assert cut.paths == [ST.partial_path(part, 5, tth)]  # where every attempt writes
+        assert os.path.exists(cut.paths[0])
+        nxt = _Proxy(data)
+        out = await ST.fetch_into_txwtf(nxt, store, 5, tth=tth, size=3000, name="g.bin",
+                                        sources=["x"], partial_dir=part)
+        assert out["ok"] and nxt.paths == cut.paths and os.listdir(part) == []
         await engine.dispose()
 
     run(go())

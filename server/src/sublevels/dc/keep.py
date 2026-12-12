@@ -30,9 +30,10 @@ import time
 log = logging.getLogger("sublevels.dc")
 
 PENDING = ("queued", "running", "waiting")  # a download still to do
+LIVE = PENDING + ("paused",)  # one whose partial file is kept (FU2b): read at startup
 MAX_AGE = 7 * 86400.0  # a download still to do after this long fails (its sources are gone)
 ROW_FIELDS = ("id", "tth", "size", "name", "folder", "sources", "state", "tries", "added_at",
-              "error", "failed", "result")
+              "error", "failed", "result", "priority", "done_bytes", "started_at", "finished_at")
 
 
 def _dump(v) -> str:
@@ -51,7 +52,9 @@ def _json(text, default):
 
 
 def _row(r) -> dict:
-    item = {k: r[k] for k in ROW_FIELDS}
+    item = {k: r.get(k) for k in ROW_FIELDS}
+    for k in ("priority", "done_bytes", "started_at", "finished_at"):  # None before 0009
+        item[k] = item[k] or 0
     item["sources"] = _json(r["sources"], [])
     item["failed"] = _json(r["failed"], {})
     item["result"] = _json(r["result"], {})
@@ -81,7 +84,7 @@ class Kept:
 
         async def go(conn):
             accounts = (await conn.execute(sa.select(a))).mappings().all()
-            rows = (await conn.execute(sa.select(q).where(q.c.state.in_(PENDING))
+            rows = (await conn.execute(sa.select(q).where(q.c.state.in_(LIVE))
                                        .order_by(q.c.user_id, q.c.id))).mappings().all()
             ids = (await conn.execute(sa.select(q.c.user_id, sa.func.max(q.c.id))
                                       .group_by(q.c.user_id))).all()
@@ -105,7 +108,7 @@ class Kept:
         for r in rows:
             uid, item = int(r["user_id"]), _row(r)
             self.usernames[uid] = r["username"]
-            if float(item["added_at"] or 0) < old:  # its sources are long gone
+            if item["state"] in PENDING and float(item["added_at"] or 0) < old:  # sources gone
                 item.update(state="failed", error="it waited more than 7 days for its sources")
                 self.save_item(uid, r["username"], item)
                 continue
@@ -142,12 +145,17 @@ class Kept:
         self.histories.add(user_id)
         return new
 
+    def partials(self) -> set[tuple[int, str]]:
+        """(user id, TTH) of each download whose partial file is kept: still to do, or paused."""
+        return {(uid, r["tth"]) for uid, rows in self.queues.items() for r in rows
+                if r["state"] in LIVE}
+
     def evict(self, user_id: int) -> None:
-        """Its proxy stopped: keep only what is still to do in memory (the rest is in the
-        database)."""
+        """Its proxy stopped: keep only what is still to do, or paused, in memory (the rest is in
+        the database)."""
         if self.db is None:
             return
-        rows = [r for r in self.queues.get(user_id, []) if r["state"] in PENDING]
+        rows = [r for r in self.queues.get(user_id, []) if r["state"] in LIVE]
         if rows:
             self.queues[user_id] = rows
         else:

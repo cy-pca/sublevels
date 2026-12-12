@@ -10,6 +10,12 @@
   arrives and checked against the root at the end; a mismatch throws it all away.
 - **Request sizes.** 1 MiB (rounded up to whole blocks) first; after that about 60 s at the
   source's measured rate, between 1 and 64 MiB, in whole blocks except at the end of the file.
+- **Resume** (FU2b): the local file is kept between attempts, with its tree beside it
+  (``<path>.tthl``). An attempt that finds both hashes the blocks already on disk against their
+  leaves (in a thread) and fetches only the rest; a file found whole needs no source at all. A
+  local file of another size is started again.
+- **What it's doing** (:class:`Live`): the sources sending now, the bytes verified (those found on
+  disk included) and the stage, for the queue's reports.
 
 A source is anything with a ``nick`` and an ``open()`` that returns a handshaken downloader
 :class:`~sublevels.dc.peer.Peer`: the DC proxy's sources ask the hub for a connection and wait for
@@ -42,6 +48,18 @@ class Source(Protocol):
     nick: str
 
     async def open(self) -> Peer: ...
+
+
+@dataclass
+class Live:
+    """A download as it goes (FU2b): the sources sending now, the bytes verified so far (those
+    found on disk from an earlier attempt included, and counted in ``resumed`` too) and its stage:
+    ``checking`` (hashing what's on disk), ``downloading``, then the caller's own (``storing``)."""
+
+    active: set[str] = field(default_factory=set)
+    done: int = 0
+    resumed: int = 0
+    stage: str = ""
 
 
 class BlockFailed(Exception):
@@ -94,10 +112,15 @@ def _why(e: BaseException) -> str:
 
 
 class _File:
-    """The local file, written at offsets."""
+    """The local file, written at offsets. One of the right size is kept as it is (a resume);
+    one of another size is emptied first."""
 
     def __init__(self, path: str, size: int):
+        self.path = path
         self.fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        self.kept = os.fstat(self.fd).st_size == size and size > 0
+        if not self.kept:
+            os.ftruncate(self.fd, 0)
         os.ftruncate(self.fd, size)
 
     def write(self, offset: int, data: bytes) -> None:
@@ -110,27 +133,85 @@ class _File:
         os.close(self.fd)
 
 
+def _kept_tree(path: str, size: int, root: bytes):
+    """The tree kept beside PATH by an earlier attempt, when it is still this file's: (leaves,
+    block), or (None, None)."""
+    try:
+        with open(path + ".tthl", "rb") as fh:
+            raw = fh.read(T.DIGEST * max(1, -(-size // T.LEAF)) + 1)
+        block = T.check_leaves(raw, size, root)
+    except (OSError, ValueError):  # none, or not this file's (check_leaves: ValueError)
+        return None, None
+    return [raw[i:i + T.DIGEST] for i in range(0, len(raw), T.DIGEST)], block
+
+
+def _keep_tree(path: str, leaves: list[bytes]) -> None:
+    try:
+        fd = os.open(path + ".tthl", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, b"".join(leaves))
+        finally:
+            os.close(fd)
+    except OSError as e:  # the next attempt asks a source for the tree again
+        log.info("dc: tree not kept beside %s: %s", path, e)
+
+
+def _verified(path: str, leaves: list[bytes], block: int, size: int) -> list[int]:
+    """The blocks of the file at PATH that match their leaves (a thread: it reads the file)."""
+    ok = []
+    with open(path, "rb") as fh:
+        for j, leaf in enumerate(leaves):
+            fh.seek(j * block)
+            t = T.Tree(block)
+            left = min(block, size - j * block)
+            while left > 0:
+                chunk = fh.read(min(left, 1 << 20))
+                if not chunk:
+                    break
+                t.update(chunk)
+                left -= len(chunk)
+            if left == 0 and t.done() == leaf:
+                ok.append(j)
+    return ok
+
+
 async def download(root: bytes, size: int, path: str, sources: list[Source], *,
                    max_sources: int = MAX_SOURCES, clock=time.monotonic,
-                   on_data=None) -> Outcome:
-    """Fetch the file with TTH ROOT and SIZE bytes into PATH from SOURCES (tried in order).
-    ON_DATA, when given, is awaited with each piece's length as it arrives (counting, and a
-    bandwidth cap)."""
+                   on_data=None, live: Live | None = None) -> Outcome:
+    """Fetch the file with TTH ROOT and SIZE bytes into PATH from SOURCES (tried in order),
+    taking up what an earlier attempt left there. ON_DATA, when given, is awaited with each
+    piece's length as it arrives (counting, and a bandwidth cap); LIVE is kept up to date."""
     out = Outcome(False)
+    live = live if live is not None else Live()
     f = _File(path, size)
     try:
         pending = deque(sources)
         leaves, block, first_peer = None, None, None
         if size > TREE_ABOVE:
-            leaves, block, first_peer = await _tree(root, size, pending, out)
+            if f.kept:
+                leaves, block = _kept_tree(path, size, root)
+            if leaves is None:
+                live.stage = "downloading"
+                leaves, block, first_peer = await _tree(root, size, pending, out)
+                if leaves is not None:
+                    _keep_tree(path, leaves)
         if leaves is None:
-            await _whole(root, size, f, first_peer, pending, out, on_data)
+            live.stage = "downloading"
+            await _whole(root, size, f, first_peer, pending, out, on_data, live)
         else:
             out.tree = True
+            done: list[int] = []
+            if f.kept:
+                live.stage = "checking"
+                done = await asyncio.to_thread(_verified, path, leaves, block, size)
+                live.resumed = sum(min(block, size - j * block) for j in done)
+                live.done = live.resumed
+            live.stage = "downloading"
             await _segmented(leaves, block, size, f, first_peer, pending, out, max_sources,
-                             clock, on_data)
+                             clock, on_data, live, done)
     finally:
         f.close()
+        live.active.clear()
     if not out.complete:
         log.info("dc: %s: not complete (%s)", T.base32(root),
                  ", ".join(f"{n}: {w}" for n, w in out.failed.items()) or "no sources")
@@ -188,7 +269,8 @@ async def _tree(root, size, pending: deque, out: Outcome):
     return None, None, keep
 
 
-async def _whole(root, size, f: _File, first, pending: deque, out: Outcome, on_data) -> None:
+async def _whole(root, size, f: _File, first, pending: deque, out: Outcome, on_data,
+                 live: Live) -> None:
     ident = "TTH/" + T.base32(root)
     while first is not None or pending:
         if first is not None:
@@ -210,6 +292,7 @@ async def _whole(root, size, f: _File, first, pending: deque, out: Outcome, on_d
             if on_data is not None:
                 await on_data(len(data))
 
+        live.active.add(src.nick)
         try:
             await peer.get("file", ident, 0, size, sink, zl1=peer.config.zl1_files)
             if tree.done() != root:
@@ -218,16 +301,21 @@ async def _whole(root, size, f: _File, first, pending: deque, out: Outcome, on_d
             out.failed[src.nick] = _why(e)
             await peer.close()
             continue
+        finally:
+            live.active.discard(src.nick)
         await peer.close()
         out.bytes += size
+        live.done = size
         out.complete = True
         return
 
 
 async def _segmented(leaves, block, size, f: _File, first, pending: deque, out: Outcome,
-                     max_sources: int, clock, on_data) -> None:
+                     max_sources: int, clock, on_data, live: Live, done: list[int]) -> None:
     n = len(leaves)
     state = bytearray(n)  # 0 free, 1 claimed, 2 done
+    for j in done:  # verified on disk already (a resume)
+        state[j] = 2
     ident = "TTH/" + T.base32(T.combine(leaves))
 
     def claim(want: int) -> tuple[int, int] | None:
@@ -249,6 +337,7 @@ async def _segmented(leaves, block, size, f: _File, first, pending: deque, out: 
             if peer is None:
                 return
         want = -(-FIRST_REQUEST // block) * block
+        live.active.add(src.nick)
         try:
             while True:
                 got = claim(want)
@@ -277,6 +366,7 @@ async def _segmented(leaves, block, size, f: _File, first, pending: deque, out: 
                                 raise BlockFailed(f"block {j} doesn't match its leaf")
                             state[j] = 2
                             out.bytes += bend - j * block
+                            live.done += bend - j * block
                             cur[0], cur[1] = j + 1, T.Tree(block)
 
                 t0 = clock()
@@ -293,9 +383,15 @@ async def _segmented(leaves, block, size, f: _File, first, pending: deque, out: 
         except Exception as e:  # noqa: BLE001 - recorded, and the source dropped for this file
             out.failed[src.nick] = _why(e)
         finally:
+            live.active.discard(src.nick)
             await peer.close()
 
     running: set[asyncio.Task] = set()
+    if 0 not in state:  # whole on disk already: nobody to ask
+        if first is not None:
+            await first[1].close()
+        out.complete = True
+        return
     if first is not None:
         running.add(asyncio.ensure_future(work(*first)))
     while True:

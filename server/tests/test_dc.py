@@ -411,6 +411,57 @@ def test_a_segmented_download_drops_a_bad_source(cert, tmp_path):
     run(go())
 
 
+def test_a_download_takes_up_what_the_last_attempt_left(cert, tmp_path):
+    # FU2b: the partial file and its tree are kept between attempts; the next one hashes what is
+    # on disk and fetches only the rest, with no tree asked for again
+    async def go():
+        data = random.Random(2).randbytes(5 * MIB + 777)
+        path = str(tmp_path / "f.part")
+        bad = Uploader(nick="u0", block=128 * KIB)
+        root = bad.add(data)
+        bad.corrupt = {3 * MIB + 5}  # the attempt is cut at 3 MiB: what came before is kept
+        servers, srcs = await _sources(cert, [bad])
+        live = D.Live()
+        out = await D.download(T.from_base32(root), len(data), path, srcs, live=live)
+        servers[0].close()
+        assert not out.complete and out.failed == {"u0": "bad_data"}
+        assert live.done == 3 * MIB and live.active == set()
+        assert os.path.exists(path + ".tthl")
+        good = Uploader(nick="u1", block=128 * KIB)
+        good.add(data)
+        servers, srcs = await _sources(cert, [good])
+        live = D.Live()
+        out = await D.download(T.from_base32(root), len(data), path, srcs, live=live)
+        servers[0].close()
+        assert out.complete and out.bytes == len(data) - 3 * MIB
+        assert live.resumed == 3 * MIB and live.done == len(data)
+        assert open(path, "rb").read() == data
+        assert not any(r.startswith("tthl") for r in good.requests)  # the kept tree
+        assert all(int(r.split(" ")[2]) >= 3 * MIB for r in good.requests)
+        # whole on disk already: nobody is asked
+        live = D.Live()
+        out = await D.download(T.from_base32(root), len(data), path, [], live=live)
+        assert out.complete and out.bytes == 0 and live.resumed == len(data)
+        # a local file of another size is started again; a tree of another file isn't taken
+        with open(path, "wb") as f:
+            f.write(b"x" * 1000)
+        other = Uploader(nick="u2", block=128 * KIB)
+        other.add(data)
+        servers, srcs = await _sources(cert, [other])
+        out = await D.download(T.from_base32(root), len(data), path, srcs)
+        assert out.complete and out.bytes == len(data) and open(path, "rb").read() == data
+        assert other.requests[0].startswith("tthl")
+        with open(path + ".tthl", "wb") as f:  # another file's tree: asked for again
+            f.write(os.urandom(T.DIGEST * 41))
+        asked = len(other.requests)
+        out = await D.download(T.from_base32(root), len(data), path, srcs)
+        servers[0].close()
+        assert out.complete and out.bytes == 0  # then all found on disk
+        assert [r.split(" ")[0] for r in other.requests[asked:]] == ["tthl"]
+
+    run(go())
+
+
 def test_whole_file_downloads(cert, tmp_path):
     async def go():
         small = os.urandom(10 * KIB)  # 64 KiB or less: no tree asked for

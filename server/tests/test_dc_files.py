@@ -64,7 +64,8 @@ class FakeFetch:
         self.calls = []
         self.waiting: list[asyncio.Future] = []
 
-    async def __call__(self, tth, size, name, sources, folder="/Downloads", progress=None):
+    async def __call__(self, tth, size, name, sources, folder="/Downloads", progress=None,
+                       live=None):
         self.calls.append((tth, name, list(sources)))
         fut = asyncio.get_running_loop().create_future()
         self.waiting.append(fut)

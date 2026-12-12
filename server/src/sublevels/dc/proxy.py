@@ -254,10 +254,11 @@ class Proxy:
     # -- downloads ---------------------------------------------------------------------------------
 
     async def download(self, root: bytes, size: int, path: str, sources: list[str],
-                       *, max_sources: int = D.MAX_SOURCES, progress=None) -> D.Outcome:
+                       *, max_sources: int = D.MAX_SOURCES, progress=None,
+                       live: D.Live | None = None) -> D.Outcome:
         """One file by TTH into PATH, from the NMDC users SOURCES (nicks), at most
         ``dc_proxy_downloads`` at once for this account (more wait their turn). PROGRESS, when
-        given, is called with each piece's length."""
+        given, is called with each piece's length; LIVE is kept up to date (FU2b)."""
 
         async def on_data(n: int) -> None:
             if progress is not None:
@@ -267,7 +268,7 @@ class Proxy:
         async with self.downloading:
             srcs = [Source(self, n) for n in dict.fromkeys(sources)]
             out = await D.download(root, size, path, srcs, max_sources=max_sources,
-                                   on_data=on_data)
+                                   on_data=on_data, live=live)
         c = self.manager.hub.counters
         c.add("proxy_transfers" if out.complete else "proxy_transfers_failed")
         for why in out.failed.values():
@@ -275,7 +276,7 @@ class Proxy:
         return out
 
     async def fetch(self, tth: str, size: int, name: str, sources: list[str],
-                    folder: str = "/Downloads", progress=None) -> dict:
+                    folder: str = "/Downloads", progress=None, live=None) -> dict:
         """One file by TTH into the account's TX.WTF storage (storage.py): a dict with ``ok``.
         Raises StorageError when it can't start (no TX.WTF here, not a TX.WTF account, no room)."""
         from .storage import StorageError, fetch_into_txwtf
@@ -286,7 +287,7 @@ class Proxy:
             raise StorageError("only TX.WTF accounts have storage to download into")
         return await fetch_into_txwtf(self, m.store, self.user_id, tth=tth, size=size, name=name,
                                       sources=sources, partial_dir=m.partial_dir, folder=folder,
-                                      progress=progress)
+                                      progress=progress, live=live)
 
     async def _on_data(self, n: int) -> None:
         self.manager.hub.counters.add("bytes_relay.proxy", n)
@@ -371,6 +372,7 @@ class ProxyManager:
         self._restored_at = -1e9
         self._turn = 0  # pump_away's counter: who was served least recently
         self._tending: asyncio.Task | None = None
+        self._swept = False
 
     # -- running -----------------------------------------------------------------------------------
 
@@ -399,7 +401,8 @@ class ProxyManager:
         self._sweeper = asyncio.get_running_loop().create_task(self._sweep_loop())
         # what the hub keeps, read now; the restore runs beside the service, never before it
         # (#200 re-review, S-2)
-        await self.kept.load()
+        if await self.kept.load():
+            self._sweep_partials()
         self._spawn_tend()
         if not self.address:
             log.warning("dc proxy: no public address (dc_proxy_address, or public_address's "
@@ -505,6 +508,15 @@ class ProxyManager:
             except Exception:  # noqa: BLE001 - logged; the next sweep tries again
                 log.exception("dc proxy: sweep failed")
 
+    def _sweep_partials(self) -> None:
+        """Once what the hub keeps is read: the partial files no kept download owns go (FU2b),
+        once a run."""
+        if self._swept or not self.partial_dir or not self.kept.ok:
+            return
+        from .storage import sweep_partials
+        sweep_partials(self.partial_dir, self.kept.partials())
+        self._swept = True
+
     def _spawn_tend(self) -> None:
         """:meth:`tend` as a task, one at a time: a slow TX.WTF never holds up the sweep."""
         if self._tending is not None and not self._tending.done():
@@ -522,6 +534,7 @@ class ProxyManager:
             if not self.kept.ok:
                 if not await self.kept.load():
                     return
+                self._sweep_partials()
                 for p in list(self.proxies.values()):  # opened during the outage (S-3)
                     self._take_kept(p, client=False)
                     if not p.away:

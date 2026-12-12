@@ -7,7 +7,8 @@ rpc.py exports them as ``sublevels.files.search``, ``sublevels.files.results`` a
 - **results** gives that search's file results so far, one row per TTH with every user who has it
   (so a download can use them all as sources), largest number of sources first.
 - **queue** lists, adds (``{tth, size, name, sources, folder}``), removes and retries downloads
-  into the caller's TX.WTF storage (queue.py).
+  into the caller's TX.WTF storage (queue.py), and (FU2b) pauses, resumes, sets a download's
+  priority (``{id, priority: low|normal|high}``) and moves it (``{id, folder, name?}``).
 - **share** gets or sets the caller's share roots (F2, FILES §2.4): TX.WTF tags whose files NMDC
   users may then browse and download. Nothing is shared until the user names a tag here. The roots
   are kept with the account (keep.py, FU2) and shared again whenever its client opens its proxy,
@@ -174,6 +175,18 @@ def queue(hub, principal, op: str = "list", arg=None) -> dict:
         elif op == "retry":
             q.retry(int(arg))
             q.pump()
+        elif op == "pause":
+            q.pause(int(arg))
+        elif op == "resume":
+            q.resume(int(arg))
+            q.pump()
+        elif op == "priority":  # {id, priority: low|normal|high}
+            a = arg if isinstance(arg, dict) else {}
+            q.set_priority(int(a.get("id")), a.get("priority"))
+            q.pump()
+        elif op == "move":  # {id, folder, name?}
+            a = arg if isinstance(arg, dict) else {}
+            q.move(int(a.get("id")), str(a.get("folder") or ""), str(a.get("name") or ""))
         elif op != "list":
             return {"ok": False, "error": f"no queue operation {op!r}"}
     except (StorageError, TypeError, ValueError) as e:
