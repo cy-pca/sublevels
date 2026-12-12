@@ -38,9 +38,11 @@ functions: |
                         "free" (+ (collections.map (fv-sources (+ 1 (% i 8))) (lambda (s) (get-attr s "free"))))))))
   ; 40 downloads: one of each state (one finished, which is Finished's), then 32 more queued
   (defun fv-queue ()
-    (set q (list (dict "id" 1 "name" (fv-name 0) "state" "running" "received" 12900000 "size" 60000000
+    ; the running ones' rates are the hub's (FU2b), fixed: a slow tick doesn't change the speed
+    ; shown (12900000 and 2097152 bytes over 10 s)
+    (set q (list (dict "id" 1 "name" (fv-name 0) "state" "running" "received" 12900000 "size" 60000000 "rate" 1290000
                        "sources" (list "alice" "bob" "carol" "dave") "failed" (dict) "tries" 1 "folder" "/Downloads/Music")
-                 (dict "id" 2 "name" (fv-name 1) "state" "running" "received" 2097152 "size" 44040192
+                 (dict "id" 2 "name" (fv-name 1) "state" "running" "received" 2097152 "size" 44040192 "rate" 209715
                        "sources" (list "erin") "failed" (dict) "tries" 1 "folder" "/Downloads/Music")
                  (dict "id" 3 "name" (fv-name 2) "state" "waiting" "retry_in" 540 "received" 0 "size" 120586240
                        "sources" (list "frank" "grace") "failed" (dict "frank" "maxedout" "grace" "connect")
