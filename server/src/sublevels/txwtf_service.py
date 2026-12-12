@@ -111,10 +111,10 @@ def web_env(env=None, prefix: str | None = None) -> dict[str, str]:
     """``TXWTF_WEB_DIR`` for an embedded TX.WTF: the web app installed beside it, unless set.
 
     TX.WTF's web app is its own package, txwtf-spa, which txwtf-full installs into the same
-    prefix under share/txwtf-spa/web (cy-pca/txwtf docs/roadmap/SPA_SPLIT.md). TX.WTF 0.7 reads
-    TXWTF_WEB_DIR but doesn't look there by itself, so the hub names it. Nothing when the
-    variable is set already or no web app is installed: TX.WTF then serves its own, if any,
-    and the API either way.
+    prefix under share/txwtf-spa/web (cy-pca/txwtf docs/roadmap/SPA_SPLIT.md). TX.WTF 0.7.2 has
+    no web app of its own, and without TXWTF_WEB_DIR looks only under its interpreter's prefix,
+    so the hub names this one. Nothing when the variable is set already or no web app is
+    installed: TX.WTF then serves the API alone.
     """
     env = os.environ if env is None else env
     if env.get("TXWTF_WEB_DIR"):

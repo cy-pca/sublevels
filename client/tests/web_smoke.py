@@ -37,7 +37,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
 import urllib.request
 
 import aiohttp
@@ -132,33 +131,6 @@ def start_hub(deps: str, work: str) -> tuple[subprocess.Popen, dict]:
         cwd=os.path.join(REPO, "server"), env=env, stdout=log, stderr=subprocess.STDOUT)
     wait_http(f"http://127.0.0.1:{tp}/docs", 120)
     return hub, {"ws": ws, "tx": tp}
-
-
-# What the page reads from TX.WTF before anyone signs in (nicotina's sign-in window: the site's
-# name, tagline and logo, its invite mode, its traffic page). TX.WTF 0.7.1 creates a setting's row the
-# first time it is read; two first reads at once (the page's requests, slowed by a busy runner) can
-# create two rows, and from then on every read of that setting answers 500 (MultipleResultsFound).
-# The sign-in window then has no site card, its form sits higher, and the presses below miss it.
-# cy-pca/txwtf#71 makes reads take the oldest row, but no txwtf-full release has it yet (0.7.1 is
-# pinned). So these are read once each, one at a time, before the page loads.
-SETTLE = ("/social/site-info", "/site/title", "/invite/mode", "/stats/public")
-
-
-def settle(tx_port: int) -> list[str]:
-    """Read SETTLE in turn, so each setting's row exists before the page reads it; what didn't
-    answer 200, as "path: status"."""
-    out = []
-    for path in SETTLE:
-        req = urllib.request.Request(f"http://127.0.0.1:{tx_port}{path}",
-                                     headers={"Accept": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                status = r.status
-        except urllib.error.HTTPError as e:
-            status = e.code
-        if status != 200:
-            out.append(f"{path}: {status}")
-    return out
 
 
 def tracebacks(log: str) -> list[str]:
@@ -351,8 +323,6 @@ def main(argv: list[str]) -> int:
     password = "Aa1#" + secrets.token_urlsafe(12)  # this run's only, never printed
     try:
         register(ports["tx"], password)
-        for problem in settle(ports["tx"]):  # a page with no site card would fail later, vaguely
-            print(f"web: note: before the page, TX.WTF answered {problem}")
         (port,) = free_ports(1)
         origin = f"http://localhost:{port}"
         out = os.path.join(work, "web")
