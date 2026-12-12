@@ -206,7 +206,8 @@ class HubConfig:
     # p2p_tls: "require" (TLS both ways, P8 §2.4) or "prefer". dc_proxy_check_address: an
     # inbound connection must come from its nick's hub address (P8 §2.2). The rest are per
     # account: upload slots shown in $MyINFO, files downloaded at once, connection requests a
-    # minute (P8 §8), and bytes a second downloaded (0: no cap).
+    # minute (P8 §8), and bytes a second downloaded (0: no cap). dc_proxy_partials_max: the bytes
+    # every account's partial downloads may hold on the hub's disk together (FU2b; 0: no cap).
     dc_proxy: bool = True
     dc_proxy_listen: str = "0.0.0.0:412"
     dc_proxy_address: str = ""
@@ -217,6 +218,7 @@ class HubConfig:
     dc_proxy_downloads: int = 3
     dc_proxy_connects: int = 10
     dc_proxy_rate: int = 0
+    dc_proxy_partials_max: int = 64 << 30
     # The media relay (media.py; libcvc's ARIADNE_SHELL_SH18b §8): pictures and videos from other
     # sites for the browser page, through the hub's own origin, for signed-in TX.WTF users only.
     # media_relay: the operator's switch. Its limits: a ticket's life in seconds; per account,
@@ -333,7 +335,8 @@ class HubConfig:
         for var, name in {"SUBLEVELS_DC_PROXY_SLOTS": "dc_proxy_slots",
                           "SUBLEVELS_DC_PROXY_DOWNLOADS": "dc_proxy_downloads",
                           "SUBLEVELS_DC_PROXY_CONNECTS": "dc_proxy_connects",
-                          "SUBLEVELS_DC_PROXY_RATE": "dc_proxy_rate"}.items():
+                          "SUBLEVELS_DC_PROXY_RATE": "dc_proxy_rate",
+                          "SUBLEVELS_DC_PROXY_PARTIALS_MAX": "dc_proxy_partials_max"}.items():
             if env.get(var):
                 kw[name] = int(env[var])
         from ..media import check_networks, check_ports, check_types

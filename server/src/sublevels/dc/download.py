@@ -29,6 +29,7 @@ import logging
 import os
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -42,6 +43,9 @@ FIRST_REQUEST = 1 << 20
 MIN_REQUEST, MAX_REQUEST = 1 << 20, 64 << 20
 AIM = 60.0  # seconds per request after the first
 MAX_SOURCES = 4
+# hashing what's on disk (a resume, the stored file's check): a pool of its own, so big resumes
+# never take every thread of asyncio's default executor
+HASHING = ThreadPoolExecutor(max_workers=2, thread_name_prefix="dc-hash")
 
 
 class Source(Protocol):
@@ -111,9 +115,14 @@ def _why(e: BaseException) -> str:
     return "protocol"
 
 
+class FileClosed(Exception):
+    """A write after the download's file was closed: a stale writer of an attempt that ended."""
+
+
 class _File:
     """The local file, written at offsets. One of the right size is kept as it is (a resume);
-    one of another size is emptied first."""
+    one of another size is emptied first. Once closed it refuses every write: its descriptor
+    number may already be another file's (#202 review, B1)."""
 
     def __init__(self, path: str, size: int):
         self.path = path
@@ -124,13 +133,17 @@ class _File:
         os.ftruncate(self.fd, size)
 
     def write(self, offset: int, data: bytes) -> None:
+        if self.fd < 0:
+            raise FileClosed("the download's file is closed")
         mv = memoryview(data)
         while mv:
             n = os.pwrite(self.fd, mv, offset)
             mv, offset = mv[n:], offset + n
 
     def close(self) -> None:
-        os.close(self.fd)
+        if self.fd >= 0:
+            fd, self.fd = self.fd, -1
+            os.close(fd)
 
 
 def _kept_tree(path: str, size: int, root: bytes):
@@ -154,6 +167,18 @@ def _keep_tree(path: str, leaves: list[bytes]) -> None:
             os.close(fd)
     except OSError as e:  # the next attempt asks a source for the tree again
         log.info("dc: tree not kept beside %s: %s", path, e)
+
+
+def file_root(path: str) -> bytes:
+    """The TTH root of the file at PATH (in a thread: HASHING)."""
+    t = T.Tree()
+    with open(path, "rb") as fh:
+        while True:
+            chunk = fh.read(1 << 20)
+            if not chunk:
+                break
+            t.update(chunk)
+    return t.done()
 
 
 def _verified(path: str, leaves: list[bytes], block: int, size: int) -> list[int]:
@@ -203,7 +228,8 @@ async def download(root: bytes, size: int, path: str, sources: list[Source], *,
             done: list[int] = []
             if f.kept:
                 live.stage = "checking"
-                done = await asyncio.to_thread(_verified, path, leaves, block, size)
+                done = await asyncio.get_running_loop().run_in_executor(
+                    HASHING, _verified, path, leaves, block, size)
                 live.resumed = sum(min(block, size - j * block) for j in done)
                 live.done = live.resumed
             live.stage = "downloading"
@@ -392,12 +418,20 @@ async def _segmented(leaves, block, size, f: _File, first, pending: deque, out: 
             await first[1].close()
         out.complete = True
         return
-    if first is not None:
-        running.add(asyncio.ensure_future(work(*first)))
-    while True:
-        while len(running) < max_sources and pending and 0 in state:
-            running.add(asyncio.ensure_future(work(pending.popleft(), None)))
-        if not running:
-            break
-        _, running = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+    try:
+        if first is not None:
+            running.add(asyncio.ensure_future(work(*first)))
+        while True:
+            while len(running) < max_sources and pending and 0 in state:
+                running.add(asyncio.ensure_future(work(pending.popleft(), None)))
+            if not running:
+                break
+            _, running = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        # the attempt ends (done, failed, paused or removed): no worker outlives it to write into
+        # a file that is closed, or reopened by the next attempt (#202 review, B1)
+        for t in running:
+            t.cancel()
+        if running:
+            await asyncio.gather(*running, return_exceptions=True)
     out.complete = all(s == 2 for s in state)

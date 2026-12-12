@@ -27,6 +27,7 @@ is cy-pca/txwtf#44), which its size limit bounds.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import mimetypes
@@ -47,8 +48,16 @@ _reserved = [0]  # bytes the partial files under way may still take (one loop: n
 _BAD_NAME = re.compile(r"[/\\\x00-\x1f\x7f]")
 
 
+class Corrupt(Exception):
+    """The downloaded file doesn't hash to its TTH: never stored (#202 review, B1)."""
+
+
 class StorageError(Exception):
     """The file can't go there; the text is for the user."""
+
+
+class Later(StorageError):
+    """It can't start now, for the hub's sake (its disk, its partial-file cap): tried again."""
 
 
 def clean_name(name: str) -> str:
@@ -118,8 +127,10 @@ class TxwtfStore:
             return None
         return {"username": user.username, "enabled": bool(getattr(user, "enabled", True))}
 
-    async def room(self, user_id: int, size: int) -> int:
-        """The bytes the account has left after SIZE more; StorageError when it doesn't fit."""
+    async def room(self, user_id: int, size: int, partials: int = 0) -> int:
+        """The bytes the account has left after SIZE more, and PARTIALS its other unfinished
+        downloads hold already on the hub's disk (FU2b; #202 review, B2); StorageError when it
+        doesn't fit."""
         from sqlmodel import func, select
         from txwtf.core.model import User, UserFile
 
@@ -137,10 +148,12 @@ class TxwtfStore:
                 select(func.coalesce(func.sum(UserFile.file_size), 0)).where(
                     UserFile.user_id == user_id, UserFile.deleted == False))).one()  # noqa: E712
                 or 0)
-        left = limit - used - size
+        left = limit - used - partials - size
         if left < 0:
+            held = (f", and your other unfinished downloads hold {partials:,} of them"
+                    if partials else "")
             raise StorageError(f"your TX.WTF storage has {max(0, limit - used):,} bytes left of "
-                               f"{limit:,}; this file is {size:,}")
+                               f"{limit:,}{held}; this file is {size:,}")
         return left
 
     async def find(self, user_id: int, tth: str, name: str,
@@ -161,7 +174,10 @@ class TxwtfStore:
                     UserFile.deleted == False))).all()  # noqa: E712
         for uf in rows:
             meta = blob_store.parse_metadata(uf.blob_metadata)
-            if meta.get("tth") == tth and meta.get("path") == path:
+            # its bytes still the ones stored under that TTH: TX.WTF can replace a file's bytes
+            # in place (FILES §2.4a), which changes its checksum (#202 review)
+            if meta.get("tth") == tth and meta.get("path") == path and meta.get("sha256") \
+                    and meta["sha256"] == (uf.checksum_sha256 or ""):
                 return {"file_id": uf.id, "name": name, "path": path,
                         "size": int(uf.file_size or 0), "sha256": uf.checksum_sha256 or "",
                         "tth": tth, "url": uf.cached_url or ""}
@@ -179,13 +195,18 @@ class TxwtfStore:
         await self.room(user_id, size)
         with open(path, "rb") as f:
             data = f.read()
+        if tth:  # the bytes stored are the file's, whatever wrote them (#202 review, B1)
+            from .download import HASHING
+            got = await asyncio.get_running_loop().run_in_executor(HASHING, T.tth, data)
+            if T.base32(got) != tth:
+                raise Corrupt(f"the downloaded file doesn't match its TTH {tth}")
         mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
         if mime not in ("text/plain", "text/markdown") and content_looks_like_markup(data):
             mime = "text/plain"  # TX.WTF stores markup only as text (its upload rule)
         stored = await self.backend().store(file_data=data, filename=name, mime_type=mime,
                                             user_id=user_id)
         meta = {"path": (folder.rstrip("/") + "/" + name), "tth": tth, "source": "nmdc",
-                "from": list(sources or [])[:8]}
+                "from": list(sources or [])[:8], "sha256": stored.checksum or ""}
         async with self._session(user_id) as session:
             uf = UserFile(user_id=user_id, original_name=name, mime_type=mime, file_size=size,
                           storage_backend=stored.backend_type, storage_key=stored.storage_key,
@@ -335,6 +356,21 @@ def _allocated(path: str) -> int:
         return 0
 
 
+def partial_bytes(partial_dir: str, user_id: int | None = None, but: str = "") -> int:
+    """The bytes the partial files hold on disk: USER_ID's (every account's when None), but the
+    one of TTH BUT."""
+    try:
+        names = os.listdir(partial_dir)
+    except OSError:
+        return 0
+    n = 0
+    for f in names:
+        m = PARTIAL.match(f)
+        if m and (user_id is None or int(m.group(1)) == user_id) and m.group(2) != but:
+            n += _allocated(os.path.join(partial_dir, f))
+    return n
+
+
 async def fetch_into_txwtf(proxy, store: TxwtfStore, user_id: int, *, tth: str, size: int,
                            name: str, sources: list[str], partial_dir: str,
                            folder: str = DEFAULT_FOLDER, progress=None, live=None) -> dict:
@@ -357,21 +393,37 @@ async def fetch_into_txwtf(proxy, store: TxwtfStore, user_id: int, *, tth: str, 
         discard_partial(partial_dir, user_id, tth)
         live.done = size
         return {"ok": True, **found, "failed": {}, "already": True}
-    await store.room(user_id, size)
+    # the account's other unfinished downloads count against its storage too: what they hold on
+    # the hub's disk is on its way there (#202 review, B2)
+    await store.room(user_id, size, partial_bytes(partial_dir, user_id, but=tth))
     os.makedirs(partial_dir, mode=0o700, exist_ok=True)
     part = partial_path(partial_dir, user_id, tth)
     # the downloads under way have the room they were given, written or not (#200 review, S3);
-    # what a kept partial file holds already is on the disk, so isn't asked for again
-    need = max(0, size - _allocated(part))
+    # what a kept partial file holds already is on the disk, so isn't asked for again (one of
+    # another size is started again: download._File)
+    try:
+        kept = _allocated(part) if os.path.getsize(part) == size else 0
+    except OSError:
+        kept = 0
+    need = max(0, size - kept)
     if shutil.disk_usage(partial_dir).free - _reserved[0] < need + DISK_MARGIN:
-        raise StorageError("the hub has no disk space for this file now")
+        raise Later("the hub has no disk space for this file now")
+    cfg = getattr(getattr(getattr(proxy, "manager", None), "hub", None), "config", None)
+    cap = int(getattr(cfg, "dc_proxy_partials_max", 0) or 0)
+    if cap and partial_bytes(partial_dir) + _reserved[0] + need > cap:  # every account's
+        raise Later("the hub holds as many unfinished downloads as it takes now")
     _reserved[0] += need
     try:
         out = await proxy.download(root, size, part, sources, progress=progress, live=live)
         if not out.complete:
             return {"ok": False, "error": "no source delivered the file", "failed": out.failed}
         live.stage = "storing"
-        info = await store.put(user_id, part, name, folder=folder, tth=tth, sources=sources)
+        try:
+            info = await store.put(user_id, part, name, folder=folder, tth=tth, sources=sources)
+        except Corrupt as e:  # never stored; the next attempt starts again
+            log.warning("dc: user %d's download of %s: %s", user_id, tth, e)
+            discard_partial(partial_dir, user_id, tth)
+            return {"ok": False, "error": str(e), "failed": out.failed, "retry": True}
         discard_partial(partial_dir, user_id, tth)
         return {"ok": True, **info, "failed": out.failed}
     finally:

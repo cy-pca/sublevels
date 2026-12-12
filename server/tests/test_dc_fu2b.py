@@ -263,3 +263,117 @@ def test_a_live_download_counts_what_it_resumed():
     assert it.verified() == 500
     it.live = None
     assert it.verified() == 200
+
+
+class Accounts:
+    """The embedded TX.WTF's accounts, as the proxy checks them."""
+
+    def __init__(self, **users):
+        self.users = {42: {"username": "Joe", "enabled": True}, **users}
+
+    async def account(self, uid):
+        u = self.users.get(uid)
+        return dict(u) if u else None
+
+
+def test_a_resume_waits_for_the_paused_attempt_to_unwind(cert):
+    # #202 review, B1: one attempt at a time per (account, file), and a stopped one never clears
+    # the task of the one after it
+    async def go():
+        w, m = world(cert)
+        p, _ = m.open(JOE)
+        unwinding, order = asyncio.Event(), []
+
+        async def fetch(tth, size, name, sources, folder="/Downloads", progress=None, live=None):
+            order.append("start")
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                order.append("unwinding")
+                await unwinding.wait()  # its workers being cancelled, its file closed
+                order.append("unwound")
+                raise
+        p.fetch = fetch
+        a = add(w, A, "a.flac")
+        await settle()
+        F.queue(w.hub, JOE, "pause", a)
+        F.queue(w.hub, JOE, "resume", a)
+        await settle()
+        assert order == ["start", "unwinding"]  # the new attempt waits
+        new = p.queue.items[a].task
+        unwinding.set()
+        await settle()
+        assert order == ["start", "unwinding", "unwound", "start"]
+        assert p.queue.items[a].task is new and not new.done()  # not cleared by the old one
+        assert m.attempts[(42, A)] is new
+        m.drop(p, "the test is over")
+    asyncio.run(go())
+
+
+def test_a_full_hub_has_the_download_wait_not_fail(cert):
+    async def go():
+        w, m = world(cert)
+        p, _ = m.open(JOE)
+
+        async def fetch(*a, **kw):
+            raise ST.Later("the hub has no disk space for this file now")
+        p.fetch = fetch
+        a = add(w, A, "a.flac")
+        await settle()
+        it = p.queue.items[a]
+        assert it.state == "waiting" and "disk space" in it.error
+    asyncio.run(go())
+
+
+def test_a_paused_download_expires_and_its_partial_file_goes(cert, tmp_path):
+    # #202 review, B2: 7 days after its last pause
+    async def go():
+        w, m = world(cert, tmp_path)
+        p, _ = m.open(JOE)
+        f = Fetches()
+        p.fetch = f
+        a = add(w, A, "a.flac")
+        await settle()
+        F.queue(w.hub, JOE, "pause", a)
+        part = ST.partial_path(m.partial_dir, 42, A)
+        open(part, "wb").write(b"x")
+        it = p.queue.items[a]
+        assert it.paused_at > 0
+        p.queue.expire()
+        assert it.state == "paused" and os.path.exists(part)
+        it.paused_at -= 8 * 86400
+        p.queue.expire()
+        assert it.state == "failed" and "paused for more than 7 days" in it.error
+        assert not os.path.exists(part)
+    asyncio.run(go())
+
+
+def test_old_paused_rows_fail_at_startup(database):
+    k = Kept(database)
+    k.save_item(42, "Joe", Item(1, A, 10, "a", "/D", ["x"], state="paused",
+                                paused_at=time.time() - 8 * 86400).row())
+    k.save_item(42, "Joe", Item(2, B, 10, "b", "/D", ["x"], state="paused",
+                                paused_at=time.time()).row())
+    database.flush_sync()
+    again = Kept(database)
+    asyncio.run(again.load())
+    states = {r["id"]: r["state"] for r in again.queues[42]}
+    assert states == {1: "failed", 2: "paused"} and again.partials() == {(42, B)}
+
+
+def test_an_account_with_only_paused_downloads_is_still_checked(cert, tmp_path):
+    # #202 review, B2: its proxy doesn't come back, but a gone or disabled account's paused
+    # downloads fail, and their partial files go
+    async def go():
+        w, m = world(cert, tmp_path)
+        m.store = Accounts()
+        m.kept.save_item(42, "Joe", Item(1, A, 10, "a", "/D", ["x"], state="paused",
+                                         paused_at=time.time()).row())
+        part = ST.partial_path(m.partial_dir, 42, A)
+        open(part, "wb").write(b"x")
+        assert await m.restore() == 0 and not m.proxies  # nothing to do: no proxy
+        assert m.kept.queues[42][0]["state"] == "paused" and os.path.exists(part)
+        m.store.users[42]["enabled"] = False
+        await m.restore()
+        assert m.kept.queues[42][0]["state"] == "failed" and not os.path.exists(part)
+    asyncio.run(go())

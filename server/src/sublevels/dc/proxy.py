@@ -368,6 +368,9 @@ class ProxyManager:
         self.partial_dir = ""  # where partial downloads are written (the state directory)
         from .keep import Kept
         self.kept = Kept(getattr(hub, "db", None))  # each account's queue and settings (FU2)
+        # (user id, TTH) -> the attempt at it under way: one at a time, across pauses, removes and
+        # proxies (queue.py; #202 review, B1)
+        self.attempts: dict[tuple, asyncio.Task] = {}
         self.away_max, self.away_downloads = AWAY_MAX, AWAY_DOWNLOADS
         self._restored_at = -1e9
         self._turn = 0  # pump_away's counter: who was served least recently
@@ -653,10 +656,23 @@ class ProxyManager:
         """The proxy of each account with a download still to do (CLIENT_FILES Q1), at startup,
         when the switch is turned back on and every ``RESTORE_EVERY`` while there is room: each
         account checked first (:meth:`account_problem`), started away, its first try after
-        ``RESTORE_GRACE``. An account that fails the check has its downloads failed. Returns how
-        many started. Its client, when it comes, takes the same proxy."""
+        ``RESTORE_GRACE``. An account that fails the check has its downloads failed, paused ones
+        too, and their partial files go; one whose downloads are all paused gets no proxy but is
+        checked too (#202 review, B2). Returns how many started. Its client, when it comes, takes
+        the same proxy."""
         if not self.on or self.store is None or not self.kept.ok:
             return 0
+        for uid, username in self.kept.paused_only().items():
+            if any(p.user_id == uid for p in self.proxies.values()):
+                continue  # its proxy checks it
+            try:
+                why = await self.account_problem(uid, username)
+            except Exception as e:  # noqa: BLE001 - TX.WTF can't be asked now: a later round
+                log.info("dc proxy: TX.WTF can't be asked about user %s (%s): the restore "
+                         "waits for the next round", uid, e)
+                return 0
+            if why:
+                self._fail_kept(uid, username, why)
         n = 0
         for uid, username in self.kept.pending().items():
             if self._away_count() >= self.away_max:
@@ -673,8 +689,7 @@ class ProxyManager:
                          "waits for the next round", uid, e)
                 break  # not each account in turn while it doesn't answer (S-2)
             if why:
-                n_failed = self.kept.fail_pending(uid, why)
-                log.info("dc proxy: %s's %d downloads failed: %s", username, n_failed, why)
+                self._fail_kept(uid, username, why)
                 continue
             if not self.on or nick.casefold() in self.proxies:
                 continue  # changed while TX.WTF was asked
@@ -691,6 +706,15 @@ class ProxyManager:
             self.hub.counters.add("proxies_restored", n)
             self.refresh()
         return n
+
+    def _fail_kept(self, uid: int, username: str, why: str) -> None:
+        """Fail the kept downloads of an account with no proxy, paused ones too; their partial
+        files go."""
+        from .storage import discard_partial
+        tths = self.kept.fail_pending(uid, why)
+        for tth in tths:
+            discard_partial(self.partial_dir, uid, tth)
+        log.info("dc proxy: %s's %d downloads failed: %s", username, len(tths), why)
 
     async def account_problem(self, user_id: int, username: str) -> str:
         """Why the proxy of TX.WTF user USER_ID, listed as USERNAME, may not work without its

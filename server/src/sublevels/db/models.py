@@ -221,6 +221,7 @@ class DcQueueItem(Model, table=True):
     done_bytes: Optional[int] = Field(default=None, sa_type=sa.BigInteger)
     started_at: Optional[float] = Field(default=None, sa_type=Time)
     finished_at: Optional[float] = Field(default=None, sa_type=Time)
+    paused_at: Optional[float] = Field(default=None, sa_type=Time)  # a paused one: 7 days on
 
 
 class DcAccount(Model, table=True):

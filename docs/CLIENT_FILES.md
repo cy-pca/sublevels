@@ -104,13 +104,16 @@ Rules for all of them:
        - **Resume:** partial files are kept and resumed across attempts and restarts (FILES
          §2.5), and orphaned `.part` files are swept at startup. A file stored before its "done"
          was written (a crash) isn't downloaded again.
+       - **Bounds:** partial files count against the account's TX.WTF storage and a hub-wide
+         `dc_proxy_partials_max`. A paused download expires 7 days after its last pause.
+         Storing checks the file's TTH, so only its bytes are ever stored (#202 review).
        - **Pause and resume.** A paused download keeps its partial file.
        - **Priority:** low, normal or high, the order within the account's queue.
        - **Move:** another folder or name, for a download not yet running or done.
        - **Reports:** each download's verified bytes, rate, start and finish times, stage, and
          active sources ("Downloading from 2 of 4 users").
-       - **Migration 0009** adds `priority`, `done_bytes`, `started_at` and `finished_at` to
-         `dc_queue`.
+       - **Migration 0009** adds `priority`, `done_bytes`, `started_at`, `finished_at` and
+         `paused_at` to `dc_queue`.
        - **The client:** Pause, Resume, the priorities and Move in Transfers (menu, buttons,
          details). Its statuses add "Paused at 25 %", "Queued #1, high priority", "Checking
          what's here from before" and "Storing in TX.WTF".

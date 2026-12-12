@@ -51,6 +51,13 @@ RATE_WINDOW = 10.0  # seconds the reported rate is measured over
 TO_DO = ("queued", "running", "waiting")  # keep.PENDING: these keep a proxy busy
 
 
+def _current() -> asyncio.Task | None:
+    try:
+        return asyncio.current_task()
+    except RuntimeError:  # no running loop
+        return None
+
+
 @dataclass
 class Item:
     id: int
@@ -72,6 +79,7 @@ class Item:
     done: int = 0  # bytes verified in its partial file, kept between attempts
     started_at: float = 0.0  # wall time of its first attempt
     finished_at: float = 0.0  # wall time it was stored, or failed for good
+    paused_at: float = 0.0  # wall time it was last paused: a paused one expires keep.MAX_AGE on
     backoff: Backoff = field(default_factory=Backoff, repr=False)
     task: asyncio.Task | None = field(default=None, repr=False)
     live: Live | None = field(default=None, repr=False)  # the attempt under way
@@ -87,7 +95,8 @@ class Item:
                            for k, v in list(self.failed.items())[:16]},
                 "result": {k: v for k, v in self.result.items() if k != "url"},
                 "priority": self.priority, "done_bytes": self.verified(),
-                "started_at": self.started_at, "finished_at": self.finished_at}
+                "started_at": self.started_at, "finished_at": self.finished_at,
+                "paused_at": self.paused_at}
 
     @classmethod
     def from_row(cls, r: dict) -> "Item":
@@ -99,7 +108,8 @@ class Item:
                    priority=max(-1, min(1, int(r.get("priority") or 0))),
                    done=int(r.get("done_bytes") or 0),
                    started_at=float(r.get("started_at") or 0),
-                   finished_at=float(r.get("finished_at") or 0))
+                   finished_at=float(r.get("finished_at") or 0),
+                   paused_at=float(r.get("paused_at") or 0))
 
     def verified(self) -> int:
         """Bytes verified so far: the attempt under way's, or what the partial file holds."""
@@ -195,9 +205,9 @@ class Queue:
 
     def _fail(self, it: Item, why: str) -> None:
         """IT fails for good: the attempt under way stops, and its partial file goes."""
-        if it.task is not None:
+        if it.task is not None and it.task is not _current():
             it.task.cancel()
-            it.task = None
+        it.task = None
         it.state, it.error, it.finished_at = "failed", why, time.time()
         self._discard(it)
         self._keep(it)
@@ -227,7 +237,7 @@ class Queue:
         if it.live is not None and it.live.stage == "storing":
             raise ValueError("it is being stored in TX.WTF now: it can't be paused")
         it.done = it.verified()
-        it.state = "paused"
+        it.state, it.paused_at = "paused", time.time()
         if it.task is not None:
             it.task.cancel()
             it.task = None
@@ -349,6 +359,9 @@ class Queue:
             if it.state in ("queued", "waiting") and it.created < old:
                 self._fail(it, "it waited more than 7 days for its sources")
                 n += 1
+            elif it.state == "paused" and (it.paused_at or it.created) < old:  # B2: it goes
+                self._fail(it, "it was paused for more than 7 days")
+                n += 1
         return n
 
     def due(self, now: float) -> Item | None:
@@ -389,6 +402,25 @@ class Queue:
 
     async def _run(self, it: Item) -> None:
         live = it.live if it.live is not None else Live(done=it.done)
+        me = asyncio.current_task()
+        # one attempt at a time per (account, file): one stopped (paused, removed, its proxy
+        # dropped) may still be unwinding, its partial file open; wait for it (#202 review, B1)
+        m = getattr(self.proxy, "manager", None)
+        attempts = getattr(m, "attempts", None)
+        key = (getattr(self.proxy, "user_id", None), it.tth)
+        if attempts is not None:
+            prev = attempts.get(key)
+            if prev is not None and prev is not me and not prev.done():
+                await asyncio.wait({prev})
+            attempts[key] = me
+        try:
+            await self._attempt(it, live)
+        finally:
+            if attempts is not None and attempts.get(key) is me:
+                del attempts[key]
+
+    async def _attempt(self, it: Item, live: Live) -> None:
+        me = asyncio.current_task()
 
         def progress(n: int) -> None:
             it.received += n
@@ -401,7 +433,13 @@ class Queue:
                                          progress=progress, live=live)
         except StorageError as e:
             it.live = None
-            self._fail(it, str(e))
+            from .storage import Later
+            if isinstance(e, Later) and it.tries < MAX_TRIES:  # the hub's room, not the file's
+                it.error, it.failed = str(e), {}
+                it.state, it.next_try = "waiting", self.clock() + it.backoff.fail()
+                self._keep(it)
+            else:
+                self._fail(it, str(e))
             return
         except asyncio.CancelledError:
             raise  # paused or removed: whoever cancelled has set its state
@@ -409,7 +447,8 @@ class Queue:
             log.exception("dc: download %s failed", it.tth)
             out = {"ok": False, "error": f"{type(e).__name__}: {e}", "failed": {}}
         finally:
-            it.task = None
+            if it.task is me:  # not a newer attempt's (a resume while this one unwound)
+                it.task = None
         it.failed = dict(out.get("failed") or {})
         it.done, it.live = max(it.done, live.done), None
         if out.get("ok"):
@@ -424,7 +463,7 @@ class Queue:
             return
         error = str(out.get("error") or "the download failed")[:500]
         whys = set(it.failed.values())
-        if whys & RETRY and it.tries < MAX_TRIES:
+        if (whys & RETRY or out.get("retry")) and it.tries < MAX_TRIES:
             it.error = error
             it.state, it.next_try = "waiting", self.clock() + it.backoff.fail()
             self._keep(it)  # its partial file stays for the next attempt

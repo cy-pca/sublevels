@@ -5,8 +5,9 @@ Revises: 0008
 Created: 2026-12-12
 
 dc_queue gains each download's priority (-1 low, 0 normal, 1 high), the bytes verified so far
-(kept in its partial file between attempts), and when it started and finished. All nullable: a
-row from before reads as normal priority, nothing verified, no times.
+(kept in its partial file between attempts), when it started and finished, and when it was last
+paused (a paused one expires 7 days after). All nullable: a row from before reads as normal
+priority, nothing verified, no times.
 """
 
 import sqlalchemy as sa
@@ -24,10 +25,12 @@ def upgrade() -> None:
         batch_op.add_column(sa.Column('done_bytes', sa.BigInteger(), nullable=True))
         batch_op.add_column(sa.Column('started_at', sa.Double(), nullable=True))
         batch_op.add_column(sa.Column('finished_at', sa.Double(), nullable=True))
+        batch_op.add_column(sa.Column('paused_at', sa.Double(), nullable=True))
 
 
 def downgrade() -> None:
     with op.batch_alter_table('dc_queue', schema=None) as batch_op:
+        batch_op.drop_column('paused_at')
         batch_op.drop_column('finished_at')
         batch_op.drop_column('started_at')
         batch_op.drop_column('done_bytes')

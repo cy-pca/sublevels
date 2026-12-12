@@ -85,8 +85,10 @@ def test_a_file_is_stored_tagged_with_its_path(tmp_path):
             assert uf.user_id == 5 and uf.is_private and uf.purpose == ST.PURPOSE
             assert uf.file_size == 5000 and uf.mime_type == "audio/flac"
             meta = blob_store.parse_metadata(uf.blob_metadata)
+            # the checksum stored too: find() trusts a stored file only while its bytes are these
             assert meta == {"path": info["path"], "tth": tth, "source": "nmdc",
-                            "from": ["alice"]}
+                            "from": ["alice"], "sha256": uf.checksum_sha256}
+            assert uf.checksum_sha256 == info["sha256"]
             assert await blob_store.get_file_tags(s, uf.id) == [ST.DOWNLOADS_TAG]
         assert await store.backend().retrieve(uf.storage_key) == data
         # markup is kept only as text (TX.WTF's upload rule)
@@ -250,6 +252,79 @@ def test_an_attempt_leaves_its_partial_file_for_the_next(tmp_path):
         out = await ST.fetch_into_txwtf(nxt, store, 5, tth=tth, size=3000, name="g.bin",
                                         sources=["x"], partial_dir=part)
         assert out["ok"] and nxt.paths == cut.paths and os.listdir(part) == []
+        await engine.dispose()
+
+    run(go())
+
+
+def test_bytes_that_arent_the_files_are_never_stored(tmp_path):
+    # #202 review, B1: whatever wrote the partial file, put() hashes what it stores
+    async def go():
+        store, engine = await _txwtf(tmp_path, limit=50_000)
+        data = os.urandom(3000)
+        tth = T.base32(T.tth(data))
+        part = str(tmp_path / "partial")
+        out = await ST.fetch_into_txwtf(_Proxy(bytes(3000)), store, 5, tth=tth, size=3000,
+                                        name="z.bin", sources=["x"], partial_dir=part)
+        assert not out["ok"] and out["retry"] and "doesn't match its TTH" in out["error"]
+        assert os.listdir(part) == [] and await store.find(5, tth, "z.bin") is None
+        await engine.dispose()
+
+    run(go())
+
+
+def test_a_stored_file_whose_bytes_changed_is_downloaded_again(tmp_path):
+    # TX.WTF can replace a file's bytes in place (FILES §2.4a): find() checks the checksum too
+    async def go():
+        store, engine = await _txwtf(tmp_path, limit=50_000)
+        data = os.urandom(3000)
+        tth = T.base32(T.tth(data))
+        part = str(tmp_path / "partial")
+        out = await ST.fetch_into_txwtf(_Proxy(data), store, 5, tth=tth, size=3000,
+                                        name="f.bin", sources=["x"], partial_dir=part)
+        assert await store.find(5, tth, "f.bin") is not None
+        import txwtf.core.db as db
+        from txwtf.core.model import UserFile
+        async with db.get_session(engine, user_id=db.SYSTEM_USER_ID) as s:
+            uf = await s.get(UserFile, out["file_id"])
+            uf.checksum_sha256 = "0" * 64
+            s.add(uf)
+            await s.commit()
+        assert await store.find(5, tth, "f.bin") is None
+        await engine.dispose()
+
+    run(go())
+
+
+def test_partial_files_count_against_the_quota_and_the_hubs_cap(tmp_path):
+    # #202 review, B2: what an account's other unfinished downloads hold on the hub's disk counts
+    # against its TX.WTF storage, and every account's together against dc_proxy_partials_max
+    async def go():
+        store, engine = await _txwtf(tmp_path, limit=50_000, max_file=1 << 20)
+        data = os.urandom(20_000)
+        tth = T.base32(T.tth(data))
+        part = tmp_path / "partial"
+        part.mkdir()
+        other = T.base32(T.tth(b"other"))
+        (part / f"5-{other}.part").write_bytes(os.urandom(40_000))  # 40 kB held already
+        with pytest.raises(ST.StorageError, match="other unfinished downloads hold"):
+            await ST.fetch_into_txwtf(_Proxy(data), store, 5, tth=tth, size=20_000, name="a",
+                                      sources=["x"], partial_dir=str(part))
+        os.unlink(part / f"5-{other}.part")
+        (part / f"6-{other}.part").write_bytes(os.urandom(40_000))  # another account's
+
+        class Capped(_Proxy):
+            class manager:
+                class hub:
+                    class config:
+                        dc_proxy_partials_max = 50_000
+        with pytest.raises(ST.Later, match="unfinished downloads"):
+            await ST.fetch_into_txwtf(Capped(data), store, 5, tth=tth, size=20_000, name="a",
+                                      sources=["x"], partial_dir=str(part))
+        assert ST.partial_bytes(str(part)) >= 40_000 and ST.partial_bytes(str(part), 5) == 0
+        out = await ST.fetch_into_txwtf(_Proxy(data), store, 5, tth=tth, size=20_000, name="a",
+                                        sources=["x"], partial_dir=str(part))  # no cap
+        assert out["ok"]
         await engine.dispose()
 
     run(go())
