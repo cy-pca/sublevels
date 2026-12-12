@@ -56,6 +56,9 @@ depends:
     # pins are the ones sublevels uses.
     - name: txwtf-full
       version: ">=0.7.2,<0.8.0"
+    # The backend with cy-pca/txwtf#79/#80 (lc2a, reads that don't write): txwtf-full alone admits 0.7.1.
+    - name: txwtf-cp312
+      version: ">=0.7.2,<0.8.0"
   host_tools: []
 
 build:
