@@ -28,7 +28,7 @@ def test_who_may_search_and_download():
     w, m = world()
     assert F.available(w.hub, {"id": "guest:1"})["why"].startswith("sign in")
     assert F.available(w.hub, JOE) == {
-        "search": True, "download": False, "why": "this hub has no TX.WTF storage to download into"}
+        "search": True, "download": False, "why": "this hub has no storage to download into"}
     m.store = object()
     assert F.available(w.hub, {"id": "account:olive", "name": "olive"})["download"] is False
     assert F.available(w.hub, JOE) == {"search": True, "download": True, "why": ""}

@@ -305,6 +305,7 @@ class Hub:
         self._account_timer = None  # a re-publish when a row's account expires
         self._relay_cids: set[str] = set()  # the relay participants' client ids, last read
         self.reserved = None  # reserved.ReservedNames: TX.WTF's usernames, no guest's (P2 §3)
+        self.txwtf_host = ""  # the host its TX.WTF goes by, which lines name it by ("": none known)
         self.app_speakers: dict[str, str] = {}  # casefolded name -> name, of the app's speakers
         # D18: the relay's clients, listed to NMDC as users of the hub's writing (participants.py),
         # by nick key; and what each name declared with sublevels.hello: (label, version).
@@ -1584,7 +1585,8 @@ class Hub:
             "tls": {"nmdcs_address": self.nmdcs_url(), "keyprint": self.keyprint,
                     "tls_required": c.tls_required,
                     "password_requires_tls": c.password_requires_tls,
-                    "plain_password_warning": c.plain_password_warning},
+                    "plain_password_warning": c.plain_password_warning,
+                    "txwtf_host": self.txwtf_host},
             "policy": {"mode": p.mode, "countries": sorted(p.countries),
                        "exempt": [str(n) for n in p.exempt], "unknown": p.unknown,
                        "exempt_roles": sorted(p.exempt_roles),

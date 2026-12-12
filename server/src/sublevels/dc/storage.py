@@ -120,13 +120,13 @@ class TxwtfStore:
 
         max_size = int(self.backend().config.max_file_size)
         if size > max_size:
-            raise StorageError(f"{size:,} bytes is over TX.WTF's file size limit of {max_size:,}")
+            raise StorageError(f"{size:,} bytes is over the file size limit of {max_size:,}")
         async with self._session(user_id) as session:
             user = (await session.exec(select(User).where(User.id == user_id))).first()
             if user is None:
-                raise StorageError("no TX.WTF account for this proxy")
+                raise StorageError("no account for this proxy")
             if not getattr(user, "enabled", True):
-                raise StorageError("this TX.WTF account is disabled")
+                raise StorageError("this account is disabled")
             limit = int(user.storage_limit or DEFAULT_STORAGE_LIMIT)
             used = int((await session.exec(
                 select(func.coalesce(func.sum(UserFile.file_size), 0)).where(
@@ -134,7 +134,7 @@ class TxwtfStore:
                 or 0)
         left = limit - used - size
         if left < 0:
-            raise StorageError(f"your TX.WTF storage has {max(0, limit - used):,} bytes left of "
+            raise StorageError(f"your storage has {max(0, limit - used):,} bytes left of "
                                f"{limit:,}; this file is {size:,}")
         return left
 

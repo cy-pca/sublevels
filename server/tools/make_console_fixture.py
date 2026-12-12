@@ -79,6 +79,7 @@ def build(views: bool = False):
                             rules=("1. No spam.", "2. Share something.")),
                   accounts=Accounts(), db=db)
         w.hub.geo = Geo()
+        w.hub.txwtf_host = "hub.example.org"  # its TX.WTF at its own host, as the console names it
         w.hub.bans.wall = lambda: FIXED
         clock = [FIXED - 40]  # its samples end at the fixture's now
         w.hub.analytics.clock = lambda: clock[0]

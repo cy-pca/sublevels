@@ -64,22 +64,22 @@ for backend in ftxui tvision; do
   (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
      --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
      app.ari --instance "$stub" --fake_roles "admin, op" >"$admin" 2>&1) || true
-  if has "$admin" "Signed in to TX.WTF as: ada" && has "$admin" "[ Hub admin ]" && ! grep -qF "Bans" "$admin" \
+  if has "$admin" "Signed in to ${stub#http://} as ada" && has "$admin" "[ Hub admin ]" && ! grep -qF "Bans" "$admin" \
      && ! grep -qF "Create an account" "$admin"; then
-    pass "signed in as an admin ($backend): the session, Hub admin offered, the console not opened by itself"
+    pass "signed in as an admin ($backend): the session at its site's host, Hub admin offered, the console not opened by itself"
   else fail "signed in as an admin ($backend)"; cat "$admin"; fi
   op=$work/op-$backend.txt
   (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
      --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
      app.ari --instance "$stub" --fake_roles "op" >"$op" 2>&1) || true
-  if has "$op" "Signed in to TX.WTF as: ada" && has "$op" "[ Hub admin ]" && ! grep -qF "Bans" "$op"; then
+  if has "$op" "Signed in to ${stub#http://} as ada" && has "$op" "[ Hub admin ]" && ! grep -qF "Bans" "$op"; then
     pass "signed in as an op ($backend): Hub admin offered (P11 §6.6), not opened"
   else fail "signed in as an op ($backend)"; cat "$op"; fi
   user=$work/user-$backend.txt
   (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
      --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
      app.ari --instance "$stub" --fake_roles "user" >"$user" 2>&1) || true
-  if has "$user" "Signed in to TX.WTF as: ada" && ! grep -qF "Hub admin" "$user"; then
+  if has "$user" "Signed in to ${stub#http://} as ada" && ! grep -qF "Hub admin" "$user"; then
     pass "signed in, neither op nor admin ($backend): no Hub admin, no console"
   else fail "signed in, neither op nor admin ($backend)"; cat "$user"; fi
   # Messages (DM1): ada's TX.WTF DMs from the app's own session (nicotina's session.ari at
@@ -235,6 +235,11 @@ if has "$out" "relay: joined" && has "$out" "You are: admin" && has "$out" "Hub:
 else fail "the real hub: the admin console"; cat "$out"; tail -20 "$work/hub.log"; fi
 grep -q "identity: .* is hubadmin (admin, op)" "$work/hub.log" \
   && pass "the hub's hook made the app's connection hubadmin (admin, op)" || fail "the hook's verdict"
+# the bot's lines name the hub's TX.WTF by its host (no TXWTF_LOCAL_DOMAIN here: the public
+# address's), and the admin console's TLS line the same
+if grep -qF "the bot names it 127.0.0.1" "$work/hub.log" && has "$out" "Accounts on 127.0.0.1 always log in over TLS."; then
+  pass "the hub names its TX.WTF by its host (SUBLEVELS_PUBLIC_ADDRESS's), in the bot's lines and the console"
+else fail "the hub's TX.WTF host"; grep "accounts:" "$work/hub.log"; fi
 # --- a guest: no sign-in, no credential ------------------------------------------------------------
 guest() {  # guest OUT: the app as a guest of the hub
   (cd "$stage" && "$ari" snapshot --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" \
@@ -306,7 +311,7 @@ else fail "a second run: the guest's name and line"; cat "$work/guest2.txt"; fi
 (cd "$stage" && "$ari" snapshot --net-policy "$work/real.policy" --credential-env txwtf=TXWTF_TOKEN \
    --relay "grpc://127.0.0.1:$st" --relay-room standup --frames 2400 --width 220 --height 60 \
    app.ari --instance "$txwtf" --open_admin 1 >"$work/linked.txt" 2>&1) || true
-if has "$work/linked.txt" "Signed in to TX.WTF as: hubadmin" && has "$work/linked.txt" "Hub admin" \
+if has "$work/linked.txt" "Signed in to ${txwtf#http://} as hubadmin" && has "$work/linked.txt" "Hub admin" \
    && has "$work/linked.txt" "Name: App Test Hub" && grep -q "links: .* is now hubadmin" "$work/hub.log"; then
   pass "a guest that signs in is linked to its account, and the admin console mounts"
 else fail "a guest's link to its account"; cat "$work/linked.txt"; grep "links:" "$work/hub.log"; fi

@@ -91,7 +91,10 @@ units:
               - { text: "TLS only", bind: "admin.{h}.settings.tls.tls_required" }
               - { text: "Hub accounts' passwords need TLS", bind: "admin.{h}.settings.tls.password_requires_tls" }
               - { text: "Warning for a password over plain NMDC", bind: "admin.{h}.settings.tls.plain_password_warning" }
-              - text: "TX.WTF accounts always log in over TLS: these two settings are for the hub's own accounts."
+              # the site the hub's accounts are at, by its host (txwtf_host: the hub's provider_host)
+              - text: ""
+                bind: '(if (or (is-null (state-get "admin.{h}.settings.tls.txwtf_host")) (= (state-get "admin.{h}.settings.tls.txwtf_host") "")) "Accounts from the hub''s website always log in over TLS." (string.join (list "Accounts on " (state-get "admin.{h}.settings.tls.txwtf_host") " always log in over TLS.") ""))'
+              - text: "These two settings are for the hub's own accounts."
               # P2 §4: whether a hub account's password may come over plain NMDC, and what its user
               # hears then ({nick}, {nmdcs}; empty says nothing). Kept over a restart. A TX.WTF
               # account's password never crosses unencrypted (Joe, 2026-12-11).

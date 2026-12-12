@@ -182,7 +182,7 @@ def register(service: Service) -> list[str]:
         signs in to: POST /sublevels/link {nonce} with the TX.WTF session (links.py)."""
         links = getattr(service, "links", None)
         if links is None:
-            return {"ok": False, "error": "this hub has no TX.WTF to link to"}
+            return {"ok": False, "error": "this hub has no website to link to"}
         try:
             return {"ok": True, "nonce": links.begin(str((ctx.principal or {}).get("id") or ""))}
         except ValueError as e:

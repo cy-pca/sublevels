@@ -197,10 +197,10 @@ class Links:
         if now - self.seen.get(pid, -1e18) > IDLE:
             raise LinkError("the connection that asked for this code has gone")
         if not token:
-            raise LinkError("no TX.WTF session")
+            raise LinkError("no signed-in session")
         principal = await self.check_session(token)
         if principal is None:
-            raise LinkError("TX.WTF does not know this session")
+            raise LinkError("this session is unknown here: sign in again")
         acct = str(principal.get("id"))
         a = self._by_account.setdefault(acct, Window(*PER_ACCOUNT))
         if not a.allow(now):
@@ -242,7 +242,7 @@ class Links:
             except Exception:  # TX.WTF can't say: not trusted
                 fresh = None
             if fresh is None or str(fresh.get("id")) != str(link["principal"].get("id")):
-                self.unlink(pid, "the TX.WTF session ended")
+                self.unlink(pid, "the session ended")
                 return p
             link.update(principal=dict(fresh), checked=now)
         return {**link["principal"], "via": pid}
@@ -304,7 +304,7 @@ def install(app, service) -> None:
     async def sublevels_link(request: Request, nonce: str = Body(..., embed=True)) -> dict:
         links = getattr(service, "links", None)
         if links is None:
-            raise HTTPException(404, "this hub has no TX.WTF to link to")
+            raise HTTPException(404, "this hub has no website to link to")
         auth = request.headers.get("authorization") or ""
         token = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
         try:

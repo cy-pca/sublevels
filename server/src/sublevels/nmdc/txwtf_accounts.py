@@ -16,14 +16,17 @@ calls TX.WTF's own HTTP API, over loopback when it is embedded, and imports noth
 - **On ``$MyPass``,** off the hub's loop: ``POST /user/login`` ``{username, password,
   expire_delta}`` with ``X-Forwarded-For: <the client's address>``, so TX.WTF's per-address limit
   counts the user. A session token is in; any error is ``$BadPass`` (one generic line); TX.WTF asking
-  for email two-factor gets :data:`TWO_FACTOR` first.
+  for email two-factor gets :func:`two_factor_line` first.
 - **The token** is that connection's alone, in memory (the session's ``grant``): never on disk, in
   the database, a log or a capture. Roles come from ``GET /user/`` with it (identity.roles_of: a
   site admin is ``admin``, groups map through ``SUBLEVELS_TXWTF_ROLES``). The same ``GET /user/``
   every ``RECHECK`` seconds: a 401 (revoked, expired, account disabled) closes the login with
-  :data:`ENDED`, and so does the session's end (``expires``; no renewal without the password).
+  :func:`ended_line`'s line, and so does the session's end (``expires``; no renewal without the
+  password).
   ``POST /user/logout`` when the connection closes.
 - **The password** passes through to TX.WTF only, never stored, logged or captured.
+- **The lines name the site by its host** (``host``: identity.provider_host; Joe, 2026-12-12),
+  never as "TX.WTF": the account is the one at that host. With no host known, they name none.
 """
 
 from __future__ import annotations
@@ -44,10 +47,22 @@ log = logging.getLogger("sublevels.accounts")
 RECHECK = 300.0  # seconds between re-checks of each login's session (GET /user/)
 SESSION_SECONDS = 43200  # txwtf_session_seconds' default: 12 hours
 LOOKUP_TTL = 60.0  # seconds a webfinger answer is kept
-TWO_FACTOR = ("This account uses email two-factor sign-in, which DC clients can't answer. Use the "
-              "sublevels app, or turn it off.")
-ENDED = "Your TX.WTF session ended. Reconnect to sign in again."
 TIMEOUT = 5.0
+
+
+def two_factor_line(host: str = "") -> str:
+    """The bot's line before ``$BadPass`` for an account that signs in with an emailed code, which
+    no DC client can answer: where to turn it off is the account's site, ``host``."""
+    return ("This account uses email two-factor sign-in, which DC clients can't answer. Use the "
+            f"sublevels app, or turn it off{f' at {host}' if host else ''}.")
+
+
+def ended_line(host: str = "") -> str:
+    """The bot's line when a login's session at ``host`` ends (revoked, expired, or the account
+    disabled) and the hub closes it."""
+    if host:
+        return f"Your session on {host} ended. Reconnect to sign in again."
+    return "Your sign-in ended. Reconnect to sign in again."
 
 
 @dataclass
@@ -82,17 +97,19 @@ def _epoch(value: Any) -> float | None:
 class TxwtfAccounts:
     """The hub's ``Accounts`` (hub.py) from TX.WTF, over HTTP at ``base_url``. ``names``: the
     reserved TX.WTF usernames (reserved.ReservedNames); ``roles``: SUBLEVELS_TXWTF_ROLES's
-    mapping; ``transport``: an httpx transport (tests)."""
+    mapping; ``host``: the host its lines name the site by ("" for none); ``transport``: an
+    httpx transport (tests)."""
 
     source = "txwtf"
 
     def __init__(self, base_url: str, names=None, roles: dict[str, str] | None = None, *,
-                 domain: str = "", session_seconds: int = SESSION_SECONDS, transport=None,
-                 clock=time.time, recheck: float = RECHECK):
+                 domain: str = "", host: str = "", session_seconds: int = SESSION_SECONDS,
+                 transport=None, clock=time.time, recheck: float = RECHECK):
         self.base = base_url.rstrip("/")
         self.names = names
         self.mapping = roles or {}
         self.domain = domain or (urlsplit(self.base).hostname or "")
+        self.host = host
         self.session_seconds = int(session_seconds)
         self.transport = transport
         self.clock = clock
@@ -159,7 +176,7 @@ class TxwtfAccounts:
                     "expire_delta": self.session_seconds})
                 body = _json(r)
                 if r.status_code == 200 and body.get("two_factor_required"):
-                    return Denied(TWO_FACTOR)
+                    return Denied(two_factor_line(self.host))
                 token = str(body.get("token") or "") if r.status_code == 200 else ""
                 if not token:
                     return Denied()
@@ -211,7 +228,8 @@ class TxwtfAccounts:
 
     async def recheck_now(self) -> list[str]:
         """Each TX.WTF login's session asked again: a 401 (revoked, expired, account disabled)
-        closes it with ENDED; a changed site admin or group changes its role. The nicks closed."""
+        closes it with :func:`ended_line`; a changed site admin or group changes its role. The
+        nicks closed."""
         hub = self.hub
         if hub is None:
             return []
@@ -242,7 +260,7 @@ class TxwtfAccounts:
         hub = self.hub
         if hub is None or u.state == "closed":
             return
-        hub.bot_say(u, ENDED)
+        hub.bot_say(u, ended_line(self.host))
         hub.oplog("txwtf_session_ended", "hub", u.nick, "")
         hub.close(u, "TX.WTF session ended")
 
