@@ -203,6 +203,42 @@ Until cy-pca/txwtf#43 (`UserFile.path`), #44 (streaming and Range) and #45 (cont
 
 Between sublevels clients, the bytes go client to client over the relay in every case, except that the hub copies end-to-end encrypted files' ciphertext into TX.WTF storage (§2.8, Q6).
 
+**A download into TX.WTF storage on its way** (FU2b):
+- **The partial file.** It is written at its offsets into a partial file on the hub's disk,
+  `<data_dir>/dc/partial/<user id>-<TTH>.part`, with the file's tree beside it (`.tthl`). Both are
+  kept between attempts and over a restart.
+- **Resuming.** The next attempt hashes the blocks already there against their leaves and fetches
+  only the rest. One whose blocks are all there is stored without asking any source.
+- **Bounds** (#202 review, B2):
+  - An account's partial files count against its TX.WTF storage: a download starts only if its
+    size fits beside what the account's other unfinished downloads hold (those under way at their
+    whole size).
+  - Every account's partial files together stay under `dc_proxy_partials_max` (64 GiB by
+    default), and the hub's disk keeps 64 MiB free. A download that would pass either waits and
+    is tried again, using none of its tries and keeping its partial file, for as long as its age
+    allows.
+- **When it goes.** The partial file is removed:
+  - once the file is stored;
+  - when the download is removed, fails for good, or expires: 7 days after it was queued, or for
+    a paused one, after it was last paused (checked every 5 minutes, whether or not its account
+    has a proxy);
+  - when its account fails the check that runs at startup and every 5 minutes (gone, disabled,
+    renamed or banned). That includes an account whose downloads are all paused: it gets no proxy,
+    but it is still checked.
+  At startup the hub removes the partial files no kept download owns.
+- **Only the file's bytes are stored.**
+  - An attempt that ends (done, failed, paused, removed) cancels and waits for every source
+    connection it had open, and its file refuses writes once closed.
+  - Attempts at one file run one at a time.
+  - Storing hashes what it stores against the TTH: a file that doesn't match is never stored, its
+    partial file goes, and it is tried again.
+- **No duplicates.** Before an attempt, the account's storage is looked at for the file at the
+  same path with the same TTH, and still the bytes it was stored with (the checksum kept in its
+  metadata). Such a file, stored by an attempt whose "done" was never written (a crash), makes
+  the download done, not a second copy.
+- **Pause** keeps the partial file. A paused download doesn't keep a proxy without its client
+  alive.
+
 ### 2.6 TTH and encrypted storage
 
 - **TTH** is computed over the plaintext.

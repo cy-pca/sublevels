@@ -254,10 +254,11 @@ class Proxy:
     # -- downloads ---------------------------------------------------------------------------------
 
     async def download(self, root: bytes, size: int, path: str, sources: list[str],
-                       *, max_sources: int = D.MAX_SOURCES, progress=None) -> D.Outcome:
+                       *, max_sources: int = D.MAX_SOURCES, progress=None,
+                       live: D.Live | None = None) -> D.Outcome:
         """One file by TTH into PATH, from the NMDC users SOURCES (nicks), at most
         ``dc_proxy_downloads`` at once for this account (more wait their turn). PROGRESS, when
-        given, is called with each piece's length."""
+        given, is called with each piece's length; LIVE is kept up to date (FU2b)."""
 
         async def on_data(n: int) -> None:
             if progress is not None:
@@ -267,7 +268,7 @@ class Proxy:
         async with self.downloading:
             srcs = [Source(self, n) for n in dict.fromkeys(sources)]
             out = await D.download(root, size, path, srcs, max_sources=max_sources,
-                                   on_data=on_data)
+                                   on_data=on_data, live=live)
         c = self.manager.hub.counters
         c.add("proxy_transfers" if out.complete else "proxy_transfers_failed")
         for why in out.failed.values():
@@ -275,7 +276,7 @@ class Proxy:
         return out
 
     async def fetch(self, tth: str, size: int, name: str, sources: list[str],
-                    folder: str = "/Downloads", progress=None) -> dict:
+                    folder: str = "/Downloads", progress=None, live=None) -> dict:
         """One file by TTH into the account's TX.WTF storage (storage.py): a dict with ``ok``.
         Raises StorageError when it can't start (no TX.WTF here, not a TX.WTF account, no room)."""
         from .storage import StorageError, fetch_into_txwtf
@@ -286,7 +287,7 @@ class Proxy:
             raise StorageError("only accounts with storage on this hub can download")
         return await fetch_into_txwtf(self, m.store, self.user_id, tth=tth, size=size, name=name,
                                       sources=sources, partial_dir=m.partial_dir, folder=folder,
-                                      progress=progress)
+                                      progress=progress, live=live)
 
     async def _on_data(self, n: int) -> None:
         self.manager.hub.counters.add("bytes_relay.proxy", n)
@@ -367,10 +368,14 @@ class ProxyManager:
         self.partial_dir = ""  # where partial downloads are written (the state directory)
         from .keep import Kept
         self.kept = Kept(getattr(hub, "db", None))  # each account's queue and settings (FU2)
+        # (user id, TTH) -> the attempt at it under way: one at a time, across pauses, removes and
+        # proxies (queue.py; #202 review, B1)
+        self.attempts: dict[tuple, asyncio.Task] = {}
         self.away_max, self.away_downloads = AWAY_MAX, AWAY_DOWNLOADS
         self._restored_at = -1e9
         self._turn = 0  # pump_away's counter: who was served least recently
         self._tending: asyncio.Task | None = None
+        self._swept = False
 
     # -- running -----------------------------------------------------------------------------------
 
@@ -399,7 +404,8 @@ class ProxyManager:
         self._sweeper = asyncio.get_running_loop().create_task(self._sweep_loop())
         # what the hub keeps, read now; the restore runs beside the service, never before it
         # (#200 re-review, S-2)
-        await self.kept.load()
+        if await self.kept.load():
+            self._sweep_partials()
         self._spawn_tend()
         if not self.address:
             log.warning("dc proxy: no public address (dc_proxy_address, or public_address's "
@@ -505,6 +511,15 @@ class ProxyManager:
             except Exception:  # noqa: BLE001 - logged; the next sweep tries again
                 log.exception("dc proxy: sweep failed")
 
+    def _sweep_partials(self) -> None:
+        """Once what the hub keeps is read: the partial files no kept download owns go (FU2b),
+        once a run."""
+        if self._swept or not self.partial_dir or not self.kept.ok:
+            return
+        from .storage import sweep_partials
+        sweep_partials(self.partial_dir, self.kept.partials())
+        self._swept = True
+
     def _spawn_tend(self) -> None:
         """:meth:`tend` as a task, one at a time: a slow TX.WTF never holds up the sweep."""
         if self._tending is not None and not self._tending.done():
@@ -522,6 +537,7 @@ class ProxyManager:
             if not self.kept.ok:
                 if not await self.kept.load():
                     return
+                self._sweep_partials()
                 for p in list(self.proxies.values()):  # opened during the outage (S-3)
                     self._take_kept(p, client=False)
                     if not p.away:
@@ -529,6 +545,7 @@ class ProxyManager:
                 self._restored_at = -1e9
             if self.clock() - self._restored_at >= RESTORE_EVERY:
                 self._restored_at = self.clock()
+                self._expire_kept()
                 await self.restore()
         except Exception:  # noqa: BLE001 - logged; the next sweep tries again
             log.exception("dc proxy: tending the kept queues failed")
@@ -640,10 +657,23 @@ class ProxyManager:
         """The proxy of each account with a download still to do (CLIENT_FILES Q1), at startup,
         when the switch is turned back on and every ``RESTORE_EVERY`` while there is room: each
         account checked first (:meth:`account_problem`), started away, its first try after
-        ``RESTORE_GRACE``. An account that fails the check has its downloads failed. Returns how
-        many started. Its client, when it comes, takes the same proxy."""
+        ``RESTORE_GRACE``. An account that fails the check has its downloads failed, paused ones
+        too, and their partial files go; one whose downloads are all paused gets no proxy but is
+        checked too (#202 review, B2). Returns how many started. Its client, when it comes, takes
+        the same proxy."""
         if not self.on or self.store is None or not self.kept.ok:
             return 0
+        for uid, username in self.kept.paused_only().items():
+            if any(p.user_id == uid for p in self.proxies.values()):
+                continue  # its proxy checks it
+            try:
+                why = await self.account_problem(uid, username)
+            except Exception as e:  # noqa: BLE001 - TX.WTF can't be asked now: a later round
+                log.info("dc proxy: TX.WTF can't be asked about user %s (%s): the restore "
+                         "waits for the next round", uid, e)
+                return 0
+            if why:
+                self._fail_kept(uid, username, why)
         n = 0
         for uid, username in self.kept.pending().items():
             if self._away_count() >= self.away_max:
@@ -660,8 +690,7 @@ class ProxyManager:
                          "waits for the next round", uid, e)
                 break  # not each account in turn while it doesn't answer (S-2)
             if why:
-                n_failed = self.kept.fail_pending(uid, why)
-                log.info("dc proxy: %s's %d downloads failed: %s", username, n_failed, why)
+                self._fail_kept(uid, username, why)
                 continue
             if not self.on or nick.casefold() in self.proxies:
                 continue  # changed while TX.WTF was asked
@@ -678,6 +707,26 @@ class ProxyManager:
             self.hub.counters.add("proxies_restored", n)
             self.refresh()
         return n
+
+    def _expire_kept(self) -> None:
+        """The kept downloads past their age, of accounts with no proxy (a paused-only one gets
+        none): they fail, and their partial files go (#202 re-review, S-1)."""
+        from .storage import discard_partial
+        live = {p.user_id for p in self.proxies.values() if p.user_id is not None}
+        gone = self.kept.expire(live)
+        for uid, tth in gone:
+            discard_partial(self.partial_dir, uid, tth)
+        if gone:
+            log.info("dc proxy: %d kept downloads expired", len(gone))
+
+    def _fail_kept(self, uid: int, username: str, why: str) -> None:
+        """Fail the kept downloads of an account with no proxy, paused ones too; their partial
+        files go."""
+        from .storage import discard_partial
+        tths = self.kept.fail_pending(uid, why)
+        for tth in tths:
+            discard_partial(self.partial_dir, uid, tth)
+        log.info("dc proxy: %s's %d downloads failed: %s", username, len(tths), why)
 
     async def account_problem(self, user_id: int, username: str) -> str:
         """Why the proxy of TX.WTF user USER_ID, listed as USERNAME, may not work without its

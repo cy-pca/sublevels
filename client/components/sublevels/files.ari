@@ -81,6 +81,28 @@ functions: |
   (defun sl-files-lines (s)
     (collections.filter (string.split (sl-files-text s) "\n") (lambda (x) (!= (string.trim x) ""))))
   (defun sl-files-count (n one) (str-concat (str n) " " one (if (= n 1) "" "s")))
+  (defun sl-files-2 (n) (if (< n 10) (str-concat "0" (str n)) (str n)))
+  ; Epoch seconds as "2026-12-12 09:41" (UTC; core.ari's sl-date, days to a civil date)
+  (defun sl-files-utc (ts)
+    (if (or (is-null ts) (<= (sl-files-num ts) 0)) (return ""))
+    (set secs (math.floor (float ts)))
+    (set days (math.floor (/ secs 86400)))
+    (set sod (- secs (* days 86400)))
+    (set z (+ days 719468))
+    (set era (math.floor (/ z 146097)))
+    (set doe (- z (* era 146097)))
+    (set yoe (math.floor (/ (- (+ (- doe (math.floor (/ doe 1460))) (math.floor (/ doe 36524)))
+                               (math.floor (/ doe 146096))) 365)))
+    (set doy (- doe (- (+ (* 365 yoe) (math.floor (/ yoe 4))) (math.floor (/ yoe 100)))))
+    (set mp (math.floor (/ (+ (* 5 doy) 2) 153)))
+    (set d (+ (- doy (math.floor (/ (+ (* 153 mp) 2) 5))) 1))
+    (set m (if (< mp 10) (+ mp 3) (- mp 9)))
+    (set y (+ (+ yoe (* era 400)) (if (<= m 2) 1 0)))
+    (str-concat (str y) "-" (sl-files-2 m) "-" (sl-files-2 d) " " (sl-files-2 (math.floor (/ sod 3600)))
+                ":" (sl-files-2 (math.floor (/ (% sod 3600) 60)))))
+  (defun sl-files-prio-text (x)
+    (set pr (sl-files-text (sl-files-of x "priority" "normal")))
+    (if (= pr "normal") "" (str-concat ", " pr " priority")))
   (defun sl-files-quote (s) (str-concat "“" s "”"))
   ; A hub call as this connection's account: with the link secret (me.link_secret, links.py) when
   ; the app holds one, as a linked guest connection (the web page, the shell) must; else as it is.
@@ -280,8 +302,23 @@ functions: |
         (sl-files-job-done j)
         (state-set "files.jobs" (if (= (length jobs) 1) "" (json-encode (slice jobs 1))))))
     #t)
+  ; FU2b's queue ops on download X: pause, resume, move (to edit.files.move_folder), prio_<p>
+  (defun sl-files-job-queue (op x)
+    (set st (get-attr x "state"))
+    (set id (int (get-attr x "id")))
+    (set args
+      (if (= op "pause") (if (or (= st "running") (= st "queued") (= st "waiting")) (list "pause" id) nil)
+        (if (= op "resume") (if (= st "paused") (list "resume" id) nil)
+          (if (= op "move") (list "move" (dict "id" id "folder" (sl-files-text (state-get "edit.files.move_folder"))))
+            (list "priority" (dict "id" id "priority" (string.substring op 5 (- (length op) 5))))))))
+    (if (is-null args) (return ""))
+    (set r (try (sl-files-call "sublevels.files.queue" args)
+             (catch (e) (dict "ok" #f "error" (sl-files-text (get-attr e "message"))))))
+    (if (get-attr r "ok") "" (sl-files-words (get-attr r "error"))))
   ; Do OP to row X; "" when done, else why not, in words
   (defun sl-files-job-one (op x)
+    (if (or (= op "pause") (= op "resume") (= op "move") (string.starts-with op "prio_"))
+      (return (sl-files-job-queue op x)) #f)
     (if (= op "add")
       (let ((r (try (sl-files-call "sublevels.files.queue"
                       (list "add" (dict "tth" (get-attr x "tth") "size" (get-attr x "size") "name" (get-attr x "name")
@@ -298,8 +335,9 @@ functions: |
             (if (sl-files-http-ok r) "" (sl-files-http-why r "that file")))
           (if (= op "clear") (begin (sl-files-fin-forget-one (get-attr x "id")) "") "")))))
   (defun sl-files-job-verb (op)
-    (sl-files-of (dict "add" "Queueing" "retry" "Retrying" "remove" "Removing" "delete" "Deleting" "clear" "Clearing")
-                 op "Doing"))
+    (sl-files-of (dict "add" "Queueing" "retry" "Retrying" "remove" "Removing" "delete" "Deleting" "clear" "Clearing"
+                       "pause" "Pausing" "resume" "Resuming" "move" "Moving")
+                 op (if (string.starts-with op "prio_") "Changing the priority of" "Doing")))
   (defun sl-files-job-done (j)
     (set op (get-attr j "op"))
     (set ok (get-attr j "ok"))
@@ -308,8 +346,14 @@ functions: |
                                  "retry" (list "Retrying" "download" "couldn't be retried")
                                  "remove" (list "Removed" "download" "couldn't be removed")
                                  "delete" (list "Deleted" "file" "couldn't be deleted")
-                                 "clear" (list "Cleared" "file" "couldn't be cleared"))
-                           op (list "Did" "item" "failed")))
+                                 "clear" (list "Cleared" "file" "couldn't be cleared")
+                                 "pause" (list "Paused" "download" "couldn't be paused")
+                                 "resume" (list "Resumed" "download" "couldn't be resumed")
+                                 "move" (list "Moved" "download" "couldn't be moved"))
+                           op (if (string.starts-with op "prio_")
+                                (list (str-concat "Gave " (string.substring op 5 (- (length op) 5)) " priority to")
+                                      "download" "couldn't be changed")
+                                (list "Did" "item" "failed"))))
     (state-set "files.note"
       (str-concat (nth what 0) " " (sl-files-count ok (nth what 1))
                   (if (> bad 0) (str-concat "; " (str bad) " " (nth what 2) ": "
@@ -317,7 +361,9 @@ functions: |
                                               (if (string.ends-with e ".") (string.substring e 0 (- (length e) 1)) e))) "")
                   (if (and (= op "add") (> ok 0)) ". See Transfers." ".")))
     (state-set "files.error" "")
-    (if (or (= op "add") (= op "retry") (= op "remove")) (state-set "files.next_load" "0") #f)
+    (if (or (= op "add") (= op "retry") (= op "remove") (= op "pause") (= op "resume") (= op "move")
+            (string.starts-with op "prio_"))
+      (state-set "files.next_load" "0") #f)
     (if (= op "delete") (state-set "files.fin_stale" "1") #f)
     (if (= op "clear") (begin (sl-files-pref-save "files_cleared" (state-get "files.fin_cleared"))
                               (state-set "files.fin_dirty" "1")) #f)
@@ -618,13 +664,14 @@ functions: |
     (set seen (dict))
     (set newrates (dict))
     (set rows (list))
-    (set nrun 0) (set nwait 0) (set nq 0) (set nfail 0) (set ndone 0)
+    (set nrun 0) (set nwait 0) (set nq 0) (set nfail 0) (set ndone 0) (set npause 0)
     (set got 0) (set want 0) (set speed 0.0)
     (for x items
       (set id (str (get-attr x "id")))
       (set st (get-attr x "state"))
       (set size (get-attr x "size"))
-      (set recv (get-attr x "received"))
+      ; FU2b: the bytes verified so far (those resumed from an earlier attempt too)
+      (set recv (sl-files-of x "done" (get-attr x "received")))
       (set-attr seen id st)
       (if (and known (!= (try (get-attr known id) (catch (e) "")) st)) (sl-files-announce x st) #f)
       (if (= st "done") (set ndone (+ ndone 1))
@@ -633,21 +680,36 @@ functions: |
           (set status
             (if (= st "running")
               (begin (set nrun (+ nrun 1)) (set got (+ got recv)) (set want (+ want size))
-                     (set rate (sl-files-rate rates newrates id recv now))
+                     (set mine (sl-files-rate rates newrates id recv now))
+                     ; the hub's rate (FU2b) when it gives one, measured where the bytes arrive
+                     (set rate (if (> (sl-files-num (sl-files-of x "rate" 0)) 0) (float (sl-files-of x "rate" 0)) mine))
                      (set speed (+ speed rate))
-                     (str-concat "Downloading from " (sl-files-count (length (get-attr x "sources")) "user")))
+                     (set stage (sl-files-text (sl-files-of x "stage" "")))
+                     (set active (sl-files-of x "active" nil))
+                     (if (= stage "checking") "Checking what's here from before"
+                       ; the storage named by its host (sessions.site.host), as #203 names it
+                       (if (= stage "storing") (if (= (sl-files-host "") "") "Storing in your storage"
+                                                 (str-concat "Storing on " (sl-files-host "")))
+                         (if (is-null active)
+                           (str-concat "Downloading from " (sl-files-count (length (get-attr x "sources")) "user"))
+                           (str-concat "Downloading from " (str (length active)) " of "
+                                       (sl-files-count (length (get-attr x "sources")) "user"))))))
               (if (= st "waiting")
                 (begin (set nwait (+ nwait 1))
                        (str-concat (sl-files-wait-why (get-attr x "failed")) ", retry in "
                                    (sl-files-duration (try (get-attr x "retry_in") (catch (e) 0)))))
-                (if (= st "queued") (begin (set nq (+ nq 1)) (str-concat "Queued #" (str nq)))
-                  (begin (set nfail (+ nfail 1)) (str-concat "Failed: " (sl-files-fail-why x)))))))
+                (if (= st "queued") (begin (set nq (+ nq 1)) (str-concat "Queued #" (str nq) (sl-files-prio-text x)))
+                  (if (= st "paused")
+                    (begin (set npause (+ npause 1))
+                           (str-concat "Paused" (if (and (> recv 0) (> size 0))
+                                                  (str-concat " at " (str (int (/ (* 100 recv) size))) " %") "")))
+                    (begin (set nfail (+ nfail 1)) (str-concat "Failed: " (sl-files-fail-why x))))))))
           (set left (if (> rate 0) (/ (- size recv) rate) -1))
           (append rows
             (dict "id" id "name" (get-attr x "name") "name_text" (sl-files-mid (get-attr x "name") 26) "state" st
-                  "rank" (if (= st "running") 0 (if (= st "waiting") 1 (if (= st "queued") 2 3)))
+                  "rank" (if (= st "running") 0 (if (= st "waiting") 1 (if (= st "queued") 2 (if (= st "paused") 3 4))))
                   "status" status "progress" (if (> size 0) (/ (float recv) size) 0.0)
-                  "progress_text" (if (= st "running") (sl-files-pair recv size) (sl-files-size size))
+                  "progress_text" (if (or (= st "running") (and (= st "paused") (> recv 0))) (sl-files-pair recv size) (sl-files-size size))
                   "progress_line" (if (= st "running")
                                     (str-concat (str (if (> size 0) (int (/ (* 100 recv) size)) 0)) " % of "
                                                 (sl-files-size size))
@@ -656,7 +718,9 @@ functions: |
                   "left" (if (> left 0) (int left) 999999999)
                   "left_text" (if (> left 0) (sl-files-duration left) "")
                   "size_text" (sl-files-size size) "folder" (get-attr x "folder")
-                  "sources" (sl-files-sources-text x) "tries" (get-attr x "tries"))))))
+                  "sources" (sl-files-sources-text x) "tries" (get-attr x "tries")
+                  "priority" (sl-files-text (sl-files-of x "priority" "normal"))
+                  "started_at" (sl-files-of x "started_at" 0) "resumed" (sl-files-of x "resumed" 0))))))
     (state-set "files.rates" (json-encode newrates))
     (state-set "files.known" (json-encode seen))
     (state-set "files.busy" (if (> (+ nrun nwait nq) 0) "1" ""))
@@ -669,6 +733,7 @@ functions: |
                                              (str (if (> want 0) (int (/ (* 100 got) want)) 0)) " %")) #f)
     (if (> nwait 0) (append parts (str-concat (str nwait) " waiting")) #f)
     (if (> nq 0) (append parts (str-concat (str nq) " queued")) #f)
+    (if (> npause 0) (append parts (str-concat (str npause) " paused")) #f)
     (if (> nfail 0) (append parts (str-concat (str nfail) " failed")) #f)
     (set fresh (sl-files-int (state-get "files.fresh_done")))
     (if (> fresh 0) (append parts (str-concat (str fresh) " finished")) #f)
@@ -720,8 +785,11 @@ functions: |
     (state-set "files.tx.dirty" "1"))
   (defun sl-files-tx-detail (id)
     (set x (sl-files-row "files.tx" id))
+    (set was (sl-files-text (state-get "files.tx.shown")))
     (state-set "files.tx.shown" (if (is-null x) "" (sl-files-text id)))
     (if (is-null x) (return #f))
+    ; Move to: the download's own folder, filled in once as it is picked (not at every refresh)
+    (if (!= was (sl-files-text id)) (state-set "edit.files.move_folder" (get-attr x "folder")) #f)
     (state-set-tree "files.tx.detail"
       (dict "name" (get-attr x "name") "status" (get-attr x "status") "state" (get-attr x "state")
             "size" (if (= (get-attr x "state") "running")
@@ -731,7 +799,11 @@ functions: |
                      (get-attr x "size_text"))
             "sources" (get-attr x "sources") "folder" (get-attr x "folder")
             "tries" (if (= (get-attr x "tries") 0) "not yet" (if (= (get-attr x "tries") 1) "once"
-                                                                (str-concat (str (get-attr x "tries")) " times")))))
+                                                                (str-concat (str (get-attr x "tries")) " times")))
+            "priority" (let ((pr (get-attr x "priority"))) (str-concat (string.upper (string.substring pr 0 1)) (string.substring pr 1 (- (length pr) 1))))
+            "started" (let ((u (sl-files-utc (get-attr x "started_at")))) (if (= u "") "not yet" (str-concat u " UTC")))
+            "resumed" (if (> (sl-files-num (get-attr x "resumed")) 0)
+                        (str-concat (sl-files-size (int (get-attr x "resumed"))) " was here from before") "")))
     #t)
   (defun sl-files-load ()
     (set r (try (sl-files-call "sublevels.files.queue" (list "list")) (catch (e) #f)))
@@ -763,6 +835,14 @@ functions: |
     (state-set "files.tx.shown" "")
     (sl-files-job "remove" "files.tx"))
   (defun sl-files-retry-selected () (sl-files-job "retry" "files.tx"))
+  (defun sl-files-pause-selected () (sl-files-job "pause" "files.tx"))
+  (defun sl-files-resume-selected () (sl-files-job "resume" "files.tx"))
+  (defun sl-files-priority-selected (p) (sl-files-job (str-concat "prio_" p) "files.tx"))
+  ; Move the selected downloads into edit.files.move_folder (stored there once downloaded)
+  (defun sl-files-move-selected ()
+    (set f (string.trim (sl-files-text (state-get "edit.files.move_folder"))))
+    (if (not (string.starts-with f "/")) (return (sl-files-fail "A folder starts with /, like /Downloads/Music.")))
+    (sl-files-job "move" "files.tx"))
   (defun sl-files-folder-save ()
     (set f (sl-files-folder))
     (if (not (string.starts-with f "/")) (return (sl-files-fail "A folder starts with /, like /Downloads.")))
@@ -1443,6 +1523,13 @@ units:
               - button: Retry now
                 enabled_when: (or (= (state-get "files.tx.detail.state") "waiting") (= (state-get "files.tx.detail.state") "failed"))
                 on: (sl-files-retry-selected)
+              - button: Pause
+                visible_when: (!= (state-get "files.tx.detail.state") "paused")
+                enabled_when: (or (= (state-get "files.tx.detail.state") "running") (= (state-get "files.tx.detail.state") "queued") (= (state-get "files.tx.detail.state") "waiting"))
+                on: (sl-files-pause-selected)
+              - button: Resume
+                visible_when: (= (state-get "files.tx.detail.state") "paused")
+                on: (sl-files-resume-selected)
               - button: Remove…
                 enabled_when: (!= (state-get "files.tx.sel") "")
                 on: (sl-files-remove-selected)
@@ -1462,9 +1549,23 @@ units:
     row_key: files.tx.rows.{i}.id
     on_select: (sl-files-tx-detail (get-attr event "key"))
     context_menu:
+      - menu_item: Pause
+        visible_when: (let ((st (state-get (str-concat "files.tx.by." (get-attr event "key"))))) (or (= st "running") (= st "queued") (= st "waiting")))
+        on: (sl-files-pause-selected)
+      - menu_item: Resume
+        visible_when: (= (state-get (str-concat "files.tx.by." (get-attr event "key"))) "paused")
+        on: (sl-files-resume-selected)
       - menu_item: Retry now
         visible_when: (or (= (state-get (str-concat "files.tx.by." (get-attr event "key"))) "waiting") (= (state-get (str-concat "files.tx.by." (get-attr event "key"))) "failed"))
         on: (sl-files-retry-selected)
+      - separator
+      - menu_item: High priority
+        on: (sl-files-priority-selected "high")
+      - menu_item: Normal priority
+        on: (sl-files-priority-selected "normal")
+      - menu_item: Low priority
+        on: (sl-files-priority-selected "low")
+      - separator
       - menu_item: Remove…
         on: (sl-files-remove-selected)
     columns:
@@ -1513,6 +1614,11 @@ units:
           - { text: "From", bind: files.tx.detail.sources }
           - { text: "Into", bind: files.tx.detail.folder }
           - { text: "Tried", bind: files.tx.detail.tries }
+          - { text: "Priority", bind: files.tx.detail.priority }
+          - { text: "Started", bind: files.tx.detail.started }
+          - text: ""
+            runs: (state-get "files.tx.detail.resumed")
+            visible_when: (!= (state-get "files.tx.detail.resumed") "")
           - type: group
             layout: { kind: horizontal }
             visible_when: (not (has? "term"))
@@ -1520,8 +1626,22 @@ units:
               - button: Retry now
                 visible_when: (or (= (state-get "files.tx.detail.state") "waiting") (= (state-get "files.tx.detail.state") "failed"))
                 on: (sl-files-retry-selected)
+              - button: Pause
+                visible_when: (or (= (state-get "files.tx.detail.state") "running") (= (state-get "files.tx.detail.state") "queued") (= (state-get "files.tx.detail.state") "waiting"))
+                on: (sl-files-pause-selected)
+              - button: Resume
+                visible_when: (= (state-get "files.tx.detail.state") "paused")
+                on: (sl-files-resume-selected)
               - button: Remove…
                 on: (sl-files-remove-selected)
+          # FU2b: where it goes once downloaded (not while it is downloading: pause it first)
+          - type: group
+            layout: { kind: horizontal }
+            visible_when: (!= (state-get "files.tx.detail.state") "running")
+            children:
+              - { input_text: "Move to", bind: edit.files.move_folder }
+              - button: Move
+                on: (sl-files-move-selected)
 
   # Finished: the downloads in your TX.WTF storage (read from TX.WTF, so they outlive the hub's
   # proxy), with what each takes of your storage.

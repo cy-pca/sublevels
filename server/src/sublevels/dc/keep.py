@@ -30,9 +30,11 @@ import time
 log = logging.getLogger("sublevels.dc")
 
 PENDING = ("queued", "running", "waiting")  # a download still to do
+LIVE = PENDING + ("paused",)  # one whose partial file is kept (FU2b): read at startup
 MAX_AGE = 7 * 86400.0  # a download still to do after this long fails (its sources are gone)
 ROW_FIELDS = ("id", "tth", "size", "name", "folder", "sources", "state", "tries", "added_at",
-              "error", "failed", "result")
+              "error", "failed", "result", "priority", "done_bytes", "started_at", "finished_at",
+              "paused_at")
 
 
 def _dump(v) -> str:
@@ -51,7 +53,9 @@ def _json(text, default):
 
 
 def _row(r) -> dict:
-    item = {k: r[k] for k in ROW_FIELDS}
+    item = {k: r.get(k) for k in ROW_FIELDS}
+    for k in ("priority", "done_bytes", "started_at", "finished_at", "paused_at"):  # before 0009
+        item[k] = item[k] or 0
     item["sources"] = _json(r["sources"], [])
     item["failed"] = _json(r["failed"], {})
     item["result"] = _json(r["result"], {})
@@ -81,7 +85,7 @@ class Kept:
 
         async def go(conn):
             accounts = (await conn.execute(sa.select(a))).mappings().all()
-            rows = (await conn.execute(sa.select(q).where(q.c.state.in_(PENDING))
+            rows = (await conn.execute(sa.select(q).where(q.c.state.in_(LIVE))
                                        .order_by(q.c.user_id, q.c.id))).mappings().all()
             ids = (await conn.execute(sa.select(q.c.user_id, sa.func.max(q.c.id))
                                       .group_by(q.c.user_id))).all()
@@ -105,8 +109,13 @@ class Kept:
         for r in rows:
             uid, item = int(r["user_id"]), _row(r)
             self.usernames[uid] = r["username"]
-            if float(item["added_at"] or 0) < old:  # its sources are long gone
+            if item["state"] in PENDING and float(item["added_at"] or 0) < old:  # sources gone
                 item.update(state="failed", error="it waited more than 7 days for its sources")
+                self.save_item(uid, r["username"], item)
+                continue
+            if item["state"] == "paused" and float(item["paused_at"] or item["added_at"] or 0) < old:
+                # paused and left: its partial file goes with it (the startup sweep)
+                item.update(state="failed", error="it was paused for more than 7 days")
                 self.save_item(uid, r["username"], item)
                 continue
             mine = self.queues.setdefault(uid, [])
@@ -142,12 +151,17 @@ class Kept:
         self.histories.add(user_id)
         return new
 
+    def partials(self) -> set[tuple[int, str]]:
+        """(user id, TTH) of each download whose partial file is kept: still to do, or paused."""
+        return {(uid, r["tth"]) for uid, rows in self.queues.items() for r in rows
+                if r["state"] in LIVE}
+
     def evict(self, user_id: int) -> None:
-        """Its proxy stopped: keep only what is still to do in memory (the rest is in the
-        database)."""
+        """Its proxy stopped: keep only what is still to do, or paused, in memory (the rest is in
+        the database)."""
         if self.db is None:
             return
-        rows = [r for r in self.queues.get(user_id, []) if r["state"] in PENDING]
+        rows = [r for r in self.queues.get(user_id, []) if r["state"] in LIVE]
         if rows:
             self.queues[user_id] = rows
         else:
@@ -200,16 +214,44 @@ class Kept:
             await conn.execute(t.delete().where(t.c.user_id == user_id, t.c.id == item_id))
         self.db.op(put)
 
-    def fail_pending(self, user_id: int, why: str) -> int:
-        """Every download the account still has to do fails with WHY (its account didn't pass
-        the check); returns how many."""
-        n = 0
+    def fail_pending(self, user_id: int, why: str) -> list[str]:
+        """Every download the account still has to do, or paused, fails with WHY (its account
+        didn't pass the check); returns their TTHs, whose partial files go."""
+        tths = []
         for r in list(self.queues.get(user_id, [])):
-            if r["state"] in PENDING:
+            if r["state"] in LIVE:
                 self.save_item(user_id, self.usernames.get(user_id, ""),
                                {**r, "state": "failed", "error": why})
-                n += 1
-        return n
+                tths.append(r["tth"])
+        return tths
+
+    def expire(self, skip: set[int]) -> list[tuple[int, str]]:
+        """Fail the kept rows past their age (keep.MAX_AGE: queued that long ago, or paused that
+        long ago) of the accounts not in SKIP (those with a proxy expire their own: queue.py);
+        returns (user id, TTH) of each, whose partial file goes (#202 re-review, S-1)."""
+        old = self.clock() - MAX_AGE
+        out = []
+        for uid, rows in list(self.queues.items()):
+            if uid in skip:
+                continue
+            for r in list(rows):
+                if r["state"] in PENDING and float(r["added_at"] or 0) < old:
+                    why = "it waited more than 7 days for its sources"
+                elif r["state"] == "paused" and float(r["paused_at"] or r["added_at"] or 0) < old:
+                    why = "it was paused for more than 7 days"
+                else:
+                    continue
+                self.save_item(uid, self.usernames.get(uid, ""),
+                               {**r, "state": "failed", "error": why})
+                out.append((uid, r["tth"]))
+        return out
+
+    def paused_only(self) -> dict[int, str]:
+        """The accounts whose kept downloads are all paused (no proxy comes back for them, but
+        their account is still checked): user id -> username."""
+        pending = self.pending()
+        return {uid: self.usernames.get(uid, "") for uid, rows in self.queues.items()
+                if uid not in pending and any(r["state"] == "paused" for r in rows)}
 
     def save_settings(self, user_id: int, username: str, **changes) -> dict | None:
         """Change an account's settings (``downloads_folder``, ``share_roots``); returns them, or

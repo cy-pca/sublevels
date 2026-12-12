@@ -44,9 +44,11 @@ functions: |
                         "free" (+ (collections.map (fv-sources (+ 1 (% i 8))) (lambda (s) (get-attr s "free"))))))))
   ; 40 downloads: one of each state (one finished, which is Finished's), then 32 more queued
   (defun fv-queue ()
-    (set q (list (dict "id" 1 "name" (fv-name 0) "state" "running" "received" 12900000 "size" 60000000
+    ; the running ones' rates are the hub's (FU2b), fixed: a slow tick doesn't change the speed
+    ; shown (12900000 and 2097152 bytes over 10 s)
+    (set q (list (dict "id" 1 "name" (fv-name 0) "state" "running" "received" 12900000 "size" 60000000 "rate" 1290000
                        "sources" (list "alice" "bob" "carol" "dave") "failed" (dict) "tries" 1 "folder" "/Downloads/Music")
-                 (dict "id" 2 "name" (fv-name 1) "state" "running" "received" 2097152 "size" 44040192
+                 (dict "id" 2 "name" (fv-name 1) "state" "running" "received" 2097152 "size" 44040192 "rate" 209715
                        "sources" (list "erin") "failed" (dict) "tries" 1 "folder" "/Downloads/Music")
                  (dict "id" 3 "name" (fv-name 2) "state" "waiting" "retry_in" 540 "received" 0 "size" 120586240
                        "sources" (list "frank" "grace") "failed" (dict "frank" "maxedout" "grace" "connect")
@@ -80,6 +82,28 @@ functions: |
   ; The fakes: what the hub answers each call (fv.* say how), and what TX.WTF answers. Each call is
   ; counted at fv.n.<what>.
   (defun fv-count (k) (state-set (str-concat "fv.n." k) (str (+ 1 (sl-files-int (state-get (str-concat "fv.n." k)))))))
+  ; FU2b's queue items: the hub's verified bytes, rate, sending sources, stage and priority
+  (defun fv-fu2b ()
+    (sl-files-show (list
+      (dict "id" 101 "name" "a.flac" "state" "running" "size" 4000 "received" 100 "done" 3000 "rate" 2048
+            "active" (list "alice" "bob") "stage" "downloading" "sources" (list "alice" "bob" "carol" "dave")
+            "failed" (dict) "tries" 1 "folder" "/Downloads" "priority" "normal" "started_at" 1765530060 "resumed" 1000)
+      (dict "id" 102 "name" "b.flac" "state" "running" "size" 4000 "received" 0 "done" 0 "rate" 0
+            "active" (list) "stage" "checking" "sources" (list "alice") "failed" (dict) "tries" 2 "folder" "/D")
+      (dict "id" 103 "name" "c.flac" "state" "queued" "size" 10 "received" 0 "done" 0 "sources" (list "x")
+            "failed" (dict) "tries" 0 "folder" "/D" "priority" "high")
+      (dict "id" 104 "name" "d.flac" "state" "paused" "size" 4000 "received" 0 "done" 1000 "sources" (list "x")
+            "failed" (dict) "tries" 1 "folder" "/D" "priority" "low")
+      (dict "id" 105 "name" "e.flac" "state" "running" "size" 10 "received" 10 "done" 10 "rate" 0
+            "active" (list) "stage" "storing" "sources" (list "x") "failed" (dict) "tries" 1 "folder" "/D"))))
+  (defun fv-row (id)
+    (set all (sl-files-json (state-get "files.tx.all") (list)))
+    (nth all (get-attr (sl-files-index all "id") id)))
+  ; the rows are built at a tick (an on_tick has no step limit), as the app builds them
+  (defun fv-fu2b-shown ()
+    (state-set "fv.fu2b_done" "")
+    (state-set "fv.fu2b" "1")
+    (fv-wait "fv.fu2b_done" "1"))
   ; this device's prefs (sublevels.guest_settings_set), recorded at fv.pref.<k>
   (defun sl-files-pref-save (k v) (fv-count "pref_save") (state-set (str-concat "fv.pref." k) v) #t)
   (defun sl-files-call (name args)
@@ -151,6 +175,8 @@ init: |
 on_tick: |
   ; what the app's tick does: the jobs an action leaves, a re-sort or a page turn of Transfers
   (if (!= (sl-files-text (state-get "files.jobs")) "") (sl-files-work) #f)
+  (if (= (state-get "fv.fu2b") "1")
+    (begin (state-set "fv.fu2b" "") (fv-fu2b) (state-set "fv.fu2b_done" "1")) #f)
   (if (= (state-get "files.tx.dirty") "1") (sl-files-tx-put) #f)
   (if (and (!= (state-get "args.who") "account") (is-null (state-get "fv.done")))
     (begin
@@ -503,3 +529,59 @@ tests:
     (assert (sl-files-settings-load))
     (assert (= (state-get "fv.folder") "/Old"))
     (state-set "edit.files.share" "music=Music, photos-from-the-2019-family-trip=Family trip (2019), sublevels:downloads=Downloads")
+  fu2b_where_each_download_stands: |
+    (fv-wait "fv.done" "1")
+    (fv-fu2b-shown)
+    (assert (= (get-attr (fv-row "101") "status") "Downloading from 2 of 4 users") (get-attr (fv-row "101") "status"))
+    (assert (= (get-attr (fv-row "101") "speed_text") "2.0 KiB/s") (get-attr (fv-row "101") "speed_text"))
+    (assert (= (get-attr (fv-row "101") "progress") 0.75) "progress is what's verified, resumed too")
+    (assert (= (get-attr (fv-row "102") "status") "Checking what's here from before"))
+    (assert (= (get-attr (fv-row "103") "status") "Queued #1, high priority") (get-attr (fv-row "103") "status"))
+    (assert (= (get-attr (fv-row "104") "status") "Paused at 25 %") (get-attr (fv-row "104") "status"))
+    (assert (string.contains (state-get "files.tx_totals") "1 paused") (state-get "files.tx_totals"))
+    ; the storage by the session's host (#203), or in neutral words without one
+    (assert (= (get-attr (fv-row "105") "status") (str-concat "Storing on " (state-get "sessions.site.host")))
+            (get-attr (fv-row "105") "status"))
+    (state-set "sessions.site.host" "")
+    (fv-fu2b-shown)
+    (assert (= (get-attr (fv-row "105") "status") "Storing in your storage") (get-attr (fv-row "105") "status"))
+  fu2b_a_downloads_details: |
+    (fv-wait "fv.done" "1")
+    (fv-fu2b-shown)
+    (sl-files-tx-detail "101")
+    (assert (= (state-get "files.tx.detail.priority") "Normal"))
+    (assert (= (state-get "files.tx.detail.started") "2025-12-12 09:01 UTC") (state-get "files.tx.detail.started"))
+    (assert (= (state-get "files.tx.detail.resumed") "1000 B was here from before") (state-get "files.tx.detail.resumed"))
+    (assert (= (state-get "edit.files.move_folder") "/Downloads") "Move to starts at its folder")
+    (state-set "edit.files.move_folder" "/Music")
+    (sl-files-tx-detail "101")
+    (assert (= (state-get "edit.files.move_folder") "/Music") "not filled in again at a refresh")
+    (sl-files-tx-detail "104")
+    (assert (= (state-get "files.tx.detail.priority") "Low"))
+    (assert (= (state-get "files.tx.detail.started") "not yet"))
+  fu2b_pause_resume_priority_and_move_are_jobs: |
+    (fv-wait "fv.done" "1")
+    (fv-fu2b-shown)
+    (state-set "fv.n.pause" "0") (state-set "fv.n.resume" "0") (state-set "fv.n.priority" "0") (state-set "fv.n.move" "0")
+    (state-set "files.tx.sel" "101\n104")
+    (sl-files-pause-selected)
+    (fv-wait "files.jobs" "")
+    (assert (= (state-get "fv.n.pause") "1") "the paused one isn't paused again")
+    (assert (= (state-get "files.note") "Paused 2 downloads.") (state-get "files.note"))
+    (state-set "files.tx.sel" "101\n104")  ; an action clears the selection
+    (sl-files-resume-selected)
+    (fv-wait "files.jobs" "")
+    (assert (= (state-get "fv.n.resume") "1"))
+    (state-set "files.tx.sel" "101\n104")  ; an action clears the selection
+    (sl-files-priority-selected "high")
+    (fv-wait "files.jobs" "")
+    (assert (= (state-get "fv.n.priority") "2"))
+    (assert (= (state-get "files.note") "Gave high priority to 2 downloads.") (state-get "files.note"))
+    (state-set "edit.files.move_folder" "Music")
+    (assert (not (sl-files-move-selected)) "a folder starts with /")
+    (state-set "edit.files.move_folder" "/Music")
+    (state-set "files.tx.sel" "101\n104")  ; an action clears the selection
+    (sl-files-move-selected)
+    (fv-wait "files.jobs" "")
+    (assert (= (state-get "fv.n.move") "2"))
+    (assert (= (state-get "files.note") "Moved 2 downloads.") (state-get "files.note"))

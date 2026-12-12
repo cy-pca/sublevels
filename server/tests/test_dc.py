@@ -411,6 +411,57 @@ def test_a_segmented_download_drops_a_bad_source(cert, tmp_path):
     run(go())
 
 
+def test_a_download_takes_up_what_the_last_attempt_left(cert, tmp_path):
+    # FU2b: the partial file and its tree are kept between attempts; the next one hashes what is
+    # on disk and fetches only the rest, with no tree asked for again
+    async def go():
+        data = random.Random(2).randbytes(5 * MIB + 777)
+        path = str(tmp_path / "f.part")
+        bad = Uploader(nick="u0", block=128 * KIB)
+        root = bad.add(data)
+        bad.corrupt = {3 * MIB + 5}  # the attempt is cut at 3 MiB: what came before is kept
+        servers, srcs = await _sources(cert, [bad])
+        live = D.Live()
+        out = await D.download(T.from_base32(root), len(data), path, srcs, live=live)
+        servers[0].close()
+        assert not out.complete and out.failed == {"u0": "bad_data"}
+        assert live.done == 3 * MIB and live.active == set()
+        assert os.path.exists(path + ".tthl")
+        good = Uploader(nick="u1", block=128 * KIB)
+        good.add(data)
+        servers, srcs = await _sources(cert, [good])
+        live = D.Live()
+        out = await D.download(T.from_base32(root), len(data), path, srcs, live=live)
+        servers[0].close()
+        assert out.complete and out.bytes == len(data) - 3 * MIB
+        assert live.resumed == 3 * MIB and live.done == len(data)
+        assert open(path, "rb").read() == data
+        assert not any(r.startswith("tthl") for r in good.requests)  # the kept tree
+        assert all(int(r.split(" ")[2]) >= 3 * MIB for r in good.requests)
+        # whole on disk already: nobody is asked
+        live = D.Live()
+        out = await D.download(T.from_base32(root), len(data), path, [], live=live)
+        assert out.complete and out.bytes == 0 and live.resumed == len(data)
+        # a local file of another size is started again; a tree of another file isn't taken
+        with open(path, "wb") as f:
+            f.write(b"x" * 1000)
+        other = Uploader(nick="u2", block=128 * KIB)
+        other.add(data)
+        servers, srcs = await _sources(cert, [other])
+        out = await D.download(T.from_base32(root), len(data), path, srcs)
+        assert out.complete and out.bytes == len(data) and open(path, "rb").read() == data
+        assert other.requests[0].startswith("tthl")
+        with open(path + ".tthl", "wb") as f:  # another file's tree: asked for again
+            f.write(os.urandom(T.DIGEST * 41))
+        asked = len(other.requests)
+        out = await D.download(T.from_base32(root), len(data), path, srcs)
+        servers[0].close()
+        assert out.complete and out.bytes == 0  # then all found on disk
+        assert [r.split(" ")[0] for r in other.requests[asked:]] == ["tthl"]
+
+    run(go())
+
+
 def test_whole_file_downloads(cert, tmp_path):
     async def go():
         small = os.urandom(10 * KIB)  # 64 KiB or less: no tree asked for
@@ -513,3 +564,87 @@ def test_reading_a_file_list():
         FL.parse(b"not bzip2")
     with pytest.raises(FL.ListError, match="ends early"):
         FL.parse(bz2.compress(xml)[:-10])
+
+
+class _MemPeer:
+    """An in-memory source for the #202 review's case: sends PAYLOAD, optionally stopping at a
+    block until GATE is set."""
+
+    tls, keyprint, key_ok, supports = False, "", True, {"TTHL"}
+
+    class config:
+        zl1_files = False
+
+    def __init__(self, leaves, payload, block, gate=None, at=0, reached=None):
+        self.leaves, self.payload, self.block = leaves, payload, block
+        self.gate, self.at, self.reached = gate, at, reached
+
+    def has(self, x):
+        return x == "TTHL"
+
+    async def fetch(self, kind, ident, max_bytes=0):
+        return b"".join(self.leaves)
+
+    async def get(self, kind, ident, start, length, sink, zl1=False):
+        off = start
+        while off < start + length:
+            if self.gate is not None and off == self.at * self.block:
+                self.reached.set()
+                await self.gate.wait()
+            n = min(16 * KIB, start + length - off)
+            await sink(self.payload[off:off + n])
+            off += n
+            await asyncio.sleep(0)
+
+    async def close(self):
+        pass
+
+
+class _MemSrc:
+    def __init__(self, nick, peer):
+        self.nick, self.peer = nick, peer
+
+    async def open(self):
+        return self.peer
+
+
+def test_a_paused_attempt_leaves_no_writer_behind(tmp_path):
+    # #202 review, B1: a cancelled (paused) segmented attempt's source workers are cancelled with
+    # it, so a stale one can't write into the resumed attempt's file (or whatever file reuses its
+    # descriptor) after that attempt verified its blocks
+    async def go():
+        block = 64 * KIB
+        data = random.Random(7).randbytes(8 * block)
+        leaves = []
+        for j in range(8):
+            t = T.Tree(block)
+            t.update(data[j * block:(j + 1) * block])
+            leaves.append(t.done())
+        root = T.combine(leaves)
+        path = str(tmp_path / "42-X.part")
+        reached, g1, g2 = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        evil = _MemPeer(leaves, bytes(len(data)), block, g1, 0, reached)  # zeros, then stalls
+        a1 = asyncio.ensure_future(D.download(root, len(data), path, [_MemSrc("evil", evil)]))
+        await asyncio.wait_for(reached.wait(), 10)
+        before = {t for t in asyncio.all_tasks() if t is not asyncio.current_task()}
+        a1.cancel()  # what Queue.pause() does to the attempt under way
+        with pytest.raises(asyncio.CancelledError):
+            await a1
+        assert [t for t in before if t is not a1 and not t.done()] == []  # no worker left
+        reached2 = asyncio.Event()
+        honest = _MemPeer(leaves, data, block, g2, 7, reached2)
+        a2 = asyncio.ensure_future(D.download(root, len(data), path, [_MemSrc("honest", honest)]))
+        await asyncio.wait_for(reached2.wait(), 10)  # blocks 0-6 verified
+        g1.set()  # the paused attempt's source would send now: nobody is there to take it
+        for _ in range(200):
+            await asyncio.sleep(0)
+        g2.set()
+        out = await a2
+        assert out.complete and open(path, "rb").read() == data
+        # and a closed file refuses a stray write outright
+        f = D._File(str(tmp_path / "g"), 10)
+        f.close()
+        with pytest.raises(D.FileClosed):
+            f.write(0, b"x")
+
+    run(go())
