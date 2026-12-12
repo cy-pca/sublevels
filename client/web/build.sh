@@ -2,6 +2,7 @@
 # client/web/build.sh OUT --nicotina DIR --arigl-web DIR --origin URL [--base PATH]
 #                         [--room NAME] [--relay-path PATH | --relay URL] [--instance URL]
 #                         [--credential NAME] [--sign-in] [--shell-doc FILE]
+#                         [--media-relay URL|none]
 #
 # The sublevels app for a browser: OUT is a directory to serve as it is, at the URL path --base
 # (default /apps/sublevels/) of the site whose origin is URL (https://thistledown.sublevels.net):
@@ -9,7 +10,7 @@
 #   OUT/cvc-*.js                                 libcvc's page helpers, each the package has
 #   OUT/app.ari, components/, nicotina/          the app, staged by stage.sh
 #   OUT/ariadne.config.json                      the page's config: the app, the relay, the sign-in
-#   OUT/app.policy                               the network policy (no secret)
+#   OUT/app.policy                               the network policy (no secret), media relay too
 #
 # The page runs app.ari with its relay at {ws_origin}PATH (--relay-path, default /relay-ws: a
 # WebSocket the site proxies to the relay's --ws-listen) in room NAME (default standup), and the
@@ -21,10 +22,18 @@
 # TX.WTF, docs/IDENTITY.md §3), which the admin console needs until libcvc can move a joined guest
 # to a credential. --credential names another credential (nicotina falls back to `txwtf` when that
 # one is bound): for a local TX.WTF on a port, which nicotina's own name can't be.
+#
+# A picture or video from a site that sends no CORS headers, which the browser won't let the page
+# read, goes through the hub's media relay (docs/SERVER_SETUP.md §7b, libcvc's SH18b §8.3). The
+# policy's `media-relay` line names it: --origin's /media/, which the site proxies to the hub
+# (SERVER_SETUP §8), sent with the TX.WTF credential above. --media-relay URL names another base
+# URL, whose origin is then allowed and the credential bound to it; none writes no line. arigl-web
+# reads the line from 4.0.16 on (transfix/libcvc#1812). An older one refuses the whole policy and
+# the page doesn't start, so with one build.sh writes no line and says so (--media-relay URL stops).
 set -euo pipefail
 
-usage() { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
-out="" nicotina="" web="" origin="" room=standup path=/relay-ws instance="" base=/apps/sublevels/ cred="" relay="" signin="" shell_doc=""
+usage() { sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+out="" nicotina="" web="" origin="" room=standup path=/relay-ws instance="" base=/apps/sublevels/ cred="" relay="" signin="" shell_doc="" media=""
 [[ $# -ge 1 ]] || { usage >&2; exit 2; }
 out=$1; shift
 while [[ $# -gt 0 ]]; do
@@ -40,6 +49,7 @@ while [[ $# -gt 0 ]]; do
     --credential) cred=${2:?}; shift 2 ;;
     --sign-in) signin=1; shift ;;
     --shell-doc) shell_doc=${2:?}; shift 2 ;;
+    --media-relay) media=${2:?}; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "build: unknown option $1" >&2; exit 2 ;;
   esac
@@ -57,6 +67,21 @@ host=${instance#*://}
 cred=${cred:-txwtf.$(printf '%s' "$host" | sed 's/[^A-Za-z0-9._-]/-/g')}
 [[ "$cred" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || {
   echo "build: the TX.WTF at $instance makes nicotina's credential '$cred': pass --credential" >&2; exit 2; }
+# The hub's media relay (above): --origin's /media/ unless --media-relay names it. From 4.0.16 on,
+# arigl.wasm holds its policy parser's words for the line; an older one has none.
+if [[ "$media" != none ]]; then
+  asked=$media
+  media=${media:-$origin/media/}
+  [[ "$media" =~ ^https?://[^/?#[:space:]]+/[^?#[:space:]]*$ ]] || {
+    echo "build: --media-relay must be http(s)://host[:port]/path/ (no query) or none" >&2; exit 2; }
+  if ! grep -q -a -F media-relay "$web/arigl.wasm"; then
+    [[ -z "$asked" ]] || {
+      echo "build: --media-relay: $web is an arigl-web before 4.0.16, which can't read the line" >&2; exit 2; }
+    echo "build: $web is an arigl-web before 4.0.16: no media-relay line, so pictures and videos" \
+         "from sites without CORS won't show" >&2
+    media=none
+  fi
+fi
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 bash "$here/stage.sh" "$out" "$nicotina" >/dev/null
@@ -85,6 +110,7 @@ done
 
 # The relay's origin, for the policy: wss:// is https://, ws:// is http://, on the page's host.
 inst_origin=$(printf '%s' "$instance" | sed -E 's#^(https?://[^/]+).*#\1#')
+r=""
 {
   echo "# sublevels app: what the page may reach. No secret: the sign-in lives in the page's memory."
   echo "allow $inst_origin"
@@ -94,6 +120,11 @@ inst_origin=$(printf '%s' "$instance" | sed -E 's#^(https?://[^/]+).*#\1#')
   if [[ -n "$relay" ]]; then  # a relay elsewhere: its origin too (ws:// is http://)
     r=$(printf '%s' "$relay" | sed -E 's#^ws://#http://#; s#^wss://#https://#; s#^(https?://[^/]+).*#\1#')
     [[ "$r" != "$inst_origin" && "$r" != "$origin" ]] && { echo "allow $r"; echo "credential $cred $r"; }
+  fi
+  if [[ "$media" != none ]]; then  # the hub's media relay, with the sign-in; elsewhere, its origin
+    m=$(printf '%s' "$media" | sed -E 's#^(https?://[^/]+).*#\1#')
+    [[ "$m" != "$inst_origin" && "$m" != "$origin" && "$m" != "$r" ]] && { echo "allow $m"; echo "credential $cred $m"; }
+    echo "media-relay $media $cred"
   fi
 } >"$out/app.policy"
 
@@ -143,4 +174,5 @@ with open(f"{out}/ariadne.config.json", "w") as f:
     json.dump(config, f, indent=1)
     f.write("\n")
 EOF
-echo "build: $out (serve it at $origin$base; relay at ${origin/http/ws}$path, room $room)"
+echo "build: $out (serve it at $origin$base; relay at ${origin/http/ws}$path, room $room;" \
+     "media relay $media)"

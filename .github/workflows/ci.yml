@@ -693,8 +693,10 @@ jobs:
     timeout-minutes: 30
     env:
       # arigl-web for the web page; 4.0.13 (libcvc#1715) runs the shell page's hub app, and 4.0.14 the
-      # shell's SH19 menus (web_smoke walks its Windows menu, grouped per application).
-      ARIGL_WEB: "4.0.14+cvc.1"
+      # shell's SH19 menus (web_smoke walks its Windows menu, grouped per application), and 4.0.16
+      # (libcvc#1812) the policy's media-relay line, which build.sh writes (SH18b §8.3). The rest
+      # of the job is on 4.0.14 still, its shell.ari too: 4.0.16's arigl-web runs it.
+      ARIGL_WEB: "4.0.16+cvc.1"
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-cvcpkg
@@ -760,10 +762,37 @@ jobs:
               assert os.path.isfile(f) and filecmp.cmp(os.path.join(pkg, f), f, shallow=False), f"not staged: {f}"
           assert "--relay-credential" not in c["flags"], "the page joins as a guest (Joe, 2026-11-30)"
           assert c["device_identity"] is True, "each browser its own client id (DM1's account)"
-          assert "credential txwtf.thistledown.sublevels.net" in open("app.policy").read()
+          policy = open("app.policy").read().splitlines()
+          assert "credential txwtf.thistledown.sublevels.net https://thistledown.sublevels.net" in policy, policy
+          # the hub's media relay (SH18b §8.3): the page's origin's /media/, sent with that sign-in
+          assert "media-relay https://thistledown.sublevels.net/media/ txwtf.thistledown.sublevels.net" in policy, policy
           print("web page:", len(c["preload"]), "documents preloaded; flags", c["flags"], "helpers", helpers)
           PY
           cat app.policy
+      - name: build.sh's media-relay line (elsewhere, none, an arigl-web before 4.0.16)
+        run: |
+          web="$RUNNER_TEMP/web-prefix/share/arigl-web" t="$RUNNER_TEMP/media-relay-cases"
+          fail() { echo "media-relay: FAIL $*"; exit 1; }
+          b() { bash client/web/build.sh "$t/$1" --nicotina nicotina/share/nicotina --origin https://hub.example \
+                  --shell-doc ~/sublevels-ci/deps/share/libcvc/ariadne/components/shell.ari "${@:2}"; }
+          # another base URL: its origin allowed, and the sign-in bound to it there too
+          b elsewhere --arigl-web "$web" --media-relay https://media.example:8443/m/ >/dev/null
+          for line in "allow https://media.example:8443" "credential txwtf.hub.example https://media.example:8443" \
+                      "media-relay https://media.example:8443/m/ txwtf.hub.example"; do
+            grep -qxF "$line" "$t/elsewhere/app.policy" || fail "elsewhere: no '$line'"
+          done
+          b none --arigl-web "$web" --media-relay none >/dev/null
+          if grep -q media-relay "$t/none/app.policy"; then fail "none: a media-relay line"; fi
+          # An arigl-web before 4.0.16 stops at start on the line: build.sh writes none and warns,
+          # or stops when --media-relay asks for one. A stand-in package without the line's parser:
+          mkdir -p "$t/old" && touch "$t/old/index.html" "$t/old/arigl.wasm"
+          b older --arigl-web "$t/old" >/dev/null 2>"$t/older.err"
+          if grep -q media-relay "$t/older/app.policy"; then fail "older: a media-relay line"; fi
+          grep -q "before 4.0.16" "$t/older.err" || fail "older: no warning"
+          if b asked --arigl-web "$t/old" --media-relay https://hub.example/media/ >/dev/null 2>&1; then
+            fail "older: --media-relay URL built"
+          fi
+          echo "media-relay: PASS elsewhere, none, an older arigl-web"
       - name: The web page end to end (headless Chromium, client/tests/web_smoke.py)
         run: |
           # The page is libcvc's shell with the hub app as a catalog application, whose relay: block
