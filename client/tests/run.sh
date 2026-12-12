@@ -174,7 +174,7 @@ dm_checks=(
   "no conversations|ivy||No conversations yet: Message someone from the hub's Users tab."
   "a thread, read|ada|--unread 900 --open 900|grace (Grace Hopper)|Not encrypted: the server can read these messages.|2026-10-31 08:58  grace|Ada, did you see Charles's engine post?|2026-10-31 09:02  you|Message:|!1 unread|!Messages (1)"
   "a group, as a group|ada|--open 905|Group: Engine crew (grace, charles)|2026-10-30 17:00  charles|The mill turns again.|2026-10-30 17:05  grace"
-  "encrypted, no keys on this device|ada|--open 901|End-to-end encrypted: the server sees ciphertext only.|This device has no encryption keys|nicotina makes them|!Message:"
+  "encrypted, no keys on this device|ada|--open 901|End-to-end encrypted: the server sees ciphertext only.|This device has no encryption keys|nicotina (127.0.0.1) makes them|!Message:"
   "encrypted, keys here: another device's messages|ada|--open 901|2026-10-29 12:00  charles|2026-10-29 12:05  you|(sent from another device: its text is there)|Its session is on another device: write from there.|!Message:"
   "encrypted, keys here: an empty one|ada|--open 902|mary (Mary Somerville)|End-to-end encrypted|No messages yet.|Message:"
   "encrypted, the page|ada|--open 901|These messages are end-to-end encrypted|a browser keeps no keys yet|in nicotina on your computer.|Encrypted conversations stay locked in a browser|!Message:"

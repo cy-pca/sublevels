@@ -65,6 +65,10 @@ functions: |
   ; The site the session signs in to, by its host (session.host), as the lines name it; "your
   ; account's site" where it names none
   (defun dk-site () (if (= (dk-sget "session.host") "") "your account's site" (dk-sget "session.host")))
+  ; nicotina's app, as the shell names it (its catalog title, the site's host: client/web/build.sh,
+  ; bin/sublevels-client): "nicotina (<host>)", or "nicotina"
+  (defun dk-nicotina ()
+    (if (= (dk-sget "session.host") "") "nicotina" (str-concat "nicotina (" (dk-sget "session.host") ")")))
   (defun dk-why ()
     (if (has? "e2ee-status")
       (begin (set e (dk-text (get-attr (e2ee-status) "error")))
@@ -111,10 +115,11 @@ functions: |
     (set keys (dk-keys))
     (if (or (= keys "none") (= keys "unpublished"))
       (return (dk-show (list "This device has no encryption keys for your account yet."
-                             "  nicotina makes them: open this conversation once in its Messages (TX.WTF)."))))
+                             (str-concat "  " (dk-nicotina) " makes them: open this conversation once in its Messages.")))))
     (if (= keys "elsewhere")
       (return (dk-show (list "Your account's encryption keys are on another device."
-                             "  Restore them from your backup in nicotina's Messages (TX.WTF), or read it there."))))
+                             (str-concat "  Restore them from your backup in the Messages of " (dk-nicotina)
+                                         ", or read it there.")))))
     (if (= keys "")
       (return (state-set "dms.error" (str-concat "Couldn't check your encryption keys with " (dk-site) "."))))
     (set r (dk-get (str-concat "/e2ee/dm/conversations/" id "/messages") (dict "limit" "50")))

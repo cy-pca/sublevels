@@ -133,16 +133,24 @@ r=""
 # The catalog gives an entry no argv, so each takes its arguments from a file beside it:
 # sublevels_entry.json (app.ari) and nicotina/shell_entry.json (main.ari). The shell document is
 # --shell-doc's, staged as the page's src (libcvc's share/libcvc/ariadne/components/shell.ari, of the
-# release the arigl-web is): a cvc:// src would leave the page's files unfetched.
-cat >"$out/apps.json" <<'JSON'
-{"demos": [
- {"slug": "sublevels", "title": "sublevels", "desc": "the hub: its chat, users and public hubs", "doc": "app.ari"},
- {"slug": "nicotina", "title": "TX.WTF", "desc": "nicotina: the hub's TX.WTF, its feed, profile and DMs", "doc": "nicotina/main.ari"}
-]}
-JSON
+# release the arigl-web is): a cvc:// src would leave the page's files unfetched. nicotina's app is
+# titled by its site's host, as nicotina names a site (lower case, no default port; Joe, 2026-12-12:
+# the host, never "TX.WTF"): Apps › thistledown.sublevels.net.
 "${PYTHON:-python3}" - "$instance" "$out" <<'PY'
 import json, sys
+from urllib.parse import urlsplit
 instance, out = sys.argv[1:]
+u = urlsplit(instance)
+host = u.netloc.rpartition("@")[2].lower()
+for scheme, port in (("https", ":443"), ("http", ":80")):
+    if u.scheme == scheme and host.endswith(port):
+        host = host[: -len(port)]
+nicotina = {"slug": "nicotina", "title": host or "nicotina",
+            "desc": f"nicotina at {host}: its feed, profile and DMs" if host else "nicotina",
+            "doc": "nicotina/main.ari"}
+json.dump({"demos": [{"slug": "sublevels", "title": "sublevels",
+                      "desc": "the hub: its chat, users and public hubs", "doc": "app.ari"}, nicotina]},
+          open(f"{out}/apps.json", "w"), indent=1)
 json.dump({"instance": instance, "shell": "1"}, open(f"{out}/sublevels_entry.json", "w"))
 json.dump({"instance": instance}, open(f"{out}/nicotina/shell_entry.json", "w"))
 PY
