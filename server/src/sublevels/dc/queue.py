@@ -235,7 +235,7 @@ class Queue:
         if it.state in ("done", "failed", "paused"):
             return it
         if it.live is not None and it.live.stage == "storing":
-            raise ValueError("it is being stored in TX.WTF now: it can't be paused")
+            raise ValueError("it is being stored now: it can't be paused")
         it.done = it.verified()
         it.state, it.paused_at = "paused", time.time()
         if it.task is not None:

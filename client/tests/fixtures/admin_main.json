@@ -264,7 +264,8 @@
    "nmdcs_address": "",
    "password_requires_tls": "false",
    "plain_password_warning": "{nick}, you logged in with your password over an unencrypted connection, so it could be read on its way here. To keep it private, connect over TLS instead: {nmdcs}",
-   "tls_required": "false"
+   "tls_required": "false",
+   "txwtf_host": "hub.example.org"
   },
   "topic": "the example topic",
   "transport": "auto",

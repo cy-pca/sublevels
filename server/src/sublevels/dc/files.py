@@ -40,10 +40,10 @@ def available(hub, principal) -> dict:
                 "why": "sign in to search and download NMDC users' files"}
     if hub.dc.store is None:
         return {"search": True, "download": False,
-                "why": "this hub has no TX.WTF storage to download into"}
+                "why": "this hub has no storage to download into"}
     if txwtf_user(principal) is None:
         return {"search": True, "download": False,
-                "why": "only TX.WTF accounts have storage to download into"}
+                "why": "only accounts with storage on this hub can download"}
     return {"search": True, "download": True, "why": ""}
 
 
@@ -132,7 +132,7 @@ def settings(hub, principal, op: str = "get", value=None) -> dict:
     if p is None:
         return {"ok": False, "error": why}
     if p.user_id is None:
-        return {"ok": False, "error": "only TX.WTF accounts have download settings here"}
+        return {"ok": False, "error": "only accounts with storage on this hub have download settings"}
     kept = hub.dc.kept
     if not kept.ok:
         return {"ok": False, "error": UNREAD}

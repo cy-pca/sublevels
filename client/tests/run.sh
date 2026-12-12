@@ -34,7 +34,7 @@ fi
 
 # 2. every tab, in both terminal backends: TAB|what it must show|...
 checks=(
-  "Hub|Name: Example Hub|Transport: auto|New topic: [the example topic]|Hub accounts' passwords need TLS: false|Warning for a password over plain NMDC: {nick}, you logged in with your password over an unencrypted connection|TX.WTF accounts always log in over TLS|[ Take hub passwords over TLS only ]|[ Save warning ]"
+  "Hub|Name: Example Hub|Transport: auto|New topic: [the example topic]|Hub accounts' passwords need TLS: false|Warning for a password over plain NMDC: {nick}, you logged in with your password over an unencrypted connection|Accounts on hub.example.org always log in over TLS.|These two settings are for the hub's own accounts.|[ Take hub passwords over TLS only ]|[ Save warning ]"
   "Documents|Welcome to the example hub.|1. No spam."
   "Hub lists|hublist.example.org:2501|push|sent|pinger.example.org:2501|Logo: https://hub.example.org/logo.png|Category (Network): Example Network|Encoding: CP1252|Save logo"
   "Location policy|Policy: off|Set the policy|GeoLite2 loaded: true"
@@ -107,7 +107,9 @@ done
 # 80x24 (the 900x620 window, as the app opens it) and 140x44 (the window as wide as the terminal,
 # --wide 1), in both terminal backends, over 120 results with real-length names, 39 downloads and
 # 56 finished files; an account that can only search, and a guest. VIEW|SIZE|what it must show|...:
-# VIEW is a sub-tab, or `search` or `guest` (--who); a !TEXT must not show. At 80 columns a table
+# VIEW is a sub-tab, or `search` or `guest` (--who), or `home` and `home-search`: Finished, and an
+# account that can only search, signed in at a federated-style home site (--home), whose host the
+# header and Files name instead of the hub's (Joe, 2026-12-12); a !TEXT must not show. At 80 columns a table
 # shows its first columns (Search: name, size and users) and cuts the rest at the window's edge,
 # its pager and actions on a line above it. No render may say NMDC, TTH, tag=Name, an exception's
 # class or libcvc's own text for a call that failed.
@@ -116,25 +118,29 @@ files_checks=(
   "Search|140x44|type|folder|audio|…he Moon [2011 Remaster]|Folder: Music/Lossless/Pink Floyd/1973 - The Dark Side of the Moon [2011 Remaster]|Who has it: alice, bob (1 free slot)|File hash: LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCBBB101"
   "Transfers|80x24|Download into: [/Downloads]|[ Save ]|[ < ]1-7 of 39[ > ]|[ Retry now ]|[ Remove… ]|Downloading from 4 users|21 % of 57.2 MiB|No free slot, retry in 9 min|Queued #1|Failed: nobody has it any more|Failed: It took too long|!204.7 KiB/s"
   "Transfers|140x44|speed|time left|1.2 MiB/s|204.7 KiB/s|36 s|Status: No free slot, retry in 9 min|From: frank (no free slot), grace (couldn't connect)|Tried: 2 times"
-  "Finished|80x24|Your TX.WTF storage: 1.1 of 2.0 GiB used (60 %)|56 files, 14.9 GiB (the newest 60 of 75)|[ < ]1-7 of 56[ > ]|[ Save… ]|[ Delete… ]|finished (UTC)|2026-12-11 09:15|252.7 MiB|alice, bob|Pink Floyd - …Gig in the Sky.flac"
+  "Finished|80x24|Signed in to hub.example.org as tfx|Your storage on hub.example.org: 1.1 of 2.0 GiB used (60 %)|56 files, 14.9 GiB (the newest 60 of 75)|[ < ]1-7 of 56[ > ]|[ Save… ]|[ Delete… ]|finished (UTC)|2026-12-11 09:15|252.7 MiB|alice, bob|Pink Floyd - …Gig in the Sky.flac"
   "Finished|140x44|folder|…The Dark Side of the Moon|Finished (UTC): 2026-12-10 02:12|In: /Downloads/Music/Pink Floyd/1973 - The Dark Side of the Moon|[ Clear the list ]"
   "Share|80x24|Files you share here can be found and downloaded by anyone on this hub.|Your share: 412 files, 3.2 GiB, open to everyone on this hub|Left out: 3 files whose names can't be shared; 1 file that couldn't be read.|name in your share|Family trip (2019)|sublevels:downloads|Tag: [music|Name: [Music|[ Add ]|[ Rename ]|[ Remove ]"
-  "Share|140x44|photos-from-the-2019-family-trip|Nothing is shared until you add it.|TX.WTF tag"
-  "search|80x24|You can search here. To download, sign in with a TX.WTF account|[ Search ]|Searching… 120 files from 8 users|!( ) Transfers|!Files: |![ Download ]"
-  "search|140x44|You can search here. To download, sign in with a TX.WTF account: files go to|folder|Pick a file to see more about it.|!Double-click|!( ) Transfers|![ Download ]"
+  "Share|140x44|photos-from-the-2019-family-trip|Nothing is shared until you add it.|name in your share|!TX.WTF tag"
+  "search|80x24|You can search here. To download, sign in to hub.example.org|[ Search ]|Searching… 120 files from 8 users|!( ) Transfers|!Files: |![ Download ]"
+  "search|140x44|You can search here. To download, sign in to hub.example.org: files go to|folder|Pick a file to see more about it.|!Double-click|!( ) Transfers|![ Download ]"
   "guest|80x24|Sign in to search other people's files and download them.|!( ) Search|![ Search ]|!Files: "
   "guest|140x44|Sign in to search other people's files and download them.|!( ) Search|![ Search ]"
+  "home|80x24|Signed in to home.example.net as tfx|Your storage on home.example.net: 1.1 of 2.0 GiB used (60 %)|!hub.example.org as|!storage on hub.example.org"
+  "home-search|140x44|Signed in to home.example.net as tfx|To download, sign in to home.example.net: files go to|!sign in to hub.example.org"
 )
 for backend in ftxui tvision; do
   for c in "${files_checks[@]}"; do
     IFS='|' read -r view size want <<<"$c"
     out=$work/files-$backend-$view-$size.txt
-    who=account tab=$view
+    who=account tab=$view home=
     [[ $view == search || $view == guest ]] && who=$view tab=Search
+    [[ $view == home ]] && tab=Finished home=https://home.example.net
+    [[ $view == home-search ]] && who=search tab=Search home=https://home.example.net
     wide=; [[ $size == 140x44 ]] && wide=1
     "$ari" snapshot --net --backend "$backend" --component-path "$client" --frames 8 \
       --width "${size%x*}" --height "${size#*x}" "$here/files_view.ari" --tab "$tab" --who "$who" \
-      --wide "$wide" >"$out" 2>&1
+      --wide "$wide" --home "$home" >"$out" 2>&1
     missing=()
     IFS='|' read -ra wants <<<"$want"
     for w in "${wants[@]}"; do
@@ -142,8 +148,8 @@ for backend in ftxui tvision; do
       else grep -qF -- "$w" "$out" || missing+=("$w"); fi
     done
     if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
-    if grep -qE 'NMDC|\bTTH\b|tag=|[A-Za-z]+Error\b|[Rr]oom-call|Http:' "$out"; then
-      missing+=("(NMDC, TTH, tag=, an exception's class or libcvc's own error text)"); fi
+    if grep -qE 'NMDC|\bTTH\b|tag=|[A-Za-z]+Error\b|[Rr]oom-call|Http:|TX\.WTF' "$out"; then
+      missing+=("(NMDC, TTH, tag=, an exception's class, libcvc's own error text or TX.WTF)"); fi
     if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: Files, $view at $size"
     else fail "$backend: Files, $view at $size: missing ${missing[*]}"; cat "$out"; fi
   done
@@ -177,7 +183,7 @@ dm_checks=(
   "no Message for a guest's row|ada|--view Hub --pick bob|User: bob|![ Message ]"
   "no Message for your own row|alice|--view Hub --pick alice|User: alice|![ Message ]"
   "no TX.WTF session: no Message|ada|--view Hub --pick alice --out 1|User: alice|![ Message ]"
-  "no TX.WTF session: no Messages|ada|--out 1|Sign in to TX.WTF for your messages|!conversation"
+  "no TX.WTF session: no Messages|ada|--out 1|Sign in to 127.0.0.1 for your direct messages.|!conversation|!TX.WTF"
   "Message: the 1:1 made and shown|ada|--view Hub --pick alice --message 1|5 conversations|alice (Alice Ball)|No messages yet.|Message:"
   "a user who refuses DMs|ada|--with 7|Couldn't start the conversation: This user doesn't take direct messages (HTTP 403)"
 )

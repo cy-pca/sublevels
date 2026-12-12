@@ -648,12 +648,12 @@ class MediaRelay:
         try:
             principal = await self.check_session(token)
         except LookupError as e:
-            raise MediaError(404, str(e) or "this hub has no TX.WTF to sign in with") from None
+            raise MediaError(404, str(e) or "this hub has no website to sign in with") from None
         pid = str((principal or {}).get("id") or "")
         if not pid.startswith("txwtf:"):
             self._bad_signin(address, True)
             self.counts["refused"] += 1
-            raise MediaError(401, "TX.WTF does not know this session: sign in again",
+            raise MediaError(401, "this session is unknown here: sign in again",
                              {"WWW-Authenticate": "Bearer"})
         now = self.clock()
         acct = self._acct(pid)
@@ -992,7 +992,7 @@ def for_service(service) -> MediaRelay:
     async def session(token: str) -> dict | None:
         ident = service.identity
         if ident is None or not getattr(ident, "txwtf_url", ""):
-            raise LookupError("this hub has no TX.WTF to sign in with")
+            raise LookupError("this hub has no website to sign in with")
         return await ident.session(token, "the media relay")
 
     def own_names() -> list[str]:

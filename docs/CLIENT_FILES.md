@@ -116,7 +116,7 @@ Rules for all of them:
          `paused_at` to `dc_queue`.
        - **The client:** Pause, Resume, the priorities and Move in Transfers (menu, buttons,
          details). Its statuses add "Paused at 25 %", "Queued #1, high priority", "Checking
-         what's here from before" and "Storing in TX.WTF".
+         what's here from before" and "Storing on <host>" (the session's site, as #203 names it).
        - **Not done:** moving a stored file (that's TX.WTF folders, FU4), and moving one while
          it downloads (pause it first).
      - **FU2c:** `results_since`, then events.

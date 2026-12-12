@@ -8,7 +8,9 @@
 #   ari snapshot --net --component-path client --frames 8 --width 80 --height 24 \
 #     client/tests/files_view.ari --tab Transfers
 #   --who search: an account that can only search; --who guest: a guest. --wide 1: the window as
-#   wide as the terminal (the app's is 900 px, 112 columns), for a real 140 columns.
+#   wide as the terminal (the app's is 900 px, 112 columns), for a real 140 columns. --home
+#   https://HOST: a federated-style sign-in, the session's site another than the hub's
+#   (hub.example.org), which the header and Files name instead.
 meta: { name: sublevels files view test, min_libcvc: 4.0.14 }
 requires: [state-set-tree]
 import: [cvc://components/sublevels/files.ari]
@@ -16,7 +18,11 @@ args:
   tab: { type: string, default: Search, help: "the sub-tab to show: Search, Transfers, Finished or Share" }
   who: { type: string, default: account, help: "account (a TX.WTF account), search (search only) or guest" }
   wide: { type: string, default: "", help: "1: the window maximized, as wide as the terminal" }
+  home: { type: string, default: "", help: "a federated-style sign-in: the session's site, https://HOST, not the hub's" }
 functions: |
+  ; The site the session signs in to: the hub's own, or --home's (a federated sign-in's home site,
+  ; whose host the views name instead of the hub's)
+  (defun fv-site () (if (= (sl-files-text (state-get "args.home")) "") "https://hub.example.org" (state-get "args.home")))
   (defun fv-name (i)
     (nth (list "Pink Floyd - The Dark Side of the Moon (1973) [2011 Remaster 24-96 FLAC] - 04 - Time.flac"
                "Pink Floyd - The Dark Side of the Moon (1973) [2011 Remaster 24-96 FLAC] - 05 - The Great Gig in the Sky.flac"
@@ -54,7 +60,7 @@ functions: |
                        "tries" 1 "error" "no source delivered the file" "folder" "/Downloads")
                  (dict "id" 6 "name" (fv-name 5) "state" "failed" "received" 0 "size" 3145728
                        "sources" (list "carol") "failed" (dict) "tries" 1
-                       "error" "StorageError: your TX.WTF storage has 1,048,576 bytes left of 2,147,483,648; this file is 3,145,728"
+                       "error" "StorageError: your storage has 1,048,576 bytes left of 2,147,483,648; this file is 3,145,728"
                        "folder" "/Downloads")
                  (dict "id" 7 "name" "Pink Floyd - Money.flac" "state" "done" "received" 40000000 "size" 40000000
                        "sources" (list "alice") "failed" (dict) "tries" 1 "folder" "/Downloads/Music")
@@ -87,7 +93,9 @@ functions: |
       (dict "id" 103 "name" "c.flac" "state" "queued" "size" 10 "received" 0 "done" 0 "sources" (list "x")
             "failed" (dict) "tries" 0 "folder" "/D" "priority" "high")
       (dict "id" 104 "name" "d.flac" "state" "paused" "size" 4000 "received" 0 "done" 1000 "sources" (list "x")
-            "failed" (dict) "tries" 1 "folder" "/D" "priority" "low"))))
+            "failed" (dict) "tries" 1 "folder" "/D" "priority" "low")
+      (dict "id" 105 "name" "e.flac" "state" "running" "size" 10 "received" 10 "done" 10 "rate" 0
+            "active" (list) "stage" "storing" "sources" (list "x") "failed" (dict) "tries" 1 "folder" "/D"))))
   (defun fv-row (id)
     (set all (sl-files-json (state-get "files.tx.all") (list)))
     (nth all (get-attr (sl-files-index all "id") id)))
@@ -148,6 +156,7 @@ init: |
   (state-set "relay.status" "joined")
   (state-set "sessions.site.state" (if (= (state-get "args.who") "guest") "out" "in"))
   (state-set "sessions.site.me.username" "tfx")
+  (state-set "sessions.site.host" (string.replace (fv-site) "https://" ""))
   (state-set "me.name" (if (= (state-get "args.who") "guest") "guest-4f2a" "tfx"))
   (state-set "me.roles" (if (= (state-get "args.who") "guest") "" "user"))
   (state-set "me.name_error" "")
@@ -157,7 +166,7 @@ init: |
     (dict "files" (if (= (state-get "args.who") "guest")
                     (dict "search" #f "download" #f "why" "sign in to search and download NMDC users' files")
                     (if (= (state-get "args.who") "search")
-                      (dict "search" #t "download" #f "why" "only TX.WTF accounts have storage to download into")
+                      (dict "search" #t "download" #f "why" "only accounts with storage on this hub can download")
                       (dict "search" #t "download" #t "why" "")))))
   (state-set "files.tab" (state-get "args.tab"))
   (state-set "files.fin_cleared" "41:44,45")
@@ -194,8 +203,8 @@ on_tick: |
       (sl-files-show (fv-queue))
       (sl-files-tx-detail "3")
       (state-set "files.tx.sel" "3")
-      (state-set "sessions.site.site" "https://hub.example.org")
-      (state-set "sessions.site.origin" "https://hub.example.org")
+      (state-set "sessions.site.site" (fv-site))
+      (state-set "sessions.site.origin" (fv-site))
       (state-set "files.fin_total" "75")
       (sl-files-fin-show (fv-finished))
       (sl-files-storage-show (dict "used_bytes" 1288490188 "limit_bytes" 2147483648))
@@ -216,9 +225,9 @@ windows:
     pos: [0, 0]
     size: [900, 620]
     children:
-      - text: "Signed in to TX.WTF as"
+      - text: ""
         visible_when: (= (state-get "sessions.site.state") "in")
-        bind: sessions.site.me.username
+        bind: '(if (or (is-null (state-get "sessions.site.host")) (= (state-get "sessions.site.host") "")) (string.join (list "Signed in as" (state-get "sessions.site.me.username")) " ") (string.join (list "Signed in to" (state-get "sessions.site.host") "as" (state-get "sessions.site.me.username")) " "))'
       - { text: "Hub connection", bind: relay.status }
       - { text: "You are", bind: me.name }
       - type: group
@@ -293,7 +302,13 @@ tests:
     (assert (= (sl-files-words "this hub's DC proxy is off") "This hub's file sharing is off"))
     (assert (= (sl-files-why-words "sign in to search and download NMDC users' files")
                "Sign in to search other people's files and download them."))
-    (assert (not (string.contains (sl-files-why-words "only TX.WTF accounts have storage to download into") "NMDC")))
+    ; the session's site by its host (sessions.site.host), for this hub's words and an older one's
+    (set said (sl-files-why-words "only accounts with storage on this hub can download"))
+    (assert (= said "You can search here. To download, sign in to hub.example.org: files go to your storage there.") said)
+    (assert (= (sl-files-why-words "only TX.WTF accounts have storage to download into") said))
+    (set said (sl-files-why-words "this hub has no storage to download into"))
+    (assert (= said "You can search here, but this hub has no storage to download into.") said)
+    (assert (= (sl-files-why-words "this hub has no TX.WTF storage to download into") said))
   plain_words_for_failures: |
     ; an exception with no message (queue.py's f"{type(e).__name__}: {e}"), the relay, the network
     (assert (= (sl-files-words "TimeoutError: ") "It took too long") (sl-files-words "TimeoutError: "))
@@ -303,8 +318,16 @@ tests:
                "Lost the connection to the hub; retrying."))
     (assert (= (sl-files-words "room-call: the relay closed this host's connection") "Lost the connection to the hub; retrying."))
     (assert (= (sl-files-words "room-call sublevels.files.queue: timed out after 5 s") "The hub didn't answer."))
-    (assert (= (sl-files-words "http: refused: http://127.0.0.1:1 is not allowed") "Couldn't reach TX.WTF."))
-    (assert (= (sl-files-http-why (dict "ok" #f "error" "http: refused: x") "it") "Couldn't reach TX.WTF."))
+    (assert (= (sl-files-words "http: refused: http://127.0.0.1:1 is not allowed") "Couldn't reach hub.example.org."))
+    (assert (= (sl-files-http-why (dict "ok" #f "error" "http: refused: x") "it") "Couldn't reach hub.example.org."))
+    (assert (= (sl-files-http-why (dict "ok" #t "status" 401) "it") "Your sign-in to hub.example.org has ended: sign in again."))
+    ; a session that names no host: no host, and never "TX.WTF"
+    (state-set "sessions.site.host" "")
+    (assert (= (sl-files-http-why (dict "ok" #f "error" "http: refused: x") "it") "Couldn't reach your account's site."))
+    (assert (= (sl-files-http-why (dict "ok" #t "status" 500) "it") "Your account's site couldn't give it (error 500)."))
+    (assert (= (sl-files-why-words "only accounts with storage on this hub can download")
+               "You can search here. To download, sign in with an account that has storage here."))
+    (state-set "sessions.site.host" "hub.example.org")
   hashes_folders_kinds: |
     (assert (= (sl-files-tth-of "magnet:?xt=urn:tree:tiger:LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCLNQ&xl=1&dn=a")
                "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCLNQ"))
@@ -341,7 +364,7 @@ tests:
     (assert (= (s "3") "No free slot, retry in 9 min") (s "3"))
     (assert (= (s "4") "Queued #1") (s "4"))
     (assert (= (s "5") "Failed: nobody has it any more") (s "5"))
-    (assert (string.starts-with (s "6") "Failed: Your TX.WTF storage has") (s "6"))
+    (assert (string.starts-with (s "6") "Failed: Your storage has") (s "6"))
     (assert (= (s "8") "Failed: It took too long") (s "8"))
     (assert (is-null (sl-files-row "files.tx" "7")) "a finished one is in Finished, not here")
     (assert (= (state-get "files.tx.total") "39") (state-get "files.tx.total"))
@@ -400,7 +423,7 @@ tests:
     (sl-files-job "delete" "files.fin")
     (fv-wait "fv.n.delete" "12")
     (fv-wait "files.jobs" "")
-    (assert (= (state-get "files.note") "Deleted 11 files; 1 couldn't be deleted: TX.WTF couldn't give that file (error 404).")
+    (assert (= (state-get "files.note") "Deleted 11 files; 1 couldn't be deleted: hub.example.org couldn't give that file (error 404).")
             (state-get "files.note"))
     (assert (= (state-get "files.fin_stale") "1") "Finished is read again")
     (state-set "fv.http_fail" "")
@@ -516,6 +539,12 @@ tests:
     (assert (= (get-attr (fv-row "103") "status") "Queued #1, high priority") (get-attr (fv-row "103") "status"))
     (assert (= (get-attr (fv-row "104") "status") "Paused at 25 %") (get-attr (fv-row "104") "status"))
     (assert (string.contains (state-get "files.tx_totals") "1 paused") (state-get "files.tx_totals"))
+    ; the storage by the session's host (#203), or in neutral words without one
+    (assert (= (get-attr (fv-row "105") "status") (str-concat "Storing on " (state-get "sessions.site.host")))
+            (get-attr (fv-row "105") "status"))
+    (state-set "sessions.site.host" "")
+    (fv-fu2b-shown)
+    (assert (= (get-attr (fv-row "105") "status") "Storing in your storage") (get-attr (fv-row "105") "status"))
   fu2b_a_downloads_details: |
     (fv-wait "fv.done" "1")
     (fv-fu2b-shown)

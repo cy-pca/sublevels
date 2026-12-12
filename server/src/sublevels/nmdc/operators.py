@@ -275,7 +275,9 @@ class Operators:
         hub = self.hub
         accounts = hub.accounts
         if getattr(accounts, "source", "") == "txwtf":
-            return ["Your password is your TX.WTF account's: change it there."]
+            host = getattr(hub, "txwtf_host", "")
+            return [f"Your password is your account's on {host}: change it there." if host
+                    else "Your password is your account's on the hub's website: change it there."]
         if not s.account or not hasattr(accounts, "put"):
             return ["+passwd is for registered nicks, logged in with their password."]
         if hub.config.password_requires_tls and not s.tls:
@@ -380,8 +382,9 @@ class Operators:
 
     def not_ours(self) -> str:
         if getattr(self.hub.accounts, "source", "") == "txwtf":
-            return ("This hub's accounts are TX.WTF's: register there, and log in here with that "
-                    "account's password.")
+            where = getattr(self.hub, "txwtf_host", "") or "the hub's website"
+            return (f"This hub's accounts are on {where}: register there, and log in here with "
+                    "that account's password.")
         return "This hub has no accounts of its own."
 
     def new_account_problem(self, nick: str, role: str) -> str:

@@ -112,7 +112,7 @@ def test_room_is_checked_first(tmp_path):
         await store.put(5, str(src), "a.bin")
         with pytest.raises(ST.StorageError, match="3,000 bytes left"):
             await store.room(5, 4000)
-        with pytest.raises(ST.StorageError, match="no TX.WTF account"):
+        with pytest.raises(ST.StorageError, match="no account for this proxy"):
             await store.room(99, 1)
         assert await store.account(5) == {"username": "joe", "enabled": True}
         assert await store.account(99) is None

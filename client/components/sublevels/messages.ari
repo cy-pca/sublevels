@@ -47,10 +47,16 @@ functions: |
   (defun sl-dm-json (r) (try (json-parse (get-attr r "body")) (catch (e) (dict))))
   (defun sl-dm-status (r) (int (sl-dm-opt r "status" 0)))
   (defun sl-dm-ok? (r) (and (>= (sl-dm-status r) 200) (< (sl-dm-status r) 300)))
-  ; What TX.WTF said, for a line: its detail, else the status.
-  (defun sl-dm-why (r)
+  ; The site session S signs in to, by its host (S.host: "thistledown.sublevels.net"), as every
+  ; line names it (Joe, 2026-12-12: the host signed in under, never "TX.WTF"); a federated
+  ; sign-in's is its home site's. NEUTRAL where S names no host.
+  (defun sl-dm-host (S neutral)
+    (if (= (sl-dm-sget (str-concat S ".host")) "") neutral (sl-dm-sget (str-concat S ".host"))))
+  ; What S's site said, for a line: its detail, else the status.
+  (defun sl-dm-why (S r)
     (set d (sl-dm-text (sl-dm-opt (sl-dm-json r) "detail" "")))
-    (if (= (sl-dm-status r) 0) (str-concat "TX.WTF can't be reached: " (sl-dm-text (sl-dm-opt r "error" "")))
+    (if (= (sl-dm-status r) 0) (str-concat (sl-dm-host S "Your account's site") " can't be reached: "
+                                           (sl-dm-text (sl-dm-opt r "error" "")))
       (str-concat (if (= d "") "" (str-concat d " ")) "(HTTP " (str (sl-dm-status r)) ")")))
   ; A request at the session's site, signed in: the host adds the session's token (S.cred) to
   ; requests to that origin only; the document never holds it.
@@ -102,7 +108,7 @@ functions: |
   ; person in a 1:1 (GET /social/dm/conversations, once a conversation is new here). dms.convs.<id>.
   (defun sl-dm-learn (S)
     (set r (sl-dm-get S "/social/dm/conversations" (dict "limit" "100" "offset" "0")))
-    (if (not (sl-dm-ok? r)) (return (state-set "dms.error" (str-concat "Couldn't load your conversations: " (sl-dm-why r)))))
+    (if (not (sl-dm-ok? r)) (return (state-set "dms.error" (str-concat "Couldn't load your conversations: " (sl-dm-why S r)))))
     (set l (sl-dm-json r))
     (if (!= (type-of l) "list") (return #f))
     (for c l (sl-dm-keep S c))
@@ -233,7 +239,7 @@ functions: |
   (defun sl-dm-plain (S id)
     (set r (sl-dm-get S (str-concat "/social/dm/conversations/" id "/messages") (dict "limit" "50")))
     (if (not (sl-dm-ok? r))
-      (return (begin (state-set "dms.thread" "") (state-set "dms.error" (str-concat "Couldn't load the messages: " (sl-dm-why r))))))
+      (return (begin (state-set "dms.thread" "") (state-set "dms.error" (str-concat "Couldn't load the messages: " (sl-dm-why S r))))))
     (set msgs (sl-dm-json r))
     (if (!= (type-of msgs) "list") (set msgs (list)) #f)
     (set me (sl-dm-sget (str-concat S ".me.id")))
@@ -270,7 +276,7 @@ functions: |
       (return (begin (state-set "dms.e2ee.text" txt) (state-set "dms.e2ee.id" id) (state-set "dms.e2ee.cmd" "send"))))
     (set r (sl-dm-post S (str-concat "/social/dm/conversations/" id "/messages") (dict "content" txt)))
     (if (not (sl-dm-ok? r))
-      (return (state-set "dms.error" (str-concat "Couldn't send it: " (sl-dm-why r)))))
+      (return (state-set "dms.error" (str-concat "Couldn't send it: " (sl-dm-why S r)))))
     (state-set "dms.draft" "")
     (sl-dm-plain S id)
     (sl-dm-look S)
@@ -279,13 +285,16 @@ functions: |
   ; /social/dm/conversations?other_user_id=), shown: hub.ari's Message on a user row.
   (defun sl-dm-with (S account)
     (set account (sl-dm-id account))
-    (if (= account "") (return (state-set "dms.error" "That user has no TX.WTF account to write to.")))
+    (if (= account "")
+      (return (state-set "dms.error" (str-concat "That user has no account"
+                                                 (if (= (sl-dm-host S "") "") "" (str-concat " on " (sl-dm-host S "")))
+                                                 " to write to."))))
     (if (= account (sl-dm-sget (str-concat S ".me.id"))) (return (state-set "dms.error" "That's you.")))
     (set r (sl-dm-post S (str-concat "/social/dm/conversations?other_user_id=" account) (dict)))
     (if (not (sl-dm-ok? r))
-      (return (state-set "dms.error" (str-concat "Couldn't start the conversation: " (sl-dm-why r)))))
+      (return (state-set "dms.error" (str-concat "Couldn't start the conversation: " (sl-dm-why S r)))))
     (set id (sl-dm-keep S (sl-dm-json r)))
-    (if (= id "") (return (state-set "dms.error" "TX.WTF gave no conversation.")))
+    (if (= id "") (return (state-set "dms.error" (str-concat (sl-dm-host S "Your account's site") " gave no conversation."))))
     (sl-dm-open S id)
     (sl-dm-look S)
     #t)
@@ -393,7 +402,9 @@ units:
     type: group
     id: "{id}_view"
     children:
-      - text: "Sign in to TX.WTF for your messages: they are your TX.WTF direct messages."
+      # the site the sign-in goes to, by its host (S.host), before it
+      - text: ""
+        bind: '(if (or (is-null (state-get "{session}.host")) (= (state-get "{session}.host") "")) "Sign in for your direct messages." (string.join (list "Sign in to " (state-get "{session}.host") " for your direct messages.") ""))'
         visible_when: (!= (state-get "{session}.state") "in")
       - type: group
         visible_when: (= (state-get "{session}.state") "in")

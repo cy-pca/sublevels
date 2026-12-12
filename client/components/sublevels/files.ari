@@ -74,6 +74,9 @@ functions: |
   (defun sl-files-int (v) (if (is-int v) v (try (int (sl-files-text v)) (catch (e) 0))))
   (defun sl-files-num (v) (try (float (sl-files-text v)) (catch (e) 0.0)))
   (defun sl-files-or (v dflt) (if (= (sl-files-text v) "") dflt (sl-files-text v)))
+  ; The site the session signs in to, by its host (sessions.site.host), as the lines name it (Joe,
+  ; 2026-12-12: the host signed in under, never "TX.WTF"); NEUTRAL where it names none
+  (defun sl-files-host (neutral) (sl-files-or (state-get "sessions.site.host") neutral))
   (defun sl-files-json (v dflt) (try (json-parse (sl-files-text v)) (catch (e) dflt)))
   (defun sl-files-lines (s)
     (collections.filter (string.split (sl-files-text s) "\n") (lambda (x) (!= (string.trim x) ""))))
@@ -170,7 +173,8 @@ functions: |
                       (string.contains low "could not be sent") (string.contains low "dialed its relay"))
                 "Lost the connection to the hub; retrying." "The hub didn't answer.")))
     (if (or (string.starts-with low "http:") (string.contains low "timed out") (string.contains low "timeout:"))
-      (return (if (string.starts-with low "http") "Couldn't reach TX.WTF." "The hub didn't answer.")))
+      (return (if (string.starts-with low "http") (str-concat "Couldn't reach " (sl-files-host "your account's site") ".")
+                "The hub didn't answer.")))
     ; an exception's class before the hub's own text (queue.py: "TimeoutError: ..."), or alone
     (set parts (string.split v ":"))
     (set head (string.trim (nth parts 0)))
@@ -198,10 +202,14 @@ functions: |
     (if (= v "") ""
       (if (string.contains v "proxy is off") "File search is off on this hub."
         (if (string.starts-with v "sign in") "Sign in to search other people's files and download them."
-          (if (string.contains v "no TX.WTF storage")
+          ; (an older hub says these as "no TX.WTF storage" and "only TX.WTF accounts")
+          (if (or (string.contains v "no TX.WTF storage") (string.contains v "has no storage"))
             "You can search here, but this hub has no storage to download into."
-            (if (string.contains v "only TX.WTF accounts")
-              "You can search here. To download, sign in with a TX.WTF account: files go to its storage."
+            (if (or (string.contains v "only TX.WTF accounts") (string.starts-with v "only accounts"))
+              (if (= (sl-files-host "") "")
+                "You can search here. To download, sign in with an account that has storage here."
+                (str-concat "You can search here. To download, sign in to " (sl-files-host "")
+                            ": files go to your storage there."))
               (sl-files-words v)))))))
   (defun sl-files-fail (text) (begin (state-set "files.error" (sl-files-words text)) #f))
   ; A file's folder, from its path: "Music/Pink Floyd" for "Music/Pink Floyd/01.flac"
@@ -679,7 +687,9 @@ functions: |
                      (set stage (sl-files-text (sl-files-of x "stage" "")))
                      (set active (sl-files-of x "active" nil))
                      (if (= stage "checking") "Checking what's here from before"
-                       (if (= stage "storing") "Storing in TX.WTF"
+                       ; the storage named by its host (sessions.site.host), as #203 names it
+                       (if (= stage "storing") (if (= (sl-files-host "") "") "Storing in your storage"
+                                                 (str-concat "Storing on " (sl-files-host "")))
                          (if (is-null active)
                            (str-concat "Downloading from " (sl-files-count (length (get-attr x "sources")) "user"))
                            (str-concat "Downloading from " (str (length active)) " of "
@@ -919,9 +929,11 @@ functions: |
         (let ((s (sl-files-int (sl-files-of r "status" 0)))) (and (>= s 200) (< s 300))))))
   (defun sl-files-http-why (r what)
     (set s (if r (sl-files-int (sl-files-of r "status" 0)) 0))
-    (if (or (= s 401) (= s 403)) "Your TX.WTF sign-in has ended: sign in again."
-      (if (> s 0) (str-concat "TX.WTF couldn't give " what " (error " (str s) ").")
-        "Couldn't reach TX.WTF.")))
+    (if (or (= s 401) (= s 403))
+      (if (= (sl-files-host "") "") "Your sign-in has ended: sign in again."
+        (str-concat "Your sign-in to " (sl-files-host "") " has ended: sign in again."))
+      (if (> s 0) (str-concat (sl-files-host "Your account's site") " couldn't give " what " (error " (str s) ").")
+        (str-concat "Couldn't reach " (sl-files-host "your account's site") "."))))
   (defun sl-files-http (method path)
     (set o (dict "auth" (sl-files-cred) "headers" (dict "Accept" "application/json")))
     (try (if (= method "GET") (http-get (str-concat (sl-files-site) path) o)
@@ -978,9 +990,11 @@ functions: |
   (defun sl-files-fin-load ()
     (state-set "files.fin_stale" "")
     (state-set "files.next_fin" (str (+ (time-now) 60.0)))
-    (if (not (has? "http-get")) (return (state-set "files.fin_status" "This client can't read your TX.WTF storage.")))
+    (if (not (has? "http-get")) (return (state-set "files.fin_status" "This client can't read your storage.")))
     (if (or (!= (state-get "sessions.site.state") "in") (= (sl-files-site) ""))
-      (return (state-set "files.fin_status" "Sign in to TX.WTF to see the files you downloaded.")))
+      (return (state-set "files.fin_status"
+                         (if (= (sl-files-host "") "") "Sign in to see the files you downloaded."
+                           (str-concat "Sign in to " (sl-files-host "") " to see the files you downloaded.")))))
     (set r (sl-files-http "GET" "/social/files/search?tags=sublevels%3Adownloads&purpose=sublevels-download&limit=200"))
     (if (not (sl-files-http-ok r)) (return (state-set "files.fin_status" (sl-files-http-why r "your downloads"))))
     (set body (sl-files-json (get-attr r "body") (dict)))
@@ -1023,7 +1037,8 @@ functions: |
   (defun sl-files-fin-copy (id)
     (set x (sl-files-row "files.fin" id))
     (if (or (is-null x) (= (get-attr x "url") ""))
-      (state-set "files.note" "TX.WTF gave no link for this file: use Save to this device.")
+      (state-set "files.note" (str-concat (sl-files-host "Your account's site")
+                                          " gave no link for this file: use Save to this device."))
       (if (and (has? "clipboard-set") (clipboard-set (get-attr x "url")))
         (state-set "files.note" "Copied a link: anyone who has it can download this file for about a day.")
         (state-set "files.note" "Couldn't copy the link."))))
@@ -1056,9 +1071,9 @@ functions: |
     (if (= n 0) (return #f))
     (set x (if (= n 1) (sl-files-row "files.fin" (string.trim (state-get "files.fin.sel"))) nil))
     (if (not (sl-files-ask (if (is-null x)
-                             (str-concat "Delete " (str n) " files from your TX.WTF storage? This can't be undone.")
+                             (str-concat "Delete " (str n) " files from your storage? This can't be undone.")
                              (str-concat "Delete " (sl-files-quote (get-attr x "name"))
-                                         " from your TX.WTF storage? This can't be undone."))
+                                         " from your storage? This can't be undone."))
                            "Delete"))
       (return #f))
     (state-set "files.fin.shown" "")
@@ -1131,7 +1146,7 @@ functions: |
   (defun sl-files-share-add ()
     (set tag (string.lower (string.trim (sl-files-text (state-get "edit.files.share_tag")))))
     (set name (string.trim (sl-files-text (state-get "edit.files.share_name"))))
-    (if (= tag "") (return (state-set "files.share_error" "Type the TX.WTF tag of the files to share.")))
+    (if (= tag "") (return (state-set "files.share_error" "Type the tag of the files to share.")))
     (set roots (collections.filter (sl-files-share-roots) (lambda (r) (!= (get-attr r "tag") tag))))
     (append roots (if (= name "") (dict "tag" tag) (dict "tag" tag "name" name)))
     (if (sl-files-share-send roots)
@@ -1635,7 +1650,10 @@ units:
     type: group
     id: "{id}_finished"
     children:
-      - { text: "Your TX.WTF storage", bind: files.storage, visible_when: (!= (state-get "files.storage") "") }
+      # the storage at the session's site, by its host (sessions.site.host)
+      - text: ""
+        bind: '(if (or (is-null (state-get "sessions.site.host")) (= (state-get "sessions.site.host") "")) (string.join (list "Your storage: " (state-get "files.storage")) "") (string.join (list "Your storage on " (state-get "sessions.site.host") ": " (state-get "files.storage")) ""))'
+        visible_when: (!= (state-get "files.storage") "")
       - text: ""
         runs: (state-get "files.fin_status")
         size: 608
@@ -1810,7 +1828,7 @@ units:
         children:
           - message_input: "Tag"
             bind: edit.files.share_tag
-            hint: "a TX.WTF tag, like music"
+            hint: "a tag, like music"
             multiline: false
             live: true
             on: (begin (state-set "edit.files.share_tag" (get-attr event "text")) (sl-files-share-add))
@@ -1848,7 +1866,7 @@ units:
         on: (sl-files-share-remove)
     columns:
       - { label: name in your share, width: 240 }
-      - { label: TX.WTF tag, width: 720 }
+      - { label: tag, width: 720 }
     cells:
       - text: ""
         runs: (state-get "files.share.rows.{i}.name")

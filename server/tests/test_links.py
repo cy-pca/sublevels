@@ -64,7 +64,7 @@ def test_refused_when_the_connection_went_or_the_session_is_unknown():
     with pytest.raises(LinkError, match="gone"):
         run(lk.link(n, "tok-joe", "203.0.113.5"))
     n = lk.begin(GUEST)
-    with pytest.raises(LinkError, match="does not know"):
+    with pytest.raises(LinkError, match="unknown here"):
         run(lk.link(n, "tok-nobody", "203.0.113.5"))
     assert GUEST not in lk.links
     n = lk.begin(GUEST)

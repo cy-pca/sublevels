@@ -107,7 +107,8 @@ the account root: sign-in, accounts and roles (IDENTITY.md).
      embedded app reads the first and the `txwtf` CLI the second; since #64 the hub copies one to
      the other;
    - `TXWTF_API_JWT_SECRET` and `TXWTF_JWT_SECRET`: one random secret;
-   - `TXWTF_LOCAL_DOMAIN=HOST`;
+   - `TXWTF_LOCAL_DOMAIN=HOST`. The hub names its TX.WTF by this host in what it says to users
+     (the bot's lines, the admin console), and without it by `SUBLEVELS_PUBLIC_ADDRESS`'s host;
    - `TXWTF_FEDERATION_ENABLED=1` for a hub whose TX.WTF joins a federation ring (5c); leave it
      unset otherwise;
    - `TXWTF_STORAGE_PATH` under the hub's state directory (the unit's file system is read-only
