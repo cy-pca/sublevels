@@ -211,14 +211,17 @@ Between sublevels clients, the bytes go client to client over the relay in every
   only the rest. One whose blocks are all there is stored without asking any source.
 - **Bounds** (#202 review, B2):
   - An account's partial files count against its TX.WTF storage: a download starts only if its
-    size fits beside what the account's other unfinished downloads hold.
+    size fits beside what the account's other unfinished downloads hold (those under way at their
+    whole size).
   - Every account's partial files together stay under `dc_proxy_partials_max` (64 GiB by
     default), and the hub's disk keeps 64 MiB free. A download that would pass either waits and
-    is tried again.
+    is tried again, using none of its tries and keeping its partial file, for as long as its age
+    allows.
 - **When it goes.** The partial file is removed:
   - once the file is stored;
   - when the download is removed, fails for good, or expires: 7 days after it was queued, or for
-    a paused one, after it was last paused;
+    a paused one, after it was last paused (checked every 5 minutes, whether or not its account
+    has a proxy);
   - when its account fails the check that runs at startup and every 5 minutes (gone, disabled,
     renamed or banned). That includes an account whose downloads are all paused: it gets no proxy,
     but it is still checked.

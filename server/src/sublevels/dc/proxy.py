@@ -545,6 +545,7 @@ class ProxyManager:
                 self._restored_at = -1e9
             if self.clock() - self._restored_at >= RESTORE_EVERY:
                 self._restored_at = self.clock()
+                self._expire_kept()
                 await self.restore()
         except Exception:  # noqa: BLE001 - logged; the next sweep tries again
             log.exception("dc proxy: tending the kept queues failed")
@@ -706,6 +707,17 @@ class ProxyManager:
             self.hub.counters.add("proxies_restored", n)
             self.refresh()
         return n
+
+    def _expire_kept(self) -> None:
+        """The kept downloads past their age, of accounts with no proxy (a paused-only one gets
+        none): they fail, and their partial files go (#202 re-review, S-1)."""
+        from .storage import discard_partial
+        live = {p.user_id for p in self.proxies.values() if p.user_id is not None}
+        gone = self.kept.expire(live)
+        for uid, tth in gone:
+            discard_partial(self.partial_dir, uid, tth)
+        if gone:
+            log.info("dc proxy: %d kept downloads expired", len(gone))
 
     def _fail_kept(self, uid: int, username: str, why: str) -> None:
         """Fail the kept downloads of an account with no proxy, paused ones too; their partial

@@ -434,7 +434,10 @@ class Queue:
         except StorageError as e:
             it.live = None
             from .storage import Later
-            if isinstance(e, Later) and it.tries < MAX_TRIES:  # the hub's room, not the file's
+            if isinstance(e, Later):
+                # the hub's room, not the file's: no try used up (it never downloaded) and its
+                # partial file kept; it waits as long as its age allows (#202 re-review, S-2)
+                it.tries = max(0, it.tries - 1)
                 it.error, it.failed = str(e), {}
                 it.state, it.next_try = "waiting", self.clock() + it.backoff.fail()
                 self._keep(it)

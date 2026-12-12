@@ -377,3 +377,59 @@ def test_an_account_with_only_paused_downloads_is_still_checked(cert, tmp_path):
         await m.restore()
         assert m.kept.queues[42][0]["state"] == "failed" and not os.path.exists(part)
     asyncio.run(go())
+
+
+def test_a_paused_download_with_no_proxy_still_expires(cert, tmp_path):
+    # #202 re-review, S-1: an account whose downloads are all paused gets no proxy; the tend
+    # round ages its rows all the same
+    async def go():
+        w, m = world(cert, tmp_path)
+        m.store = Accounts()
+        m.kept.save_item(42, "Joe", Item(1, A, 10, "a", "/D", ["x"], state="paused",
+                                         paused_at=time.time() - 8 * 86400).row())
+        m.kept.save_item(42, "Joe", Item(2, B, 10, "b", "/D", ["x"], state="paused",
+                                         paused_at=time.time()).row())
+        old, new = ST.partial_path(m.partial_dir, 42, A), ST.partial_path(m.partial_dir, 42, B)
+        for x in (old, new):
+            open(x, "wb").write(b"x")
+        m._restored_at = -1e9
+        await m.tend()
+        states = {r["id"]: r["state"] for r in m.kept.queues[42]}
+        assert states == {1: "failed", 2: "paused"} and not m.proxies
+        assert not os.path.exists(old) and os.path.exists(new)
+        assert "paused for more than 7 days" in m.kept.queues[42][0]["error"]
+    asyncio.run(go())
+
+
+def test_a_full_hub_uses_no_tries_and_keeps_the_partial_file(cert, tmp_path):
+    # #202 re-review, S-2: a download refused for the hub's room waits as long as its age
+    # allows, its tries untouched and its progress kept
+    async def go():
+        w, m = world(cert, tmp_path)
+        p, _ = m.open(JOE)
+
+        async def fetch(*a, **kw):
+            raise ST.Later("the hub holds as many unfinished downloads as it takes now")
+        p.fetch = fetch
+        a = add(w, A, "a.flac")
+        part = ST.partial_path(m.partial_dir, 42, A)
+        open(part, "wb").write(b"x")
+        for _ in range(12):  # well past MAX_TRIES
+            await settle()
+            w.clock.advance(700)
+            p.queue.pump()
+        await settle()
+        it = p.queue.items[a]
+        assert it.state == "waiting" and it.tries == 0 and os.path.exists(part)
+    asyncio.run(go())
+
+
+def test_downloads_under_way_count_whole(tmp_path):
+    # #202 re-review: an account's running downloads count at their whole size against its quota
+    d = tmp_path / "partial"
+    d.mkdir()
+    (d / f"42-{A}.part").write_bytes(os.urandom(5000))  # running, 5 kB so far of 100 kB
+    (d / f"42-{B}.part").write_bytes(os.urandom(8192))  # paused
+    held = ST.partial_bytes(str(d), 42, but=C, full={A: 100_000, C: 7})
+    assert held == 100_000 + ST._allocated(str(d / f"42-{B}.part"))
+    assert ST.partial_bytes(str(d), 42, but=C, full={"Z" * 39: 50_000}) >= 50_000 + 8192

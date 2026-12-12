@@ -225,6 +225,27 @@ class Kept:
                 tths.append(r["tth"])
         return tths
 
+    def expire(self, skip: set[int]) -> list[tuple[int, str]]:
+        """Fail the kept rows past their age (keep.MAX_AGE: queued that long ago, or paused that
+        long ago) of the accounts not in SKIP (those with a proxy expire their own: queue.py);
+        returns (user id, TTH) of each, whose partial file goes (#202 re-review, S-1)."""
+        old = self.clock() - MAX_AGE
+        out = []
+        for uid, rows in list(self.queues.items()):
+            if uid in skip:
+                continue
+            for r in list(rows):
+                if r["state"] in PENDING and float(r["added_at"] or 0) < old:
+                    why = "it waited more than 7 days for its sources"
+                elif r["state"] == "paused" and float(r["paused_at"] or r["added_at"] or 0) < old:
+                    why = "it was paused for more than 7 days"
+                else:
+                    continue
+                self.save_item(uid, self.usernames.get(uid, ""),
+                               {**r, "state": "failed", "error": why})
+                out.append((uid, r["tth"]))
+        return out
+
     def paused_only(self) -> dict[int, str]:
         """The accounts whose kept downloads are all paused (no proxy comes back for them, but
         their account is still checked): user id -> username."""

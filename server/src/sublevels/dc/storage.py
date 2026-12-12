@@ -356,19 +356,24 @@ def _allocated(path: str) -> int:
         return 0
 
 
-def partial_bytes(partial_dir: str, user_id: int | None = None, but: str = "") -> int:
+def partial_bytes(partial_dir: str, user_id: int | None = None, but: str = "",
+                  full: dict[str, int] | None = None) -> int:
     """The bytes the partial files hold on disk: USER_ID's (every account's when None), but the
-    one of TTH BUT."""
+    one of TTH BUT. FULL (TTH -> size): downloads under way, counted at their whole size, as
+    they will be (#202 re-review: three at once each saw the others at nothing)."""
+    full = {k: v for k, v in (full or {}).items() if k != but}
     try:
         names = os.listdir(partial_dir)
     except OSError:
-        return 0
+        names = []
     n = 0
     for f in names:
         m = PARTIAL.match(f)
         if m and (user_id is None or int(m.group(1)) == user_id) and m.group(2) != but:
+            if m.group(2) in full and not m.group(3):
+                continue  # counted whole below
             n += _allocated(os.path.join(partial_dir, f))
-    return n
+    return n + sum(full.values())
 
 
 async def fetch_into_txwtf(proxy, store: TxwtfStore, user_id: int, *, tth: str, size: int,
@@ -395,7 +400,9 @@ async def fetch_into_txwtf(proxy, store: TxwtfStore, user_id: int, *, tth: str, 
         return {"ok": True, **found, "failed": {}, "already": True}
     # the account's other unfinished downloads count against its storage too: what they hold on
     # the hub's disk is on its way there (#202 review, B2)
-    await store.room(user_id, size, partial_bytes(partial_dir, user_id, but=tth))
+    running = {it.tth: it.size for it in getattr(getattr(proxy, "queue", None), "items", {}).values()
+               if getattr(it, "state", "") == "running"}
+    await store.room(user_id, size, partial_bytes(partial_dir, user_id, but=tth, full=running))
     os.makedirs(partial_dir, mode=0o700, exist_ok=True)
     part = partial_path(partial_dir, user_id, tth)
     # the downloads under way have the room they were given, written or not (#200 review, S3);
