@@ -14,7 +14,7 @@ import httpx
 from nmdc_fakes import World, myinfo
 from sublevels.nmdc import HubConfig
 from sublevels.nmdc.accounts import Accounts, hash_password, main
-from sublevels.nmdc.txwtf_accounts import ENDED, TWO_FACTOR, TxwtfAccounts
+from sublevels.nmdc.txwtf_accounts import TxwtfAccounts, ended_line, two_factor_line
 from sublevels.reserved import ReservedNames, fold
 from sublevels.txwtf_service import TxwtfPlan
 
@@ -88,7 +88,7 @@ def names(*usernames):
 def hub(stub=None, listed=True, **cfg):
     stub = stub or StubTxwtf()
     acc = TxwtfAccounts("http://127.0.0.1:8086", names(*stub.users) if listed
-                        else ReservedNames(None), ROLES, domain="tx.example",
+                        else ReservedNames(None), ROLES, domain="tx.example", host="tx.example",
                         session_seconds=cfg.pop("session", 3600),
                         transport=httpx.MockTransport(stub))
     w = World(HubConfig(**cfg), accounts=acc)
@@ -168,8 +168,10 @@ def test_a_wrong_password_is_badpass_and_two_factor_says_why():
         assert "$BadPass|" in conn.messages() and s.state == "closed"
         s, conn = await login(w, "ada", "ada-pw-1")
         out = conn.messages()
-        assert f"<sublevels> {TWO_FACTOR}|" in out and "$BadPass|" in out
-        assert out.index(f"<sublevels> {TWO_FACTOR}|") < out.index("$BadPass|")
+        said = ("<sublevels> This account uses email two-factor sign-in, which DC clients can't "
+                "answer. Use the sublevels app, or turn it off at tx.example.|")
+        assert said in out and "$BadPass|" in out
+        assert out.index(said) < out.index("$BadPass|")
         assert not stub.tokens
     asyncio.run(go())
 
@@ -206,7 +208,8 @@ def test_the_recheck_ends_revoked_sessions_and_follows_role_changes():
         assert await acc.recheck_now() == [] and s.role == "admin"
         stub.tokens.clear()  # revoked in TX.WTF (or expired, or the account disabled)
         assert await acc.recheck_now() == ["dora"]
-        assert f"<sublevels> {ENDED}|" in conn.messages() and s.state == "closed"
+        assert "<sublevels> Your session on tx.example ended. Reconnect to sign in again.|" \
+            in conn.messages() and s.state == "closed"
     asyncio.run(go())
 
 
@@ -218,7 +221,7 @@ def test_the_session_ends_at_its_expiry():
         s, conn = await login(w, "tfx", "tx-pw-1")
         assert s.online
         w.clock.advance(31)
-        assert s.state == "closed" and f"<sublevels> {ENDED}|" in conn.messages()
+        assert s.state == "closed" and f"<sublevels> {ended_line('tx.example')}|" in conn.messages()
     asyncio.run(go())
 
 
@@ -272,7 +275,46 @@ def test_turning_txwtf_on_makes_local_accounts_inactive(caplog):
     w.hub.users["alice"].role, w.hub.users["alice"].is_op = "admin", True
     w.send(s, "<alice> !reg bob|", "<alice> +passwd new-password-1|")
     said = [m for m in conn.take() if m.startswith("<sublevels>")]
-    assert len(said) == 2 and all("TX.WTF" in m for m in said), said
+    # each names the site by its host (Joe, 2026-12-12), never "TX.WTF"
+    assert said == ["<sublevels> This hub's accounts are on tx.example: register there, and log in "
+                    "here with that account's password.|",
+                    "<sublevels> Your password is your account's on tx.example: change it there.|"], said
+    assert w.hub.txwtf_host == "tx.example" and acc.host == "tx.example"
+    assert w.hub.settings()["tls"]["txwtf_host"] == "tx.example"  # the admin console's line
+
+
+def test_the_lines_name_the_hubs_site_by_its_host(caplog):
+    """The host the bot names (identity.provider_host): TXWTF_LOCAL_DOMAIN, else a separate
+    TX.WTF's URL host, else, embedded, the hub's public address's host; with none, no host."""
+    from sublevels.server import use_txwtf_accounts
+
+    def turned_on(plan, env, **cfg):
+        w = World(HubConfig(**cfg), accounts=Accounts())
+        use_txwtf_accounts(w.hub, plan, names("tfx"), env=env)
+        return w
+    embedded = TxwtfPlan("embedded", "http://127.0.0.1:8086", "127.0.0.1:8086")
+    w = turned_on(TxwtfPlan("external", "https://Home.Example:443/"), {})
+    assert w.hub.txwtf_host == "home.example" and w.hub.accounts.domain == "home.example"
+    w = turned_on(embedded, {}, public_address="Thistledown.Example.net:411")
+    assert w.hub.txwtf_host == "thistledown.example.net"  # not the NMDC port, nor 127.0.0.1
+    assert w.hub.accounts.domain == "127.0.0.1"  # webfinger's, as before
+    w = turned_on(embedded, {"TXWTF_LOCAL_DOMAIN": "tx.example"}, public_address="hub.example:411")
+    assert w.hub.txwtf_host == "tx.example"
+    with caplog.at_level(logging.INFO, logger="sublevels"):
+        w = turned_on(embedded, {})
+    assert w.hub.txwtf_host == "" and "the bot names it by no host" in caplog.text
+    s, conn = w.login("alice", tls=True)
+    conn.take()
+    w.hub.users["alice"].role, w.hub.users["alice"].is_op = "admin", True
+    w.send(s, "<alice> !reg bob|", "<alice> +passwd new-password-1|")
+    said = [m for m in conn.take() if m.startswith("<sublevels>")]
+    assert said == ["<sublevels> This hub's accounts are on the hub's website: register there, and "
+                    "log in here with that account's password.|",
+                    "<sublevels> Your password is your account's on the hub's website: change it "
+                    "there.|"], said
+    assert two_factor_line("").endswith("Use the sublevels app, or turn it off.")
+    assert ended_line("") == "Your sign-in ended. Reconnect to sign in again."
+    assert not any("TX.WTF" in m for m in said + [two_factor_line(""), ended_line("")])
 
 
 def test_accounts_list_marks_local_ones_inactive_when_txwtf_is_on(tmp_path, capsys, monkeypatch):

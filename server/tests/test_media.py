@@ -462,10 +462,10 @@ def test_the_relay_off_or_no_tx_wtf_is_404():
             rig.set(on=True)
 
             async def no_txwtf(token):
-                raise LookupError("this hub has no TX.WTF to sign in with")
+                raise LookupError("this hub has no website to sign in with")
             rig.relay.check_session = no_txwtf
             r = await rig.ticket("http://pics.example/cat.png")
-            assert r.status_code == 404 and "TX.WTF" in r.json()["detail"]
+            assert r.status_code == 404 and "no website" in r.json()["detail"]
         c = httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(Service())),
                               base_url="http://hub.test")
         assert (await c.post("/media/ticket", json={"url": "x"}, headers=AUTH)).status_code == 404
@@ -1001,7 +1001,7 @@ def test_the_hubs_relay_uses_its_settings_and_tx_wtf():
                               base_url="http://hub.test")
         try:
             r = await c.post("/media/ticket", json={"url": "http://10.0.0.1/"}, headers=AUTH)
-            assert r.status_code == 404 and "TX.WTF" in r.json()["detail"]  # no identity yet
+            assert r.status_code == 404 and "no website" in r.json()["detail"]  # no identity yet
             service.identity = Identity()
             r = await c.post("/media/ticket", json={"url": "http://10.0.0.1/"}, headers=AUTH)
             assert r.status_code == 403

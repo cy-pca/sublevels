@@ -303,12 +303,12 @@ def test_downloads_into_storage_need_txwtf_and_a_txwtf_account(cert):
     w, m = world(cert)
     p, _ = m.open({"id": "txwtf:42", "account": "42", "name": "joe"})
     assert p.user_id == 42
-    with pytest.raises(StorageError, match="no TX.WTF storage"):
+    with pytest.raises(StorageError, match="this hub has no storage"):
         asyncio.run(p.fetch(TTH_A, 1, "f", ["alice"]))
     m.store = object()
     q, _ = m.open({"id": "account:olive", "name": "olive"})
     assert q.user_id is None
-    with pytest.raises(StorageError, match="only TX.WTF accounts"):
+    with pytest.raises(StorageError, match="only accounts with storage on this hub"):
         asyncio.run(q.fetch(TTH_A, 1, "f", ["alice"]))
 
 

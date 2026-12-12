@@ -53,7 +53,7 @@ import sys
 import tempfile
 from urllib.parse import urlsplit
 
-from .identity import ACCOUNT_BEARER
+from .identity import ACCOUNT_BEARER, url_host
 
 MARK = "SUBLEVELS-CLIENT "
 TOKEN_ENV = "SUBLEVELS_CLIENT_SESSION"  # how the token reaches ari: its environment only
@@ -153,13 +153,13 @@ def session_token(env, txwtf: str) -> tuple[str, bool]:
         r = httpx.post(f"{txwtf.rstrip('/')}/user/login", timeout=10.0,
                        json={"username": user, "password": password})
     except httpx.HTTPError as e:  # never a fallback to a hub account: see the module's docstring
-        raise Fail(f"TX.WTF at {txwtf} couldn't be reached ({type(e).__name__})", 4) from None
+        raise Fail(f"{url_host(txwtf)} couldn't be reached ({type(e).__name__})", 4) from None
     body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
     if r.status_code == 200 and body.get("two_factor_required"):
         raise Fail("this account uses email two-factor sign-in: sign in elsewhere and set "
                    "SUBLEVELS_TOKEN")
     if r.status_code != 200 or not body.get("token"):
-        raise Fail("TX.WTF refused the sign-in", 3)
+        raise Fail(f"{url_host(txwtf)} refused the sign-in", 3)
     return str(body["token"]), True
 
 

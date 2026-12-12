@@ -236,9 +236,11 @@ windows:
     pos: [0, 0]
     size: [900, 620]
     children:
-      - text: "Signed in to TX.WTF as"
+      # the site signed in to, by its host (Joe, 2026-12-12: never "TX.WTF"): the session's own,
+      # so a federated sign-in names its home site's
+      - text: ""
         visible_when: (= (state-get "sessions.site.state") "in")
-        bind: sessions.site.me.username
+        bind: '(if (or (is-null (state-get "sessions.site.host")) (= (state-get "sessions.site.host") "")) (string.join (list "Signed in as" (state-get "sessions.site.me.username")) " ") (string.join (list "Signed in to" (state-get "sessions.site.host") "as" (state-get "sessions.site.me.username")) " "))'
       - { text: "Hub connection", bind: relay.status }
       - { text: "You are", bind: me.name }
       - type: group

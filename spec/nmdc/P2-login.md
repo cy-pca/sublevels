@@ -203,17 +203,21 @@ hub     the user list (§6), $HubTopic, the message of the day (§7)
         about which part was wrong.
       - **TX.WTF asks for email two-factor:** the user is refused with a bot line, "This account
         uses email two-factor sign-in, which DC clients can't answer. Use the sublevels app, or turn
-        it off.", then `$BadPass`.
+        it off at <host>.", then `$BadPass`.
     - **The token** is held in memory for that connection only: never written to disk, the
       database, a log or a capture.
       - **Roles** come from `GET /user/` with it: TX.WTF site admin gives `admin`, and groups map to
         `op` through `txwtf_roles`.
       - **That same `GET /user/` is repeated every 5 minutes.** A 401 (session revoked or expired,
-        or the account disabled) closes the login with a bot line: "Your TX.WTF session ended.
+        or the account disabled) closes the login with a bot line: "Your session on <host> ended.
         Reconnect to sign in again."
       - **The session's length** is `txwtf_session_seconds` (default 12 hours). There's no renewal
         without the password, so when it ends, the user is disconnected the same way.
       - **When the connection closes,** the hub calls `POST /user/logout` with the token.
+    - **`<host>`** in these lines is the host the hub's TX.WTF goes by (Joe, 2026-12-12: the lines
+      name the site the user signs in to by its host, never "TX.WTF"): `TXWTF_LOCAL_DOMAIN`, else a
+      separate TX.WTF's URL host, else, embedded, the host of `SUBLEVELS_PUBLIC_ADDRESS`. With none
+      of them, a line names no host ("Your sign-in ended.", "turn it off.").
     - **The password** passes through the hub only to TX.WTF. It is never stored, logged or
       captured (`$MyPass` is redacted). It is the account's own TX.WTF password, so it travels only
       over NMDCS. A DC client may save it in its favourites, and docs/SERVER_SETUP.md says so.

@@ -6,7 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from sublevels.identity import Authenticator, local_url, parse_roles, roles_of
+from sublevels.identity import (Authenticator, local_url, parse_roles, provider_host, roles_of,
+                                url_host)
 
 JWT = "eyJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjoxfQ.c2lnbmF0dXJl"  # the shape only: TX.WTF judges it
 OTHER = "eyJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjoyfQ.b3RoZXI"
@@ -100,6 +101,21 @@ def test_roles_and_settings():
         ["admin", "op"]
     assert local_url("http://0.0.0.0:8086/") == "http://127.0.0.1:8086"
     assert local_url("https://tx.example") == "https://tx.example"
+
+
+def test_the_host_the_lines_name_the_hubs_txwtf_by():
+    """As nicotina names a site (its site-host): lower case, the port unless the scheme's own."""
+    assert url_host("https://Tx.Example:443/app") == "tx.example"
+    assert url_host("http://127.0.0.1:8086") == "127.0.0.1:8086"
+    assert url_host("https://user@[2001:db8::1]:8443/") == "[2001:db8::1]:8443"
+    assert url_host("") == ""
+    assert provider_host("embedded", "http://127.0.0.1:8086", {"TXWTF_LOCAL_DOMAIN": " Tx.Example "},
+                         "hub.example:411") == "tx.example"
+    assert provider_host("external", "https://social.example/", {}) == "social.example"
+    assert provider_host("embedded", "http://127.0.0.1:8086", {}, "hub.example:411") == "hub.example"
+    assert provider_host("embedded", "http://127.0.0.1:8086", {}, "[2001:db8::5]:411") == "[2001:db8::5]"
+    assert provider_host("embedded", "http://127.0.0.1:8086", {}, "") == ""  # never the loopback
+    assert provider_host("off", "", {}, "hub.example:411") == ""
 
 
 def test_the_room_token_file(tmp_path):

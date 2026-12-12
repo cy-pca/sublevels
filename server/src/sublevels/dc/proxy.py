@@ -187,7 +187,7 @@ class Proxy:
         """Share the files under ROOTS (share.Root; the user's explicit choice, FILES §2.4):
         the index is rebuilt now, and again every ``REBUILD`` seconds."""
         if self.manager.store is None or self.user_id is None:
-            raise ValueError("sharing needs a TX.WTF account on a hub with TX.WTF storage")
+            raise ValueError("sharing needs an account with storage on this hub")
         self.roots = list(roots)
         self.rebuild()
 
@@ -281,9 +281,9 @@ class Proxy:
         from .storage import StorageError, fetch_into_txwtf
         m = self.manager
         if m.store is None:
-            raise StorageError("this hub has no TX.WTF storage to download into")
+            raise StorageError("this hub has no storage to download into")
         if self.user_id is None:
-            raise StorageError("only TX.WTF accounts have storage to download into")
+            raise StorageError("only accounts with storage on this hub can download")
         return await fetch_into_txwtf(self, m.store, self.user_id, tth=tth, size=size, name=name,
                                       sources=sources, partial_dir=m.partial_dir, folder=folder,
                                       progress=progress)
@@ -684,14 +684,14 @@ class ProxyManager:
         client, or "" (#200 review, B2): the user is gone, disabled or renamed, or the nick is
         banned here. TX.WTF's errors are raised (asked again later)."""
         if self.store is None:
-            return "this hub has no TX.WTF storage"
+            return "this hub has no storage"
         acct = await self.store.account(user_id)
         if acct is None:
-            return "its TX.WTF account is gone"
+            return "its account is gone"
         if not acct["enabled"]:
-            return "its TX.WTF account is disabled"
+            return "its account is disabled"
         if acct["username"] != username:
-            return "its TX.WTF account was renamed: queue it again"
+            return "its account was renamed: queue it again"
         if self.hub.bans.at_nick(nick_safe(username), True) is not None:
             return "its nick is banned on this hub"
         return ""

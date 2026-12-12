@@ -60,7 +60,7 @@ class Root:
             raise ValueError("a share root is {kind: txwtf, tag, name}")
         tag = str(d["tag"]).strip().lower()
         if len(tag) > TAG_MAX:  # TX.WTF's own limit; nothing longer is kept (#200 review, S4)
-            raise ValueError(f"a TX.WTF tag is at most {TAG_MAX} characters")
+            raise ValueError(f"a tag is at most {TAG_MAX} characters")
         name = clean(str(d.get("name") or tag.split(":")[-1] or tag))
         if not name:
             raise ValueError(f"share root {tag[:40]!r} has no usable name")
