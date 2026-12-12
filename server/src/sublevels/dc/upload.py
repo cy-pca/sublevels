@@ -137,15 +137,19 @@ class Reader:
 
 class Share:
     """What :func:`serve` serves for one proxy: its index, the serve-time check, its reader and
-    slots, and its list CID (P8 §6.2)."""
+    slots, and its list CID (P8 §6.2). ``alive`` says whether it may still be served: once its
+    proxy stops sharing (its client went away, FU2) every request on a connection already open is
+    refused, the file list too; the answer already being sent finishes."""
 
     def __init__(self, index: ShareIndex, *, recheck: Callable[[Entry], Awaitable[bool]],
                  reader: Reader, slots: Slots, cid: str,
                  leaves: Callable[[Entry], Awaitable[bytes | None]] | None = None,
-                 on_sent: Callable[[int], Awaitable[None]] | None = None):
+                 on_sent: Callable[[int], Awaitable[None]] | None = None,
+                 alive: Callable[[], bool] | None = None):
         self.index, self.recheck, self.reader = index, recheck, reader
         self.slots, self.cid, self.on_sent = slots, cid, on_sent
         self.leaves = leaves or (lambda e: _entry_leaves(e))
+        self.alive = alive or (lambda: True)
 
 
 async def _entry_leaves(e: Entry) -> bytes | None:
@@ -216,6 +220,11 @@ async def _answer(peer, share: Share, type_, ident, start, count, zl1, re1, mini
 
     def refuse():
         s.write(NOT_AVAILABLE)
+
+    if not share.alive():  # its proxy stopped sharing: nothing more, not even the list
+        refuse()
+        await s.drain()
+        return 0
 
     lst = None
     entry = None

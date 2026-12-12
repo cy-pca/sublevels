@@ -112,6 +112,19 @@ def test_room_is_checked_first(tmp_path):
             await store.room(5, 4000)
         with pytest.raises(ST.StorageError, match="no TX.WTF account"):
             await store.room(99, 1)
+        assert await store.account(5) == {"username": "joe", "enabled": True}
+        assert await store.account(99) is None
+        # a disabled account (#200 review, B2): no room, and the proxy's check says so
+        from sqlmodel import select
+        from txwtf.core.model import User
+        async with store._session(5) as session:
+            u = (await session.exec(select(User).where(User.id == 5))).one()
+            u.enabled = False
+            session.add(u)
+            await session.commit()
+        assert (await store.account(5))["enabled"] is False
+        with pytest.raises(ST.StorageError, match="disabled"):
+            await store.room(5, 1)
         await engine.dispose()
 
     run(go())
@@ -152,6 +165,39 @@ def test_fetch_into_txwtf(tmp_path):
         with pytest.raises(ValueError):
             await ST.fetch_into_txwtf(px, store, 5, tth="short", size=1, name="n",
                                       sources=[], partial_dir=part)
+        await engine.dispose()
+
+    run(go())
+
+
+def test_downloads_under_way_keep_the_disk_room_they_were_given(tmp_path, monkeypatch):
+    # #200 review, S3: two downloads starting together can't both take the last free space
+    async def go():
+        store, engine = await _txwtf(tmp_path, limit=1 << 30, max_file=1 << 30)
+        free = 3000 + ST.DISK_MARGIN + 1000  # room for one 3000-byte file, not two
+        monkeypatch.setattr(ST.shutil, "disk_usage", lambda p: type("U", (), {"free": free})())
+        data = os.urandom(3000)
+        tth = T.base32(T.tth(data))
+        gate = asyncio.Event()
+
+        class Slow(_Proxy):
+            async def download(self, *a, **kw):
+                await gate.wait()
+                return await super().download(*a, **kw)
+        part = str(tmp_path / "partial")
+        first = asyncio.create_task(ST.fetch_into_txwtf(
+            Slow(data), store, 5, tth=tth, size=3000, name="a.bin", sources=["x"],
+            partial_dir=part))
+        await asyncio.sleep(0.05)
+        with pytest.raises(ST.StorageError, match="disk space"):
+            await ST.fetch_into_txwtf(_Proxy(data), store, 5, tth=tth, size=3000, name="b.bin",
+                                      sources=["x"], partial_dir=part)
+        gate.set()
+        assert (await first)["ok"]
+        assert ST._reserved[0] == 0  # given back
+        out = await ST.fetch_into_txwtf(_Proxy(data), store, 5, tth=tth, size=3000, name="c.bin",
+                                        sources=["x"], partial_dir=part)
+        assert out["ok"]
         await engine.dispose()
 
     run(go())

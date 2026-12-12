@@ -1,7 +1,8 @@
 # The hub app's Files tab: a redesign (FU1 to FU5)
 
 Status: FU1 BUILT (2026-12-11; §3.1 says where it differs from this plan), agreed by Joe on
-2026-12-11. FU2 to FU5 PROPOSED; Q1 is open. Joe, 2026-12-10: "the NMDC file download and share UI
+2026-12-11. FU2a BUILT (cy-pca/sublevels#200); FU2b, FU2c and FU3 to FU5 PROPOSED. Q1 is decided
+(§4). Joe, 2026-12-10: "the NMDC file download and share UI
 needs a lot of work, it's basically unusable right now". This plan comes from a survey of
 cy-pca/sublevels main at ea3029c, with renders of the current view at 80x24, 120x40 and in the
 900x620 app window. The download machinery underneath (D20 F1 and F2, [FILES.md](FILES.md)) works;
@@ -90,7 +91,22 @@ Rules for all of them:
    - Pause, resume, priority and move. Report cumulative bytes, rate, start and finish times, and
      active sources.
    - Results served incrementally (`results_since`), then pushed as events (P5).
-   - Needs Joe's call (Q1).
+   - Q1 is answered (§4). In three parts:
+     - **FU2a (built):** the queue and settings kept per account, by TX.WTF user id. Downloads
+       into TX.WTF storage go on while the client is away, and the proxies of accounts with
+       downloads to do start again at startup, each account checked first. Adds
+       `sublevels.files.settings`. The client takes the account's settings from the hub; for an
+       account with none kept, a device brings only its download folder, once (FU1 kept it per
+       device). FU1's "send the roots again after a gap" is gone: the hub shares them again itself
+       whenever the account's client opens its proxy, and shares nothing while the client is away
+       (Joe, 2026-12-11: "no sharing while offline"; FILES §2.3).
+     - **FU2b:** partial files resumed across attempts and restarts (today a partial file is
+       deleted when its attempt ends, so a restored download starts from zero; orphaned `.part`
+       files from a crash are to be swept at startup); pause, resume, priority and move;
+       cumulative bytes, rate, times and active sources; the client's controls for them. Also
+       there: a crash after the file is stored but before "done" is written downloads it again,
+       a duplicate charged to the quota twice.
+     - **FU2c:** `results_since`, then events.
 3. **FU3: browsing** (hub and client).
    - `sublevels.files.list {user, base}`, paged under the 1 MiB room-call cap. The pieces exist:
      the list fetch, `filelist.parse` and `ShareIndex.listing`.
@@ -139,15 +155,11 @@ tvision, and in arigl's 900x620 window. Where it differs from §2:
   menu; Pause, Priority and the priority column (FU2); Add from a list of your tags, Refresh, and
   "indexing 412 of 2,000" (FU4: the hub says only whether it is building). Share my downloads is in.
 - **The 90 s gap** happens only when the client stops calling the hub: `whoami` touches the proxy
-  every 30 s, so a sleeping laptop, a hidden browser tab or a hub restart does it. The client reads
-  the share every 60 s while it shares something (on first opening Files too). Share roots are kept
-  per device but shared per account, so it sends its roots again only when the hub has none *after
-  a gap of its own*: its first `whoami`, one more than 90 s after the last, or a relay that dropped.
-  It then says so ("Sharing Music again after reconnecting.", and a notification). Without a gap
-  the hub's roots are the account's (another device may have changed them), and this device takes
-  them as its own, so it never puts back what was taken away. A failed send is not marked sent.
-  Until FU2 keeps them per account, a device that starts with roots another device has since
-  removed shares them again, and says so.
+  every 30 s, so a sleeping laptop, a hidden browser tab or a hub restart does it. FU1 sent a
+  device's roots again after such a gap; FU2a removed that. The hub keeps the account's roots
+  (by TX.WTF user id) and shares them again itself whenever the account's client opens its proxy,
+  and only while the client is there (FILES §2.3). The client reads the share every 5 s on the
+  Share tab, and once on first opening Files.
 - **Steps.** An `on:` action may take 5000 steps, and a call of a document's function about 30.
   Rebuilding 500 results took about 460 000. So actions only ask the hub or TX.WTF and mark what
   changed, and the app's `on_tick` rebuilds: a results poll whose answer is unchanged (by its
@@ -159,14 +171,28 @@ tvision, and in arigl's 900x620 window. Where it differs from §2:
 - **Finished** shows times in UTC (the header says so), and the newest 200 files, saying "the newest
   200 of N" when TX.WTF has more. "N finished" in the main window counts this session's finished
   downloads, until Finished is opened.
-- **Clear from list** is kept per device, as the other Files settings are (`prefs.files_cleared`,
-  under the hub's 256 characters a value: every file up to an id, and the last 30 cleared).
+- **Clear from list** is kept per device (`prefs.files_cleared`, under the hub's 256 characters a
+  value: every file up to an id, and the last 30 cleared). The download folder and the share roots
+  are the account's since FU2a, kept on the hub (`sublevels.files.settings`, `sublevels.files.share`)
+  and the same on every device. The first device to load them after the upgrade brings only its
+  download folder, then clears its own copies. A device's old share roots are never brought: the
+  user is told to set them again, since they could share files the user stopped sharing elsewhere.
 
 ## 4. Questions
 
-- **Q1: may downloads outlive the client?** FILES.md says a proxy lives only while its client's hub
-  session does. Proposed: yes. The per-account queue runs on the hub while the user is away,
-  within their storage quota, and they see the results next time. The alternative keeps today's
-  rule, with FU2 persisting the queue so it resumes when they come back.
+- **Q1: may downloads outlive the client?** Decided (Joe, 2026-12-11): "only downloads to txwtf
+  storage may continue downloading if the client is disconnected. Logged in users on native
+  sublevels clients can have the option to download to txwtf storage or locally. Regular NMDC
+  clients that don't speak sublevels are forced to resume on return." So an account's proxy is
+  kept, and started again after a restart, while a download into its TX.WTF storage is still to do.
+  A local download (native only, which waits for libcvc's folders and writes at offsets, like
+  native sharing: FILES §2.4) needs its client there.
+- **Sharing while the client is away** (#200 review, S1): decided (Joe, 2026-12-11): "no sharing
+  while offline". A proxy working on its downloads without its client keeps downloading into
+  TX.WTF storage (Q1) and shares nothing; its roots come back with its client.
+- **Native sharing without signing in** (Joe, 2026-12-11): a native user should share local files
+  directly from their machine, like a regular NMDC client. libcvc 4.0.16 has no folder picker, range
+  reads, TTH or document sockets, and none are in progress: Joe chose to wait for libcvc (F4, F5)
+  over a Python helper process or relay streams through the hub.
 - **Q2: the finished list's source.** Proposed: TX.WTF's `sublevels:downloads` files, the truth
   already, rather than the hub's history.

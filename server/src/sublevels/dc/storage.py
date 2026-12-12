@@ -38,6 +38,7 @@ PURPOSE = "sublevels-download"
 DEFAULT_FOLDER = "/Downloads"
 DEFAULT_STORAGE_LIMIT = 2 * 1024 * 1024 * 1024  # TX.WTF's own default (User.storage_limit unset)
 DISK_MARGIN = 64 << 20  # free space kept on the hub's disk beyond a partial file
+_reserved = [0]  # bytes the partial files under way may still take (one loop: no lock)
 _BAD_NAME = re.compile(r"[/\\\x00-\x1f\x7f]")
 
 
@@ -100,6 +101,18 @@ class TxwtfStore:
             await self._engine.dispose()
             self._engine = None
 
+    async def account(self, user_id: int) -> dict | None:
+        """The TX.WTF user's ``{username, enabled}``, or None when there is none: what a proxy
+        working without its client is checked against (#200 review, B2)."""
+        from sqlmodel import select
+        from txwtf.core.model import User
+
+        async with self._session(user_id) as session:
+            user = (await session.exec(select(User).where(User.id == user_id))).first()
+        if user is None:
+            return None
+        return {"username": user.username, "enabled": bool(getattr(user, "enabled", True))}
+
     async def room(self, user_id: int, size: int) -> int:
         """The bytes the account has left after SIZE more; StorageError when it doesn't fit."""
         from sqlmodel import func, select
@@ -112,6 +125,8 @@ class TxwtfStore:
             user = (await session.exec(select(User).where(User.id == user_id))).first()
             if user is None:
                 raise StorageError("no TX.WTF account for this proxy")
+            if not getattr(user, "enabled", True):
+                raise StorageError("this TX.WTF account is disabled")
             limit = int(user.storage_limit or DEFAULT_STORAGE_LIMIT)
             used = int((await session.exec(
                 select(func.coalesce(func.sum(UserFile.file_size), 0)).where(
@@ -251,8 +266,10 @@ async def fetch_into_txwtf(proxy, store: TxwtfStore, user_id: int, *, tth: str, 
         raise StorageError("a negative size")
     await store.room(user_id, size)
     os.makedirs(partial_dir, mode=0o700, exist_ok=True)
-    if shutil.disk_usage(partial_dir).free < size + DISK_MARGIN:
+    # the downloads under way have the room they were given, written or not (#200 review, S3)
+    if shutil.disk_usage(partial_dir).free - _reserved[0] < size + DISK_MARGIN:
         raise StorageError("the hub has no disk space for this file now")
+    _reserved[0] += size
     part = os.path.join(partial_dir, f"{tth}-{secrets.token_hex(4)}.part")
     try:
         out = await proxy.download(root, size, part, sources, progress=progress)
@@ -261,6 +278,7 @@ async def fetch_into_txwtf(proxy, store: TxwtfStore, user_id: int, *, tth: str, 
         info = await store.put(user_id, part, name, folder=folder, tth=tth, sources=sources)
         return {"ok": True, **info, "failed": out.failed}
     finally:
+        _reserved[0] -= size
         try:
             os.unlink(part)
         except FileNotFoundError:

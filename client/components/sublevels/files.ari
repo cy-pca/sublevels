@@ -40,14 +40,17 @@
 #   (sl-files-fin-load)        the finished downloads and storage use, from TX.WTF
 #   (sl-files-fin-save ID) (sl-files-fin-open ID) (sl-files-fin-copy ID)
 #   (sl-files-fin-clear-selected) (sl-files-fin-delete-selected)
-#   (sl-files-share-set TEXT)  share the TX.WTF tags in TEXT ("music, photos=My Photos", the form
-#                              the client's settings keep, prefs.share_roots; "" for none)
-#   (sl-files-share-load)      what the hub shares for this account now: this device's roots sent
-#                              again when it has none after a gap (files.gap: a first answer, 90 s
-#                              without one, a relay that dropped), else the hub's taken as this
-#                              device's (another device changed them)
+#   (sl-files-share-set TEXT)  share the TX.WTF tags in TEXT ("music, photos=My Photos"; "" for
+#                              none). The hub keeps them with the account (FU2) and shares them
+#                              again whenever its proxy starts, on whichever device they were set.
+#   (sl-files-share-load)      what the hub shares for this account now
+#   (sl-files-settings-load)   the account's download folder and share roots from the hub (FU2);
+#                              an account with none kept yet takes this device's download folder,
+#                              once (FU1 kept it per device), never its share
 #   (sl-files-job OP TB) (sl-files-work)   a job over TB's selection, and its next step
-#   (sl-files-folder-save) (sl-files-prefs-load)   the download folder and the rest of the settings
+#   (sl-files-folder-save)     the download folder, the account's (FU2)
+#   (sl-files-prefs-load)      this device's own settings: what Finished forgets, and the folder
+#                              and roots FU1 kept here (cleared once the hub keeps the account's)
 #   (sl-files-tick)            from the app's on_tick: results, the queue, sharing, Finished
 #
 # Keys: files.tab (the sub-tab); files.res, files.tx, files.fin (each a paged_table prefix: .sort,
@@ -331,8 +334,7 @@ functions: |
                  "edit.files.size" "edit.files.share" "edit.files.share_tag" "edit.files.share_name"
                  "files.share_status" "files.share_skipped" "files.share_error" "files.storage"
                  "files.fin_status" "files.tx_totals" "files.res.shown" "files.tx.shown"
-                 "files.fin.shown" "files.res.sel" "files.tx.sel" "files.fin.sel" "files.share.sel"
-                 "files.share_note")
+                 "files.fin.shown" "files.res.sel" "files.tx.sel" "files.fin.sel" "files.share.sel")
       (state-set k ""))
     (state-set "files.tab" "Search")
     (state-set "edit.files.folder" "/Downloads")
@@ -356,12 +358,6 @@ functions: |
     (state-set "files.can_search" (if (get-attr f "search") "1" ""))
     (state-set "files.can_download" (if (get-attr f "download") "1" ""))
     (state-set "files.why" (sl-files-why-words (get-attr f "why")))
-    ; a gap: the first answer, or one more than the hub's 90 s since the last, after which the
-    ; hub's proxy for this account may be new and have forgotten what this client shared
-    (set now (time-now))
-    (set last (sl-files-num (state-get "files.seen_at")))
-    (if (or (= last 0.0) (> (- now last) 90.0)) (state-set "files.gap" "1") #f)
-    (state-set "files.seen_at" (str now))
     #t)
   (defun sl-files-tab-shown ()
     (set v (sl-files-text (state-get "files.tab")))
@@ -762,11 +758,64 @@ functions: |
   (defun sl-files-folder-save ()
     (set f (sl-files-folder))
     (if (not (string.starts-with f "/")) (return (sl-files-fail "A folder starts with /, like /Downloads.")))
+    (set r (try (sl-files-call "sublevels.files.settings" (list "set" (dict "downloads_folder" f)))
+             (catch (e) (dict "ok" #f "error" (sl-files-text (get-attr e "message"))))))
+    (if (not (get-attr r "ok")) (return (sl-files-fail (get-attr r "error"))))
+    (state-set "edit.files.folder" (get-attr r "downloads_folder"))
     (state-set "files.error" "")
-    (state-set "files.note" (str-concat "Downloads go to " f "."))
-    (sl-files-pref-save "downloads_folder" f))
+    (state-set "files.note" (str-concat "Downloads go to " (get-attr r "downloads_folder") ", from every device."))
+    #t)
 
-  ;; ── Settings (kept with this client's, per device, until libcvc keeps a document's) ──
+  ;; ── Settings: the account's on the hub (FU2), and this device's own ──
+
+  ; The account's download folder and share roots (sublevels.files.settings). An account the hub
+  ; keeps none for yet takes this device's download folder once, as FU1 kept it per device, and
+  ; the device's copies are cleared. A device's old share roots are never brought: sharing from
+  ; them could expose files the user stopped sharing elsewhere, so the user is told to set them
+  ; again. A hub that can't answer (an older hub, a failed read) is asked again less and less
+  ; often, up to every 5 minutes.
+  (defun sl-files-settings-load ()
+    (set n (+ 1 (sl-files-num (state-get "files.settings_tries"))))
+    (state-set "files.settings_tries" (str n))
+    (state-set "files.next_settings" (str (+ (time-now) (if (> n 30) 300.0 (* 10.0 n)))))
+    (set r (try (sl-files-call "sublevels.files.settings" (list "get")) (catch (e) #f)))
+    (if (or (not r) (not (sl-files-of r "ok" #f))) (return #f))
+    (if (get-attr r "kept")
+      (begin
+        (if (!= (get-attr r "downloads_folder") "") (state-set "edit.files.folder" (get-attr r "downloads_folder")) #f)
+        (state-set "edit.files.share" (sl-files-roots-text (get-attr r "share_roots"))))
+      (begin
+        (set f (sl-files-text (state-get "files.device_folder")))
+        (set sh (sl-files-text (state-get "files.device_share")))
+        ; even with nothing to bring, the account's settings are kept from now on
+        (set r (try (sl-files-call "sublevels.files.settings"
+                      (list "set" (if (= f "") (dict) (dict "downloads_folder" f))))
+                    (catch (e) #f)))
+        (if (not r) (return #f))
+        ; the hub read its settings (above) and refused this device's folder: it isn't brought, and
+        ; the next try brings nothing
+        (if (not (sl-files-of r "ok" #f))
+          (begin
+            (if (!= f "")
+              (begin
+                (sl-files-pref-save "downloads_folder" "")
+                (state-set "files.device_folder" "")
+                (state-set "files.note" (str-concat "This device's download folder " f " wasn't kept: "
+                                                    (sl-files-text (get-attr r "error")))))
+              #f)
+            (return #f)))
+        (if (!= (get-attr r "downloads_folder") "") (state-set "edit.files.folder" (get-attr r "downloads_folder")) #f)
+        (if (!= f "") (sl-files-pref-save "downloads_folder" "") #f)
+        (if (!= sh "")
+          (begin
+            (sl-files-pref-save "share_roots" "")
+            (state-set "files.note" (str-concat "This device used to share " sh
+              ". Sharing is set for your account now, on every device: set it again in Share if you still want it.")))
+          #f)
+        (state-set "files.device_folder" "")
+        (state-set "files.device_share" "")))
+    (state-set "files.settings_loaded" "1")
+    #t)
 
   (defun sl-files-pref-save (k v)
     (if (= (sl-files-text (state-get "me.client_id")) "") (return #f))
@@ -775,12 +824,10 @@ functions: |
   (defun sl-files-prefs-load ()
     (set r (try (room-call "sublevels.guest_settings" (state-get "me.client_id")) (catch (e) #f)))
     (set p (if (and r (get-attr r "ok")) (try (get-attr (get-attr r "settings") "prefs") (catch (e) (dict))) (dict)))
-    (set f (sl-files-text (sl-files-of p "downloads_folder" "")))
-    (if (!= f "") (state-set "edit.files.folder" f) #f)
-    (state-set "edit.files.share" (sl-files-text (sl-files-of p "share_roots" "")))
+    (state-set "files.device_folder" (sl-files-text (sl-files-of p "downloads_folder" "")))
+    (state-set "files.device_share" (sl-files-text (sl-files-of p "share_roots" "")))
     (state-set "files.fin_cleared" (sl-files-text (sl-files-of p "files_cleared" "")))
     (state-set "files.prefs_loaded" "1")
-    (state-set "files.next_share" "0")
     #t)
 
   ;; ── Finished: the downloads in TX.WTF ──
@@ -983,8 +1030,7 @@ functions: |
                       (sl-files-size (get-attr r "size")) ", open to everyone on this hub"))))
     (state-set "files.share_skipped" (sl-files-skipped (get-attr r "skipped")))
     #t)
-  ; Share ROOTS ([{tag, name}]), kept with the client's settings once the hub took them. Not taken,
-  ; nothing is marked sent, so the next look sends them again.
+  ; Share ROOTS ([{tag, name}]): the hub keeps them with the account (FU2).
   (defun sl-files-share-send (roots)
     (set r (try (sl-files-call "sublevels.files.share" (list "set" roots))
              (catch (e) (dict "ok" #f "error" (sl-files-text (get-attr e "message"))))))
@@ -993,47 +1039,16 @@ functions: |
     (set text (sl-files-roots-text (sl-files-json (state-get "files.share.all") (list))))
     (state-set "edit.files.share" text)
     (state-set "files.share_error" "")
-    (state-set "files.share_sent" "1")
-    (sl-files-pref-save "share_roots" text)
     #t)
   (defun sl-files-share-set (text) (sl-files-share-send (sl-files-roots text)))
-  ; Whether to send this device's roots again: the hub has none (its proxy for this account is new,
-  ; after a gap of 90 s without a call, or a restart) and this device shares something.
-  (defun sl-files-share-resend? (r)
-    (and (sl-files-of r "ok" #f) (= (length (sl-files-of r "roots" (list))) 0)
-         (!= (sl-files-text (state-get "edit.files.share")) "")
-         (= (state-get "files.can_download") "1")
-         (= (state-get "files.gap") "1")))
+  ; What the hub shares for this account now (the account's, kept on the hub: FU2)
   (defun sl-files-share-load ()
     (set r (try (sl-files-call "sublevels.files.share" (list "get")) (catch (e) #f)))
-    (if (or (not r) (not (sl-files-of r "ok" #f))) (return (if r (sl-files-share-show r) #f)))
-    (if (sl-files-share-resend? r)
-      (if (> (time-now) (sl-files-num (state-get "files.share_retry")))
-        (begin
-          (state-set "files.share_retry" (str (+ (time-now) 30.0)))
-          (set want (state-get "edit.files.share"))
-          (if (sl-files-share-set want)
-            (begin
-              (state-set "files.gap" "")
-              (set said (str-concat "Sharing " (string.join (collections.map (sl-files-roots want)
-                                                                             (lambda (x) (sl-files-or (sl-files-of x "name" "") (get-attr x "tag")))) ", ")
-                                    " again after reconnecting."))
-              (state-set "files.share_note" said)
-              (if (has? "notify") (notify said "info" "(sl-files-goto-share)") #f)
-              #t) #f))
-        #f)
-      (begin
-        ; without a gap the hub's share is the account's own (another device may have changed
-        ; it): this client follows it, and won't put back what was taken away. Not before this
-        ; device's settings have come, which this would overwrite.
-        (sl-files-share-show r)
-        (if (= (state-get "files.prefs_loaded") "1")
-          (begin
-            (state-set "files.gap" "")
-            (set have (sl-files-roots-text (sl-files-json (state-get "files.share.all") (list))))
-            (if (and (= (state-get "files.can_download") "1") (!= have (sl-files-text (state-get "edit.files.share"))))
-              (begin (state-set "edit.files.share" have) (sl-files-pref-save "share_roots" have)) #f)) #f)
-        #t)))
+    (if (not r) (return #f))
+    (sl-files-share-show r)
+    (if (sl-files-of r "ok" #f)
+      (state-set "edit.files.share" (sl-files-roots-text (sl-files-json (state-get "files.share.all") (list)))) #f)
+    #t)
   (defun sl-files-share-roots () (sl-files-json (state-get "files.share.all") (list)))
   (defun sl-files-share-add ()
     (set tag (string.lower (string.trim (sl-files-text (state-get "edit.files.share_tag")))))
@@ -1069,24 +1084,22 @@ functions: |
 
   ; A fresh search's results every 2 s for 30 s, then once more; the queue every 3 s while
   ; something is downloading, else every 15 s, while Files is open, and every 5 s while busy when
-  ; it isn't (the main window's line, and the note when one finishes); sharing every 60 s while
-  ; this device shares something (5 s on Share); Finished on opening it, after a download
-  ; finishes, and every 60 s while it's open. What the hub shares is also read on first opening
-  ; Files.
+  ; it isn't (the main window's line, and the note when one finishes); the account's settings
+  ; once (every 10 s until the hub answers); what it shares on first opening Files, and every 5 s
+  ; on Share; Finished on opening it, after a download finishes, and every 60 s while it's open.
   (defun sl-files-tick ()
     (set now (time-now))
-    (if (!= (state-get "relay.status") "joined") (state-set "files.gap" "1") #f)
     (if (!= (sl-files-text (state-get "files.jobs")) "") (sl-files-work) #f)
     (if (= (state-get "files.tx.dirty") "1") (sl-files-tx-put) #f)
     (set view (= (state-get "ui.view") "Files"))
     (set tab (sl-files-text (state-get "files.tab")))
     (set down (= (state-get "files.can_download") "1"))
-    (if (and down
-             (or (!= (sl-files-text (state-get "edit.files.share")) "")
-                 (and view (or (= tab "Share") (= (sl-files-text (state-get "files.share_status")) ""))))
+    (if (and down (= (state-get "files.prefs_loaded") "1") (!= (state-get "files.settings_loaded") "1")
+             (> now (sl-files-num (state-get "files.next_settings"))))
+      (sl-files-settings-load) #f)
+    (if (and down view (or (= tab "Share") (= (sl-files-text (state-get "files.share_status")) ""))
              (> now (sl-files-num (state-get "files.next_share"))))
-      (begin (sl-files-share-load)
-             (state-set "files.next_share" (str (+ now (if (and view (= tab "Share")) 5.0 60.0))))) #f)
+      (begin (sl-files-share-load) (state-set "files.next_share" (str (+ now 5.0)))) #f)
     (if (and view (!= (sl-files-text (state-get "files.search_id")) ""))
       (if (< now (sl-files-num (state-get "files.search_until")))
         (if (> now (sl-files-num (state-get "files.next_poll")))
@@ -1662,10 +1675,6 @@ units:
         runs: ["Files you share here can be found and downloaded by anyone on this hub. Nothing is shared until you add it."]
         size: 608
       - { text: "Your share", bind: files.share_status }
-      - text: ""
-        runs: (state-get "files.share_note")
-        size: 608
-        visible_when: (!= (state-get "files.share_note") "")
       - text: ""
         runs: (state-get "files.share_skipped")
         size: 608

@@ -44,6 +44,10 @@ TYPE_EXTENSIONS = {t: frozenset(v.split()) for t, v in {
 _BAD = re.compile(r"[/\\|\x00-\x1f\x7f]")
 
 
+TAG_MAX = 128  # TX.WTF's UserFileTag.tag
+NAME_MAX = 255
+
+
 @dataclass(frozen=True)
 class Root:
     name: str  # its name in the share (the file list's top-level directory)
@@ -55,9 +59,13 @@ class Root:
         if not isinstance(d, dict) or d.get("kind", "txwtf") != "txwtf" or not d.get("tag"):
             raise ValueError("a share root is {kind: txwtf, tag, name}")
         tag = str(d["tag"]).strip().lower()
+        if len(tag) > TAG_MAX:  # TX.WTF's own limit; nothing longer is kept (#200 review, S4)
+            raise ValueError(f"a TX.WTF tag is at most {TAG_MAX} characters")
         name = clean(str(d.get("name") or tag.split(":")[-1] or tag))
         if not name:
-            raise ValueError(f"share root {tag!r} has no usable name")
+            raise ValueError(f"share root {tag[:40]!r} has no usable name")
+        if len(name) > NAME_MAX:
+            raise ValueError(f"a share root's name is at most {NAME_MAX} characters")
         return Root(name, tag)
 
 

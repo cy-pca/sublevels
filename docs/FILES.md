@@ -124,8 +124,30 @@ and share size, and the TLS flag. The proxy does everything the client can't do 
 - **Safety:**
   - Outbound connects go only to addresses the hub itself rewrote to the sender's IP (P5). They
     never go to private, loopback or metadata ranges, and the #92 SSRF rules apply.
-  - Rate, slot and bandwidth limits are per account. A proxy lives only while its client's hub
-    session does.
+  - Rate, slot and bandwidth limits are per account. A proxy lives while its client's hub session
+    does, and longer while a download into the account's TX.WTF storage is still to do (FU2,
+    CLIENT_FILES Q1). Its queue and settings are kept in the hub's database by TX.WTF user id (two
+    TX.WTF accounts can fold to one nick), and it is started again at startup for such a download.
+  - **A proxy without its client** ("away", FU2) only finishes those downloads:
+    - It shares nothing (Joe, 2026-12-11: "no sharing while offline"). Its roots stay kept with
+      the account and are shared again when its client opens or touches the proxy. Going away,
+      or the proxy stopping, lets the answer already being sent finish. After that, a connection
+      still open is refused everything, its file list and partial lists too, and new
+      connections get an empty share.
+    - Its account is checked when it starts and every minute: the TX.WTF user exists, is enabled
+      and still has that username, and the nick isn't banned here. On a failure the proxy is
+      dropped and its downloads fail.
+    - At most 32 proxies are away at once, with 4 downloads among them hub-wide. Each free slot
+      goes to the away proxy served least recently, so one account can't keep them all. A proxy
+      whose client leaves when there's no room is stopped. Its downloads go on once there is
+      room (the hub looks every 5 minutes), or when its client is back.
+    - A restored proxy waits 2 minutes before its first try, for the NMDC users to reconnect. A
+      download still to do after 7 days fails, whether or not a slot was free.
+    - At startup the restore runs beside the service, not before it. It stops at the first
+      account TX.WTF can't answer for, and tries again next round.
+    - While one account's proxy is away, another TX.WTF account whose name differs only in case
+      ("Joe" and "joe" fold to one nick) is refused a DC proxy until it's gone, for up to the 7
+      days its downloads may wait. That's the safe failure: neither ever gets the other's.
   - It isn't a general TCP tunnel. It speaks only P8.
 - **Analytics (D14):** the bytes go into `bytes.relay` with `mode=proxy`, plus transfers and
   failures.
