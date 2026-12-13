@@ -246,6 +246,8 @@ owns it.
      process environment). The password is never logged, nor in the repository.
    - The hub logs "NMDC guests are TX.WTF guests of their own for each session" at start, and a
      warning if the account can't log in. Without it, guests' private messages stay NMDC's.
+   - §7b has these settings, the cap on guest sessions (`SUBLEVELS_TXWTF_GUESTS_MAX`), and why
+     the password goes over `https://` or to loopback only.
 
 ## 7. The hub's settings and unit
 
@@ -370,6 +372,17 @@ seek. It is not an open proxy (server/src/sublevels/media.py has the whole list)
   line from 4.0.16 on (SH18b-3, the relay's client). An older one refuses a policy line it doesn't
   know and the page doesn't start, so with one build.sh writes no line and warns; the page then
   shows no picture or video from a site without CORS.
+
+### 7b. NMDC guests in TX.WTF (DM3b, docs/CLIENT_DMS.md §2)
+
+With a service account (§6 step 6), each NMDC guest is a TX.WTF guest of its own for its session.
+These are read at start only.
+
+| Setting | Default | What |
+|---|---|---|
+| `SUBLEVELS_TXWTF_HUB_ACCOUNT` | none (guests stay NMDC's) | the service account's username; it holds TX.WTF's `GuestLoginAsHub` |
+| `SUBLEVELS_TXWTF_HUB_PASSWORD_FILE` | none | a file only the hub can read, the password its first line (or `SUBLEVELS_TXWTF_HUB_PASSWORD`). It's sent over `https://`, or plain `http://` to loopback only (an embedded TX.WTF): to another `http://` TX.WTF the account doesn't log in, and the hub says so once |
+| `SUBLEVELS_TXWTF_GUESTS_MAX` | `200` | TX.WTF guest sessions at once. Each is a TX.WTF session, an event socket and its looks, on TX.WTF's per-address budgets. Past it a new guest stays NMDC's (logged once each time it's first reached), and a freed slot goes to the next guest who logs in |
 
 ## 8. Apache and the browser app
 

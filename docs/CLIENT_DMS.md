@@ -350,7 +350,13 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
        `SUBLEVELS_TXWTF_HUB_PASSWORD`, or the first line of the file
        `SUBLEVELS_TXWTF_HUB_PASSWORD_FILE` names; it is never logged. Without them, guests are
        as before. It logs in when a guest first needs it, its session in memory only, and again
-       on a 401 or near its end.
+       on a 401 or near its end. The password goes over `https://`, or plain `http://` to
+       loopback only (an embedded TX.WTF); to another `http://` TX.WTF it doesn't log in.
+     - **A cap:** at most `SUBLEVELS_TXWTF_GUESTS_MAX` guest sessions at once (200, read at
+       start). Each is a TX.WTF session, an event socket and its looks, on TX.WTF's per-address
+       budgets. Past it a new guest stays NMDC's (logged once each time it's first reached), and
+       a freed slot goes to the next guest who logs in. TX.WTF removes guests idle for
+       `guests.idle_days`, so a guest per session doesn't grow its user table without bound.
      - **A guest per NMDC session:** an NMDC guest, once online, is signed in with `POST
        /guest/login/hub {client_id: "<its client id>.<16 random hex>"}`, made at its login, with
        its own address in `X-Forwarded-For`. Its session (`Session.txwtf_guest`) is in memory
@@ -375,6 +381,9 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
          - an account writing to a guest;
          - a 401 signing the guest in again with the same client id, without closing it;
          - no service account (a wrong password), with guests as before and one warning;
+         - no password sent to an `http://` TX.WTF that isn't on this host;
+         - past the cap, a guest staying NMDC's, one warning, and a freed slot going to the next
+           guest who logs in;
          - no token or password logged.
        - `client/tests/run.sh`: Message on an NMDC guest's row, and its conversation named
          "guest-ab12 · NMDC: zed".

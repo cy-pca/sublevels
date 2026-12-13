@@ -14,7 +14,7 @@ import httpx
 
 from nmdc_fakes import myinfo
 from sublevels.nmdc.txwtf_dms import TxwtfDms
-from sublevels.nmdc.txwtf_guests import HubGuests
+from sublevels.nmdc.txwtf_guests import HubGuests, guests_max, safe_for_password
 from test_txwtf_accounts import hub, login, settle
 from test_txwtf_dms import Clock, DmStub, looked, until
 
@@ -60,7 +60,7 @@ class GuestStub(DmStub):
         return [r for r in self.requests if r.url.path == "/guest/login/hub"]
 
 
-def guests(password="svc-pw-1", **cfg):
+def guests(password="svc-pw-1", max_guests=200, **cfg):
     """A hub on the stub with the bridge and the service account (``hubsvc``); its client ids'
     random parts count up (0000…, 0000…1, …)."""
     stub = GuestStub()
@@ -69,7 +69,7 @@ def guests(password="svc-pw-1", **cfg):
     clock = Clock()
     w.hub.txwtf_dms = TxwtfDms(w.hub, acc, clock=clock, sleep=clock.sleep, connect=None)
     n = itertools.count()
-    w.hub.txwtf_guests = HubGuests(w.hub, acc, "hubsvc", password,
+    w.hub.txwtf_guests = HubGuests(w.hub, acc, "hubsvc", password, max_guests=max_guests,
                                    rand=lambda k: f"{next(n):0{2 * k}x}")
     return w, acc, stub, w.hub.txwtf_dms, w.hub.txwtf_guests
 
@@ -78,8 +78,8 @@ async def guest(w, nick, ip="10.0.0.9"):
     """An NMDC guest online (no password), and its TX.WTF guest session once signed in."""
     g, cg = await login(w, nick, None, ip=ip)
     w.send(g, "$Version 1,0091|", myinfo(nick))
-    if w.hub.txwtf_guests is not None:
-        await until(lambda: g.txwtf_guest is not None or w.hub.txwtf_guests.warned,
+    if w.hub.txwtf_guests is not None:  # signed in, or not signing in (refused, or past the cap)
+        await until(lambda: g.txwtf_guest is not None or g.id not in w.hub.txwtf_guests.held,
                     "the guest's sign-in")
     await looked(w.hub.txwtf_dms)
     return g, cg
@@ -237,3 +237,49 @@ def test_no_token_or_password_is_logged(caplog):
         assert token not in caplog.text and "svc-pw-1" not in caplog.text
         assert token not in repr(z.txwtf_guest or "") and "gtok" not in repr(gs)
     asyncio.run(go())
+
+
+def test_the_password_goes_over_https_or_to_loopback_only(caplog):
+    assert safe_for_password("https://tx.example") and safe_for_password("http://127.0.0.1:8086")
+    assert safe_for_password("http://localhost:8086") and safe_for_password("http://[::1]:8086")
+    assert not safe_for_password("http://tx.example") and not safe_for_password("http://10.0.0.5")
+    assert not safe_for_password("ftp://tx.example")
+
+    async def go():
+        caplog.set_level("INFO")
+        w, acc, stub, dms, gs = guests()
+        acc.base = "http://tx.example"  # a TX.WTF elsewhere, in the clear
+        z, cz = await guest(w, "zed")
+        assert z.txwtf_guest is None
+        assert not [r for r in stub.seen("/user/login")
+                    if json.loads(r.content).get("username") == "hubsvc"]  # never sent
+        assert "needs https:// for a TX.WTF not on this host" in caplog.text
+        assert "svc-pw-1" not in caplog.text
+    asyncio.run(go())
+
+
+def test_past_the_cap_a_guest_stays_nmdcs_and_a_freed_slot_goes_to_the_next(caplog):
+    async def go():
+        caplog.set_level("INFO")
+        w, acc, stub, dms, gs = guests(max_guests=1)
+        z, cz = await guest(w, "zed")
+        y, cy = await guest(w, "yan", ip="10.0.0.10")
+        k, ck = await guest(w, "kim", ip="10.0.0.11")
+        assert z.txwtf_guest is not None and y.txwtf_guest is None and k.txwtf_guest is None
+        assert caplog.text.count("the cap (SUBLEVELS_TXWTF_GUESTS_MAX)") == 1  # said once
+        w.hub.close(z, "bye")
+        await settle()
+        # the freed slot: the next guest who logs in, not one already online
+        n, cn = await guest(w, "nia", ip="10.0.0.12")
+        assert n.txwtf_guest is not None and y.txwtf_guest is None
+        # reached again: said again
+        o, co = await guest(w, "oto", ip="10.0.0.13")
+        assert o.txwtf_guest is None
+        assert caplog.text.count("the cap (SUBLEVELS_TXWTF_GUESTS_MAX)") == 2
+    asyncio.run(go())
+
+
+def test_the_caps_setting():
+    assert guests_max({}) == 200 and guests_max({"SUBLEVELS_TXWTF_GUESTS_MAX": "5"}) == 5
+    assert guests_max({"SUBLEVELS_TXWTF_GUESTS_MAX": "lots"}) == 200
+    assert guests_max({"SUBLEVELS_TXWTF_GUESTS_MAX": "-3"}) == 0

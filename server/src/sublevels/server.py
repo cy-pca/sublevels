@@ -294,13 +294,15 @@ def use_txwtf_accounts(hub, plan, reserved, env=None, transport=None) -> None:
     hub.txwtf_dms = TxwtfDms(hub, accounts)  # DM3a; started with the accounts' re-checks
     # DM3b: NMDC guests as TX.WTF guests of their own, signed in by the hub's service account (one
     # holding GuestLoginAsHub). Its password stays in the environment: never logged.
-    from .nmdc.txwtf_guests import HubGuests, service_password
+    from .nmdc.txwtf_guests import HubGuests, guests_max, service_password
     service = env.get("SUBLEVELS_TXWTF_HUB_ACCOUNT", "").strip()
     password = service_password(env) if service else ""
     if service and password:
-        hub.txwtf_guests = HubGuests(hub, accounts, service, password)
+        hub.txwtf_guests = HubGuests(hub, accounts, service, password,
+                                     max_guests=guests_max(env))
         log.info("accounts: NMDC guests are TX.WTF guests of their own for each session, "
-                 "signed in by the service account %s", service)
+                 "signed in by the service account %s (at most %d at once)", service,
+                 hub.txwtf_guests.max_guests)
     elif service:
         log.warning("accounts: SUBLEVELS_TXWTF_HUB_ACCOUNT is set but no password is: NMDC "
                     "guests stay NMDC's (SUBLEVELS_TXWTF_HUB_PASSWORD or _PASSWORD_FILE)")
