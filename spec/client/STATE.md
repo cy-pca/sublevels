@@ -100,7 +100,10 @@ conversations, from the session the app keeps with nicotina's `session.ari` at `
 | `dms.ncmd`, `dms.narg`, `dms.ntext` | what `messages.ari` hands `dm_nmdc.ari`: `open`, `with`, `send` |
 
 A user row's `account` (above) is the TX.WTF user id the hub publishes for a `txwtf:` principal
-only:
+only. A native client reads it beside the rows, at `sublevels.hubs.<h>.users.rows_accounts.<i>`
+(row `i`'s), which the relay sends signed-in connections only (server/src/sublevels/scope.py), and
+which the hub writes only where the relay scopes reads; an older hub put it in the row. It is
+published for:
 - a TX.WTF login over NMDC;
 - a DC proxy;
 - a relay connection whose own whoami acts as one. It counts only when the relay's record of it

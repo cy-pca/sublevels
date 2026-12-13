@@ -263,6 +263,7 @@ class Hub:
         # the relay scopes what each principal reads (scope.py): per-account state, an account's
         # DC proxy's search results, may be written to the tree (FU2c part 2)
         self.read_scoped = False
+        self.on_rescope: Callable[[], None] | None = None  # () -> ask every guest's scope again
         self.accounts = accounts or NoAccounts()
         self.clock = clock
         self._call_later = call_later
@@ -1674,6 +1675,8 @@ class Hub:
             self._dirty()
             if key.startswith("dc_proxy") and self.dc is not None:
                 self.dc.settings_changed()
+            if key == "allow_guests" and self.on_rescope is not None:
+                self.on_rescope()  # what guests' connections read follows it (scope.py)
         self.oplog("set", by or "admin", key, json_text(v))
         return self.settings()
 
@@ -2612,13 +2615,18 @@ class Hub:
         never published."""
         if self.tree is None:
             return
+        # a user's country, as NMDC shows it: only with country_prefix on (ops and admins read it
+        # in the console's Info either way)
+        def country(u) -> str:
+            return u.location.country if self.config.country_prefix else ""
+
         users = {}
         for u in self.users.values():
             i = u.info
             users[f"u{u.id}"] = {"nick": u.nick, "description": i.description if i else "",
                                  "client": i.client if i else "", "mode": u.mode,
                                  "share": i.share if i else 0, "protocol": u.protocol,
-                                 "op": u.is_op, "country": u.location.country}
+                                 "op": u.is_op, "country": country(u)}
         # The same, as the rows a user table binds (C2, STATE.md "Hubs"): ops first, then by nick,
         # every field text, the share as a size. The bot leads, as the user list shows it.
         # Each row's tag fields too (STATE.md "Hubs", LAYOUT §2): the client and its version (V:,
@@ -2633,11 +2641,16 @@ class Hub:
                     "share_exact": str(int(share))}
 
         # ``via``: "nmdc" on an NMDC user's row (the app writes to them over room DMs, DM2).
-        # ``account``: the TX.WTF user id, on the rows of accounts the hub knows to be TX.WTF's (a
-        # TX.WTF login over NMDC, a relay client whose calls act as one, a DC proxy), for the
-        # app's Message (DM1). Never a guest's or a hub account's: the key is left out.
+        # The TX.WTF user id of the accounts the hub knows to be TX.WTF's (a TX.WTF login over
+        # NMDC, a relay client whose calls act as one, a DC proxy), for the app's Message (DM1),
+        # is beside the rows, in ``rows_accounts.<i>``, which only signed-in principals read
+        # (scope.py), and only where the relay scopes reads. Never a guest's or a hub account's.
+        accounts: dict[str, str] = {}
+
         def account(a) -> dict:
-            return {"account": str(a)} if a else {}
+            if a and self.read_scoped:
+                accounts[str(len(rows))] = str(a)
+            return {}
 
         rows = [{"nick": self.config.bot_nick, "share": "0 B", "description":
                  self.config.bot_description, "mode": "A", "country": "", "tls": "", "op": "bot",
@@ -2647,7 +2660,7 @@ class Hub:
             i = u.info
             rows.append({"nick": u.nick, "share": _size(i.share if i else 0),
                          "description": i.description if i else "", "mode": u.mode,
-                         "country": u.location.country, "tls": "TLS" if u.tls else "",
+                         "country": country(u), "tls": "TLS" if u.tls else "",
                          "op": "op" if u.is_op else "",
                          **(tagged(i.client, i.version,
                                    "" if i.slots is None else str(i.slots), i.hubs, i.tag,
@@ -2677,8 +2690,9 @@ class Hub:
             "documents": self.documents.as_tree(),
             "geo_attribution": self.geo.status()["attribution"] or "",
             "share_total": _size(share_total),
+            "series": {"users": self.analytics.public_series()},  # Analytics' too: kept
             "users": {"count": len(self.users) + len(self.participants), "list": users,
-                      "rows": rows,
+                      "rows": rows, "rows_accounts": accounts,
                       # for a view that only binds (a program walking the list costs steps)
                       "names": "\n".join([("@" if u.is_op else "") + u.nick for u in sorted(
                           self.users.values(), key=lambda u: (not u.is_op, u.nick.casefold()))]

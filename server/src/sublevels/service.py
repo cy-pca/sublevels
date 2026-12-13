@@ -7,6 +7,7 @@ publishes a small status subtree under ``sublevels.server``.
 
 from __future__ import annotations
 
+import ipaddress
 import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Protocol
@@ -18,6 +19,21 @@ class Tree(Protocol):
     """What the service needs of a state tree: ``pycvc.ariadne.Host`` has it."""
 
     def set_tree(self, key: str, value: Any) -> None: ...
+
+
+def _loopback_url(url: str) -> bool:
+    from urllib.parse import urlsplit
+
+    try:
+        host = urlsplit(url if "://" in url else f"//{url}").hostname or ""
+    except ValueError:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def _iso(ts: float) -> str:
@@ -56,12 +72,17 @@ class Service:
         return max(0.0, self.clock() - self.started)
 
     def server_info(self) -> dict:
-        """What ``sublevels.server`` holds: the version, the start time and the status."""
+        """What ``sublevels.server`` holds: the version, the start time and the status, and where
+        TX.WTF is, unless that is this host's own loopback address (an embedded TX.WTF's listener,
+        of no use to a client)."""
+        txwtf = dict(self.txwtf)
+        if _loopback_url(txwtf.get("url") or ""):
+            txwtf["url"] = ""
         return {
             "version": self.version,
             "started": _iso(self.started),
             "status": self.status,
-            "txwtf": dict(self.txwtf),
+            "txwtf": txwtf,
         }
 
     def health(self) -> dict:

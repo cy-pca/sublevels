@@ -13,10 +13,12 @@ JOES = "sublevels.files.u42.search"
 ANNS = "sublevels.files.u7.search"
 
 
-def test_the_scope_is_whats_read_today_and_the_accounts_own_files():
+def test_the_scope_is_the_hubs_tree_and_the_accounts_own_files():
     shared = ["sublevels.server", "sublevels.hubs", "sublevels.hublist", "conf"]
     assert scope.reads({"id": "txwtf:42"}) == shared + ["sublevels.files.u42"]
-    assert scope.reads({"id": "guest:ws:ipv4:127.0.0.1:5000"}) == shared
+    guest = scope.reads({"id": "guest:ws:ipv4:127.0.0.1:5000"})
+    assert not any(p.startswith("sublevels.files") for p in guest)
+    assert "conf" in guest and "sublevels.hubs.main.users.rows" in guest
     mine = scope.reads({"id": "account:Joe.Bloggs|x"})[-1]  # a hub account: its name hashed
     assert mine.startswith("sublevels.files.a") and mine.count(".") == 2
     assert mine != scope.reads({"id": "account:joe.bloggs|x"})[-1]

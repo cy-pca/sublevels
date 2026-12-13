@@ -67,8 +67,10 @@ def build() -> dict:
         tree = Tree()
         w = World(HubConfig(name="Example Hub", topic="the example topic", password_requires_tls=False,
                             motd=("Welcome to the example hub.", "Be kind."),
-                            rules=("1. No spam.", "2. Share something.")),
+                            rules=("1. No spam.", "2. Share something."),
+                            country_prefix=True),  # countries shown, as NMDC users see them
                   tree=tree, accounts=Accounts())
+        w.hub.read_scoped = True  # the relay scopes reads: the tree as a signed-in client reads it
         w.hub.geo = Geo()
         for nick, ip, share, tag in (
                 ("alice", "81.2.69.1", 5 << 30, "<EiskaltDC++ V:2.6.4,M:A,H:1/0/2,S:5>"),
@@ -78,8 +80,8 @@ def build() -> dict:
         w.send(s, "$Supports NoHello|", f"$Key {w.key_for(conn)}|", "$ValidateNick mod|",
                "$MyPass pw|", myinfo("mod", share=1 << 20))
         a = next(u for u in w.hub.users.values() if u.nick == "alice")
-        # alice logged in as a TX.WTF account (P2 §4), user 5: her row's account, for the app's
-        # Message (DM1); bob is a guest and mod a hub account, so theirs have none
+        # alice logged in as a TX.WTF account (P2 §4), user 5: her row's account (rows_accounts),
+        # for the app's Message (DM1); bob is a guest and mod a hub account, so theirs have none
         a.grant = Grant("not-a-token", "alice", [], user_id="5")
         # carol, a signed-in account's DC proxy (TX.WTF user 8): a relay row with an account, which
         # the app's Message writes to as a TX.WTF DM (DM1); NMDC users get a room DM (DM2)

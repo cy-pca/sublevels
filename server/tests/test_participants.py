@@ -311,8 +311,12 @@ def test_a_hub_accounts_name_is_owned_too():
 # -- the account on a row (DM1) --------------------------------------------------------------------
 
 def rows_of(tree):
+    """The published rows by nick, each with its account (beside the rows, rows_accounts)."""
     users = next(v for k, v in tree.values.items() if k.startswith("sublevels.hubs."))["users"]
-    return {r["nick"]: r for r in users["rows"]}
+    assert all("account" not in r for r in users["rows"])
+    acc = users["rows_accounts"]
+    return {r["nick"]: {**r, **({"account": acc[str(i)]} if str(i) in acc else {})}
+            for i, r in enumerate(users["rows"])}
 
 
 def accounts(tree):
@@ -326,6 +330,7 @@ def relay(*clients):
         r.client(cid, name, conns=[{"pid": pid} for pid in pids], verified=verified)
     tree = Tree()
     w = World(HubConfig(), tree=tree)
+    w.hub.read_scoped = True  # the relay scopes reads: the accounts are written
     sync = Sync(w.hub, r, "standup", w.clock.call_later)
     sync.step()
     return w, r, sync, tree
@@ -433,6 +438,7 @@ def test_one_account_holds_a_bounded_number_of_client_ids():
 def test_without_the_registry_no_relay_row_has_an_account():
     tree = Tree()
     w = World(HubConfig(), tree=tree)
+    w.hub.read_scoped = True  # the relay scopes reads: the accounts are written
     w.hub.set_participants([Participant("ada", "ari_1", "sublevels", client_id="c1")])
     w.hub.note_client(seen("c1"), {"id": "txwtf:7", "account": "7"})
     w.hub.publish()
@@ -442,6 +448,7 @@ def test_without_the_registry_no_relay_row_has_an_account():
 def test_a_dc_proxys_row_carries_its_account():
     tree = Tree()
     w = World(HubConfig(), tree=tree)
+    w.hub.read_scoped = True  # the relay scopes reads: the accounts are written
     w.hub.set_participants([Participant("ada", "proxy:ada", "sublevels", proxy=True, account="7")])
     w.hub.publish()
     assert rows_of(tree)["ada"]["account"] == "7"

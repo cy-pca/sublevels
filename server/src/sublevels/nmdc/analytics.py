@@ -236,12 +236,20 @@ class Analytics:
         if cl is not None and values:
             cl.record_samples(self.hub.config.hub_id, res, t, values)
 
+    def _users(self) -> list[float]:
+        return [v for _, v in self.rings["10s"].query("sessions.active", 0, float("inf"))][
+            -PUBLIC_POINTS:]
+
+    def public_series(self) -> str:
+        """The published user counts (``<hub>.series.users``), as set_series writes them: the last
+        PUBLIC_POINTS, oldest first. Hub.publish writes them too, so its subtree keeps them."""
+        return ",".join(format(float(v), ".0f") for v in self._users())
+
     def _publish(self) -> None:
         tree = self.hub.tree
         if tree is None or not hasattr(tree, "set_series"):
             return
-        users = [v for _, v in self.rings["10s"].query("sessions.active", 0, float("inf"))]
-        tree.set_series(f"{self.hub.tree_path}.series.users", users[-PUBLIC_POINTS:], fmt=".0f")
+        tree.set_series(f"{self.hub.tree_path}.series.users", self._users(), fmt=".0f")
 
     # -- the timer ---------------------------------------------------------------------------------
 

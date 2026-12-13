@@ -2,11 +2,17 @@
 read before, and only its own account's Files subtree.
 
 The relay sends a connection only the tree under the prefixes ``host.read_scope`` gives its
-principal (libcvc ARIADNE.md §9.8.5), plus its own participant subtree. Here every principal reads
-what every connection read before, ``sublevels.server``, ``sublevels.hubs``, ``sublevels.hublist``
-and the room's ``conf``. A signed-in principal, or a guest connection linked to an account
-(links.py), reads its account's ``sublevels.files.<key>`` too, where its DC proxy pushes its latest
-search's results (proxy.Proxy, "the pushed results").
+principal (libcvc ARIADNE.md §9.8.5), plus its own participant subtree.
+
+- **A signed-in principal**, or a guest connection linked to an account (links.py), reads
+  ``sublevels.server``, ``sublevels.hubs``, ``sublevels.hublist`` and the room's ``conf``, and its
+  account's ``sublevels.files.<key>``, where its DC proxy pushes its latest search's results
+  (proxy.Proxy, "the pushed results").
+- **A guest** reads what an NMDC guest is shown: the server, the hub list and the hub's own
+  subtree but for the users' TX.WTF ids (``users.rows_accounts``); and on a hub for registered
+  users only (``allow_guests`` off), which turns NMDC guests away, the hub's name, topic,
+  documents, NMDCS address and user count alone: no chat, no user list, and no ``conf`` (the room's
+  chat and bridged users). A change to ``allow_guests`` asks again for every guest.
 
 The hook needs ``host.authenticate``, so :func:`install` runs only where server.authenticate
 installs one; without it the hub writes nothing under ``sublevels.files`` (``Hub.read_scoped``),
@@ -16,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from collections import OrderedDict
 
 from . import NAMESPACE
 from .identity import signed_in
@@ -24,6 +31,13 @@ log = logging.getLogger("sublevels.scope")
 
 SHARED = (f"{NAMESPACE}.server", f"{NAMESPACE}.hubs", f"{NAMESPACE}.hublist", "conf")
 FILES = f"{NAMESPACE}.files"
+# a hub's subtree (Hub.publish) as a guest reads it: always, and where the hub takes guests; the
+# rest, users.rows_accounts, is signed-in principals' alone (test_published_tree checks they cover
+# every key Hub.publish writes)
+HUB_ANYONE = ("name", "topic", "bot", "nmdcs", "room", "documents", "geo_attribution",
+              "share_total", "series", "users.count")
+HUB_GUESTS = ("users.list", "users.rows", "users.names", "chat")
+GUESTS_KEPT = 4096  # guest principals asked about, kept to ask again
 
 
 def files_key(pid: str) -> str:
@@ -50,16 +64,32 @@ def account_of(principal: dict, links=None) -> str | None:
     return acct if signed_in(acct) else None
 
 
-def reads(principal: dict, links=None) -> list[str]:
-    """The read_scope hook's answer for PRINCIPAL."""
+def reads(principal: dict, links=None, hub=None) -> list[str]:
+    """The read_scope hook's answer for PRINCIPAL (HUB: the hub, for its path and allow_guests)."""
     acct = account_of(principal, links)
-    return list(SHARED) + ([files_path(acct)] if acct else [])
+    if acct:
+        return list(SHARED) + [files_path(acct)]
+    guests = hub is None or bool(hub.config.allow_guests)
+    path = hub.tree_path if hub is not None else f"{NAMESPACE}.hubs.main"
+    return [f"{NAMESPACE}.server", f"{NAMESPACE}.hublist"] + \
+        [f"{path}.{k}" for k in HUB_ANYONE + (HUB_GUESTS if guests else ())] + \
+        (["conf"] if guests else [])
 
 
 def install(host, hub, links=None) -> None:
-    """Declare the read_scope hook on HOST (one with an authenticate hook), ask it again whenever a
-    guest connection links or unlinks, and let the hub's DC proxies push results."""
-    host.read_scope(lambda principal: reads(principal, links))
+    """Declare the read_scope hook on HOST (one with an authenticate hook); ask it again whenever a
+    guest connection links or unlinks, and for every guest when the hub's allow_guests changes;
+    and let the hub write what only some principals read."""
+    guests: OrderedDict[str, None] = OrderedDict()  # guest principals asked about
+
+    def scope(principal: dict) -> list[str]:
+        pid = str((principal or {}).get("id") or "")
+        if pid and not signed_in(pid):
+            guests[pid] = None
+            guests.move_to_end(pid)
+            while len(guests) > GUESTS_KEPT:
+                guests.popitem(last=False)
+        return reads(principal, links, hub)
 
     def changed(pid: str) -> None:
         try:
@@ -67,6 +97,12 @@ def install(host, hub, links=None) -> None:
         except Exception:  # noqa: BLE001 - its connections keep what they read; logged
             log.exception("scope: refreshing %s's read scope failed", pid)
 
+    def rescope() -> None:
+        for pid in list(guests):
+            changed(pid)
+
+    host.read_scope(scope)
     if links is not None:
         links.on_change = changed
+    hub.on_rescope = rescope
     hub.read_scoped = True

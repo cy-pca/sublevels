@@ -43,7 +43,7 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
      It reuses nicotina's dm views where they fit, without the duplicate polling and the
      browser's optional-verb warnings that loading `dm.ari` whole brings.
    - The hub publishes each user row's TX.WTF account id (`account`, for `txwtf:` principals
-     only). "Message" in the Users context menu then opens or creates the 1:1
+     only), beside the rows (`users.rows_accounts.<i>`), to signed-in connections only. "Message" in the Users context menu then opens or creates the 1:1
      (`POST /social/dm/conversations?other_user_id=`).
    - `notify` for a new DM while the tab isn't showing.
    - Encrypted conversations show "encrypted: open in nicotina" in the browser, as nicotina does,

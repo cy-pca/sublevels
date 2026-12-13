@@ -31,6 +31,9 @@
   "keyprint": ""
  },
  "room": "standup",
+ "series": {
+  "users": ""
+ },
  "share_total": "5.0 GiB",
  "topic": "the example topic",
  "users": {
@@ -107,7 +110,6 @@
     "via": "nmdc"
    },
    {
-    "account": "5",
     "client": "EiskaltDC++",
     "connection": "LAN(T3)",
     "country": "GB",
@@ -146,7 +148,6 @@
     "via": "nmdc"
    },
    {
-    "account": "8",
     "client": "sublevels",
     "connection": "Ariadne",
     "country": "",
@@ -164,6 +165,10 @@
     "tls": "",
     "version": "0.3.13"
    }
-  ]
+  ],
+  "rows_accounts": {
+   "2": "5",
+   "4": "8"
+  }
  }
 }
