@@ -125,6 +125,11 @@ built (P2 §2).
   - **DM2:** the room DMs above, once a libcvc release carries #1805 and #1807, in the same
     Messages list, marked as NMDC users; the hub routes an NMDC user's PM to `sublevels` and
     `nicotina` participants too, not only `cyprty`. History stays in the app until DM3.
+  - **DM3a (built):** for an NMDC user logged in with their TX.WTF password, a `$To:` to a TX.WTF
+    account goes into their TX.WTF conversation (an online NMDC recipient gets it once TX.WTF has
+    taken it, so TX.WTF's blocks hold), and new messages there come to their DC client as `$To:`
+    (looked for every 5 s). Encrypted conversations aren't bridged, only announced.
+    docs/CLIENT_DMS.md has the rules.
   - **DM3:** the hub bridges `$To:` to and from the TX.WTF DM between the same two identities: an
     NMDC account through the session the hub holds for its login (P2 §4), an NMDC guest as a hub
     guest of TX.WTF's (`/guest/login/hub`, cy-pca/txwtf#61). The hub then keeps no history of its

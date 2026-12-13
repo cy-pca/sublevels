@@ -26,7 +26,24 @@ ari=$prefix/bin/ari
 py=$prefix/bin/python3.12
 work=$(mktemp -d)
 pids=()
-cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; rm -rf "$work"; }
+# APP_OUT=DIR keeps this run's logs there (CI uploads them with the client's snapshots): the hub's,
+# the cases', and the requests TX.WTF refused (its request log's rows with a status of 400 or more)
+keep() {
+  [[ -n "${APP_OUT:-}" ]] || return 0
+  mkdir -p "$APP_OUT"
+  cp "$work"/*.log "$work"/*.txt "$APP_OUT"/ 2>/dev/null || true
+  [[ -f "$work/txwtf/txwtf.sqlite3" ]] || return 0
+  "$py" - "$work/txwtf/txwtf.sqlite3" >"$APP_OUT/txwtf-refused.txt" 2>&1 <<'EOF' || true
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+print("by status:", db.execute("select status_code, count(*) from requestlog group by status_code"
+                               " order by 1").fetchall())
+for row in db.execute("select timestamp, method, endpoint, status_code, user_id, remote_addr"
+                      " from requestlog where status_code >= 400 order by timestamp"):
+    print(*row)
+EOF
+}
+cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; keep; rm -rf "$work"; }
 trap cleanup EXIT
 failed=0
 pass() { echo "app: PASS $*"; }
@@ -336,6 +353,73 @@ print(r['token'], r['user']['id'])"
 read -r DM1_TOKEN _ < <(account dmone)
 read -r DM2_TOKEN dm2_id < <(account dmtwo)
 export DM1_TOKEN DM2_TOKEN
+# DM3a: an NMDC user logged in with their TX.WTF password (hubadmin, over NMDCS) has their private
+# messages in TX.WTF: a $To: to dmone, an account not on the hub, is in their conversation there
+# (read back as dmone), and dmone's answer from TX.WTF reaches hubadmin's NMDC client as a $To:.
+(cd "$server" && HUB_PW="$pw" TXWTF="$txwtf" "$py" - "$ns" "$work/hub.log" <<'EOF' >"$work/dm3a.log" 2>&1) || true
+import asyncio, json, os, sys, urllib.request
+sys.path.insert(0, "tools")
+from nmdc_client import Client
+def api(method, path, token, body=None):
+    req = urllib.request.Request(os.environ["TXWTF"] + path, method=method,
+                                 data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Authorization": "Bearer " + token,
+                                          "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.load(r)
+def first_looks():
+    with open(sys.argv[2], errors="replace") as f:
+        return f.read().count("txwtf dms: hubadmin's conversations taken as they are")
+async def go():
+    before = first_looks()
+    c = Client("hubadmin")
+    await c.connect("127.0.0.1", int(sys.argv[1]), tls=True)
+    await c.login(timeout=8, password=os.environ["HUB_PW"])
+    # the hub's first look at the login's conversations, which takes them as they are: after it,
+    # what comes reaches the login
+    for _ in range(100):
+        if first_looks() > before:
+            break
+        await asyncio.sleep(0.1)
+    else:
+        print("no first look")
+    c.send("$To: dmone From: hubadmin $<hubadmin> hello dmone from NMDC|")
+    tok = os.environ["DM1_TOKEN"]
+    conv = None
+    for _ in range(20):
+        await asyncio.sleep(0.5)
+        convs = api("GET", "/social/dm/conversations?limit=50&offset=0", tok)
+        if convs:
+            conv = convs[0]
+            break
+    msgs = api("GET", f"/social/dm/conversations/{conv['id']}/messages?limit=20", tok) if conv else []
+    print("kept", [m["content"] for m in msgs])
+    lines = []  # everything hubadmin's client got, the bot's lines included, for a failure's log
+    async def read(n):
+        for _ in range(n):
+            try:
+                m = await c.read(timeout=1.0)
+            except Exception:
+                continue
+            lines.append(m)
+            if m.startswith("$To: hubadmin From: ") and "from TX.WTF" in m:
+                return
+    if conv is None:
+        await read(5)
+        print("no conversation for dmone")
+    else:
+        api("POST", f"/social/dm/conversations/{conv['id']}/messages", tok, {"content": "hi hubadmin from TX.WTF"})
+        await read(40)
+    for m in lines:
+        print("got" if m.startswith("$To: hubadmin From: ") else "line", m[:300])
+    await c.close()
+asyncio.run(go())
+EOF
+if grep -q "^kept \['hello dmone from NMDC'\]" "$work/dm3a.log" \
+   && grep -q "^got \$To: hubadmin From: sublevels .*dmone isn't on the hub" "$work/dm3a.log" \
+   && grep -q '^got \$To: hubadmin From: dmone \$<dmone> hi hubadmin from TX.WTF|' "$work/dm3a.log"; then
+  pass "an NMDC TX.WTF login's \$To: is its TX.WTF conversation, and the answer there comes back as a \$To: (DM3a)"
+else fail "NMDC TX.WTF logins' private messages in TX.WTF (DM3a)"; cat "$work/dm3a.log"; grep -i "txwtf dms" "$work/hub.log" | tail -5; fi
 # --- the shell: the hub app and nicotina's full app as catalog applications (CLIENT_UI §8.5) ---------
 # Needs an ari whose mounted applications join their relay: blocks (transfix/libcvc#1715): SHELL_ARI,
 # else this prefix's ari, which is skipped when it predates that (min_libcvc in shell_apps.ari),

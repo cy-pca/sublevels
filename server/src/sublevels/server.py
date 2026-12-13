@@ -290,6 +290,8 @@ def use_txwtf_accounts(hub, plan, reserved, env=None, transport=None) -> None:
                              transport=transport)
     accounts.hub = hub
     hub.txwtf_host = host
+    from .nmdc.txwtf_dms import TxwtfDms
+    hub.txwtf_dms = TxwtfDms(hub, accounts)  # DM3a; started with the accounts' re-checks
     accounts.on_change = hub.refresh_roles
     hub.accounts = accounts
     log.info("accounts: TX.WTF's (%s, %s): NMDC logs in with the TX.WTF password, over TLS; "
@@ -358,6 +360,8 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
         host.loop.call_later(60.0, sweep_links)
         if hasattr(server.hub.accounts, "start"):  # read again every 5 s (the command line's)
             server.hub.accounts.start(host.loop.call_later, host.loop)
+        if server.hub.txwtf_dms is not None:  # TX.WTF logins' conversations, every 5 s (DM3a)
+            server.hub.txwtf_dms.start()
         server.hub.site_sync = follow_hub_in_txwtf(server.hub, plan, txwtf_db, host.loop)
         if server.service.hublist is not None:
             host.loop.run_until_complete(server.service.hublist.start())
