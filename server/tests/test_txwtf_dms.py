@@ -5,6 +5,7 @@ session it holds for the login (nmdc/txwtf_dms.py). A stub TX.WTF answers at the
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import httpx
 
@@ -32,6 +33,10 @@ class DmStub(StubTxwtf):
         self.status = None  # every DM route answers this instead (a 503, a 429)
         self.refuse: dict[str, int] = {}  # path -> the status it answers instead
         self.gates: dict[tuple[str, str], asyncio.Event] = {}
+        self.hidden: set[int] = set()  # message ids written but not committed yet: not shown
+        self.unlisted: set[int] = set()  # conversations beyond the list's first page
+        self.ticket_busy: list[int] = []  # each POST /ws/ticket takes one: a 429, Retry-After it
+        self.tickets = 0
 
     def uid(self, name):
         return self.users[name]["id"]
@@ -52,12 +57,16 @@ class DmStub(StubTxwtf):
         conv["messages"].append({"id": self.next_msg, "sender": sender, "content": content, "at": at})
         return self.next_msg
 
+    def visible(self, c):
+        return [m for m in c["messages"] if m["id"] not in self.hidden]
+
     def conv_json(self, c):
-        at = [m["at"] for m in c["messages"]]
+        # as TX.WTF sets it: the time of the last message written, whatever its text sorts as
+        ms = self.visible(c)
         return {"id": c["id"], "is_group": False, "name": None,
                 "participant_1_id": self.uid(c["members"][0]),
                 "participant_2_id": self.uid(c["members"][1]),
-                "last_message_at": max(at) if at else None, "is_encrypted": c["encrypted"]}
+                "last_message_at": ms[-1]["at"] if ms else None, "is_encrypted": c["encrypted"]}
 
     def __call__(self, request: httpx.Request):
         if self.fail:
@@ -84,6 +93,15 @@ class DmStub(StubTxwtf):
         if dm and not user:
             self.requests.append(request)
             return httpx.Response(401, json={"detail": "Not authenticated"})
+        if parts == ["ws", "ticket"]:
+            self.requests.append(request)
+            if not user:
+                return httpx.Response(401, json={"detail": "Not authenticated"})
+            if self.ticket_busy:
+                return httpx.Response(429, headers={"Retry-After": str(self.ticket_busy.pop(0))},
+                                      json={"detail": "Too many requests"})
+            self.tickets += 1
+            return httpx.Response(200, json={"ticket": f"wst_{self.tickets}", "expires_in": 30})
         if parts[:2] == ["user", "by-username"] and user:
             self.requests.append(request)
             name = parts[2].casefold()
@@ -93,9 +111,11 @@ class DmStub(StubTxwtf):
         if parts[:2] in (["social", "dm"], ["e2ee", "dm"]) and user:
             self.requests.append(request)
             if parts == ["social", "dm", "conversations"]:
-                if request.method == "GET":
-                    mine = [self.conv_json(c) for c in self.convs.values() if user in c["members"]]
-                    return httpx.Response(200, json=mine)
+                if request.method == "GET":  # the most recent first (by its last message), empty last
+                    mine = [c for c in self.convs.values()
+                            if user in c["members"] and c["id"] not in self.unlisted]
+                    mine.sort(key=lambda c: -max([m["id"] for m in self.visible(c)], default=0))
+                    return httpx.Response(200, json=[self.conv_json(c) for c in mine])
                 other = self.name_of(int(request.url.params["other_user_id"]))
                 had = any(sorted(c["members"]) == sorted([user, other])
                           for c in self.convs.values())
@@ -110,10 +130,13 @@ class DmStub(StubTxwtf):
                 return httpx.Response(200, json={"messages": [
                     {"id": m["id"], "sender_id": self.uid(m["sender"])}
                     for m in reversed(c["messages"])][:1]})
-            if request.method == "GET":
+            if request.method == "GET":  # newest first, `limit` of them, before `before_id`
+                before = int(request.url.params.get("before_id", 0) or 0)
+                limit = int(request.url.params.get("limit", 50))
+                ms = [m for m in reversed(self.visible(c)) if not before or m["id"] < before]
                 return httpx.Response(200, json=[
                     {"id": m["id"], "sender_id": self.uid(m["sender"]), "content": m["content"],
-                     "created_at": m["at"]} for m in reversed(c["messages"])])
+                     "created_at": m["at"]} for m in ms[:limit]])
             content = json.loads(request.content)["content"]
             if not content:
                 return httpx.Response(422, json={"detail": [{
@@ -138,12 +161,306 @@ async def looked(dms):
     raise AssertionError("a look didn't finish")
 
 
-def bridged(**cfg):
+class Clock:
+    """The bridge's clock and sleep: a wait moves the clock at once (and yields), and is kept;
+    ``on_sleep`` runs at each."""
+
+    def __init__(self):
+        self.t = 1000.0
+        self.waits: list[float] = []
+        self.on_sleep = None
+
+    def __call__(self) -> float:
+        return self.t
+
+    async def sleep(self, seconds: float) -> None:
+        self.waits.append(seconds)
+        self.t += seconds
+        if self.on_sleep is not None:
+            self.on_sleep()
+        await asyncio.sleep(0)
+
+
+class FakeSocket:
+    """An event socket: what's pushed is read; ``drop`` closes it with a code."""
+
+    def __init__(self):
+        self.q: asyncio.Queue = asyncio.Queue()
+        self.close_code = None
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        m = await self.q.get()
+        if m is None:
+            raise StopAsyncIteration
+        return m
+
+    def push(self, m):
+        self.q.put_nowait(m if isinstance(m, str) else json.dumps(m))
+
+    def drop(self, code=1006):
+        self.close_code = code
+        self.q.put_nowait(None)
+
+
+class Refused(Exception):
+    """A handshake TX.WTF refused, as websockets raises it (InvalidStatus: .response)."""
+
+    def __init__(self, status):
+        super().__init__(status)
+        self.response = SimpleNamespace(status_code=status, headers={})
+
+
+class FakeConnect:
+    """websockets' connect: each call takes the next of ``plan`` (a FakeSocket, or a Refused to
+    raise), then sockets that never speak; each call's URL and headers are kept."""
+
+    def __init__(self, *plan):
+        self.plan = list(plan)
+        self.calls: list[tuple[str, dict]] = []
+
+    def __call__(self, url, **kw):
+        self.calls.append((url, kw))
+        nxt = self.plan.pop(0) if self.plan else FakeSocket()
+        if isinstance(nxt, Exception):
+            raise nxt
+        return nxt
+
+
+def note(uid, cid):
+    """TX.WTF's notification of a new DM, as /ws/events sends it (TxEvent.to_dict())."""
+    return {"event_id": "e1", "event_type": "stream.message", "category": "user",
+            "channel": f"notifications.user.{uid}", "user_id": uid, "target_user_ids": [uid],
+            "data": {"notification_id": 1, "notification_type": "direct_message",
+                     "message": "New message", "related_id": cid, "related_type": "conversation"}}
+
+
+async def until(cond, what="it"):
+    for _ in range(2000):
+        if cond():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError(f"{what} didn't happen")
+
+
+def bridged(connect=None, **cfg):
+    """A hub on the stub with the bridge, its clock and sleep a Clock (``dms.fake_clock``); event
+    sockets through ``connect`` (a FakeConnect), none by default."""
     stub = DmStub()
     w, acc, stub = hub(stub, **cfg)
     w.hub.reserved = acc.names
-    w.hub.txwtf_dms = TxwtfDms(w.hub, acc)
+    clock = Clock()
+    w.hub.txwtf_dms = TxwtfDms(w.hub, acc, clock=clock, sleep=clock.sleep, connect=connect)
+    w.hub.txwtf_dms.fake_clock = clock
     return w, acc, stub, w.hub.txwtf_dms
+
+
+def test_a_dm_comes_over_the_event_socket_with_no_poll():
+    async def go():
+        sock = FakeSocket()
+        conn = FakeConnect(sock)
+        w, acc, stub, dms = bridged(connect=conn)  # start() isn't called: no tick, no poll
+        conv = stub.conv_between("dora", "tfx")
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        await until(lambda: t.id in dms.live, "the socket up")
+        await looked(dms)
+        ct.take()
+        ((url, kw),) = conn.calls
+        assert url == (f"ws://127.0.0.1:8086/ws/events?channels=notifications.user."
+                       f"{stub.uid('tfx')}&ticket=wst_1")
+        assert kw["additional_headers"] == {"X-Forwarded-For": "10.0.0.7"} and kw["proxy"] is None
+        stub.write(conv, "dora", "over the socket", "2026-12-13T09:00:00")
+        sock.push(note(stub.uid("tfx"), conv["id"]))
+        await settle()
+        await looked(dms)
+        assert ct.take() == ["$To: tfx From: dora $<dora> over the socket|"]
+        # the login's address on everything it asked: its ticket, its looks
+        mine = [r for r in stub.requests if r.url.path.startswith(("/ws/", "/social/dm"))]
+        assert mine and all(r.headers.get("x-forwarded-for") == "10.0.0.7" for r in mine)
+        assert "authorization" not in {k.lower() for k in kw["additional_headers"]}
+    asyncio.run(go())
+
+
+def test_a_notification_before_its_commit_is_looked_at_again():
+    async def go():
+        sock = FakeSocket()
+        w, acc, stub, dms = bridged(connect=FakeConnect(sock))
+        conv = stub.conv_between("dora", "tfx")
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        await until(lambda: t.id in dms.live, "the socket up")
+        await looked(dms)
+        ct.take()
+        # TX.WTF notifies before it commits: the first look finds nothing new
+        mid = stub.write(conv, "dora", "committed late", "2026-12-13T09:05:00")
+        stub.hidden.add(mid)
+        dms.fake_clock.on_sleep = stub.hidden.clear
+        sock.push(note(stub.uid("tfx"), conv["id"]))
+        await until(lambda: dms.fake_clock.waits, "the retry's wait")
+        await settle()
+        assert dms.fake_clock.waits[0] == 0.5
+        assert ct.take() == ["$To: tfx From: dora $<dora> committed late|"]
+    asyncio.run(go())
+
+
+def test_after_a_drop_the_socket_comes_back_and_a_look_catches_up():
+    async def go():
+        first, second = FakeSocket(), FakeSocket()
+        conn = FakeConnect(first, second)
+        w, acc, stub, dms = bridged(connect=conn)
+        conv = stub.conv_between("dora", "tfx")
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        await until(lambda: t.id in dms.live, "the socket up")
+        await looked(dms)
+        ct.take()
+        # a message while it's down, with no notification heard
+        stub.write(conv, "dora", "while it was down", "2026-12-13T09:10:00")
+        first.drop()
+        await until(lambda: len(conn.calls) == 2 and t.id in dms.live, "the socket up again")
+        await looked(dms)
+        await settle()
+        assert ct.take() == ["$To: tfx From: dora $<dora> while it was down|"]
+        assert dms.fake_clock.waits == [1.0]
+        assert conn.calls[1][0].endswith("&ticket=wst_2")  # a fresh ticket: each is single use
+    asyncio.run(go())
+
+
+def test_a_refused_connect_waits_its_retry_after_then_backs_off():
+    async def go():
+        conn = FakeConnect(Refused(429), Refused(503), FakeSocket())
+        w, acc, stub, dms = bridged(connect=conn)
+        stub.ticket_busy = [3]  # the first ticket: a 429 with Retry-After: 3
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        await until(lambda: t.id in dms.live, "the socket up")
+        # 3 s (its Retry-After), then 2 and 4 (a 429 with none, a 503), doubling from 1
+        assert dms.fake_clock.waits == [3.0, 2.0, 4.0]
+        assert len(conn.calls) == 3
+    asyncio.run(go())
+
+
+def test_a_burst_of_notifications_is_a_couple_of_looks_and_every_message_arrives():
+    async def go():
+        sock = FakeSocket()
+        w, acc, stub, dms = bridged(connect=FakeConnect(sock))
+        conv = stub.conv_between("dora", "tfx")
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        await until(lambda: t.id in dms.live, "the socket up")
+        await looked(dms)
+        ct.take()
+        lists = lambda: sum(1 for r in stub.requests  # noqa: E731
+                            if r.url.path == "/social/dm/conversations" and r.method == "GET")
+        before = lists()
+        # 70 DMs in one conversation, and a notification for each: more than a page (50)
+        for i in range(70):
+            stub.write(conv, "dora", f"m{i}", "2026-12-13T10:%02d:%02d" % (i // 60, i % 60))
+            sock.push(note(stub.uid("tfx"), conv["id"]))
+        await until(lambda: not dms.waking, "the passes done")
+        await looked(dms)
+        await settle()
+        assert ct.take() == [f"$To: tfx From: dora $<dora> m{i}|" for i in range(70)]
+        assert lists() - before <= 2
+    asyncio.run(go())
+
+
+def test_a_socket_closed_at_once_backs_off_as_a_refusal():
+    async def go():
+        flaps = []
+        for _ in range(8):
+            f = FakeSocket()
+            f.drop()  # TX.WTF accepts it, then closes it at once
+            flaps.append(f)
+        conn = FakeConnect(*flaps)
+        w, acc, stub, dms = bridged(connect=conn)
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        await until(lambda: len(conn.calls) == 9, "the ninth connect")
+        assert dms.fake_clock.waits[:8] == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 60.0, 60.0]
+    asyncio.run(go())
+
+
+def test_a_conversation_the_first_look_didnt_list_keeps_its_older_messages_back():
+    async def go():
+        w, acc, stub, dms = bridged()
+        # one beyond the list's first 50 at the first look, with a message from before it
+        later = stub.conv_between("mary", "tfx")
+        stub.write(later, "mary", "from before", "2026-12-13T08:30:00")
+        stub.unlisted.add(later["id"])
+        listed = stub.conv_between("dora", "tfx")
+        stub.write(listed, "dora", "listed", "2026-12-13T09:00:00")
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        await looked(dms)
+        assert dms.floor[t.key] == listed["messages"][-1]["id"]  # the newest DM id then
+        ct.take()
+        stub.unlisted.clear()
+        stub.write(later, "mary", "from now", "2026-12-13T09:30:00")
+        assert await dms.look(t) == 1
+        assert ct.take() == ["$To: tfx From: mary $<mary> from now|"]
+    asyncio.run(go())
+
+
+def test_new_is_by_id_whatever_the_times_text_sorts_as():
+    async def go():
+        w, acc, stub, dms = bridged()
+        conv = stub.conv_between("dora", "tfx")
+        stub.write(conv, "dora", "first", "2026-12-13T10:00:00")
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        await looked(dms)
+        ct.take()
+        # the same second as the last message's time, written as it was
+        stub.write(conv, "tfx", "mine", "2026-12-13T10:00:01")
+        stub.write(conv, "dora", "same second", "2026-12-13T10:00:01")
+        assert await dms.look(t) == 1
+        assert ct.take() == ["$To: tfx From: dora $<dora> same second|"]
+        # after one with a fraction, one without, and one with an offset: each sorts before it
+        stub.write(conv, "dora", "with a fraction", "2026-12-13T10:00:02.500000")
+        assert await dms.look(t) == 1
+        stub.write(conv, "dora", "no fraction", "2026-12-13T10:00:02")
+        assert await dms.look(t) == 1
+        stub.write(conv, "dora", "an offset", "2026-12-13T10:00:02+00:00")
+        assert await dms.look(t) == 1
+        assert ct.take() == ["$To: tfx From: dora $<dora> with a fraction|",
+                             "$To: tfx From: dora $<dora> no fraction|",
+                             "$To: tfx From: dora $<dora> an offset|"]
+        assert await dms.look(t) == 0
+    asyncio.run(go())
+
+
+def test_with_the_socket_up_the_tick_looks_once_a_minute_and_a_4001_stops_it():
+    async def go():
+        sock = FakeSocket()
+        conn = FakeConnect(sock)
+        w, acc, stub, dms = bridged(connect=conn)
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        await until(lambda: t.id in dms.live, "the socket up")
+        await looked(dms)
+        assert not dms.due(t)  # it was just looked at (its connect's catch-up)
+        dms.fake_clock.t += 61
+        assert dms.due(t)
+        sock.drop(4001)  # its session revoked: no reconnect, and the tick polls again
+        await until(lambda: t.id not in dms.sockets, "the socket stopped")
+        assert len(conn.calls) == 1 and dms.due(t)
+        # a login with no socket (none here) is due at every tick
+        w2, acc2, stub2, dms2 = bridged()
+        t2, ct2 = await login(w2, "tfx", "tx-pw-1")
+        await looked(dms2)
+        assert dms2.connect is None and not dms2.sockets and dms2.due(t2)
+        w2.hub.close(t2, "bye")
+        # leaving closes the socket
+        sock3 = FakeSocket()
+        w3, acc3, stub3, dms3 = bridged(connect=FakeConnect(sock3))
+        t3, ct3 = await login(w3, "tfx", "tx-pw-1")
+        await until(lambda: t3.id in dms3.live, "the socket up")
+        task = dms3.sockets[t3.id]
+        w3.hub.close(t3, "bye")
+        await until(lambda: task.done(), "the socket closed")
+        assert not dms3.sockets and t3.id not in dms3.live
+    asyncio.run(go())
 
 
 def test_a_pm_between_two_logins_is_their_conversation_and_reaches_the_other_once():

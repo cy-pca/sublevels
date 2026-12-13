@@ -443,7 +443,7 @@ units:
         bind: '(string.join (list (if (or (is-null (state-get "{session}.host")) (= (state-get "{session}.host") "")) "Sign in for your direct messages." (string.join (list "Sign in to " (state-get "{session}.host") " for your direct messages there.") "")) (if (= (state-get "dms.nmdc_off") "1") "" " NMDC users'' private messages are here either way.")) "")'
         visible_when: (!= (state-get "{session}.state") "in")
       # NMDC users' private messages need the room and chat verbs on this relay, which an older
-      # libcvc lacks: the app then doesn't mount dm_nmdc.ari (app.ari's dms.nmdc_off)
+      # libcvc lacks: dm_nmdc.ari then calls none of them and sets dms.nmdc_off
       - text: "NMDC users' private messages need a newer libcvc than this app runs on. Until then, NMDC users who write to you are told you can't receive them yet."
         visible_when: (= (state-get "dms.nmdc_off") "1")
       - type: group

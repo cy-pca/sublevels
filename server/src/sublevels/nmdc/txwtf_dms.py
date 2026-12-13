@@ -16,12 +16,36 @@ it acts with it here as that user, through TX.WTF's own HTTP API:
   accounts' re-check would.
   TX.WTF away (no answer, or a 5xx), it goes to an online recipient as before DM3, unkept. An app
   user reads it in the app's Messages (DM1), which reads TX.WTF.
-- **In.** Every ``POLL`` seconds each such login's conversations are read (``GET
-  /social/dm/conversations``); one whose last message moved has its new messages, from anyone
-  but the user, sent to the NMDC client as ``$To:`` from the sender's name as the hub lists them
-  (an online user's nick, a relay client's name), else their TX.WTF username. The first look,
-  at the login (``opened``), takes the conversations as they are: what came while the user was
-  away is in the app, and what comes after the login reaches them.
+- **In.** A look reads the login's conversations (``GET /social/dm/conversations``); one whose
+  ``last_message_at`` moved has its new messages, from anyone but the user, sent to the NMDC
+  client as ``$To:`` from the sender's name as the hub lists them (an online user's nick, a
+  relay client's name), else their TX.WTF username. New is by id, never by time: TX.WTF's DM ids
+  increase (one table for every conversation), so each conversation keeps the highest id handed
+  on or seen (``marks``), and ``last_message_at`` only says that something changed (its text
+  isn't ordered: a time with no fraction, or with "+00:00", sorts before one with). The first
+  look, at the login (``opened``), takes the conversations as they are: its ``floor`` is the
+  newest DM id then (one message read, of the most recent plain conversation, which TX.WTF lists
+  first), and every conversation, one it didn't list (beyond the first 50) included, starts
+  from it. What came while the user was away is in the app, and what comes after the login
+  reaches them.
+- **When to look (DM3b).** Each login holds an event socket (``/ws/events``, its channel
+  ``notifications.user.<id>``, a single-use ``POST /ws/ticket`` per connect), where TX.WTF
+  notifies every new DM to its recipient. A DM's notification is a look now, and again after
+  ``RETRY`` when its conversation hadn't moved: TX.WTF sends the notification before it commits
+  the message. A login has one such pass at a time: notifications during one make one more pass
+  after it, so a burst of DMs is a couple of looks, not one each on the recipient's budget. A
+  look reads a conversation's new messages ``PAGE`` at a time, back to the last it read (at most
+  ``PAGES`` pages). A login whose socket is up is also looked at every ``FALLBACK`` seconds, and
+  once after each connect, for what came while it was down; one without (no ``websockets``
+  here, or the socket down) every ``POLL`` seconds, as before. Connects are ``STAGGER`` apart,
+  since TX.WTF limits handshakes per address, and a refused one (a 429: its ``Retry-After``, else
+  doubling to ``BACKOFF_MAX``) waits, as does one closed within ``UP_MIN`` seconds of opening (a
+  flapping socket). A close for the session's end (4001) stops the socket: the accounts'
+  re-check closes the login.
+- **Whose address.** Every call for a login (its DM calls, its ticket, its socket's handshake)
+  carries the login's own address in ``X-Forwarded-For``, as its login did: TX.WTF trusts it
+  from loopback and private addresses and charges each login's requests to its own address, not
+  all of them to the hub's (CLIENT_DMS's known limit, #208).
 - **A reply goes to whoever wrote.** Each name a ``From:`` showed is kept per login (``shown``)
   with the TX.WTF user behind it, and a ``$To:`` to that name goes to that user first. A
   username that isn't a nick as it is (``nick_safe``) is shown changed, and someone else on the
@@ -44,6 +68,7 @@ token is never logged.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from collections import OrderedDict
@@ -56,7 +81,13 @@ from .hub import nick_key
 
 log = logging.getLogger("sublevels.txwtf_dms")
 
-POLL = 5.0  # seconds between the looks at each login's conversations
+POLL = 5.0  # seconds between the looks at each login's conversations, with no event socket up
+FALLBACK = 60.0  # ... and with one up
+RETRY = (0.5, 2.0)  # a DM's notification looked at again, after these, while it hadn't moved
+STAGGER = 0.5  # seconds between two logins' socket connects
+BACKOFF_MAX = 60.0  # the longest wait before a socket connects again
+UP_MIN = 10.0  # seconds a socket stays open to count as having been up (else it backs off)
+PAGE, PAGES = 50, 4  # a conversation's new messages read 50 at a time, at most 200 a look
 KEEP = 4096  # posted message ids kept, and names known
 SHOWN = 256  # names a login was shown in a From:, kept per login
 TIMEOUT = 5.0
@@ -67,6 +98,31 @@ def _json(r) -> Any:
         return r.json()
     except ValueError:
         return {}
+
+
+def _ws_connect():
+    """websockets' client connect, or None when this Python has no websockets."""
+    try:
+        from websockets.asyncio.client import connect
+    except ImportError:
+        return None
+    return connect
+
+
+def _retry_after(r) -> float:
+    """A 429's ``Retry-After`` in seconds (at most BACKOFF_MAX), or 0 for none."""
+    try:
+        return min(max(float(r.headers.get("retry-after", "")), 0.0), BACKOFF_MAX)
+    except (ValueError, AttributeError, TypeError):
+        return 0.0
+
+
+def _int(v) -> int:
+    """A DM id as a number, 0 for none."""
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _detail(r) -> str:
@@ -80,11 +136,27 @@ class TxwtfDms:
     """The bridge for ``hub`` (nmdc.Hub) over ``accounts`` (txwtf_accounts.TxwtfAccounts: its
     base URL, transport and host)."""
 
-    def __init__(self, hub, accounts, *, poll: float = POLL, clock=time.monotonic):
+    def __init__(self, hub, accounts, *, poll: float = POLL, clock=time.monotonic,
+                 sleep=asyncio.sleep, connect: Any = "websockets"):
         self.hub = hub
         self.accounts = accounts
         self.poll = poll
         self.clock = clock
+        self.sleep = sleep
+        # the event sockets' connect (websockets', by default), or None: no sockets, every look a
+        # poll's
+        self.connect = _ws_connect() if connect == "websockets" else connect
+        self.sockets: dict[int, asyncio.Task] = {}  # session id -> its event socket's task
+        self.live: set[int] = set()  # sessions (by id) whose socket is up
+        self.looked_at: dict[int, float] = {}  # session id -> when its last look began
+        self.look_locks: dict[int, asyncio.Lock] = {}  # session id -> one look at a time
+        self.next_connect = 0.0  # when the next socket may connect (STAGGER)
+        # session id -> the conversations notified since its wake-up pass began: one at a time
+        self.waking: dict[int, set[str]] = {}
+        # session key -> the newest DM id when its first look ran: older is what came while away
+        self.floor: dict[str, int] = {}
+        # session key -> conversation id -> the highest DM id handed on or seen in it
+        self.marks: dict[str, dict[str, int]] = {}
         self.posted: OrderedDict[str, None] = OrderedDict()  # message ids the hub posted
         self.names: OrderedDict[str, str] = OrderedDict()  # TX.WTF user id -> username
         self.seen: dict[str, dict[str, str]] = {}  # session key -> conversation id -> last message at
@@ -105,6 +177,16 @@ class TxwtfDms:
         """``s``'s TX.WTF session (a Grant), or None."""
         g = getattr(s, "grant", None)
         return g if g is not None and getattr(g, "token", "") and getattr(g, "user_id", "") else None
+
+    @staticmethod
+    def _headers(s, g) -> dict:
+        """``g``'s session header for a call of login ``s``'s, with its own address in
+        ``X-Forwarded-For`` (the module's "Whose address")."""
+        h = {"Authorization": f"Bearer {g.token}"}
+        ip = getattr(s, "ip", "")
+        if ip:
+            h["X-Forwarded-For"] = ip
+        return h
 
     def _current(self, s) -> bool:
         """Whether ``s`` is still the hub's session for its nick (it hasn't left)."""
@@ -180,7 +262,8 @@ class TxwtfDms:
             g = self.grant(s)
             if g is None:
                 return
-            status, got, uid = await self._post(g, self.account_of(k, s), target, unescape(body))
+            status, got, uid = await self._post(s, g, self.account_of(k, s), target,
+                                                unescape(body))
             u, p = self._on_hub(k, uid)  # the recipient here, only if it's that account
             if status == 200:
                 self.hub.counters.add("pm_txwtf")
@@ -227,7 +310,7 @@ class TxwtfDms:
         (``GET /user/``). One that ended closes the login the same way (txwtf_accounts.end)."""
         self.hub.counters.drop("pm_txwtf_session")
         check = getattr(self.accounts, "still_valid", None)
-        valid = await check(g) if check is not None else None
+        valid = await check(g, getattr(s, "ip", "")) if check is not None else None
         if valid:  # the session holds: TX.WTF refused this one
             self.hub.bot_pm(s, f"Message to {target} not sent: {why or self._refused()}.")
         elif valid is False and self._current(s) and hasattr(self.accounts, "end"):
@@ -237,11 +320,11 @@ class TxwtfDms:
             self.hub.bot_pm(s, f"Message to {target} not sent: your session{self._on()} ended. "
                                "Reconnect to sign in again.")
 
-    async def _post(self, g, uid: str, target: str, content: str) -> tuple[int, str, str]:
+    async def _post(self, s, g, uid: str, target: str, content: str) -> tuple[int, str, str]:
         """(status, why, the user id) of posting ``content`` to user ``uid`` (or ``target`` by
-        username), as ``g``'s user. 200 once TX.WTF took it."""
+        username), as login ``s``'s user (``g``). 200 once TX.WTF took it."""
         base = self.accounts.base
-        h = {"Authorization": f"Bearer {g.token}"}
+        h = self._headers(s, g)
         try:
             async with self._client() as c:
                 if not uid:
@@ -278,37 +361,188 @@ class TxwtfDms:
     # -- in ----------------------------------------------------------------------------------------
 
     def start(self) -> None:
-        """Look at the logins' conversations every ``poll`` seconds."""
+        """Look at the logins' conversations: every ``poll`` seconds without an event socket up,
+        every ``FALLBACK`` with one (the module's "When to look")."""
         def tick():
             self.timer = self.hub.call_later(self.poll, tick)
             for s in list(self.hub.users.values()):
-                if s.online:
+                if s.online and self.due(s):
                     self._begin(s)
         self.timer = self.hub.call_later(self.poll, tick)
 
+    def due(self, s) -> bool:
+        """Whether the tick looks at ``s`` now: always without its socket up, else once
+        ``FALLBACK`` seconds have passed since its last look."""
+        if s.id not in self.live:
+            return True
+        return self.clock() - self.looked_at.get(s.id, 0.0) >= FALLBACK
+
     def opened(self, s) -> None:
         """``s`` is online with its TX.WTF session: its first look now, which takes its
-        conversations as they are. At the next tick instead, up to ``poll`` seconds later, it would
-        take a message that came after the login as one that was already there."""
+        conversations as they are (at the next tick instead, up to ``poll`` seconds later, it
+        would take a message that came after the login as one that was already there), and its
+        event socket."""
         self._begin(s)
+        if self.connect is not None and self.grant(s) is not None and s.id not in self.sockets:
+            t = self._spawn(self._listen(s))
+            if t is not None:
+                self.sockets[s.id] = t
 
     def _begin(self, s) -> None:
         if self.grant(s) is not None and s.id not in self.polling:
             self.polling.add(s.id)
+            self.looked_at[s.id] = self.clock()
             if not self._spawn(self._look(s)):
                 self.polling.discard(s.id)  # no loop to run it: not under way
 
     def closed(self, s) -> None:
-        """``s`` left: nothing of its is kept."""
-        for d in (self.seen, self.said, self.shown, self.locks):
+        """``s`` left: nothing of its is kept, and its socket closes."""
+        for d in (self.seen, self.said, self.shown, self.locks, self.floor, self.marks):
             d.pop(s.key, None)
-        self.failing.pop(s.id, None)
+        for d in (self.failing, self.looked_at, self.look_locks, self.waking):
+            d.pop(s.id, None)
+        self.live.discard(s.id)
+        t = self.sockets.pop(s.id, None)
+        if t is not None:
+            t.cancel()
 
     async def _look(self, s) -> None:
         try:
-            await self.look(s)
+            async with self.look_locks.setdefault(s.id, asyncio.Lock()):
+                await self.look(s)
         finally:
             self.polling.discard(s.id)
+
+    # -- the event socket (DM3b) ---------------------------------------------------------------
+
+    async def _listen(self, s) -> None:
+        """``s``'s event socket, for as long as it's the hub's session with a TX.WTF session: up
+        again after a drop or a refusal (the module's "When to look")."""
+        backoff = 1.0
+        try:
+            while self._current(s) and self.grant(s) is not None:
+                await self._turn()
+                g = self.grant(s)
+                if g is None or not self._current(s):
+                    break
+                wait, ended = await self._connect_once(s, g)
+                if ended:
+                    break
+                if wait is None:  # it was up, then dropped: soon, and from the start again
+                    wait, backoff = 1.0, 1.0
+                else:
+                    wait = wait or backoff
+                    backoff = min(backoff * 2, BACKOFF_MAX)
+                await self.sleep(wait)
+        finally:
+            self.live.discard(s.id)
+            if self.sockets.get(s.id) is asyncio.current_task():
+                self.sockets.pop(s.id, None)
+
+    async def _connect_once(self, s, g) -> tuple[float | None, bool]:
+        """One connect of ``s``'s socket, read until it closes: (None, False) after it was up
+        ``UP_MIN`` seconds or more; (a wait, False) when refused, or closed sooner (a 429's
+        Retry-After, else 0: the backoff's); (_, True) when its session ended (a 401, a 4001
+        close), when the socket stops for good."""
+        base = self.accounts.base
+        h = self._headers(s, g)
+        try:
+            async with self._client() as c:
+                r = await c.post(f"{base}/ws/ticket", headers=h)
+            self._answer(s, "its event ticket", r.status_code)
+            if r.status_code == 401:
+                return 0.0, True
+            if r.status_code != 200:
+                return (_retry_after(r) if r.status_code == 429 else 0.0), False
+            ticket = str(_json(r).get("ticket") or "")
+            url = (base.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
+                   + f"/ws/events?channels=notifications.user.{quote(g.user_id, safe='')}"
+                   + f"&ticket={quote(ticket, safe='')}")
+            xff = {k: v for k, v in h.items() if k == "X-Forwarded-For"}
+            async with self.connect(url, additional_headers=xff, open_timeout=TIMEOUT,
+                                    proxy=None) as ws:
+                if not self._current(s):
+                    return 0.0, True
+                opened = self.clock()
+                self.live.add(s.id)
+                log.info("txwtf dms: %s's event socket is up", s.nick)  # app.sh waits for it
+                self._begin(s)  # what came before it was up, or while it was down
+                async for raw in ws:
+                    self._event(s, g, raw)
+                ended = getattr(ws, "close_code", None) == 4001  # its session revoked or expired
+            # up for a while: again soon, the backoff from the start; closed at once (a flapping
+            # socket): the backoff's wait, as a refusal's
+            return (None if self.clock() - opened >= UP_MIN else 0.0), ended
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 - TX.WTF away, or the handshake refused: again
+            resp = getattr(e, "response", None)
+            status = getattr(resp, "status_code", 0) or 0
+            self._answer(s, "its event socket", status or 0)
+            if status == 429:
+                return _retry_after(resp), False
+            if not status:
+                log.info("txwtf dms: %s's event socket: %s", s.nick, type(e).__name__)
+            return 0.0, False
+        finally:
+            self.live.discard(s.id)
+
+    async def _turn(self) -> None:
+        """Wait for this socket's turn to connect, ``STAGGER`` after the last one's: a hub that
+        starts with many logins mustn't spend TX.WTF's per-address handshake budget at once."""
+        now = self.clock()
+        at = max(now, self.next_connect)
+        self.next_connect = at + STAGGER
+        if at > now:
+            await self.sleep(at - now)
+
+    def _event(self, s, g, raw) -> None:
+        """A message on ``s``'s socket: a new DM's notification is a look at its conversation."""
+        try:
+            m = json.loads(raw)
+        except (TypeError, ValueError):
+            return
+        d = m.get("data") if isinstance(m, dict) else None
+        if not isinstance(d, dict) or d.get("notification_type") != "direct_message":
+            return
+        if m.get("channel") not in (None, f"notifications.user.{g.user_id}"):
+            return
+        cid = str(d.get("related_id") or "")
+        pending = self.waking.get(s.id)
+        if pending is not None:  # a pass is pending or under way: it makes one more for these
+            pending.add(cid)
+            return
+        self.waking[s.id] = {cid}
+        if not self._spawn(self._woke(s)):
+            self.waking.pop(s.id, None)
+
+    async def _woke(self, s) -> None:
+        """New DMs for ``s``: one pass at a time over the conversations notified, however many
+        notifications came (a burst of DMs mustn't be a burst of looks on the recipient's
+        budget), and one more pass for those that came during it."""
+        try:
+            while self.waking.get(s.id):
+                cids, self.waking[s.id] = self.waking[s.id], set()
+                await self._wake_pass(s, cids)
+        finally:
+            self.waking.pop(s.id, None)
+
+    async def _wake_pass(self, s, cids: set[str]) -> None:
+        """A look now, and again after each of ``RETRY`` while one of ``cids`` hadn't moved (the
+        notification comes before the commit)."""
+        for delay in (0.0,) + RETRY:
+            if delay:
+                await self.sleep(delay)
+            if not self._current(s) or self.grant(s) is None:
+                return
+            before = {cid: self.seen.get(s.key, {}).get(cid) for cid in cids}
+            async with self.look_locks.setdefault(s.id, asyncio.Lock()):
+                self.looked_at[s.id] = self.clock()
+                await self.look(s)
+            seen = self.seen.get(s.key, {})
+            if all(not cid or (seen.get(cid) is not None and seen.get(cid) != before[cid])
+                   for cid in cids):
+                return
 
     async def look(self, s) -> int:
         """One look at ``s``'s conversations: their new messages to its NMDC client. How many.
@@ -319,7 +553,7 @@ class TxwtfDms:
         if g is None or not self._current(s):
             return 0  # it left: closed() dropped its state, which this mustn't make again
         base = self.accounts.base
-        h = {"Authorization": f"Bearer {g.token}"}
+        h = self._headers(s, g)
         sent = 0
         try:
             async with self._client() as c:
@@ -332,32 +566,55 @@ class TxwtfDms:
                          if conv.get("id") and not conv.get("is_group")]
                 seen = self.seen.get(s.key)
                 if seen is None:  # the first look: the conversations as they are
+                    floor = await self._newest(c, h, s, convs)
+                    if floor is None or not self._current(s):
+                        return 0  # not read: the next look is the first again
                     self.seen[s.key] = {str(conv["id"]): str(conv.get("last_message_at") or "")
                                         for conv in convs}
+                    self.floor[s.key], self.marks[s.key] = floor, {}
                     log.info("txwtf dms: %s's conversations taken as they are (%d)", s.nick,
                              len(convs))  # a line for each login: app.sh waits for it
                     return 0
+                marks = self.marks.setdefault(s.key, {})
                 for conv in convs:
                     cid = str(conv["id"])
                     lm = str(conv.get("last_message_at") or "")
-                    was = seen.get(cid)
-                    if not lm or was == lm:
+                    if not lm or seen.get(cid) == lm:
                         continue
-                    n = await self._news(c, h, s, g, conv, cid, was or "")
+                    mark = marks.get(cid, self.floor.get(s.key, 0))
+                    got = await self._news(c, h, s, g, conv, cid, mark)
                     if not self._current(s):
                         break
-                    if n is not None:
-                        seen[cid] = lm
+                    if got is not None:
+                        n, top = got
+                        seen[cid], marks[cid] = lm, max(mark, top)
                         sent += n
         except Exception as e:  # noqa: BLE001 - TX.WTF away: the next look
             log.info("txwtf dms: a look failed: %s", type(e).__name__)
         return sent
 
-    async def _news(self, c, h, s, g, conv: dict, cid: str, since: str) -> int | None:
-        """Conversation ``cid``'s messages after ``since``, from anyone but ``s``'s user, as
-        ``$To:``; an encrypted one's announced. None when they couldn't be read, or while the
-        hub's own post into it is under way (a message read may be that post, its id not kept
-        yet): the next look reads them again. Nothing is sent until all of them are in hand."""
+    async def _newest(self, c, h, s, convs: list) -> int | None:
+        """The newest DM id among ``convs`` (as TX.WTF lists them, the most recent first): the
+        first plain one's newest message's, 0 for none; None when it couldn't be read."""
+        first = next((cv for cv in convs
+                      if not cv.get("is_encrypted") and cv.get("last_message_at")), None)
+        if first is None:
+            return 0
+        r = await c.get(f"{self.accounts.base}/social/dm/conversations/{first['id']}/messages",
+                        headers=h, params={"limit": "1"})
+        self._answer(s, f"conversation {first['id']}", r.status_code)
+        if r.status_code != 200:
+            return None
+        page = _json(r) if isinstance(_json(r), list) else []
+        return max((_int(m.get("id")) for m in page), default=0)
+
+    async def _news(self, c, h, s, g, conv: dict, cid: str,
+                    mark: int) -> tuple[int, int] | None:
+        """Conversation ``cid``'s messages above DM id ``mark``, from anyone but ``s``'s user, as
+        ``$To:``; an encrypted one's announced. (How many, the highest id seen), or None when they
+        couldn't be read, or while the hub's own post into it is under way (a message read may be
+        that post, its id not kept yet): the next look reads them again. Nothing is sent until all
+        of them are in hand."""
         base = self.accounts.base
         if conv.get("is_encrypted"):
             r = await c.get(f"{base}/e2ee/dm/conversations/{cid}/messages", headers=h,
@@ -374,17 +631,29 @@ class TxwtfDms:
                     return None
                 self._show(s, who, sid)
                 self.hub.bot_pm(s, f"{who} wrote to you, end-to-end encrypted: read it in the app.")
-                return 1
-            return 0
-        r = await c.get(f"{base}/social/dm/conversations/{cid}/messages", headers=h,
-                        params={"limit": "20"})
-        self._answer(s, f"conversation {cid}", r.status_code)
-        if r.status_code != 200 or cid in self.inflight:
+                return 1, mark
+            return 0, mark
+        msgs: list = []  # newest first, as TX.WTF lists them, PAGE at a time back to `mark`
+        params = {"limit": str(PAGE)}
+        for _ in range(PAGES):
+            r = await c.get(f"{base}/social/dm/conversations/{cid}/messages", headers=h,
+                            params=params)
+            self._answer(s, f"conversation {cid}", r.status_code)
+            if r.status_code != 200:
+                return None
+            page = _json(r) if isinstance(_json(r), list) else []
+            msgs.extend(page)
+            if len(page) < PAGE or any(_int(m.get("id")) <= mark for m in page) \
+                    or not page[-1].get("id"):
+                break
+            params = {"limit": str(PAGE), "before_id": str(page[-1]["id"])}
+        if cid in self.inflight:
             return None
         new = []
-        for m in reversed(_json(r) if isinstance(_json(r), list) else []):
+        top = max((_int(m.get("id")) for m in msgs), default=0)
+        for m in reversed(msgs):
             mid, sid = str(m.get("id") or ""), str(m.get("sender_id") or "")
-            if str(m.get("created_at") or "") <= since or sid == g.user_id or mid in self.posted:
+            if _int(mid) <= mark or sid == g.user_id or mid in self.posted:
                 continue
             if m.get("is_locked"):
                 continue  # a paid message, unlocked in the app only
@@ -395,7 +664,7 @@ class TxwtfDms:
             self._show(s, who, sid)
             self.hub.send(s, f"$To: {s.nick} From: {who} $<{who}> {escape(text)}|")
             self.hub.counters.add("pm_from_txwtf")
-        return len(new)
+        return len(new), top
 
     def _answer(self, s, what: str, status: int) -> None:
         """A look's answer from TX.WTF: one that isn't a 200 is logged when it changes for ``s``
@@ -457,12 +726,13 @@ class TxwtfDms:
         import httpx
         return httpx.AsyncClient(timeout=TIMEOUT, transport=self.accounts.transport)
 
-    def _spawn(self, coro) -> bool:
+    def _spawn(self, coro):
+        """``coro`` as a task on the running loop (kept until it's done), or None with no loop."""
         try:
             t = asyncio.get_running_loop().create_task(coro)
         except RuntimeError:
             coro.close()
-            return False
+            return None
         self.tasks.add(t)
         t.add_done_callback(self.tasks.discard)
-        return True
+        return t
