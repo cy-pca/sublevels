@@ -114,6 +114,18 @@ built (P2 §2).
     - the app's Messages tab holds the signed-in user's TX.WTF DMs (below), and NMDC private
       messages aren't in it yet;
     - main chat works both ways as before.
+  - **Built in DM2 (2026-12-11), for the libcvc release that carries #1807:**
+    - The app joins the room on its own relay (`room-join`) and says so in `sublevels.hello`
+      (its third argument, `reads`: "dm"). The hub then routes an NMDC user's PM to that
+      connection as a room DM through the bridge, and only to it. It is kept for the relay
+      record's one open connection: two open, or a newer one since, and the bot answers as
+      before. A connection that never said so (an older app, nicotina, a plain document) also
+      keeps the bot's answer.
+    - The app writes to an NMDC user by room DM to their bridged pid (`_nmdc_<escaped nick>`,
+      from the room's bridged roster). The hub writes the `$To:` from the app user's name as NMDC
+      lists it (its relay name), as before.
+    - An NMDC user's row in the hub's published users carries `via: "nmdc"`, so the app's Message
+      writes to them this way, guests included.
 - **One set of DMs** (D21's C-D5, docs/CALLS.md §4; docs/CLIENT_DMS.md). TX.WTF's conversations are
   the store of every private conversation, and the room DMs above are a way into them, not a
   second store:
@@ -122,9 +134,10 @@ built (P2 §2).
     Message. That id is visible to every relay client, so it ties a signed-in user's row (even a
     guest-named one) to their TX.WTF account. A relay row has it only from a verified device's
     single connection (docs/CLIENT_DMS.md). NMDC users aren't in them yet.
-  - **DM2:** the room DMs above, once a libcvc release carries #1805 and #1807, in the same
-    Messages list, marked as NMDC users; the hub routes an NMDC user's PM to `sublevels` and
-    `nicotina` participants too, not only `cyprty`. History stays in the app until DM3.
+  - **DM2 (built; on with a libcvc that carries #1805 and #1807, off before):** the room DMs
+    above, in the same Messages list, marked as NMDC users, guests included. The hub routes an
+    NMDC user's PM as a room DM to an app connection that said it reads them (above), as to a
+    `cyprty` one. The history is the relay's, in memory, until DM3.
   - **DM3a (built):** for an NMDC user logged in with their TX.WTF password, a `$To:` to a TX.WTF
     account goes into their TX.WTF conversation (an online NMDC recipient gets it once TX.WTF has
     taken it, so TX.WTF's blocks hold), and new messages there come to their DC client as `$To:`

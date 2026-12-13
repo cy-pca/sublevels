@@ -165,15 +165,18 @@ def register(service: Service) -> list[str]:
 
     @export(name=HELLO, clients=True, timeout=5)
     @with_link
-    async def hello(ctx, label, version="", *_):
+    async def hello(ctx, label, version="", reads="", *_):
         """Which client this is (``sublevels``, ``nicotina``, ``cyprty`` or ``ariadne``) and its
         version, for its label in the NMDC user list (D18, P2 §5), kept by the caller's own name
-        as the hub knows it (Hub.declare). Any further arguments are ignored: a caller can't say
+        as the hub knows it (Hub.declare). ``reads``: what it reads, comma-separated: "dm" for
+        room DMs (DM2), so NMDC users' private messages reach it (Hub.note_reader, by the
+        caller's own record, ctx.client). Any further arguments are ignored: a caller can't say
         which entry is its own (transfix/libcvc#1657). Informational."""
         if service.hub is None:
             return {"ok": False, "error": "no hub"}
         p = await acting(service, ctx)
         service.hub.note_client(getattr(ctx, "client", None), p)
+        service.hub.note_reader(getattr(ctx, "client", None), str(reads or ""))
         return service.hub.declare(p, str(label or ""), str(version or ""))
 
     @export(name=LINK[0], clients=True, timeout=5)

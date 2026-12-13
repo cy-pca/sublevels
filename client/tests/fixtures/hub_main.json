@@ -34,7 +34,7 @@
  "share_total": "5.0 GiB",
  "topic": "the example topic",
  "users": {
-  "count": 3,
+  "count": 4,
   "list": {
    "u1": {
     "client": "EiskaltDC++",
@@ -67,7 +67,7 @@
     "share": 1048576
    }
   },
-  "names": "@mod\nalice\nbob",
+  "names": "@mod\nalice\nbob\ncarol",
   "rows": [
    {
     "client": "sublevels",
@@ -103,7 +103,8 @@
     "software": "test 1.0",
     "tag": "<test V:1.0,M:A,H:1/0/0,S:3>",
     "tls": "",
-    "version": "1.0"
+    "version": "1.0",
+    "via": "nmdc"
    },
    {
     "account": "5",
@@ -122,7 +123,8 @@
     "software": "EiskaltDC++ 2.6.4",
     "tag": "<EiskaltDC++ V:2.6.4,M:A,H:1/0/2,S:5>",
     "tls": "",
-    "version": "2.6.4"
+    "version": "2.6.4",
+    "via": "nmdc"
    },
    {
     "client": "AirDC++",
@@ -140,7 +142,27 @@
     "software": "AirDC++ 4.21",
     "tag": "<AirDC++ V:4.21,M:P,H:0/1/0,S:3,O:2>",
     "tls": "",
-    "version": "4.21"
+    "version": "4.21",
+    "via": "nmdc"
+   },
+   {
+    "account": "8",
+    "client": "sublevels",
+    "connection": "Ariadne",
+    "country": "",
+    "description": "[sublevels]",
+    "email": "",
+    "hubs": "1/0/0",
+    "mode": "P",
+    "nick": "carol",
+    "op": "",
+    "share": "0 B",
+    "share_exact": "0",
+    "slots": "0",
+    "software": "sublevels 0.3.13",
+    "tag": "<sublevels V:0.3.13,M:A,H:1/0/0,S:0>",
+    "tls": "",
+    "version": "0.3.13"
    }
   ]
  }

@@ -1,8 +1,8 @@
 # DMs in the hub app (DM1 to DM4)
 
-Status: AGREED (Joe, 2026-12-11). DM1 BUILT (2026-12-11, its "As built" in §2). DM2 built, waiting
-on a libcvc release (cy-pca/sublevels#199). DM3a BUILT (its "As built" in §2); the rest of DM3, and
-DM4, not started. Joe, 2026-12-10: "We need to support DMs in the sublevels client." The target is
+Status: AGREED (Joe, 2026-12-11). DM1 BUILT (2026-12-11, its "As built" in §2). DM2 BUILT, on with
+a libcvc that has the room and chat verbs on a relay, off before (its "As built" in §2). DM3a BUILT
+(its "As built" in §2); the rest of DM3, and DM4, not started. Joe, 2026-12-10: "We need to support DMs in the sublevels client." The target is
 D21's C-D5 ([CALLS.md](CALLS.md) §4): one set of DMs. In the sublevels and NMDC context, nicotina
 and TX.WTF DMs are the same conversations as sublevels DMs and NMDC private messages, and TX.WTF's
 conversations are the source of truth. This plan comes from a survey of cy-pca/sublevels main at
@@ -119,6 +119,53 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
    - The hub routes NMDC PMs to `sublevels` and `nicotina` participants through `bridge.dm_to`,
      not only `cyprty` (`hub.py` `_pm_participant`, `is_app_user`).
    - A stopgap: history lives in the relay's memory, as P3 §5 says, until DM3.
+   - **As built (2026-12-11), on with a libcvc that has the room and chat verbs.** It needs those
+     verbs on a `relay:` document (transfix/libcvc#1807, stacked on #1805). Built and tested
+     against a local build of #1807's head (8c6290004) beside arisrvx 4.0.14, which needs nothing
+     new.
+     - **Off before that** (Joe, 2026-12-13: "Dormant on 4.0.14"): the verbs are optional
+       requirements of `dm_nmdc.ari`. On libcvc 4.0.14 to 4.0.16 the app loads with a warning for
+       each, and `dm_nmdc.ari` touches none of them (`dn-able`, its `(has? ...)` guard). It sets
+       `dms.nmdc_off`, which Messages shows ("NMDC users' private messages need a newer libcvc
+       than this app runs on"), and no hello says the app reads room DMs. So the hub keeps telling
+       NMDC users that it can't receive them yet. It turns on by itself on a libcvc with the verbs;
+       sublevels' pins (CI's `LIBCVC`, `install.sh`, `ARIGL_WEB`) move to that release then.
+     - **The client:** `client/components/sublevels/dm_nmdc.ari`, a fragment the app loads (its
+       own `requires:`: a document with no relay has no room verbs, so `messages.ari`, which the
+       tests run alone, holds none). It links the app's `relay`, `conf` (the room the relay sends;
+       a mounted app sees it only through the link), `dms` and `ui`.
+       - It joins the hub's room on the app's own relay once that has joined (`room-join`: a post
+         needs a present participant), the room's name copied from the hub's mirror into
+         `dms.nroom_name` by `messages.ari`.
+       - On each push (`chat-rev`) it reads the direct conversations with bridged users
+         (`chat-conversations`, `chat-messages`) into the list's NMDC rows ("zed · NMDC", their
+         unread marks, "not on the hub" for one who left), which `messages.ari` puts after the
+         TX.WTF ones; Views › Messages counts both.
+       - The conversation shown is drawn and read; a message from them while Messages isn't
+         shown is a notification, when the app runs alone (as DM1's). The first look takes the
+         conversations as they are; one that starts later is new from its first message.
+       - **Guests too:** NMDC users' private messages need no TX.WTF, so the list shows signed
+         out, and only the TX.WTF rows wait for a sign-in.
+       - **Message** on an NMDC user's row (the hub's new `via: "nmdc"` on their rows) opens the
+         conversation with their bridged pid (from `room-roster ... "bridged"`), for anyone, once
+         the room is joined. An NMDC user whose row has a TX.WTF account (they logged in with its
+         password) gets the TX.WTF conversation instead while the app is signed in, since DM3a
+         bridges it to their DC client. Signed out, it's the room DM.
+     - **The hub:** an app connection says it reads room DMs in `sublevels.hello`'s new third
+       argument ("dm", once Messages has joined the room), kept for its record's one open
+       connection, as `account` is (`Hub.note_reader`). An NMDC user's PM to it is then a room
+       DM through the bridge (`bridge.dm_to`). An older app, nicotina or a plain document still
+       gets the bot's "can't receive private messages yet", so nothing is sent where it can't be
+       read. A reply to an app user who wrote first already went back through the bridge.
+     - **Not encrypted:** NMDC carries plaintext, and the relay keeps the history in memory (1000
+       messages a conversation), so a restart of the hub loses it until DM3.
+     - **Tested:**
+       - `client/tests/nmdc_dms.py` runs a hub with its bridge, an NMDC client (zed) and
+         `client/tests/messages_nmdc.ari`, from app.sh. zed's PM arrives as a room DM, the list
+         shows it unread, Message on zed's row opens it, and the reply reaches zed as `$To:`.
+       - In the launcher's shell (the hub app mounted beside nicotina's), a guest gets an NMDC
+         user's PM in Messages.
+       - The hub's routing has unit tests.
 3. **DM3: one set of DMs (C4)** (hub and TX.WTF).
    - The hub bridges `$To:` to and from the TX.WTF conversation between the same two identities:
      - NMDC account users through the session token the hub already holds for them;
@@ -226,8 +273,8 @@ first. DM2 follows the next libcvc release, and DM3 builds on both.
 
 ## 3. Questions
 
-- **Q1: NMDC PM history before DM3.** Proposed: relay memory only, as P3 §5 already says. The
-  alternative waits for DM3 and skips DM2's stopgap.
+- **Q1, decided (Joe, 2026-12-11: "continue with DM2"): relay memory only,** as P3 §5 already
+  says, as DM2's stopgap until DM3 (the alternative was to skip DM2 and wait for DM3).
 - **Q2, decided (Joe, 2026-12-11): refuse to encrypt.** TX.WTF refuses to encrypt a
   conversation that has a bridged (NMDC) member, and says why. The conversation stays readable on
   both sides.

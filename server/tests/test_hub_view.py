@@ -70,3 +70,18 @@ def test_rows_carry_the_dc_tag():
     assert (bot["client"], bot["version"], bot["software"]) == (
         "sublevels", __version__, f"sublevels {__version__}")
     assert all(isinstance(v, str) for r in rows.values() for v in r.values())
+
+
+def test_an_nmdc_users_row_says_so():
+    """DM2: the app writes to an NMDC user over room DMs, so an NMDC user's row has via "nmdc";
+    the bot's and a relay participant's have none."""
+    from sublevels.participants import Participant
+
+    tree = Tree()
+    w = World(HubConfig(), tree=tree)
+    w.login("alice")
+    w.hub.set_participants([Participant("visitor42", "ari_1", "sublevels")])
+    w.hub.publish()
+    rows = {r["nick"]: r for r in tree.values[w.hub.tree_path]["users"]["rows"]}
+    assert rows["alice"]["via"] == "nmdc"
+    assert "via" not in rows["visitor42"] and "via" not in rows[w.hub.config.bot_nick]
