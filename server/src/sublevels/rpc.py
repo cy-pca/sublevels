@@ -419,10 +419,11 @@ def register(service: Service) -> list[str]:
 
     @export(name=FILES[1], clients=True, timeout=10)
     @with_link
-    async def files_results(ctx, search_id=0):
-        """A search's file results so far, one row per TTH with every user who has it."""
+    async def files_results(ctx, search_id=0, since=None, limit=200):
+        """A search's file results, one row per TTH with every user who has it: all of them, or
+        with ``since`` (a cursor) only what changed after it (FU2c)."""
         from .dc import files
-        return files.results(service.hub, await acting(service, ctx), search_id)
+        return files.results(service.hub, await acting(service, ctx), search_id, since, limit)
 
     @export(name=FILES[2], clients=True, timeout=10)
     @with_link

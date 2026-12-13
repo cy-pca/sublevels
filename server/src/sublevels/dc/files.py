@@ -60,24 +60,45 @@ def search(hub, principal, query: str = "", type_: str = "any", size: int = 0,
     return {"ok": True, "id": sid}
 
 
-def results(hub, principal, search_id: int = 0) -> dict:
+RESULTS_LIMIT = 500  # rows a results call gives at most (FU2c)
+
+
+def results(hub, principal, search_id: int = 0, since=None, limit: int = 200) -> dict:
+    """A search's file results, one row per TTH with every user who has it (FU2c).
+
+    - Without SINCE (an older client): all of them, the most shared first, as ``results``.
+    - With SINCE, a cursor: only the rows changed after it, whole (upserts by TTH), the oldest
+      change first, at most LIMIT (500 at most), as ``rows``. ``seq`` is the cursor to ask with
+      next; ``more`` says the limit cut the answer; ``done`` that the search's window (the hub's
+      sr_window, 30 s) is over, so nothing more will come; ``reset`` that SINCE isn't this
+      search's (ahead of it), so the client starts again from these rows.
+    - ``expired``: the hub keeps no results for this id (pushed out by newer searches, kept past
+      10 minutes, or the hub restarted): search again.
+
+    Only the caller's own proxy's searches: ids are the hub's, from a random start each run, and a
+    proxy holds only its own account's."""
     p, why = _proxy(hub, principal)
     if p is None:
         return {"ok": False, "error": why}
     sid = int(search_id or p.search_id)
-    rows: dict[str, dict] = {}
-    for r in p.results_of(sid):
-        if r.is_dir or not r.tth:
-            continue
-        row = rows.get(r.tth)
-        if row is None:
-            row = rows[r.tth] = {"tth": r.tth, "name": r.path.rsplit("/", 1)[-1],
-                                 "path": r.path, "size": r.size, "sources": [], "free": 0}
-        if r.nick not in [s["nick"] for s in row["sources"]]:
-            row["sources"].append({"nick": r.nick, "free": r.free, "total": r.total})
-            row["free"] += r.free
-    out = sorted(rows.values(), key=lambda x: (-len(x["sources"]), -x["free"], x["name"]))
-    return {"ok": True, "id": sid, "results": out}
+    f = p.results_for(sid)
+    if since is None:  # the whole set, as before FU2c
+        rows = list(f.rows.values()) if f is not None else []
+        out = sorted(rows, key=lambda x: (-len(x["sources"]), -x["free"], x["name"]))
+        return {"ok": True, "id": sid, "results": out, "expired": f is None,
+                "seq": f.seq if f is not None else 0}
+    if f is None:
+        return {"ok": True, "id": sid, "rows": [], "seq": 0, "more": False, "done": True,
+                "expired": True, "reset": False}
+    try:
+        since, limit = int(since), max(1, min(RESULTS_LIMIT, int(limit or 200)))
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "since and limit are numbers"}
+    reset = since < 0 or since > f.seq
+    rows, cursor, more = f.since(0 if reset else since, limit)
+    done = p.manager.clock() - f.at > hub.limits.sr_window
+    return {"ok": True, "id": sid, "rows": rows, "seq": cursor, "more": more,
+            "done": done and not more, "expired": False, "reset": reset}
 
 
 MAX_ROOTS = 16

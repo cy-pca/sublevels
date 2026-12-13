@@ -465,6 +465,11 @@ functions: |
     (state-set "files.note" "")
     (state-set "files.search_id" (str (get-attr r "id")))
     (state-set "files.search_key" key)
+    ; FU2c: what changed since this cursor is all a poll brings; the rows so far, by file hash
+    (state-set "files.res_cursor" "0")
+    (state-set "files.res_items" "{}")
+    (state-set "files.search_expired" "")
+    (state-set-tree "files.search_again" (dict "q" q "tth" tth "label" label))
     (state-set "files.search_at" (str (time-now)))
     (state-set "files.search_until" (str (+ (time-now) 30.0)))
     (state-set "files.search_done" "")
@@ -485,12 +490,45 @@ functions: |
       (state-set k ""))
     (sl-files-hold "files.res" (list) "tth")
     #t)
+  ; The current search's results (FU2c): what changed since the cursor (files.res_cursor), whole
+  ; rows by file hash merged into files.res_items, then shown. An older hub, which takes no
+  ; cursor, gets its whole set asked for instead, from then on (files.res_legacy).
   (defun sl-files-poll ()
     (if (= (sl-files-text (state-get "files.search_id")) "") (return #f))
-    (set r (try (sl-files-call "sublevels.files.results" (list (int (state-get "files.search_id"))))
-             (catch (e) #f)))
+    (set id (int (state-get "files.search_id")))
+    (if (= (state-get "files.res_legacy") "1")
+      (begin
+        (set r (try (sl-files-call "sublevels.files.results" (list id)) (catch (e) #f)))
+        (if (or (not r) (not (get-attr r "ok"))) (return #f))
+        (return (sl-files-results (get-attr r "results")))) #f)
+    (set r (try (sl-files-call "sublevels.files.results" (list id (sl-files-int (state-get "files.res_cursor")) 500))
+             (catch (e) (begin (state-set "files.res_legacy" "1") #f))))
     (if (or (not r) (not (get-attr r "ok"))) (return #f))
-    (sl-files-results (get-attr r "results")))
+    (if (is-null (sl-files-of r "rows" nil))  ; a hub that answered the older way
+      (begin (state-set "files.res_legacy" "1") (return (sl-files-results (sl-files-of r "results" (list))))) #f)
+    (if (sl-files-of r "expired" #f)
+      (begin
+        (state-set "files.search_expired" "1")
+        (state-set "files.search_until" (str (time-now)))
+        (sl-files-search-status)
+        (return #f)) #f)
+    (set items (if (sl-files-of r "reset" #f) (dict) (sl-files-json (state-get "files.res_items") (dict))))
+    (for x (get-attr r "rows")
+      (set-attr x "n" (length (get-attr x "sources")))
+      (set-attr items (get-attr x "tth") x))
+    (state-set "files.res_items" (json-encode items))
+    (state-set "files.res_cursor" (str (get-attr r "seq")))
+    (if (sl-files-of r "more" #f) (state-set "files.next_poll" "0") #f)  ; the rest at the next tick
+    ; the most shared first, then the most free slots, then by name (as the hub sorted them)
+    (set rows (collections.sort-by (collections.sort-by (collections.sort-by
+                (collections.dict-values items) "name") "free" #t) "n" #t))
+    (sl-files-results rows))
+  (defun sl-files-search-again ()
+    (set a (sl-files-of (state-get "files.search_again") "q" nil))
+    (if (is-null a) (return #f))
+    (state-set "files.search_key" "")
+    (sl-files-search-run (state-get "files.search_again.q") (state-get "files.search_again.tth")
+                         (state-get "files.search_again.label")))
   ; A search's results as the hub gives them (one per file hash, with every user who has it, whose
   ; nicks hold no spaces) into files.res, rebuilt only when they changed since the last look, and
   ; then each row anew only when its users changed (files.res_cache, by hash, users and free slots).
@@ -543,10 +581,12 @@ functions: |
     (set label (sl-files-text (state-get "files.searched")))
     (state-set "files.status"
       (if (= (sl-files-text (state-get "files.search_id")) "") ""
+       (if (= (state-get "files.search_expired") "1")
+        (str-concat "This search has expired at the hub (" (sl-files-count n "file") " shown): search again for more.")
         (if (= n 0)
           (if live (str-concat "Searching for " label "…") (str-concat "Nothing found for " label "."))
           (str-concat (if live "Searching… " "") (sl-files-count n "file") " from "
-                      (sl-files-count u "user") (if live "" (str-concat " for " label)))))))
+                      (sl-files-count u "user") (if live "" (str-concat " for " label))))))))
   ; The details under the table: the result with file hash TTH, "" for none
   (defun sl-files-res-detail (tth)
     (set x (sl-files-row "files.res" tth))
@@ -1309,6 +1349,10 @@ units:
         runs: (state-get "files.status")
         size: 608
         visible_when: (!= (state-get "files.status") "")
+      # FU2c: the hub keeps a search's results 10 minutes after the last, its 4 latest
+      - button: Search again
+        visible_when: (= (state-get "files.search_expired") "1")
+        on: (sl-files-search-again)
       - text: ""
         runs: (state-get "files.error")
         size: 608

@@ -1,7 +1,7 @@
 # The hub app's Files tab: a redesign (FU1 to FU5)
 
 Status: FU1 BUILT (2026-12-11; §3.1 says where it differs from this plan), agreed by Joe on
-2026-12-11. FU2a BUILT (cy-pca/sublevels#200); FU2b BUILT (2026-12-12); FU2c and FU3 to FU5 PROPOSED. Q1 is decided
+2026-12-11. FU2a BUILT (cy-pca/sublevels#200); FU2b BUILT (2026-12-12); FU2c's first part BUILT (2026-12-13), its second and FU3 to FU5 PROPOSED. Q1 is decided
 (§4). Joe, 2026-12-10: "the NMDC file download and share UI
 needs a lot of work, it's basically unusable right now". This plan comes from a survey of
 cy-pca/sublevels main at ea3029c, with renders of the current view at 80x24, 120x40 and in the
@@ -123,7 +123,21 @@ Rules for all of them:
          what's here from before" and "Storing on <host>" (the session's site, as #203 names it).
        - **Not done:** moving a stored file (that's TX.WTF folders, FU4), and moving one while
          it downloads (pause it first).
-     - **FU2c:** `results_since`, then events.
+     - **FU2c, first part (built, 2026-12-13): `results_since`.**
+       - **The hub:** `sublevels.files.results` takes a cursor (`since`) and answers the rows
+         changed after it, whole (upserts by TTH), paged (`limit`, `more`). It also says `done`,
+         `reset` and `expired` (P5's call table).
+       - **The store:** each proxy keeps its 4 latest searches, until 10 minutes after each one's
+         last result, with at most 1000 files a search and 50 users a file, in memory only.
+       - **Search ids:** they come from one hub-wide counter that starts at a random point each
+         run, so a stale cursor never names another search. Each proxy holds only its own
+         account's searches.
+       - **The client:** it polls with its cursor every 2 s while a search is live and merges the
+         rows by file hash, sorted as the hub sorted them. An expired search says so and offers
+         Search again. Against an older hub it asks for the whole set, as before.
+     - **FU2c, second part (approved in principle, not built):** the latest search pushed through
+       the published tree, made private by a `@host.read_scope`. The decision waits on an
+       inventory of everything the hub publishes under `sublevels.*`.
 3. **FU3: browsing** (hub and client).
    - `sublevels.files.list {user, base}`, paged under the 1 MiB room-call cap. The pieces exist:
      the list fetch, `filelist.parse` and `ShareIndex.listing`.
