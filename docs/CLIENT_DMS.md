@@ -2,8 +2,9 @@
 
 Status: AGREED (Joe, 2026-12-11). DM1 BUILT (2026-12-11, its "As built" in §2). DM2 BUILT, on with
 a libcvc that has the room and chat verbs on a relay, off before (its "As built" in §2). DM3a BUILT
-(its "As built" in §2). DM3b and DM3c AGREED (2026-12-13, §2); DM3b's event socket and NMDC
-guests BUILT; the rest of DM3, and DM4, not started. Joe, 2026-12-10: "We need to support DMs in
+(its "As built" in §2). DM3b and DM3c AGREED (2026-12-13, §2); DM3b BUILT, its away counts and
+`+dms` on with a TX.WTF that lists each conversation's unread count (0.7.3, cy-pca/txwtf#88), off
+before; DM3c and DM4 not started. Joe, 2026-12-10: "We need to support DMs in
 the sublevels client." The target is D21's C-D5 ([CALLS.md](CALLS.md) §4): one set of DMs. In the sublevels and NMDC context, nicotina
 and TX.WTF DMs are the same conversations as sublevels DMs and NMDC private messages, and TX.WTF's
 conversations are the source of truth. This plan comes from a survey of cy-pca/sublevels main at
@@ -224,7 +225,7 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
        in (DM1), an NMDC login's included, which the hub now bridges to their DC client.
      - **Left for DM3b and DM3c** (their plan below): the hub's NMDC guests, app guests
        (device-key TX.WTF guests), TX.WTF's encrypt refusal for a bridged conversation, and what
-       came while away. `/ws/events` instead of the poll is DM3b's first part, built.
+       came while away. DM3b's three parts are built (below).
      - **Known limit: every login's DMs share one rate-limit budget.** Mostly lifted by DM3b's
        first part (below): each login's calls carry its own address in `X-Forwarded-For`, and
        looks come from TX.WTF's notifications, not a poll. What's left is a remote TX.WTF, which
@@ -282,8 +283,11 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
           opens the TX.WTF DM.
         - Messages labels one "guest-ab12 · NMDC: zed": a guest can't name itself.
      3. What came while away, for logins only (a guest has nothing that carries over): at login,
-        a bot PM with each conversation's unread count. No replay, and nothing marked read.
-        Whether a `+dms` command replays them, and marks them read, is Joe's call.
+        a bot PM with each conversation's unread count. Joe, 2026-12-13: "+dms, marks read": a
+        `+dms` command replays them and marks read what it replayed. TX.WTF 0.7.2 keeps each
+        member's unread count but doesn't show it, so cy-pca/txwtf#88 adds the caller's own
+        `unread_count` and `last_read_at` to its conversation list (for 0.7.3, Joe's call), and
+        the hub uses them where they are. Built, below.
 
      DM3c waits on releases, both Joe's:
      4. TX.WTF refuses to encrypt a bridged conversation (cy-pca/txwtf, then a TX.WTF release and
@@ -305,13 +309,15 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
      - **One pass at a time:** a login has at most one such pass. Notifications during it make one
        more pass after it, so a burst of DMs costs a couple of looks, not one each against the
        recipient's budget. A look reads a conversation's new messages 50 at a time, paging back
-       with `before_id` (up to 200), so a burst isn't cut short.
+       with `before_id` (up to 200), so a burst isn't cut short. Each page goes back from the
+       lowest id it has, and the messages are sent in id order (fixed with DM3b's third part,
+       below).
      - **New is by id:** TX.WTF's DM ids increase across every conversation (one table). Each
        conversation keeps the highest id handed on or seen, and a look brings only messages above
        it. `last_message_at` only says that a conversation changed: its text isn't ordered (a
        time with no fraction, or with "+00:00", sorts before one with one), and comparing it
        dropped a reply in CI.
-     - **The first look's floor:** the newest DM id at the first look, from one message read of
+     - **The first look's floor:** the newest DM id at the first look, the highest in a page of
        the most recent plain conversation (TX.WTF lists it first). Every conversation starts
        from it, including one the first look didn't list (beyond the first 50). Older messages
        are what came while away, and stay in the app.
@@ -390,6 +396,77 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
        - app.sh: hubadmin as the service account. An NMDC guest, zed, writes to dmone, the
          message is in dmone's conversation with a `guest-` user, and dmone's answer reaches zed.
          The service account's password appears in no output.
+   - **DM3b's third part as built (2026-12-13): what came while away**
+     (`server/src/sublevels/nmdc/txwtf_dms.py`, `+dms` in `operators.py`). For TX.WTF logins
+     only: a guest's session starts empty.
+     - **Messages by id, a fix to DM3a (#207) and the first part (#210):** TX.WTF's `GET .../messages` gives a
+       page of the newest messages by `created_at`, the oldest of them first, not newest first as
+       the hub assumed. Its `created_at` is the database's now(), whole seconds on SQLite and
+       MySQL, so messages in one second come in no order. With TX.WTF's real order, app.sh
+       showed three effects:
+       - a burst over a page paged back from its newest id, so the same page came again (70 DMs
+         reached NMDC as 200 lines, the newest first);
+       - a floor from a `limit=1` read could be an older message of the last second;
+       - `+dms` took the oldest messages from others, not the unread ones.
+
+       Now the hub reads and sends by id (`_pages`): each page goes back from its lowest id,
+       nothing is taken twice, messages go out in id order, and the floor is the highest id in
+       a page. The tests' stub serves TX.WTF's order, ties included. Neither #207 nor #210 is
+       released, so no deployed hub had this.
+     - **What it reads:** each conversation's `unread_count` and `last_read_at` in `GET
+       /social/dm/conversations`, the caller's own (cy-pca/txwtf#88, for 0.7.3). A TX.WTF whose
+       list has neither (0.7.2) gets no counts, and `+dms` answers "+dms needs a newer TX.WTF on
+       <host>." The hub doesn't guess from its own marks: they can't see what was read in the
+       app.
+     - **At login:** the first look sends one bot PM, if anything is unread: "While you were away:
+       dora (2), mary (1). Type +dms to have them here (the last 5 of each, 50 in all), or read them
+       in the app." It names at most 10 conversations ("and N more conversations"). An encrypted
+       one says "end-to-end encrypted". It marks nothing read.
+     - **`+dms`:** replays a conversation's unread messages from before the login as `$To:` from
+       whoever wrote them, the oldest first. A reply to the name goes to them.
+       - It replays the last 5 of each conversation and 50 in all. The newest conversations come
+         first, as TX.WTF lists them.
+       - It costs one message under the hub's PM rate ("Message not sent: you are sending too
+         fast."). One replay runs at a time.
+       - Locked (paid) messages aren't replayed, and encrypted conversations are only counted
+         ("read them in the app").
+       - It ends with a bot line: "3 unread messages here, marked read." and a note for each
+         conversation that didn't all come ("dora: the last 5 of 7 here, the rest unread in the
+         app").
+       - It's in `+help` for logins only. Anyone else gets "+dms is for TX.WTF accounts: …".
+       - Before the login's first look has been read, nothing is known to be from before it, so
+         `+dms` says to try again in a moment.
+     - **Marked read:** a conversation is marked read (`POST .../read`) only when every one of its
+       unread messages came here. Each came either from `+dms`, or as it arrived after the login
+       (DM3a's look, which marks nothing). A conversation past the cap, with a locked message, or
+       whose messages couldn't be read stays unread in the app. A read refused with a 429
+       (TX.WTF's write budget, per address) is tried once more after its `Retry-After`, at most
+       10 s. One still refused is named in the bot's line ("dora: not marked read just now, still
+       unread in the app"), and the line doesn't say "marked read".
+     - **Tested:**
+       - `server/tests/test_txwtf_away.py`, the stub serving or leaving out the fields:
+         - the counts at login, with nothing marked read;
+         - `+dms` replaying and marking read, then "No unread private messages.";
+         - past 5 in a conversation, which stays unread;
+         - 50 in all;
+         - one that came as it arrived counting as sent;
+         - a locked one skipped, its conversation unread;
+         - 0.7.2: no counts, and "+dms needs a newer TX.WTF";
+         - `+dms` for logins only, and in their help only;
+         - the PM rate;
+         - messages in one second, all replayed in order;
+         - only the unread ones, not those read in the app;
+         - a read refused with a 429, then taken when it's tried again, and one still refused,
+           named and not claimed;
+         - `+dms` before the first look.
+       - `server/tests/test_txwtf_dms.py`: the floor when the last messages share a second, and
+         the 70-message burst against the stub's real order (200 lines before the fix).
+       - cy-pca/txwtf#88: the caller's own count after messages from the other side, cleared by
+         reading, never the other participant's, and a guest's.
+       - app.sh against the embedded TX.WTF: dmone writes to hubadmin, who isn't on the hub, and
+         hubadmin logs in again over NMDCS. With the fields, the count comes at login, and `+dms`
+         replays dmone's messages and leaves the conversation read. Without them (0.7.2), there's
+         no count and `+dms` says it needs a newer TX.WTF.
 4. **DM4: later.**
    - Group DMs reaching NMDC as chatroom bots (CALLS.md §6).
    - Browser E2EE (libcvc IDBFS) and multi-device sealing (nicotina N8).
