@@ -571,7 +571,7 @@ Migrations run at start.
 
 ### What changes on upgrade
 
-- **0.3.15: the hub's logo and icon from its own origin** (§5b, #SUBLEVELS_PR).
+- **0.3.15: the hub's logo and icon from its own origin** (§5b, #215).
   - A `hub_logo_url` or `hub_icon_url` on another site is copied into TX.WTF's storage once, and
     becomes TX.WTF's uploaded logo file. `site_logo` stays the URL.
   - This changes 0.3.14's rule: a URL used to clear the uploaded file. There's nothing to set.
