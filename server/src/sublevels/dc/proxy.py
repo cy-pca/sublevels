@@ -52,7 +52,7 @@ import logging
 import secrets
 import socket
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 
 from ..identity import signed_in
@@ -76,7 +76,13 @@ RESTORE_EVERY = 300.0  # accounts with downloads to do and no proxy: started whe
 REBUILD = 300.0  # a shared index is rebuilt at least this often (FILES §2.4)
 WAIT = 60.0  # for a source to connect in after $ConnectToMe (P8 §2.2's expected connection)
 TLS_FLAG = 0x10
-RESULTS = 500  # search results kept per proxy
+# A proxy's search results (FU2c): kept per search, for its SEARCHES_KEPT latest searches, each
+# until RESULTS_FOR seconds after its last result; at most RESULT_ROWS files (TTHs) a search, and
+# ROW_SOURCES users a file. In memory only.
+SEARCHES_KEPT = 4
+RESULT_ROWS = 1000
+ROW_SOURCES = 50
+RESULTS_FOR = 600.0
 METADATA = (ipaddress.ip_network("169.254.0.0/16"), ipaddress.ip_network("100.100.100.200/32"),
             ipaddress.ip_network("fd00:ec2::254/128"))
 
@@ -126,6 +132,54 @@ class Bucket:
             await asyncio.sleep(-self.tokens / self.rate)
 
 
+class Found:
+    """One search's results (FU2c): a row per file (TTH) with every user who has it, each stamped
+    with the change (``seq``) that last touched it, so a client asks for what changed since its
+    cursor (:meth:`since`). Also the results as they came (``raw``, directories too), bounded."""
+
+    def __init__(self, sid: int, at: float):
+        self.id, self.at, self.last = sid, at, at
+        self.rows: dict[str, dict] = {}
+        self.stamp: dict[str, int] = {}  # tth -> the seq of its last change
+        self.seq = 0
+        self.raw: list[S.Result] = []
+        self.dropped = 0  # results past the caps
+
+    def take(self, r: S.Result, now: float) -> bool:
+        if len(self.raw) < RESULT_ROWS * 2:
+            self.raw.append(r)
+        if r.is_dir or not r.tth:
+            return False
+        row = self.rows.get(r.tth)
+        if row is None:
+            if len(self.rows) >= RESULT_ROWS:
+                self.dropped += 1
+                return False
+            row = self.rows[r.tth] = {"tth": r.tth, "name": r.path.rsplit("/", 1)[-1],
+                                      "path": r.path, "size": r.size, "sources": [], "free": 0}
+        if any(x["nick"] == r.nick for x in row["sources"]):
+            return False
+        if len(row["sources"]) >= ROW_SOURCES:
+            self.dropped += 1
+            return False
+        row["sources"].append({"nick": r.nick, "free": r.free, "total": r.total})
+        row["free"] += r.free
+        self.seq += 1
+        self.stamp[r.tth] = self.seq
+        self.last = now
+        return True
+
+    def since(self, since: int, limit: int) -> tuple[list[dict], int, bool]:
+        """The rows changed after SINCE, the oldest change first, at most LIMIT: (rows, the cursor
+        to ask with next, whether more are waiting)."""
+        changed = sorted((s, t) for t, s in self.stamp.items() if s > since)
+        page = changed[:limit]
+        rows = [{**self.rows[t], "sources": [dict(x) for x in self.rows[t]["sources"]]}
+                for _, t in page]
+        more = len(changed) > limit
+        return rows, (page[-1][0] if more else self.seq), more
+
+
 class Proxy:
     """One account's DC proxy."""
 
@@ -160,7 +214,7 @@ class Proxy:
         self.search_id = 0
         self.searches: deque[tuple[int, float, list[str], str]] = deque(maxlen=16)
         self.sr_sent: dict[tuple[int, str], int] = {}  # (search, responder) -> results kept
-        self.results: deque[tuple[int, S.Result]] = deque(maxlen=RESULTS)
+        self.found: OrderedDict[int, Found] = OrderedDict()  # search id -> its results (FU2c)
         self.tasks: set[asyncio.Task] = set()
         self.stats = Stats()
         from .queue import Queue
@@ -304,10 +358,15 @@ class Proxy:
         now = self.manager.clock()
         if not self.search_rate.allow(now):
             raise ValueError("searching too often")
-        self.search_id += 1
+        # ids from the hub's own counter, which starts at a random point each run: a client's
+        # cursor for a search of an earlier proxy or run never names this one (FU2c)
+        self.search_id = self.manager.next_search_id()
         self.last_search = now
         terms, want = S.terms_of(q)
         self.searches.append((self.search_id, now, terms, want))
+        self.found[self.search_id] = Found(self.search_id, now)
+        while len(self.found) > SEARCHES_KEPT:
+            self.found.popitem(last=False)
         self.sr_sent = {k: v for k, v in self.sr_sent.items()
                         if any(k[0] == s[0] for s in self.searches)}
         self.manager.hub.proxy_search(self, q)
@@ -325,16 +384,29 @@ class Proxy:
             k = (sid, r.nick.casefold())
             if self.sr_sent.get(k, 0) >= lim.sr_per_target:
                 continue
+            f = self.found.get(sid)
+            if f is None:
+                continue
             self.sr_sent[k] = self.sr_sent.get(k, 0) + 1
-            self.results.append((sid, r))
+            f.take(r, now)
             kept += 1
         return kept
 
+    def results_for(self, search_id: int) -> Found | None:
+        """Search SEARCH_ID's results, while they are kept (FU2c): its SEARCHES_KEPT latest, each
+        until RESULTS_FOR seconds after its last result. Only this proxy's own searches."""
+        now = self.manager.clock()
+        for sid in [k for k, f in self.found.items() if now - f.last > RESULTS_FOR]:
+            del self.found[sid]
+        return self.found.get(int(search_id or 0))
+
     def results_since(self, after: int = 0) -> list[S.Result]:
-        return [r for sid, r in self.results if sid > after]
+        """The results of this proxy's searches after AFTER, as they came (directories too)."""
+        return [r for sid, f in self.found.items() if sid > after for r in f.raw]
 
     def results_of(self, search_id: int) -> list[S.Result]:
-        return [r for sid, r in self.results if sid == search_id]
+        f = self.found.get(int(search_id or 0))
+        return list(f.raw) if f is not None else []
 
 
 class Source:
@@ -371,6 +443,7 @@ class ProxyManager:
         # (user id, TTH) -> the attempt at it under way: one at a time, across pauses, removes and
         # proxies (queue.py; #202 review, B1)
         self.attempts: dict[tuple, asyncio.Task] = {}
+        self._search_ids = secrets.randbelow(1 << 30)  # FU2c: never the same ids across runs
         D.configure_hashing(int(getattr(hub.config, "dc_proxy_hash_threads", 0) or 0))
         self.away_max, self.away_downloads = AWAY_MAX, AWAY_DOWNLOADS
         self._restored_at = -1e9
@@ -520,6 +593,11 @@ class ProxyManager:
         from .storage import sweep_partials
         sweep_partials(self.partial_dir, self.kept.partials())
         self._swept = True
+
+    def next_search_id(self) -> int:
+        """A search id, hub-wide and from a random start each run (FU2c)."""
+        self._search_ids += 1
+        return self._search_ids
 
     def _spawn_tend(self) -> None:
         """:meth:`tend` as a task, one at a time: a slow TX.WTF never holds up the sweep."""
