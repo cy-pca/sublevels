@@ -1,7 +1,7 @@
 schema_version: 1
 recipe:
   name: sublevels
-  upstream_version: "0.3.13"
+  upstream_version: "0.3.14"
   cvc_revision: 1
   maintainer: "cvcpkg group"
   maintainer_email: "info@cvcpkg.org"
@@ -51,9 +51,14 @@ depends:
     - name: python312
     # TX.WTF, embedded by default: the backend (txwtf-cp312) and its web app (txwtf-spa, which
     # txwtf_service.web_env points TXWTF_WEB_DIR at), cy-pca/txwtf docs/roadmap/SPA_SPLIT.md.
-    # 0.7.1 and later (federation and attachment fixes).
+    # 0.7.2 and later, with txwtf-cp312 0.7.2: the backend serves the web app only from txwtf-spa
+    # (cy-pca/txwtf#54), and its settings reads no longer write (cy-pca/txwtf#80, #82). Its libcvc
+    # pins are the ones sublevels uses.
     - name: txwtf-full
-      version: ">=0.7.1,<0.8.0"
+      version: ">=0.7.2,<0.8.0"
+    # The backend with cy-pca/txwtf#79/#80 (lc2a, reads that don't write): txwtf-full alone admits 0.7.1.
+    - name: txwtf-cp312
+      version: ">=0.7.2,<0.8.0"
   host_tools: []
 
 build:

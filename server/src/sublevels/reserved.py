@@ -59,6 +59,9 @@ class ReservedNames:
         self.clock = clock
         self.every = every
         self.names: set[str] | None = None
+        # each folded name's account username as TX.WTF spells it, where only one account folds to
+        # it (TX.WTF matches usernames exactly; the hub folds nicks)
+        self.spellings: dict[str, str] = {}
         self.read_at = 0.0
         self.error = ""
         self._soon: asyncio.TimerHandle | None = None
@@ -78,11 +81,16 @@ class ReservedNames:
             return False
         return fold(nick) in self.names
 
+    def spelling(self, nick: str) -> str:
+        """``nick`` as its account spells it (``TFX`` for ``tfx``), else ``nick`` as typed."""
+        return self.spellings.get(fold(nick), nick)
+
     async def refresh(self) -> bool:
         if self.load is None:
             return False
         try:
-            got = {fold(n) for n in await self.load() if n}
+            names = [n for n in await self.load() if n]
+            got = {fold(n) for n in names}
         except Exception as e:  # TX.WTF's database is away: keep what we had
             self.error = f"{type(e).__name__}: {e}"
             log.warning("reserved nicks: reading TX.WTF's usernames failed (%s); keeping the "
@@ -90,6 +98,10 @@ class ReservedNames:
                         "no" if self.names is None else len(self.names))
             return False
         changed = got != self.names
+        spellings: dict[str, str | None] = {}
+        for n in names:
+            spellings[fold(n)] = n if fold(n) not in spellings else None  # two: none is chosen
+        self.spellings = {k: v for k, v in spellings.items() if v is not None}
         self.names, self.read_at, self.error, self._warned = got, self.clock(), "", False
         if changed:
             log.info("reserved nicks: %d TX.WTF usernames", len(got))

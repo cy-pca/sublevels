@@ -64,22 +64,22 @@ for backend in ftxui tvision; do
   (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
      --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
      app.ari --instance "$stub" --fake_roles "admin, op" >"$admin" 2>&1) || true
-  if has "$admin" "Signed in to TX.WTF as: ada" && has "$admin" "[ Hub admin ]" && ! grep -qF "Bans" "$admin" \
+  if has "$admin" "Signed in to ${stub#http://} as ada" && has "$admin" "[ Hub admin ]" && ! grep -qF "Bans" "$admin" \
      && ! grep -qF "Create an account" "$admin"; then
-    pass "signed in as an admin ($backend): the session, Hub admin offered, the console not opened by itself"
+    pass "signed in as an admin ($backend): the session at its site's host, Hub admin offered, the console not opened by itself"
   else fail "signed in as an admin ($backend)"; cat "$admin"; fi
   op=$work/op-$backend.txt
   (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
      --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
      app.ari --instance "$stub" --fake_roles "op" >"$op" 2>&1) || true
-  if has "$op" "Signed in to TX.WTF as: ada" && has "$op" "[ Hub admin ]" && ! grep -qF "Bans" "$op"; then
+  if has "$op" "Signed in to ${stub#http://} as ada" && has "$op" "[ Hub admin ]" && ! grep -qF "Bans" "$op"; then
     pass "signed in as an op ($backend): Hub admin offered (P11 §6.6), not opened"
   else fail "signed in as an op ($backend)"; cat "$op"; fi
   user=$work/user-$backend.txt
   (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
      --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
      app.ari --instance "$stub" --fake_roles "user" >"$user" 2>&1) || true
-  if has "$user" "Signed in to TX.WTF as: ada" && ! grep -qF "Hub admin" "$user"; then
+  if has "$user" "Signed in to ${stub#http://} as ada" && ! grep -qF "Hub admin" "$user"; then
     pass "signed in, neither op nor admin ($backend): no Hub admin, no console"
   else fail "signed in, neither op nor admin ($backend)"; cat "$user"; fi
   # Messages (DM1): ada's TX.WTF DMs from the app's own session (nicotina's session.ari at
@@ -103,8 +103,8 @@ if [[ -z "${ARISRVX:-}" ]] || ! "$py" -c "import txwtf.api" 2>/dev/null; then
   exit "$failed"
 fi
 read -r st me ws ht nm tp ns dp < <(ports 8)
-# NMDCS for the TX.WTF password logins below (P2 §4: passwords over TLS only): this run's own
-# self-signed certificate.
+# NMDCS for the TX.WTF password logins below (P2 §4: over TLS only, always; a plain login is moved
+# to this address): this run's own self-signed certificate.
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
   -keyout "$work/hub.key" -out "$work/hub.crt" >/dev/null 2>&1
 tx=$work/txwtf
@@ -115,7 +115,8 @@ export TXWTF_API_JWT_SECRET
 (cd "$tx" && "$py" -m txwtf init-db --skip-root-user >"$work/initdb.log" 2>&1)
 # exec: $! is the hub itself, so the cleanup stops it (a subshell's kill would leave it running)
 (cd "$server" && exec env SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
-   SUBLEVELS_NMDCS_LISTEN=127.0.0.1:$ns SUBLEVELS_TLS_CERT="$work/hub.crt" \
+   SUBLEVELS_NMDCS_LISTEN=127.0.0.1:$ns SUBLEVELS_NMDCS_ADDRESS=nmdcs://127.0.0.1:$ns \
+   SUBLEVELS_TLS_CERT="$work/hub.crt" \
    SUBLEVELS_TLS_KEY="$work/hub.key" SUBLEVELS_DATA_DIR="$work/data" SUBLEVELS_HUBLISTS=off \
    SUBLEVELS_HUB_NAME="App Test Hub" SUBLEVELS_TXWTF=embedded SUBLEVELS_TXWTF_LISTEN=127.0.0.1:$tp \
    SUBLEVELS_PUBLIC_ADDRESS=127.0.0.1:$nm SUBLEVELS_DC_PROXY_LISTEN=127.0.0.1:$dp \
@@ -165,34 +166,42 @@ else
   echo "app: SKIP TX.WTF's web app (no txwtf-spa in $prefix)"
 fi
 # P2 §3-4 (#112): hubadmin's username is a registered nick now (its registration reads the list
-# again soon). Over plain NMDC the hub won't take a password, whatever the nick's case; over NMDCS,
-# hubadmin logs in with its own TX.WTF password, which the hub checks by logging in to TX.WTF.
+# again soon). A TX.WTF account's password never crosses unencrypted (Joe, 2026-12-11: "TX.WTF
+# accounts stay TLS"): over plain NMDC the hub asks for none, whatever the nick's case, and sends
+# $ForceMove to its nmdcs:// address. Over NMDCS, HubAdmin logs in with its own TX.WTF password,
+# which the hub checks by logging in to TX.WTF with the account's own spelling, hubadmin.
 sleep 3
 (cd "$server" && HUB_PW="$pw" "$py" - "$nm" "$ns" <<'EOF' >"$work/reserved.log" 2>&1) || true
 import asyncio, os, sys
 sys.path.insert(0, "tools")
 from nmdc_client import Client
-async def attempt(nick, port, tls, password=None):
+async def attempt(nick, port, tls, password=None, moved=None):
     c = Client(nick)
     await c.connect("127.0.0.1", port, tls=tls)
     try:
         await c.login(timeout=8, password=password)
         return "LOGGED IN"
     except Exception as e:
+        if moved and "$GetPass|" not in c.received \
+                and any(m.startswith(f"$ForceMove {moved}") for m in c.received):
+            return "REFUSED, MOVED"
         return f"REFUSED {type(e).__name__}"
     finally:
         await c.close()
 async def go():
-    print("plain", await attempt("HubAdmin", int(sys.argv[1]), False))
+    print("nopass", await attempt("HubAdmin", int(sys.argv[1]), False))
+    print("plain", await attempt("HubAdmin", int(sys.argv[1]), False, os.environ["HUB_PW"],
+                                 moved=f"nmdcs://127.0.0.1:{sys.argv[2]}"))
     print("wrong", await attempt("hubadmin", int(sys.argv[2]), True, "not-the-password"))
-    print("right", await attempt("hubadmin", int(sys.argv[2]), True, os.environ["HUB_PW"]))
+    print("right", await attempt("HubAdmin", int(sys.argv[2]), True, os.environ["HUB_PW"]))
 asyncio.run(go())
 EOF
-if grep -q "^plain REFUSED" "$work/reserved.log" && grep -q "password over a plain connection" "$work/hub.log"; then
-  pass "an NMDC guest can't take a TX.WTF account's username, and the password is asked over TLS only"
-else fail "a TX.WTF account's username on plain NMDC"; cat "$work/reserved.log"; fi
+if grep -q "^nopass REFUSED" "$work/reserved.log" && grep -q "^plain REFUSED, MOVED" "$work/reserved.log" \
+   && grep -q "password over a plain connection" "$work/hub.log"; then
+  pass "an NMDC guest can't take a TX.WTF account's username, and its password is never asked over plain NMDC: \$ForceMove to nmdcs:// (P2 §4)"
+else fail "a TX.WTF account's username on plain NMDC"; cat "$work/reserved.log"; tail -20 "$work/hub.log"; fi
 if grep -q "^wrong REFUSED" "$work/reserved.log" && grep -q "^right LOGGED IN" "$work/reserved.log"; then
-  pass "over NMDCS, hubadmin logs in with its TX.WTF password, and a wrong one gets \$BadPass (#112)"
+  pass "over NMDCS, HubAdmin logs in with its TX.WTF password (as hubadmin), and a wrong one gets \$BadPass (#112)"
 else fail "a TX.WTF password login over NMDCS"; cat "$work/reserved.log"; tail -20 "$work/hub.log"; fi
 # An NMDC user, to say something the app's chat must show.
 (cd "$server" && exec "$py" - "$nm" <<'EOF' >"$work/nmdc.log" 2>&1) &
@@ -226,6 +235,11 @@ if has "$out" "relay: joined" && has "$out" "You are: admin" && has "$out" "Hub:
 else fail "the real hub: the admin console"; cat "$out"; tail -20 "$work/hub.log"; fi
 grep -q "identity: .* is hubadmin (admin, op)" "$work/hub.log" \
   && pass "the hub's hook made the app's connection hubadmin (admin, op)" || fail "the hook's verdict"
+# the bot's lines name the hub's TX.WTF by its host (no TXWTF_LOCAL_DOMAIN here: the public
+# address's), and the admin console's TLS line the same
+if grep -qF "the bot names it 127.0.0.1" "$work/hub.log" && has "$out" "Accounts on 127.0.0.1 always log in over TLS."; then
+  pass "the hub names its TX.WTF by its host (SUBLEVELS_PUBLIC_ADDRESS's), in the bot's lines and the console"
+else fail "the hub's TX.WTF host"; grep "accounts:" "$work/hub.log"; fi
 # --- a guest: no sign-in, no credential ------------------------------------------------------------
 guest() {  # guest OUT: the app as a guest of the hub
   (cd "$stage" && "$ari" snapshot --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" \
@@ -297,7 +311,7 @@ else fail "a second run: the guest's name and line"; cat "$work/guest2.txt"; fi
 (cd "$stage" && "$ari" snapshot --net-policy "$work/real.policy" --credential-env txwtf=TXWTF_TOKEN \
    --relay "grpc://127.0.0.1:$st" --relay-room standup --frames 2400 --width 220 --height 60 \
    app.ari --instance "$txwtf" --open_admin 1 >"$work/linked.txt" 2>&1) || true
-if has "$work/linked.txt" "Signed in to TX.WTF as: hubadmin" && has "$work/linked.txt" "Hub admin" \
+if has "$work/linked.txt" "Signed in to ${txwtf#http://} as hubadmin" && has "$work/linked.txt" "Hub admin" \
    && has "$work/linked.txt" "Name: App Test Hub" && grep -q "links: .* is now hubadmin" "$work/hub.log"; then
   pass "a guest that signs in is linked to its account, and the admin console mounts"
 else fail "a guest's link to its account"; cat "$work/linked.txt"; grep "links:" "$work/hub.log"; fi
@@ -413,9 +427,9 @@ else
     ${SHELL_DOC:+--component-path "$(dirname "$SHELL_DOC")"} >"$work/launcher-menu.txt" 2>&1 || true
   item() { grep -qE "│ $1 +│" "$work/launcher-menu.txt" || { echo "  (no menu item '$1')"; return 1; }; }
   if item Hub && item "Public hubs" && item Files && item Messages && item "Restart sublevels" \
-     && item "Quit sublevels" && has "$work/launcher-menu.txt" "TX.WTF ▸" \
+     && item "Quit sublevels" && has "$work/launcher-menu.txt" "${txwtf#http://} ▸" \
      && ! grep -qF "Views ▸" "$work/launcher-menu.txt" && ! grep -qE "│ Quit +│" "$work/launcher-menu.txt"; then
-    pass "the shell's Apps › sublevels: the Views menu's items straight in it (role: app), then the shell's Quit sublevels"
+    pass "the shell's Apps › sublevels: the Views menu's items straight in it (role: app), then the shell's Quit sublevels; nicotina's app titled by its site's host"
   else fail "the shell's Apps › sublevels"; cat "$work/launcher-menu.txt"; fi
 fi
 if grep -qF -e "$TXWTF_TOKEN" -e "$DM1_TOKEN" -e "$DM2_TOKEN" "$out" "$work/hub.log" "$work"/cli-*.txt; then fail "a session token was printed"; else

@@ -8,7 +8,9 @@
 #   ari snapshot --net --component-path client --frames 8 --width 80 --height 24 \
 #     client/tests/files_view.ari --tab Transfers
 #   --who search: an account that can only search; --who guest: a guest. --wide 1: the window as
-#   wide as the terminal (the app's is 900 px, 112 columns), for a real 140 columns.
+#   wide as the terminal (the app's is 900 px, 112 columns), for a real 140 columns. --home
+#   https://HOST: a federated-style sign-in, the session's site another than the hub's
+#   (hub.example.org), which the header and Files name instead.
 meta: { name: sublevels files view test, min_libcvc: 4.0.14 }
 requires: [state-set-tree]
 import: [cvc://components/sublevels/files.ari]
@@ -16,7 +18,11 @@ args:
   tab: { type: string, default: Search, help: "the sub-tab to show: Search, Transfers, Finished or Share" }
   who: { type: string, default: account, help: "account (a TX.WTF account), search (search only) or guest" }
   wide: { type: string, default: "", help: "1: the window maximized, as wide as the terminal" }
+  home: { type: string, default: "", help: "a federated-style sign-in: the session's site, https://HOST, not the hub's" }
 functions: |
+  ; The site the session signs in to: the hub's own, or --home's (a federated sign-in's home site,
+  ; whose host the views name instead of the hub's)
+  (defun fv-site () (if (= (sl-files-text (state-get "args.home")) "") "https://hub.example.org" (state-get "args.home")))
   (defun fv-name (i)
     (nth (list "Pink Floyd - The Dark Side of the Moon (1973) [2011 Remaster 24-96 FLAC] - 04 - Time.flac"
                "Pink Floyd - The Dark Side of the Moon (1973) [2011 Remaster 24-96 FLAC] - 05 - The Great Gig in the Sky.flac"
@@ -38,9 +44,11 @@ functions: |
                         "free" (+ (collections.map (fv-sources (+ 1 (% i 8))) (lambda (s) (get-attr s "free"))))))))
   ; 40 downloads: one of each state (one finished, which is Finished's), then 32 more queued
   (defun fv-queue ()
-    (set q (list (dict "id" 1 "name" (fv-name 0) "state" "running" "received" 12900000 "size" 60000000
+    ; the running ones' rates are the hub's (FU2b), fixed: a slow tick doesn't change the speed
+    ; shown (12900000 and 2097152 bytes over 10 s)
+    (set q (list (dict "id" 1 "name" (fv-name 0) "state" "running" "received" 12900000 "size" 60000000 "rate" 1290000
                        "sources" (list "alice" "bob" "carol" "dave") "failed" (dict) "tries" 1 "folder" "/Downloads/Music")
-                 (dict "id" 2 "name" (fv-name 1) "state" "running" "received" 2097152 "size" 44040192
+                 (dict "id" 2 "name" (fv-name 1) "state" "running" "received" 2097152 "size" 44040192 "rate" 209715
                        "sources" (list "erin") "failed" (dict) "tries" 1 "folder" "/Downloads/Music")
                  (dict "id" 3 "name" (fv-name 2) "state" "waiting" "retry_in" 540 "received" 0 "size" 120586240
                        "sources" (list "frank" "grace") "failed" (dict "frank" "maxedout" "grace" "connect")
@@ -52,7 +60,7 @@ functions: |
                        "tries" 1 "error" "no source delivered the file" "folder" "/Downloads")
                  (dict "id" 6 "name" (fv-name 5) "state" "failed" "received" 0 "size" 3145728
                        "sources" (list "carol") "failed" (dict) "tries" 1
-                       "error" "StorageError: your TX.WTF storage has 1,048,576 bytes left of 2,147,483,648; this file is 3,145,728"
+                       "error" "StorageError: your storage has 1,048,576 bytes left of 2,147,483,648; this file is 3,145,728"
                        "folder" "/Downloads")
                  (dict "id" 7 "name" "Pink Floyd - Money.flac" "state" "done" "received" 40000000 "size" 40000000
                        "sources" (list "alice") "failed" (dict) "tries" 1 "folder" "/Downloads/Music")
@@ -74,6 +82,30 @@ functions: |
   ; The fakes: what the hub answers each call (fv.* say how), and what TX.WTF answers. Each call is
   ; counted at fv.n.<what>.
   (defun fv-count (k) (state-set (str-concat "fv.n." k) (str (+ 1 (sl-files-int (state-get (str-concat "fv.n." k)))))))
+  ; FU2b's queue items: the hub's verified bytes, rate, sending sources, stage and priority
+  (defun fv-fu2b ()
+    (sl-files-show (list
+      (dict "id" 101 "name" "a.flac" "state" "running" "size" 4000 "received" 100 "done" 3000 "rate" 2048
+            "active" (list "alice" "bob") "stage" "downloading" "sources" (list "alice" "bob" "carol" "dave")
+            "failed" (dict) "tries" 1 "folder" "/Downloads" "priority" "normal" "started_at" 1765530060 "resumed" 1000)
+      (dict "id" 102 "name" "b.flac" "state" "running" "size" 4000 "received" 0 "done" 0 "rate" 0
+            "active" (list) "stage" "checking" "sources" (list "alice") "failed" (dict) "tries" 2 "folder" "/D")
+      (dict "id" 103 "name" "c.flac" "state" "queued" "size" 10 "received" 0 "done" 0 "sources" (list "x")
+            "failed" (dict) "tries" 0 "folder" "/D" "priority" "high")
+      (dict "id" 104 "name" "d.flac" "state" "paused" "size" 4000 "received" 0 "done" 1000 "sources" (list "x")
+            "failed" (dict) "tries" 1 "folder" "/D" "priority" "low")
+      (dict "id" 105 "name" "e.flac" "state" "running" "size" 10 "received" 10 "done" 10 "rate" 0
+            "active" (list) "stage" "storing" "sources" (list "x") "failed" (dict) "tries" 1 "folder" "/D"))))
+  (defun fv-row (id)
+    (set all (sl-files-json (state-get "files.tx.all") (list)))
+    (nth all (get-attr (sl-files-index all "id") id)))
+  ; the rows are built at a tick (an on_tick has no step limit), as the app builds them
+  (defun fv-fu2b-shown ()
+    (state-set "fv.fu2b_done" "")
+    (state-set "fv.fu2b" "1")
+    (fv-wait "fv.fu2b_done" "1"))
+  ; this device's prefs (sublevels.guest_settings_set), recorded at fv.pref.<k>
+  (defun sl-files-pref-save (k v) (fv-count "pref_save") (state-set (str-concat "fv.pref." k) v) #t)
   (defun sl-files-call (name args)
     (if (= (state-get "fv.relay_down") "1") (error "room-call: the relay closed this host's connection") #f)
     (set op (if (> (length args) 0) (nth args 0) ""))
@@ -85,6 +117,20 @@ functions: |
           (if (and (> every 0) (= (% (sl-files-int (state-get (str-concat "fv.n." op))) every) 0))
             (dict "ok" #f "error" (state-get "fv.fail_text"))
             (dict "ok" #t "items" (list))))
+        (if (= name "sublevels.files.settings")
+          (if (= (state-get "fv.settings_fail") "1")
+            (dict "ok" #f "error" "the hub can't read its kept download settings right now: try again shortly")
+          (begin
+            (fv-count (str-concat "settings_" op))
+            (if (and (= op "set") (= (sl-files-text (sl-files-of (nth args 1) "downloads_folder" "")) "/a/../b"))
+              (return (dict "ok" #f "error" "a folder has no . or .. parts")) #f)
+            (if (= op "set")
+              (begin (state-set "fv.kept" "1")
+                     (if (> (length (collections.dict-keys (nth args 1))) 0)
+                       (state-set "fv.folder" (get-attr (nth args 1) "downloads_folder")) #f)) #f)
+            (dict "ok" #t "kept" (= (state-get "fv.kept") "1")
+                  "downloads_folder" (sl-files-text (state-get "fv.folder"))
+                  "share_roots" (sl-files-json (state-get "fv.share_roots") (list)))))
         (if (= name "sublevels.files.share")
           (begin
             (fv-count (str-concat "share_" op))
@@ -94,7 +140,7 @@ functions: |
                        (dict "ok" #t "roots" (nth args 1) "files" 3 "size" 3000 "skipped" (dict) "building" #f)))
               (dict "ok" #t "roots" (sl-files-json (state-get "fv.share_roots") (list)) "files" 0 "size" 0
                     "skipped" (dict) "building" #f)))
-          (dict "ok" #f "error" (str-concat "no fake for " name))))))
+          (dict "ok" #f "error" (str-concat "no fake for " name)))))))
   (defun sl-files-http (method path)
     (fv-count (string.lower method))
     (if (and (!= (sl-files-text (state-get "fv.http_fail")) "") (string.ends-with path (state-get "fv.http_fail")))
@@ -110,6 +156,7 @@ init: |
   (state-set "relay.status" "joined")
   (state-set "sessions.site.state" (if (= (state-get "args.who") "guest") "out" "in"))
   (state-set "sessions.site.me.username" "tfx")
+  (state-set "sessions.site.host" (string.replace (fv-site) "https://" ""))
   (state-set "me.name" (if (= (state-get "args.who") "guest") "guest-4f2a" "tfx"))
   (state-set "me.roles" (if (= (state-get "args.who") "guest") "" "user"))
   (state-set "me.name_error" "")
@@ -119,7 +166,7 @@ init: |
     (dict "files" (if (= (state-get "args.who") "guest")
                     (dict "search" #f "download" #f "why" "sign in to search and download NMDC users' files")
                     (if (= (state-get "args.who") "search")
-                      (dict "search" #t "download" #f "why" "only TX.WTF accounts have storage to download into")
+                      (dict "search" #t "download" #f "why" "only accounts with storage on this hub can download")
                       (dict "search" #t "download" #t "why" "")))))
   (state-set "files.tab" (state-get "args.tab"))
   (state-set "files.fin_cleared" "41:44,45")
@@ -128,6 +175,8 @@ init: |
 on_tick: |
   ; what the app's tick does: the jobs an action leaves, a re-sort or a page turn of Transfers
   (if (!= (sl-files-text (state-get "files.jobs")) "") (sl-files-work) #f)
+  (if (= (state-get "fv.fu2b") "1")
+    (begin (state-set "fv.fu2b" "") (fv-fu2b) (state-set "fv.fu2b_done" "1")) #f)
   (if (= (state-get "files.tx.dirty") "1") (sl-files-tx-put) #f)
   (if (and (!= (state-get "args.who") "account") (is-null (state-get "fv.done")))
     (begin
@@ -154,8 +203,8 @@ on_tick: |
       (sl-files-show (fv-queue))
       (sl-files-tx-detail "3")
       (state-set "files.tx.sel" "3")
-      (state-set "sessions.site.site" "https://hub.example.org")
-      (state-set "sessions.site.origin" "https://hub.example.org")
+      (state-set "sessions.site.site" (fv-site))
+      (state-set "sessions.site.origin" (fv-site))
       (state-set "files.fin_total" "75")
       (sl-files-fin-show (fv-finished))
       (sl-files-storage-show (dict "used_bytes" 1288490188 "limit_bytes" 2147483648))
@@ -176,9 +225,9 @@ windows:
     pos: [0, 0]
     size: [900, 620]
     children:
-      - text: "Signed in to TX.WTF as"
+      - text: ""
         visible_when: (= (state-get "sessions.site.state") "in")
-        bind: sessions.site.me.username
+        bind: '(if (or (is-null (state-get "sessions.site.host")) (= (state-get "sessions.site.host") "")) (string.join (list "Signed in as" (state-get "sessions.site.me.username")) " ") (string.join (list "Signed in to" (state-get "sessions.site.host") "as" (state-get "sessions.site.me.username")) " "))'
       - { text: "Hub connection", bind: relay.status }
       - { text: "You are", bind: me.name }
       - type: group
@@ -253,7 +302,13 @@ tests:
     (assert (= (sl-files-words "this hub's DC proxy is off") "This hub's file sharing is off"))
     (assert (= (sl-files-why-words "sign in to search and download NMDC users' files")
                "Sign in to search other people's files and download them."))
-    (assert (not (string.contains (sl-files-why-words "only TX.WTF accounts have storage to download into") "NMDC")))
+    ; the session's site by its host (sessions.site.host), for this hub's words and an older one's
+    (set said (sl-files-why-words "only accounts with storage on this hub can download"))
+    (assert (= said "You can search here. To download, sign in to hub.example.org: files go to your storage there.") said)
+    (assert (= (sl-files-why-words "only TX.WTF accounts have storage to download into") said))
+    (set said (sl-files-why-words "this hub has no storage to download into"))
+    (assert (= said "You can search here, but this hub has no storage to download into.") said)
+    (assert (= (sl-files-why-words "this hub has no TX.WTF storage to download into") said))
   plain_words_for_failures: |
     ; an exception with no message (queue.py's f"{type(e).__name__}: {e}"), the relay, the network
     (assert (= (sl-files-words "TimeoutError: ") "It took too long") (sl-files-words "TimeoutError: "))
@@ -263,8 +318,16 @@ tests:
                "Lost the connection to the hub; retrying."))
     (assert (= (sl-files-words "room-call: the relay closed this host's connection") "Lost the connection to the hub; retrying."))
     (assert (= (sl-files-words "room-call sublevels.files.queue: timed out after 5 s") "The hub didn't answer."))
-    (assert (= (sl-files-words "http: refused: http://127.0.0.1:1 is not allowed") "Couldn't reach TX.WTF."))
-    (assert (= (sl-files-http-why (dict "ok" #f "error" "http: refused: x") "it") "Couldn't reach TX.WTF."))
+    (assert (= (sl-files-words "http: refused: http://127.0.0.1:1 is not allowed") "Couldn't reach hub.example.org."))
+    (assert (= (sl-files-http-why (dict "ok" #f "error" "http: refused: x") "it") "Couldn't reach hub.example.org."))
+    (assert (= (sl-files-http-why (dict "ok" #t "status" 401) "it") "Your sign-in to hub.example.org has ended: sign in again."))
+    ; a session that names no host: no host, and never "TX.WTF"
+    (state-set "sessions.site.host" "")
+    (assert (= (sl-files-http-why (dict "ok" #f "error" "http: refused: x") "it") "Couldn't reach your account's site."))
+    (assert (= (sl-files-http-why (dict "ok" #t "status" 500) "it") "Your account's site couldn't give it (error 500)."))
+    (assert (= (sl-files-why-words "only accounts with storage on this hub can download")
+               "You can search here. To download, sign in with an account that has storage here."))
+    (state-set "sessions.site.host" "hub.example.org")
   hashes_folders_kinds: |
     (assert (= (sl-files-tth-of "magnet:?xt=urn:tree:tiger:LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCLNQ&xl=1&dn=a")
                "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCLNQ"))
@@ -301,7 +364,7 @@ tests:
     (assert (= (s "3") "No free slot, retry in 9 min") (s "3"))
     (assert (= (s "4") "Queued #1") (s "4"))
     (assert (= (s "5") "Failed: nobody has it any more") (s "5"))
-    (assert (string.starts-with (s "6") "Failed: Your TX.WTF storage has") (s "6"))
+    (assert (string.starts-with (s "6") "Failed: Your storage has") (s "6"))
     (assert (= (s "8") "Failed: It took too long") (s "8"))
     (assert (is-null (sl-files-row "files.tx" "7")) "a finished one is in Finished, not here")
     (assert (= (state-get "files.tx.total") "39") (state-get "files.tx.total"))
@@ -360,7 +423,7 @@ tests:
     (sl-files-job "delete" "files.fin")
     (fv-wait "fv.n.delete" "12")
     (fv-wait "files.jobs" "")
-    (assert (= (state-get "files.note") "Deleted 11 files; 1 couldn't be deleted: TX.WTF couldn't give that file (error 404).")
+    (assert (= (state-get "files.note") "Deleted 11 files; 1 couldn't be deleted: hub.example.org couldn't give that file (error 404).")
             (state-get "files.note"))
     (assert (= (state-get "files.fin_stale") "1") "Finished is read again")
     (state-set "fv.http_fail" "")
@@ -386,49 +449,149 @@ tests:
     (assert (= (state-get "files.share_skipped") "Left out: 3 files whose names can't be shared; 1 file that couldn't be read.")
             (state-get "files.share_skipped"))
     (assert (= (state-get "edit.files.share_name") "Music") "a picked root fills the fields")
-  the_share_is_sent_again_only_after_a_gap: |
-    ; the hub has none of this device's roots. After a gap (a first answer, 90 s without one, a
-    ; relay that dropped) its proxy may be new: they are sent again, and the user is told.
-    (fv-wait "fv.done" "1")
-    (set keep (state-get "edit.files.share"))
+  the_accounts_settings_come_from_the_hub: |
+    ; FU2: the download folder and the share roots are the account's, kept on the hub
+    (state-set "fv.kept" "1")
+    (state-set "fv.folder" "/Music")
+    (state-set "fv.share_roots" (json-encode (list (dict "tag" "music" "name" "Music"))))
+    (state-set "files.device_folder" "/Old")
+    (state-set "files.device_share" "photos")
+    (state-set "fv.n.settings_set" "0")
+    (assert (sl-files-settings-load))
+    (assert (= (state-get "edit.files.folder") "/Music") (state-get "edit.files.folder"))
+    (assert (= (state-get "edit.files.share") "music=Music") (state-get "edit.files.share"))
+    (assert (= (state-get "fv.n.settings_set") "0") "a device's own never replace the account's")
+  an_account_with_none_kept_takes_this_devices_folder_once: |
+    ; the account has no settings on the hub yet: this device's download folder (kept per device
+    ; in FU1) goes there, once, and the device's copies are cleared. Its old share roots never go
+    ; (#200 review, S2): the user is told to set them again.
+    (state-set "fv.kept" "")
+    (state-set "fv.folder" "")
     (state-set "fv.share_roots" "[]")
+    (state-set "files.device_folder" "/Old")
+    (state-set "files.device_share" "photos=My Photos")
     (state-set "fv.n.share_set" "0")
-    (state-set "files.share_retry" "0")
-    (state-set "edit.files.share" "music=Music")
-    (state-set "files.gap" "1")
-    (sl-files-share-load)
-    (assert (= (state-get "fv.n.share_set") "1") "sent again")
-    (assert (= (state-get "files.share_note") "Sharing Music again after reconnecting.") (state-get "files.share_note"))
-    (assert (= (state-get "files.gap") "") "the gap is over")
-    (assert (= (state-get "files.share_sent") "1"))
-    ; without a gap the hub's none is the account's own choice (another device took them away):
-    ; nothing is sent, and this device stops asking for them
-    (state-set "fv.share_roots" "[]")
-    (state-set "edit.files.share" "photos")
-    (sl-files-share-load)
-    (assert (= (state-get "fv.n.share_set") "1") "not sent")
-    (assert (= (state-get "edit.files.share") "") (state-get "edit.files.share"))
-    (state-set "edit.files.share" keep)
-  a_failed_resend_is_not_marked_sent: |
-    (state-set "fv.share_roots" "[]")
-    (state-set "fv.share_fail" "1")
-    (state-set "files.share_sent" "")
-    (state-set "files.share_retry" "0")
-    (state-set "edit.files.share" "music")
-    (state-set "files.gap" "1")
-    (sl-files-share-load)
-    (assert (!= (state-get "files.share_sent") "1") "not marked sent")
-    (assert (= (state-get "files.gap") "1") "still to be sent")
-    (assert (= (state-get "files.share_error") "Two share roots with one name") (state-get "files.share_error"))
-    (state-set "fv.share_fail" "")
-  a_relay_drop_is_a_gap: |
-    ; (the tick, with Files out of view and nothing to download, does nothing else)
-    (state-set "files.gap" "")
-    (state-set "ui.view" "Hub")
-    (state-set "files.can_download" "")
-    (state-set "relay.status" "connecting")
-    (sl-files-tick)
-    (assert (= (state-get "files.gap") "1"))
-    (state-set "relay.status" "joined")
-    (state-set "files.can_download" "1")
-    (state-set "ui.view" "Files")
+    (state-set "fv.n.pref_save" "0")
+    (assert (sl-files-settings-load))
+    (assert (= (state-get "fv.folder") "/Old") (state-get "fv.folder"))
+    (assert (= (state-get "edit.files.folder") "/Old") (state-get "edit.files.folder"))
+    (assert (= (state-get "fv.n.share_set") "0") "a device's roots are never shared again by themselves")
+    (assert (string.contains (state-get "files.note") "used to share photos=My Photos") (state-get "files.note"))
+    (assert (= (state-get "fv.pref.downloads_folder") "") "the device's folder is cleared")
+    (assert (= (state-get "fv.pref.share_roots") "") "the device's roots are cleared")
+    (assert (= (state-get "fv.n.pref_save") "2"))
+    (assert (= (state-get "files.device_folder") ""))
+    (assert (= (state-get "fv.kept") "1"))
+    (state-set "files.device_share" "videos")
+    (assert (sl-files-settings-load))
+    (assert (= (state-get "fv.n.share_set") "0") "only once, and never the roots")
+    (state-set "fv.kept" "")
+    (state-set "files.device_folder" "")
+    (state-set "files.device_share" "")
+    (state-set "fv.n.settings_set" "0")
+    (state-set "fv.n.pref_save" "0")
+    (assert (sl-files-settings-load))
+    (assert (= (state-get "fv.n.settings_set") "1") "nothing to bring: the account's are kept from now on")
+    (assert (= (state-get "fv.n.pref_save") "0") "nothing to clear")
+  a_device_folder_the_hub_refuses_is_dropped_after_one_try: |
+    ; a folder FU1 kept that the hub's clean_folder refuses: not brought, not tried forever
+    (state-set "fv.kept" "")
+    (state-set "fv.settings_fail" "")
+    (state-set "files.device_folder" "/a/../b")
+    (state-set "files.device_share" "")
+    (state-set "fv.n.settings_set" "0")
+    (assert (not (sl-files-settings-load)))
+    (assert (= (state-get "files.device_folder") "") "dropped")
+    (assert (= (state-get "fv.pref.downloads_folder") "") "and cleared on the device")
+    (assert (string.contains (state-get "files.note") "wasn't kept") (state-get "files.note"))
+    (assert (sl-files-settings-load))
+    (assert (= (state-get "fv.kept") "1") "the next try keeps the account's, with no folder")
+  a_hub_that_cant_answer_is_asked_again_less_often: |
+    ; a failed read on the hub is ok:false, never "nothing kept": no device's folder goes then, and
+    ; the client asks again, 10 s later, then 20 s, up to every 5 minutes (an older hub, too)
+    (state-set "fv.kept" "")
+    (state-set "fv.settings_fail" "1")
+    (state-set "files.device_folder" "/Old")
+    (state-set "files.settings_tries" "")
+    (state-set "files.settings_loaded" "")
+    (state-set "fv.n.settings_set" "0")
+    (set t0 (time-now))
+    (assert (not (sl-files-settings-load)))
+    (assert (= (state-get "fv.n.settings_set") "0") "nothing brought while the hub can't read")
+    (assert (!= (state-get "files.settings_loaded") "1"))
+    (assert (< (- (sl-files-num (state-get "files.next_settings")) t0) 11.0))
+    (assert (not (sl-files-settings-load)))
+    (assert (> (- (sl-files-num (state-get "files.next_settings")) t0) 19.0))
+    (state-set "files.settings_tries" "40")
+    (assert (not (sl-files-settings-load)))
+    (assert (< (- (sl-files-num (state-get "files.next_settings")) t0) 301.0))
+    (state-set "fv.settings_fail" "")
+    (assert (sl-files-settings-load))
+    (assert (= (state-get "fv.folder") "/Old"))
+    (state-set "edit.files.share" "music=Music, photos-from-the-2019-family-trip=Family trip (2019), sublevels:downloads=Downloads")
+  fu2b_where_each_download_stands: |
+    (fv-wait "fv.done" "1")
+    (fv-fu2b-shown)
+    (assert (= (get-attr (fv-row "101") "status") "Downloading from 2 of 4 users") (get-attr (fv-row "101") "status"))
+    (assert (= (get-attr (fv-row "101") "speed_text") "2.0 KiB/s") (get-attr (fv-row "101") "speed_text"))
+    (assert (= (get-attr (fv-row "101") "progress") 0.75) "progress is what's verified, resumed too")
+    (assert (= (get-attr (fv-row "102") "status") "Checking what's here from before"))
+    (assert (= (get-attr (fv-row "103") "status") "Queued #1, high priority") (get-attr (fv-row "103") "status"))
+    (assert (= (get-attr (fv-row "104") "status") "Paused at 25 %") (get-attr (fv-row "104") "status"))
+    (assert (string.contains (state-get "files.tx_totals") "1 paused") (state-get "files.tx_totals"))
+    ; the storage by the session's host (#203), or in neutral words without one
+    (assert (= (get-attr (fv-row "105") "status") (str-concat "Storing on " (state-get "sessions.site.host")))
+            (get-attr (fv-row "105") "status"))
+    (state-set "sessions.site.host" "")
+    (fv-fu2b-shown)
+    (assert (= (get-attr (fv-row "105") "status") "Storing in your storage") (get-attr (fv-row "105") "status"))
+  fu2b_a_downloads_details: |
+    (fv-wait "fv.done" "1")
+    (fv-fu2b-shown)
+    (sl-files-tx-detail "101")
+    (assert (= (state-get "files.tx.detail.priority") "Normal"))
+    (assert (= (state-get "files.tx.detail.started") "2025-12-12 09:01 UTC") (state-get "files.tx.detail.started"))
+    (assert (= (state-get "files.tx.detail.resumed") "1000 B was here from before") (state-get "files.tx.detail.resumed"))
+    (assert (= (state-get "edit.files.move_folder") "/Downloads") "Move to starts at its folder")
+    (state-set "edit.files.move_folder" "/Music")
+    (sl-files-tx-detail "101")
+    (assert (= (state-get "edit.files.move_folder") "/Music") "not filled in again at a refresh")
+    (sl-files-tx-detail "104")
+    (assert (= (state-get "files.tx.detail.priority") "Low"))
+    (assert (= (state-get "files.tx.detail.started") "not yet"))
+  fu2b_pause_resume_priority_and_move_are_jobs: |
+    (fv-wait "fv.done" "1")
+    (fv-fu2b-shown)
+    (state-set "fv.n.pause" "0") (state-set "fv.n.resume" "0") (state-set "fv.n.priority" "0") (state-set "fv.n.move" "0")
+    (state-set "files.tx.sel" "101\n104")
+    (sl-files-pause-selected)
+    (fv-wait "files.jobs" "")
+    (assert (= (state-get "fv.n.pause") "1") "the paused one isn't paused again")
+    (assert (= (state-get "files.note") "Paused 2 downloads.") (state-get "files.note"))
+    (state-set "files.tx.sel" "101\n104")  ; an action clears the selection
+    (sl-files-resume-selected)
+    (fv-wait "files.jobs" "")
+    (assert (= (state-get "fv.n.resume") "1"))
+    (state-set "files.tx.sel" "101\n104")  ; an action clears the selection
+    (sl-files-priority-selected "high")
+    (fv-wait "files.jobs" "")
+    (assert (= (state-get "fv.n.priority") "2"))
+    (assert (= (state-get "files.note") "Gave high priority to 2 downloads.") (state-get "files.note"))
+    (state-set "edit.files.move_folder" "Music")
+    (assert (not (sl-files-move-selected)) "a folder starts with /")
+    (state-set "edit.files.move_folder" "/Music")
+    (state-set "files.tx.sel" "101\n104")  ; an action clears the selection
+    (sl-files-move-selected)
+    (fv-wait "files.jobs" "")
+    (assert (= (state-get "fv.n.move") "2"))
+    (assert (= (state-get "files.note") "Moved 2 downloads.") (state-get "files.note"))
+  a_download_waiting_for_room_says_why: |
+    ; the hub's own reason when no source failed: the account's storage, the hub's disk, its cap
+    (assert (= (sl-files-wait-text (dict "failed" (dict) "error" "your storage has 0 bytes left of 2,147,483,648; this file is 4,000: it waits until there's room"))
+               "Your storage is full: free some space"))
+    (assert (= (sl-files-wait-text (dict "failed" (dict) "error" "the hub has no disk space for this file now"))
+               "The hub's disk is full"))
+    (assert (= (sl-files-wait-text (dict "failed" (dict) "error" "the hub holds as many unfinished downloads as it takes now"))
+               "The hub is full of unfinished downloads"))
+    (assert (= (sl-files-wait-text (dict "failed" (dict "bob" "maxedout") "error" "no source delivered the file"))
+               "No free slot") "the sources' failures first")

@@ -270,8 +270,9 @@ def follow_hub_in_txwtf(hub, plan, txwtf_db: str, loop):
 def use_txwtf_accounts(hub, plan, reserved, env=None, transport=None) -> None:
     """With TX.WTF, its accounts are the hub's (P2 §4, #112): every username a registered nick, the
     password checked by logging in to TX.WTF over HTTP (loopback when embedded). Hub-local accounts
-    are inactive meanwhile, and named here."""
-    from .identity import local_url, parse_roles
+    are inactive meanwhile, and named here. The bot's lines and the admin console name it by its
+    host (``hub.txwtf_host``: identity.provider_host)."""
+    from .identity import local_url, parse_roles, provider_host
     from .nmdc.txwtf_accounts import TxwtfAccounts
 
     env = os.environ if env is None else env
@@ -281,16 +282,19 @@ def use_txwtf_accounts(hub, plan, reserved, env=None, transport=None) -> None:
                     ", ".join(sorted(a["nick"] for a in local.values())))
     if hasattr(hub.accounts, "stop"):
         hub.accounts.stop()
+    host = provider_host(plan.mode, plan.url, env, hub.config.public_address)
     accounts = TxwtfAccounts(local_url(plan.url), reserved,
                              parse_roles(env.get("SUBLEVELS_TXWTF_ROLES", "")),
-                             domain=env.get("TXWTF_LOCAL_DOMAIN", ""),
+                             domain=env.get("TXWTF_LOCAL_DOMAIN", ""), host=host,
                              session_seconds=hub.config.txwtf_session_seconds,
                              transport=transport)
     accounts.hub = hub
+    hub.txwtf_host = host
     accounts.on_change = hub.refresh_roles
     hub.accounts = accounts
-    log.info("accounts: TX.WTF's (%s, %s): NMDC logs in with the TX.WTF password, over TLS",
-             plan.mode, accounts.base)
+    log.info("accounts: TX.WTF's (%s, %s): NMDC logs in with the TX.WTF password, over TLS; "
+             "the bot names it %s", plan.mode, accounts.base,
+             host or "by no host (set TXWTF_LOCAL_DOMAIN or SUBLEVELS_PUBLIC_ADDRESS)")
 
 
 def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | None = "off",

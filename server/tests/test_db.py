@@ -112,9 +112,9 @@ def test_txwtf_on_the_same_server(tmp_path):
 def test_the_models_and_the_migrations_agree(database):
     assert database.call(migrations.current, database) == migrations.head()
     assert database.call(migrations.check, database) == []
-    assert set(metadata.tables) == {"accounts", "analytics", "bans", "connections", "documents",
-                                    "hublist_entries", "hublist_pings", "meta", "operator_log",
-                                    "share_files"}
+    assert set(metadata.tables) == {"accounts", "analytics", "bans", "connections", "dc_accounts",
+                                    "dc_queue", "documents", "hublist_entries", "hublist_pings",
+                                    "meta", "operator_log", "share_files"}
 
 
 def test_down_and_up_again(database):

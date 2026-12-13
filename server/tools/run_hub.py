@@ -26,7 +26,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from sublevels.nmdc import Hub, HubConfig, start_listeners  # noqa: E402
 
 
-async def main(stats_path: str, p8_relay: str = "", ask_cert: bool = False) -> int:
+async def main(stats_path: str, p8_relay: str = "", ask_cert: bool = False,
+               accounts_source: str = "") -> int:
     cfg = HubConfig.from_env()
     from sublevels.nmdc.accounts import Accounts
 
@@ -37,6 +38,10 @@ async def main(stats_path: str, p8_relay: str = "", ask_cert: bool = False) -> i
         db = await asyncio.to_thread(open_database, cfg)
     accounts = Accounts(db) if db is not None else (
         Accounts.from_json(cfg.accounts_file) if cfg.accounts_file else None)
+    if accounts is not None and accounts_source:
+        # the accounts file's stand for TX.WTF's: the hub applies TX.WTF's rules to them (P2 §4,
+        # a password over TLS only), with no TX.WTF to ask (interop only)
+        accounts.source = accounts_source
     hub = Hub(cfg, accounts=accounts, db=db)
     await hub.load_async()
     loop = asyncio.get_running_loop()
@@ -89,6 +94,8 @@ if __name__ == "__main__":
     p.add_argument("--p8-relay", default="", help="DIR: relay and log client-to-client connections")
     p.add_argument("--p8-relay-ask-cert", action="store_true",
                    help="the relay asks connecting clients for a certificate")
+    p.add_argument("--accounts-source", default="", choices=["", "txwtf"],
+                   help="txwtf: SUBLEVELS_ACCOUNTS_FILE's accounts stand for TX.WTF's")
     a = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="[hub] %(name)s: %(levelname)s: %(message)s")
-    sys.exit(asyncio.run(main(a.stats, a.p8_relay, a.p8_relay_ask_cert)))
+    sys.exit(asyncio.run(main(a.stats, a.p8_relay, a.p8_relay_ask_cert, a.accounts_source)))

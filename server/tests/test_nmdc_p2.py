@@ -1,5 +1,7 @@
 """P2: login, nicks, passwords, $MyINFO and the user list."""
 
+import pytest
+
 from nmdc_fakes import ALL, World, labelled, myinfo
 from sublevels import __version__
 from sublevels.nmdc import HubConfig
@@ -213,8 +215,67 @@ class Accounts:
         return nick == "op"
 
 
-def test_registered_nick_needs_tls_by_default():
-    w = World(accounts=Accounts({"alice": "pw"}))
+NMDCS = "nmdcs://hub.example:411"
+
+
+def test_a_registered_nick_logs_in_over_plain_nmdc_and_is_warned():
+    # P2 §4 (Joe, 2026-12-11): a hub account's password is taken over plain NMDC by default, and
+    # its user is told, last, to connect over TLS (a TX.WTF account's never is:
+    # test_txwtf_accounts)
+    w = World(HubConfig(nmdcs_address=NMDCS), accounts=Accounts({"alice": "pw"}))
+    s, conn = w.connect()
+    w.send(s, "$Key x|", "$ValidateNick alice|")
+    assert conn.take()[-1] == "$GetPass|"
+    w.send(s, "$MyPass pw|", myinfo("alice"))
+    out = conn.take()
+    assert s.online
+    assert out[-1].startswith("<sublevels> alice, you logged in with your password over an "
+                              "unencrypted connection") and NMDCS in out[-1], out[-1]
+
+
+def test_the_warning_is_the_admins_and_only_for_a_password_over_plain():
+    acc = Accounts({"alice": "pw"})
+    w = World(HubConfig(nmdcs_address=NMDCS, plain_password_warning="Use {nmdcs}, {nick}."),
+              accounts=acc)
+    s, conn = w.connect()
+    w.send(s, "$Key x|", "$ValidateNick alice|", "$MyPass pw|", myinfo("alice"))
+    assert f"<sublevels> Use {NMDCS}, alice.|" in conn.messages()
+    # over TLS, or a guest, or with no NMDCS address to point at: nothing
+    s, conn = w.connect(tls=True)
+    w.send(s, "$Key x|", "$ValidateNick alice|", "$MyPass pw|", myinfo("alice"))
+    assert not any("Use nmdcs" in m for m in conn.messages())
+    g, cg = w.connect()
+    w.send(g, "$Key x|", "$ValidateNick guest1|", myinfo("guest1"))
+    assert g.online and not any("Use nmdcs" in m for m in cg.messages())
+    w2 = World(HubConfig(), accounts=acc)
+    s, conn = w2.connect()
+    w2.send(s, "$Key x|", "$ValidateNick alice|", "$MyPass pw|", myinfo("alice"))
+    assert s.online and not any("unencrypted" in m for m in conn.messages())
+    # an admin's "" says nothing
+    w.hub.set_setting("plain_password_warning", "", "admin")
+    s, conn = w.connect()
+    w.send(s, "$Key x|", "$ValidateNick alice|", "$MyPass pw|", myinfo("alice"))
+    assert s.online and not any("Use nmdcs" in m for m in conn.messages())
+
+
+def test_an_admin_may_take_passwords_over_tls_only():
+    w = World(HubConfig(nmdcs_address=NMDCS), accounts=Accounts({"alice": "pw"}))
+    settings = w.hub.set_setting("password_requires_tls", "true", "admin")
+    assert settings["tls"]["password_requires_tls"] is True
+    assert w.hub.documents.setting("password_requires_tls", "") == "1"  # kept with the documents
+    s, conn = w.connect()
+    w.send(s, "$Key x|", "$ValidateNick alice|")
+    out = conn.messages()
+    assert conn.closed and "TLS" in out[-2] and "$GetPass|" not in out
+    assert out[-1] == f"$ForceMove {NMDCS}|"  # as for a TX.WTF account (P2 §4)
+    with pytest.raises(ValueError):
+        w.hub.set_setting("plain_password_warning", "x" * 501, "admin")
+    with pytest.raises(ValueError):
+        w.hub.set_setting("plain_password_warning", "two\nlines", "admin")
+
+
+def test_registered_nick_needs_tls_when_set():
+    w = World(HubConfig(password_requires_tls=True), accounts=Accounts({"alice": "pw"}))
     s, conn = w.connect()
     w.send(s, "$Key x|", "$ValidateNick alice|")
     assert conn.closed and "TLS" in conn.messages()[-1]

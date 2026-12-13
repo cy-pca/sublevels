@@ -40,14 +40,17 @@
 #   (sl-files-fin-load)        the finished downloads and storage use, from TX.WTF
 #   (sl-files-fin-save ID) (sl-files-fin-open ID) (sl-files-fin-copy ID)
 #   (sl-files-fin-clear-selected) (sl-files-fin-delete-selected)
-#   (sl-files-share-set TEXT)  share the TX.WTF tags in TEXT ("music, photos=My Photos", the form
-#                              the client's settings keep, prefs.share_roots; "" for none)
-#   (sl-files-share-load)      what the hub shares for this account now: this device's roots sent
-#                              again when it has none after a gap (files.gap: a first answer, 90 s
-#                              without one, a relay that dropped), else the hub's taken as this
-#                              device's (another device changed them)
+#   (sl-files-share-set TEXT)  share the TX.WTF tags in TEXT ("music, photos=My Photos"; "" for
+#                              none). The hub keeps them with the account (FU2) and shares them
+#                              again whenever its proxy starts, on whichever device they were set.
+#   (sl-files-share-load)      what the hub shares for this account now
+#   (sl-files-settings-load)   the account's download folder and share roots from the hub (FU2);
+#                              an account with none kept yet takes this device's download folder,
+#                              once (FU1 kept it per device), never its share
 #   (sl-files-job OP TB) (sl-files-work)   a job over TB's selection, and its next step
-#   (sl-files-folder-save) (sl-files-prefs-load)   the download folder and the rest of the settings
+#   (sl-files-folder-save)     the download folder, the account's (FU2)
+#   (sl-files-prefs-load)      this device's own settings: what Finished forgets, and the folder
+#                              and roots FU1 kept here (cleared once the hub keeps the account's)
 #   (sl-files-tick)            from the app's on_tick: results, the queue, sharing, Finished
 #
 # Keys: files.tab (the sub-tab); files.res, files.tx, files.fin (each a paged_table prefix: .sort,
@@ -71,10 +74,35 @@ functions: |
   (defun sl-files-int (v) (if (is-int v) v (try (int (sl-files-text v)) (catch (e) 0))))
   (defun sl-files-num (v) (try (float (sl-files-text v)) (catch (e) 0.0)))
   (defun sl-files-or (v dflt) (if (= (sl-files-text v) "") dflt (sl-files-text v)))
+  ; The site the session signs in to, by its host (sessions.site.host), as the lines name it (Joe,
+  ; 2026-12-12: the host signed in under, never "TX.WTF"); NEUTRAL where it names none
+  (defun sl-files-host (neutral) (sl-files-or (state-get "sessions.site.host") neutral))
   (defun sl-files-json (v dflt) (try (json-parse (sl-files-text v)) (catch (e) dflt)))
   (defun sl-files-lines (s)
     (collections.filter (string.split (sl-files-text s) "\n") (lambda (x) (!= (string.trim x) ""))))
   (defun sl-files-count (n one) (str-concat (str n) " " one (if (= n 1) "" "s")))
+  (defun sl-files-2 (n) (if (< n 10) (str-concat "0" (str n)) (str n)))
+  ; Epoch seconds as "2026-12-12 09:41" (UTC; core.ari's sl-date, days to a civil date)
+  (defun sl-files-utc (ts)
+    (if (or (is-null ts) (<= (sl-files-num ts) 0)) (return ""))
+    (set secs (math.floor (float ts)))
+    (set days (math.floor (/ secs 86400)))
+    (set sod (- secs (* days 86400)))
+    (set z (+ days 719468))
+    (set era (math.floor (/ z 146097)))
+    (set doe (- z (* era 146097)))
+    (set yoe (math.floor (/ (- (+ (- doe (math.floor (/ doe 1460))) (math.floor (/ doe 36524)))
+                               (math.floor (/ doe 146096))) 365)))
+    (set doy (- doe (- (+ (* 365 yoe) (math.floor (/ yoe 4))) (math.floor (/ yoe 100)))))
+    (set mp (math.floor (/ (+ (* 5 doy) 2) 153)))
+    (set d (+ (- doy (math.floor (/ (+ (* 153 mp) 2) 5))) 1))
+    (set m (if (< mp 10) (+ mp 3) (- mp 9)))
+    (set y (+ (+ yoe (* era 400)) (if (<= m 2) 1 0)))
+    (str-concat (str y) "-" (sl-files-2 m) "-" (sl-files-2 d) " " (sl-files-2 (math.floor (/ sod 3600)))
+                ":" (sl-files-2 (math.floor (/ (% sod 3600) 60)))))
+  (defun sl-files-prio-text (x)
+    (set pr (sl-files-text (sl-files-of x "priority" "normal")))
+    (if (= pr "normal") "" (str-concat ", " pr " priority")))
   (defun sl-files-quote (s) (str-concat "“" s "”"))
   ; A hub call as this connection's account: with the link secret (me.link_secret, links.py) when
   ; the app holds one, as a linked guest connection (the web page, the shell) must; else as it is.
@@ -145,7 +173,8 @@ functions: |
                       (string.contains low "could not be sent") (string.contains low "dialed its relay"))
                 "Lost the connection to the hub; retrying." "The hub didn't answer.")))
     (if (or (string.starts-with low "http:") (string.contains low "timed out") (string.contains low "timeout:"))
-      (return (if (string.starts-with low "http") "Couldn't reach TX.WTF." "The hub didn't answer.")))
+      (return (if (string.starts-with low "http") (str-concat "Couldn't reach " (sl-files-host "your account's site") ".")
+                "The hub didn't answer.")))
     ; an exception's class before the hub's own text (queue.py: "TimeoutError: ..."), or alone
     (set parts (string.split v ":"))
     (set head (string.trim (nth parts 0)))
@@ -173,10 +202,14 @@ functions: |
     (if (= v "") ""
       (if (string.contains v "proxy is off") "File search is off on this hub."
         (if (string.starts-with v "sign in") "Sign in to search other people's files and download them."
-          (if (string.contains v "no TX.WTF storage")
+          ; (an older hub says these as "no TX.WTF storage" and "only TX.WTF accounts")
+          (if (or (string.contains v "no TX.WTF storage") (string.contains v "has no storage"))
             "You can search here, but this hub has no storage to download into."
-            (if (string.contains v "only TX.WTF accounts")
-              "You can search here. To download, sign in with a TX.WTF account: files go to its storage."
+            (if (or (string.contains v "only TX.WTF accounts") (string.starts-with v "only accounts"))
+              (if (= (sl-files-host "") "")
+                "You can search here. To download, sign in with an account that has storage here."
+                (str-concat "You can search here. To download, sign in to " (sl-files-host "")
+                            ": files go to your storage there."))
               (sl-files-words v)))))))
   (defun sl-files-fail (text) (begin (state-set "files.error" (sl-files-words text)) #f))
   ; A file's folder, from its path: "Music/Pink Floyd" for "Music/Pink Floyd/01.flac"
@@ -269,8 +302,23 @@ functions: |
         (sl-files-job-done j)
         (state-set "files.jobs" (if (= (length jobs) 1) "" (json-encode (slice jobs 1))))))
     #t)
+  ; FU2b's queue ops on download X: pause, resume, move (to edit.files.move_folder), prio_<p>
+  (defun sl-files-job-queue (op x)
+    (set st (get-attr x "state"))
+    (set id (int (get-attr x "id")))
+    (set args
+      (if (= op "pause") (if (or (= st "running") (= st "queued") (= st "waiting")) (list "pause" id) nil)
+        (if (= op "resume") (if (= st "paused") (list "resume" id) nil)
+          (if (= op "move") (list "move" (dict "id" id "folder" (sl-files-text (state-get "edit.files.move_folder"))))
+            (list "priority" (dict "id" id "priority" (string.substring op 5 (- (length op) 5))))))))
+    (if (is-null args) (return ""))
+    (set r (try (sl-files-call "sublevels.files.queue" args)
+             (catch (e) (dict "ok" #f "error" (sl-files-text (get-attr e "message"))))))
+    (if (get-attr r "ok") "" (sl-files-words (get-attr r "error"))))
   ; Do OP to row X; "" when done, else why not, in words
   (defun sl-files-job-one (op x)
+    (if (or (= op "pause") (= op "resume") (= op "move") (string.starts-with op "prio_"))
+      (return (sl-files-job-queue op x)) #f)
     (if (= op "add")
       (let ((r (try (sl-files-call "sublevels.files.queue"
                       (list "add" (dict "tth" (get-attr x "tth") "size" (get-attr x "size") "name" (get-attr x "name")
@@ -287,8 +335,9 @@ functions: |
             (if (sl-files-http-ok r) "" (sl-files-http-why r "that file")))
           (if (= op "clear") (begin (sl-files-fin-forget-one (get-attr x "id")) "") "")))))
   (defun sl-files-job-verb (op)
-    (sl-files-of (dict "add" "Queueing" "retry" "Retrying" "remove" "Removing" "delete" "Deleting" "clear" "Clearing")
-                 op "Doing"))
+    (sl-files-of (dict "add" "Queueing" "retry" "Retrying" "remove" "Removing" "delete" "Deleting" "clear" "Clearing"
+                       "pause" "Pausing" "resume" "Resuming" "move" "Moving")
+                 op (if (string.starts-with op "prio_") "Changing the priority of" "Doing")))
   (defun sl-files-job-done (j)
     (set op (get-attr j "op"))
     (set ok (get-attr j "ok"))
@@ -297,8 +346,14 @@ functions: |
                                  "retry" (list "Retrying" "download" "couldn't be retried")
                                  "remove" (list "Removed" "download" "couldn't be removed")
                                  "delete" (list "Deleted" "file" "couldn't be deleted")
-                                 "clear" (list "Cleared" "file" "couldn't be cleared"))
-                           op (list "Did" "item" "failed")))
+                                 "clear" (list "Cleared" "file" "couldn't be cleared")
+                                 "pause" (list "Paused" "download" "couldn't be paused")
+                                 "resume" (list "Resumed" "download" "couldn't be resumed")
+                                 "move" (list "Moved" "download" "couldn't be moved"))
+                           op (if (string.starts-with op "prio_")
+                                (list (str-concat "Gave " (string.substring op 5 (- (length op) 5)) " priority to")
+                                      "download" "couldn't be changed")
+                                (list "Did" "item" "failed"))))
     (state-set "files.note"
       (str-concat (nth what 0) " " (sl-files-count ok (nth what 1))
                   (if (> bad 0) (str-concat "; " (str bad) " " (nth what 2) ": "
@@ -306,7 +361,9 @@ functions: |
                                               (if (string.ends-with e ".") (string.substring e 0 (- (length e) 1)) e))) "")
                   (if (and (= op "add") (> ok 0)) ". See Transfers." ".")))
     (state-set "files.error" "")
-    (if (or (= op "add") (= op "retry") (= op "remove")) (state-set "files.next_load" "0") #f)
+    (if (or (= op "add") (= op "retry") (= op "remove") (= op "pause") (= op "resume") (= op "move")
+            (string.starts-with op "prio_"))
+      (state-set "files.next_load" "0") #f)
     (if (= op "delete") (state-set "files.fin_stale" "1") #f)
     (if (= op "clear") (begin (sl-files-pref-save "files_cleared" (state-get "files.fin_cleared"))
                               (state-set "files.fin_dirty" "1")) #f)
@@ -331,8 +388,7 @@ functions: |
                  "edit.files.size" "edit.files.share" "edit.files.share_tag" "edit.files.share_name"
                  "files.share_status" "files.share_skipped" "files.share_error" "files.storage"
                  "files.fin_status" "files.tx_totals" "files.res.shown" "files.tx.shown"
-                 "files.fin.shown" "files.res.sel" "files.tx.sel" "files.fin.sel" "files.share.sel"
-                 "files.share_note")
+                 "files.fin.shown" "files.res.sel" "files.tx.sel" "files.fin.sel" "files.share.sel")
       (state-set k ""))
     (state-set "files.tab" "Search")
     (state-set "edit.files.folder" "/Downloads")
@@ -356,12 +412,6 @@ functions: |
     (state-set "files.can_search" (if (get-attr f "search") "1" ""))
     (state-set "files.can_download" (if (get-attr f "download") "1" ""))
     (state-set "files.why" (sl-files-why-words (get-attr f "why")))
-    ; a gap: the first answer, or one more than the hub's 90 s since the last, after which the
-    ; hub's proxy for this account may be new and have forgotten what this client shared
-    (set now (time-now))
-    (set last (sl-files-num (state-get "files.seen_at")))
-    (if (or (= last 0.0) (> (- now last) 90.0)) (state-set "files.gap" "1") #f)
-    (state-set "files.seen_at" (str now))
     #t)
   (defun sl-files-tab-shown ()
     (set v (sl-files-text (state-get "files.tab")))
@@ -562,6 +612,16 @@ functions: |
                        "bad_tree" "sent a bad file hash")
                  (sl-files-text w) (sl-files-words w)))
   ; Why a download waits, as its status starts (it fits the status column at 80 columns)
+  ; Why download X waits: its sources' last failures, or else what the hub said (the room it waits
+  ; for: the account's storage, the hub's disk, the hub's cap on unfinished downloads)
+  (defun sl-files-wait-text (x)
+    (set failed (sl-files-of x "failed" (dict)))
+    (set e (string.lower (sl-files-text (sl-files-of x "error" ""))))
+    (if (> (length failed) 0) (sl-files-wait-why failed)
+      (if (string.contains e "your storage has") "Your storage is full: free some space"
+        (if (string.contains e "disk space") "The hub's disk is full"
+          (if (string.contains e "unfinished downloads as it takes") "The hub is full of unfinished downloads"
+            "Waiting")))))
   (defun sl-files-wait-why (failed)
     (set ws (str-concat " " (string.join (collections.dict-values failed) " ") " "))
     (if (string.contains ws " maxedout ") "No free slot"
@@ -614,13 +674,14 @@ functions: |
     (set seen (dict))
     (set newrates (dict))
     (set rows (list))
-    (set nrun 0) (set nwait 0) (set nq 0) (set nfail 0) (set ndone 0)
+    (set nrun 0) (set nwait 0) (set nq 0) (set nfail 0) (set ndone 0) (set npause 0)
     (set got 0) (set want 0) (set speed 0.0)
     (for x items
       (set id (str (get-attr x "id")))
       (set st (get-attr x "state"))
       (set size (get-attr x "size"))
-      (set recv (get-attr x "received"))
+      ; FU2b: the bytes verified so far (those resumed from an earlier attempt too)
+      (set recv (sl-files-of x "done" (get-attr x "received")))
       (set-attr seen id st)
       (if (and known (!= (try (get-attr known id) (catch (e) "")) st)) (sl-files-announce x st) #f)
       (if (= st "done") (set ndone (+ ndone 1))
@@ -629,21 +690,36 @@ functions: |
           (set status
             (if (= st "running")
               (begin (set nrun (+ nrun 1)) (set got (+ got recv)) (set want (+ want size))
-                     (set rate (sl-files-rate rates newrates id recv now))
+                     (set mine (sl-files-rate rates newrates id recv now))
+                     ; the hub's rate (FU2b) when it gives one, measured where the bytes arrive
+                     (set rate (if (> (sl-files-num (sl-files-of x "rate" 0)) 0) (float (sl-files-of x "rate" 0)) mine))
                      (set speed (+ speed rate))
-                     (str-concat "Downloading from " (sl-files-count (length (get-attr x "sources")) "user")))
+                     (set stage (sl-files-text (sl-files-of x "stage" "")))
+                     (set active (sl-files-of x "active" nil))
+                     (if (= stage "checking") "Checking what's here from before"
+                       ; the storage named by its host (sessions.site.host), as #203 names it
+                       (if (= stage "storing") (if (= (sl-files-host "") "") "Storing in your storage"
+                                                 (str-concat "Storing on " (sl-files-host "")))
+                         (if (is-null active)
+                           (str-concat "Downloading from " (sl-files-count (length (get-attr x "sources")) "user"))
+                           (str-concat "Downloading from " (str (length active)) " of "
+                                       (sl-files-count (length (get-attr x "sources")) "user"))))))
               (if (= st "waiting")
                 (begin (set nwait (+ nwait 1))
-                       (str-concat (sl-files-wait-why (get-attr x "failed")) ", retry in "
+                       (str-concat (sl-files-wait-text x) ", retry in "
                                    (sl-files-duration (try (get-attr x "retry_in") (catch (e) 0)))))
-                (if (= st "queued") (begin (set nq (+ nq 1)) (str-concat "Queued #" (str nq)))
-                  (begin (set nfail (+ nfail 1)) (str-concat "Failed: " (sl-files-fail-why x)))))))
+                (if (= st "queued") (begin (set nq (+ nq 1)) (str-concat "Queued #" (str nq) (sl-files-prio-text x)))
+                  (if (= st "paused")
+                    (begin (set npause (+ npause 1))
+                           (str-concat "Paused" (if (and (> recv 0) (> size 0))
+                                                  (str-concat " at " (str (int (/ (* 100 recv) size))) " %") "")))
+                    (begin (set nfail (+ nfail 1)) (str-concat "Failed: " (sl-files-fail-why x))))))))
           (set left (if (> rate 0) (/ (- size recv) rate) -1))
           (append rows
             (dict "id" id "name" (get-attr x "name") "name_text" (sl-files-mid (get-attr x "name") 26) "state" st
-                  "rank" (if (= st "running") 0 (if (= st "waiting") 1 (if (= st "queued") 2 3)))
+                  "rank" (if (= st "running") 0 (if (= st "waiting") 1 (if (= st "queued") 2 (if (= st "paused") 3 4))))
                   "status" status "progress" (if (> size 0) (/ (float recv) size) 0.0)
-                  "progress_text" (if (= st "running") (sl-files-pair recv size) (sl-files-size size))
+                  "progress_text" (if (or (= st "running") (and (= st "paused") (> recv 0))) (sl-files-pair recv size) (sl-files-size size))
                   "progress_line" (if (= st "running")
                                     (str-concat (str (if (> size 0) (int (/ (* 100 recv) size)) 0)) " % of "
                                                 (sl-files-size size))
@@ -652,7 +728,9 @@ functions: |
                   "left" (if (> left 0) (int left) 999999999)
                   "left_text" (if (> left 0) (sl-files-duration left) "")
                   "size_text" (sl-files-size size) "folder" (get-attr x "folder")
-                  "sources" (sl-files-sources-text x) "tries" (get-attr x "tries"))))))
+                  "sources" (sl-files-sources-text x) "tries" (get-attr x "tries")
+                  "priority" (sl-files-text (sl-files-of x "priority" "normal"))
+                  "started_at" (sl-files-of x "started_at" 0) "resumed" (sl-files-of x "resumed" 0))))))
     (state-set "files.rates" (json-encode newrates))
     (state-set "files.known" (json-encode seen))
     (state-set "files.busy" (if (> (+ nrun nwait nq) 0) "1" ""))
@@ -665,6 +743,7 @@ functions: |
                                              (str (if (> want 0) (int (/ (* 100 got) want)) 0)) " %")) #f)
     (if (> nwait 0) (append parts (str-concat (str nwait) " waiting")) #f)
     (if (> nq 0) (append parts (str-concat (str nq) " queued")) #f)
+    (if (> npause 0) (append parts (str-concat (str npause) " paused")) #f)
     (if (> nfail 0) (append parts (str-concat (str nfail) " failed")) #f)
     (set fresh (sl-files-int (state-get "files.fresh_done")))
     (if (> fresh 0) (append parts (str-concat (str fresh) " finished")) #f)
@@ -716,8 +795,11 @@ functions: |
     (state-set "files.tx.dirty" "1"))
   (defun sl-files-tx-detail (id)
     (set x (sl-files-row "files.tx" id))
+    (set was (sl-files-text (state-get "files.tx.shown")))
     (state-set "files.tx.shown" (if (is-null x) "" (sl-files-text id)))
     (if (is-null x) (return #f))
+    ; Move to: the download's own folder, filled in once as it is picked (not at every refresh)
+    (if (!= was (sl-files-text id)) (state-set "edit.files.move_folder" (get-attr x "folder")) #f)
     (state-set-tree "files.tx.detail"
       (dict "name" (get-attr x "name") "status" (get-attr x "status") "state" (get-attr x "state")
             "size" (if (= (get-attr x "state") "running")
@@ -727,7 +809,11 @@ functions: |
                      (get-attr x "size_text"))
             "sources" (get-attr x "sources") "folder" (get-attr x "folder")
             "tries" (if (= (get-attr x "tries") 0) "not yet" (if (= (get-attr x "tries") 1) "once"
-                                                                (str-concat (str (get-attr x "tries")) " times")))))
+                                                                (str-concat (str (get-attr x "tries")) " times")))
+            "priority" (let ((pr (get-attr x "priority"))) (str-concat (string.upper (string.substring pr 0 1)) (string.substring pr 1 (- (length pr) 1))))
+            "started" (let ((u (sl-files-utc (get-attr x "started_at")))) (if (= u "") "not yet" (str-concat u " UTC")))
+            "resumed" (if (> (sl-files-num (get-attr x "resumed")) 0)
+                        (str-concat (sl-files-size (int (get-attr x "resumed"))) " was here from before") "")))
     #t)
   (defun sl-files-load ()
     (set r (try (sl-files-call "sublevels.files.queue" (list "list")) (catch (e) #f)))
@@ -759,14 +845,75 @@ functions: |
     (state-set "files.tx.shown" "")
     (sl-files-job "remove" "files.tx"))
   (defun sl-files-retry-selected () (sl-files-job "retry" "files.tx"))
+  (defun sl-files-pause-selected () (sl-files-job "pause" "files.tx"))
+  (defun sl-files-resume-selected () (sl-files-job "resume" "files.tx"))
+  (defun sl-files-priority-selected (p) (sl-files-job (str-concat "prio_" p) "files.tx"))
+  ; Move the selected downloads into edit.files.move_folder (stored there once downloaded)
+  (defun sl-files-move-selected ()
+    (set f (string.trim (sl-files-text (state-get "edit.files.move_folder"))))
+    (if (not (string.starts-with f "/")) (return (sl-files-fail "A folder starts with /, like /Downloads/Music.")))
+    (sl-files-job "move" "files.tx"))
   (defun sl-files-folder-save ()
     (set f (sl-files-folder))
     (if (not (string.starts-with f "/")) (return (sl-files-fail "A folder starts with /, like /Downloads.")))
+    (set r (try (sl-files-call "sublevels.files.settings" (list "set" (dict "downloads_folder" f)))
+             (catch (e) (dict "ok" #f "error" (sl-files-text (get-attr e "message"))))))
+    (if (not (get-attr r "ok")) (return (sl-files-fail (get-attr r "error"))))
+    (state-set "edit.files.folder" (get-attr r "downloads_folder"))
     (state-set "files.error" "")
-    (state-set "files.note" (str-concat "Downloads go to " f "."))
-    (sl-files-pref-save "downloads_folder" f))
+    (state-set "files.note" (str-concat "Downloads go to " (get-attr r "downloads_folder") ", from every device."))
+    #t)
 
-  ;; ── Settings (kept with this client's, per device, until libcvc keeps a document's) ──
+  ;; ── Settings: the account's on the hub (FU2), and this device's own ──
+
+  ; The account's download folder and share roots (sublevels.files.settings). An account the hub
+  ; keeps none for yet takes this device's download folder once, as FU1 kept it per device, and
+  ; the device's copies are cleared. A device's old share roots are never brought: sharing from
+  ; them could expose files the user stopped sharing elsewhere, so the user is told to set them
+  ; again. A hub that can't answer (an older hub, a failed read) is asked again less and less
+  ; often, up to every 5 minutes.
+  (defun sl-files-settings-load ()
+    (set n (+ 1 (sl-files-num (state-get "files.settings_tries"))))
+    (state-set "files.settings_tries" (str n))
+    (state-set "files.next_settings" (str (+ (time-now) (if (> n 30) 300.0 (* 10.0 n)))))
+    (set r (try (sl-files-call "sublevels.files.settings" (list "get")) (catch (e) #f)))
+    (if (or (not r) (not (sl-files-of r "ok" #f))) (return #f))
+    (if (get-attr r "kept")
+      (begin
+        (if (!= (get-attr r "downloads_folder") "") (state-set "edit.files.folder" (get-attr r "downloads_folder")) #f)
+        (state-set "edit.files.share" (sl-files-roots-text (get-attr r "share_roots"))))
+      (begin
+        (set f (sl-files-text (state-get "files.device_folder")))
+        (set sh (sl-files-text (state-get "files.device_share")))
+        ; even with nothing to bring, the account's settings are kept from now on
+        (set r (try (sl-files-call "sublevels.files.settings"
+                      (list "set" (if (= f "") (dict) (dict "downloads_folder" f))))
+                    (catch (e) #f)))
+        (if (not r) (return #f))
+        ; the hub read its settings (above) and refused this device's folder: it isn't brought, and
+        ; the next try brings nothing
+        (if (not (sl-files-of r "ok" #f))
+          (begin
+            (if (!= f "")
+              (begin
+                (sl-files-pref-save "downloads_folder" "")
+                (state-set "files.device_folder" "")
+                (state-set "files.note" (str-concat "This device's download folder " f " wasn't kept: "
+                                                    (sl-files-text (get-attr r "error")))))
+              #f)
+            (return #f)))
+        (if (!= (get-attr r "downloads_folder") "") (state-set "edit.files.folder" (get-attr r "downloads_folder")) #f)
+        (if (!= f "") (sl-files-pref-save "downloads_folder" "") #f)
+        (if (!= sh "")
+          (begin
+            (sl-files-pref-save "share_roots" "")
+            (state-set "files.note" (str-concat "This device used to share " sh
+              ". Sharing is set for your account now, on every device: set it again in Share if you still want it.")))
+          #f)
+        (state-set "files.device_folder" "")
+        (state-set "files.device_share" "")))
+    (state-set "files.settings_loaded" "1")
+    #t)
 
   (defun sl-files-pref-save (k v)
     (if (= (sl-files-text (state-get "me.client_id")) "") (return #f))
@@ -775,12 +922,10 @@ functions: |
   (defun sl-files-prefs-load ()
     (set r (try (room-call "sublevels.guest_settings" (state-get "me.client_id")) (catch (e) #f)))
     (set p (if (and r (get-attr r "ok")) (try (get-attr (get-attr r "settings") "prefs") (catch (e) (dict))) (dict)))
-    (set f (sl-files-text (sl-files-of p "downloads_folder" "")))
-    (if (!= f "") (state-set "edit.files.folder" f) #f)
-    (state-set "edit.files.share" (sl-files-text (sl-files-of p "share_roots" "")))
+    (state-set "files.device_folder" (sl-files-text (sl-files-of p "downloads_folder" "")))
+    (state-set "files.device_share" (sl-files-text (sl-files-of p "share_roots" "")))
     (state-set "files.fin_cleared" (sl-files-text (sl-files-of p "files_cleared" "")))
     (state-set "files.prefs_loaded" "1")
-    (state-set "files.next_share" "0")
     #t)
 
   ;; ── Finished: the downloads in TX.WTF ──
@@ -794,9 +939,11 @@ functions: |
         (let ((s (sl-files-int (sl-files-of r "status" 0)))) (and (>= s 200) (< s 300))))))
   (defun sl-files-http-why (r what)
     (set s (if r (sl-files-int (sl-files-of r "status" 0)) 0))
-    (if (or (= s 401) (= s 403)) "Your TX.WTF sign-in has ended: sign in again."
-      (if (> s 0) (str-concat "TX.WTF couldn't give " what " (error " (str s) ").")
-        "Couldn't reach TX.WTF.")))
+    (if (or (= s 401) (= s 403))
+      (if (= (sl-files-host "") "") "Your sign-in has ended: sign in again."
+        (str-concat "Your sign-in to " (sl-files-host "") " has ended: sign in again."))
+      (if (> s 0) (str-concat (sl-files-host "Your account's site") " couldn't give " what " (error " (str s) ").")
+        (str-concat "Couldn't reach " (sl-files-host "your account's site") "."))))
   (defun sl-files-http (method path)
     (set o (dict "auth" (sl-files-cred) "headers" (dict "Accept" "application/json")))
     (try (if (= method "GET") (http-get (str-concat (sl-files-site) path) o)
@@ -853,9 +1000,11 @@ functions: |
   (defun sl-files-fin-load ()
     (state-set "files.fin_stale" "")
     (state-set "files.next_fin" (str (+ (time-now) 60.0)))
-    (if (not (has? "http-get")) (return (state-set "files.fin_status" "This client can't read your TX.WTF storage.")))
+    (if (not (has? "http-get")) (return (state-set "files.fin_status" "This client can't read your storage.")))
     (if (or (!= (state-get "sessions.site.state") "in") (= (sl-files-site) ""))
-      (return (state-set "files.fin_status" "Sign in to TX.WTF to see the files you downloaded.")))
+      (return (state-set "files.fin_status"
+                         (if (= (sl-files-host "") "") "Sign in to see the files you downloaded."
+                           (str-concat "Sign in to " (sl-files-host "") " to see the files you downloaded.")))))
     (set r (sl-files-http "GET" "/social/files/search?tags=sublevels%3Adownloads&purpose=sublevels-download&limit=200"))
     (if (not (sl-files-http-ok r)) (return (state-set "files.fin_status" (sl-files-http-why r "your downloads"))))
     (set body (sl-files-json (get-attr r "body") (dict)))
@@ -898,7 +1047,8 @@ functions: |
   (defun sl-files-fin-copy (id)
     (set x (sl-files-row "files.fin" id))
     (if (or (is-null x) (= (get-attr x "url") ""))
-      (state-set "files.note" "TX.WTF gave no link for this file: use Save to this device.")
+      (state-set "files.note" (str-concat (sl-files-host "Your account's site")
+                                          " gave no link for this file: use Save to this device."))
       (if (and (has? "clipboard-set") (clipboard-set (get-attr x "url")))
         (state-set "files.note" "Copied a link: anyone who has it can download this file for about a day.")
         (state-set "files.note" "Couldn't copy the link."))))
@@ -931,9 +1081,9 @@ functions: |
     (if (= n 0) (return #f))
     (set x (if (= n 1) (sl-files-row "files.fin" (string.trim (state-get "files.fin.sel"))) nil))
     (if (not (sl-files-ask (if (is-null x)
-                             (str-concat "Delete " (str n) " files from your TX.WTF storage? This can't be undone.")
+                             (str-concat "Delete " (str n) " files from your storage? This can't be undone.")
                              (str-concat "Delete " (sl-files-quote (get-attr x "name"))
-                                         " from your TX.WTF storage? This can't be undone."))
+                                         " from your storage? This can't be undone."))
                            "Delete"))
       (return #f))
     (state-set "files.fin.shown" "")
@@ -983,8 +1133,7 @@ functions: |
                       (sl-files-size (get-attr r "size")) ", open to everyone on this hub"))))
     (state-set "files.share_skipped" (sl-files-skipped (get-attr r "skipped")))
     #t)
-  ; Share ROOTS ([{tag, name}]), kept with the client's settings once the hub took them. Not taken,
-  ; nothing is marked sent, so the next look sends them again.
+  ; Share ROOTS ([{tag, name}]): the hub keeps them with the account (FU2).
   (defun sl-files-share-send (roots)
     (set r (try (sl-files-call "sublevels.files.share" (list "set" roots))
              (catch (e) (dict "ok" #f "error" (sl-files-text (get-attr e "message"))))))
@@ -993,52 +1142,21 @@ functions: |
     (set text (sl-files-roots-text (sl-files-json (state-get "files.share.all") (list))))
     (state-set "edit.files.share" text)
     (state-set "files.share_error" "")
-    (state-set "files.share_sent" "1")
-    (sl-files-pref-save "share_roots" text)
     #t)
   (defun sl-files-share-set (text) (sl-files-share-send (sl-files-roots text)))
-  ; Whether to send this device's roots again: the hub has none (its proxy for this account is new,
-  ; after a gap of 90 s without a call, or a restart) and this device shares something.
-  (defun sl-files-share-resend? (r)
-    (and (sl-files-of r "ok" #f) (= (length (sl-files-of r "roots" (list))) 0)
-         (!= (sl-files-text (state-get "edit.files.share")) "")
-         (= (state-get "files.can_download") "1")
-         (= (state-get "files.gap") "1")))
+  ; What the hub shares for this account now (the account's, kept on the hub: FU2)
   (defun sl-files-share-load ()
     (set r (try (sl-files-call "sublevels.files.share" (list "get")) (catch (e) #f)))
-    (if (or (not r) (not (sl-files-of r "ok" #f))) (return (if r (sl-files-share-show r) #f)))
-    (if (sl-files-share-resend? r)
-      (if (> (time-now) (sl-files-num (state-get "files.share_retry")))
-        (begin
-          (state-set "files.share_retry" (str (+ (time-now) 30.0)))
-          (set want (state-get "edit.files.share"))
-          (if (sl-files-share-set want)
-            (begin
-              (state-set "files.gap" "")
-              (set said (str-concat "Sharing " (string.join (collections.map (sl-files-roots want)
-                                                                             (lambda (x) (sl-files-or (sl-files-of x "name" "") (get-attr x "tag")))) ", ")
-                                    " again after reconnecting."))
-              (state-set "files.share_note" said)
-              (if (has? "notify") (notify said "info" "(sl-files-goto-share)") #f)
-              #t) #f))
-        #f)
-      (begin
-        ; without a gap the hub's share is the account's own (another device may have changed
-        ; it): this client follows it, and won't put back what was taken away. Not before this
-        ; device's settings have come, which this would overwrite.
-        (sl-files-share-show r)
-        (if (= (state-get "files.prefs_loaded") "1")
-          (begin
-            (state-set "files.gap" "")
-            (set have (sl-files-roots-text (sl-files-json (state-get "files.share.all") (list))))
-            (if (and (= (state-get "files.can_download") "1") (!= have (sl-files-text (state-get "edit.files.share"))))
-              (begin (state-set "edit.files.share" have) (sl-files-pref-save "share_roots" have)) #f)) #f)
-        #t)))
+    (if (not r) (return #f))
+    (sl-files-share-show r)
+    (if (sl-files-of r "ok" #f)
+      (state-set "edit.files.share" (sl-files-roots-text (sl-files-json (state-get "files.share.all") (list)))) #f)
+    #t)
   (defun sl-files-share-roots () (sl-files-json (state-get "files.share.all") (list)))
   (defun sl-files-share-add ()
     (set tag (string.lower (string.trim (sl-files-text (state-get "edit.files.share_tag")))))
     (set name (string.trim (sl-files-text (state-get "edit.files.share_name"))))
-    (if (= tag "") (return (state-set "files.share_error" "Type the TX.WTF tag of the files to share.")))
+    (if (= tag "") (return (state-set "files.share_error" "Type the tag of the files to share.")))
     (set roots (collections.filter (sl-files-share-roots) (lambda (r) (!= (get-attr r "tag") tag))))
     (append roots (if (= name "") (dict "tag" tag) (dict "tag" tag "name" name)))
     (if (sl-files-share-send roots)
@@ -1069,24 +1187,22 @@ functions: |
 
   ; A fresh search's results every 2 s for 30 s, then once more; the queue every 3 s while
   ; something is downloading, else every 15 s, while Files is open, and every 5 s while busy when
-  ; it isn't (the main window's line, and the note when one finishes); sharing every 60 s while
-  ; this device shares something (5 s on Share); Finished on opening it, after a download
-  ; finishes, and every 60 s while it's open. What the hub shares is also read on first opening
-  ; Files.
+  ; it isn't (the main window's line, and the note when one finishes); the account's settings
+  ; once (every 10 s until the hub answers); what it shares on first opening Files, and every 5 s
+  ; on Share; Finished on opening it, after a download finishes, and every 60 s while it's open.
   (defun sl-files-tick ()
     (set now (time-now))
-    (if (!= (state-get "relay.status") "joined") (state-set "files.gap" "1") #f)
     (if (!= (sl-files-text (state-get "files.jobs")) "") (sl-files-work) #f)
     (if (= (state-get "files.tx.dirty") "1") (sl-files-tx-put) #f)
     (set view (= (state-get "ui.view") "Files"))
     (set tab (sl-files-text (state-get "files.tab")))
     (set down (= (state-get "files.can_download") "1"))
-    (if (and down
-             (or (!= (sl-files-text (state-get "edit.files.share")) "")
-                 (and view (or (= tab "Share") (= (sl-files-text (state-get "files.share_status")) ""))))
+    (if (and down (= (state-get "files.prefs_loaded") "1") (!= (state-get "files.settings_loaded") "1")
+             (> now (sl-files-num (state-get "files.next_settings"))))
+      (sl-files-settings-load) #f)
+    (if (and down view (or (= tab "Share") (= (sl-files-text (state-get "files.share_status")) ""))
              (> now (sl-files-num (state-get "files.next_share"))))
-      (begin (sl-files-share-load)
-             (state-set "files.next_share" (str (+ now (if (and view (= tab "Share")) 5.0 60.0))))) #f)
+      (begin (sl-files-share-load) (state-set "files.next_share" (str (+ now 5.0)))) #f)
     (if (and view (!= (sl-files-text (state-get "files.search_id")) ""))
       (if (< now (sl-files-num (state-get "files.search_until")))
         (if (> now (sl-files-num (state-get "files.next_poll")))
@@ -1417,6 +1533,13 @@ units:
               - button: Retry now
                 enabled_when: (or (= (state-get "files.tx.detail.state") "waiting") (= (state-get "files.tx.detail.state") "failed"))
                 on: (sl-files-retry-selected)
+              - button: Pause
+                visible_when: (!= (state-get "files.tx.detail.state") "paused")
+                enabled_when: (or (= (state-get "files.tx.detail.state") "running") (= (state-get "files.tx.detail.state") "queued") (= (state-get "files.tx.detail.state") "waiting"))
+                on: (sl-files-pause-selected)
+              - button: Resume
+                visible_when: (= (state-get "files.tx.detail.state") "paused")
+                on: (sl-files-resume-selected)
               - button: Remove…
                 enabled_when: (!= (state-get "files.tx.sel") "")
                 on: (sl-files-remove-selected)
@@ -1436,9 +1559,23 @@ units:
     row_key: files.tx.rows.{i}.id
     on_select: (sl-files-tx-detail (get-attr event "key"))
     context_menu:
+      - menu_item: Pause
+        visible_when: (let ((st (state-get (str-concat "files.tx.by." (get-attr event "key"))))) (or (= st "running") (= st "queued") (= st "waiting")))
+        on: (sl-files-pause-selected)
+      - menu_item: Resume
+        visible_when: (= (state-get (str-concat "files.tx.by." (get-attr event "key"))) "paused")
+        on: (sl-files-resume-selected)
       - menu_item: Retry now
         visible_when: (or (= (state-get (str-concat "files.tx.by." (get-attr event "key"))) "waiting") (= (state-get (str-concat "files.tx.by." (get-attr event "key"))) "failed"))
         on: (sl-files-retry-selected)
+      - separator
+      - menu_item: High priority
+        on: (sl-files-priority-selected "high")
+      - menu_item: Normal priority
+        on: (sl-files-priority-selected "normal")
+      - menu_item: Low priority
+        on: (sl-files-priority-selected "low")
+      - separator
       - menu_item: Remove…
         on: (sl-files-remove-selected)
     columns:
@@ -1487,6 +1624,11 @@ units:
           - { text: "From", bind: files.tx.detail.sources }
           - { text: "Into", bind: files.tx.detail.folder }
           - { text: "Tried", bind: files.tx.detail.tries }
+          - { text: "Priority", bind: files.tx.detail.priority }
+          - { text: "Started", bind: files.tx.detail.started }
+          - text: ""
+            runs: (state-get "files.tx.detail.resumed")
+            visible_when: (!= (state-get "files.tx.detail.resumed") "")
           - type: group
             layout: { kind: horizontal }
             visible_when: (not (has? "term"))
@@ -1494,8 +1636,22 @@ units:
               - button: Retry now
                 visible_when: (or (= (state-get "files.tx.detail.state") "waiting") (= (state-get "files.tx.detail.state") "failed"))
                 on: (sl-files-retry-selected)
+              - button: Pause
+                visible_when: (or (= (state-get "files.tx.detail.state") "running") (= (state-get "files.tx.detail.state") "queued") (= (state-get "files.tx.detail.state") "waiting"))
+                on: (sl-files-pause-selected)
+              - button: Resume
+                visible_when: (= (state-get "files.tx.detail.state") "paused")
+                on: (sl-files-resume-selected)
               - button: Remove…
                 on: (sl-files-remove-selected)
+          # FU2b: where it goes once downloaded (not while it is downloading: pause it first)
+          - type: group
+            layout: { kind: horizontal }
+            visible_when: (!= (state-get "files.tx.detail.state") "running")
+            children:
+              - { input_text: "Move to", bind: edit.files.move_folder }
+              - button: Move
+                on: (sl-files-move-selected)
 
   # Finished: the downloads in your TX.WTF storage (read from TX.WTF, so they outlive the hub's
   # proxy), with what each takes of your storage.
@@ -1504,7 +1660,10 @@ units:
     type: group
     id: "{id}_finished"
     children:
-      - { text: "Your TX.WTF storage", bind: files.storage, visible_when: (!= (state-get "files.storage") "") }
+      # the storage at the session's site, by its host (sessions.site.host)
+      - text: ""
+        bind: '(if (or (is-null (state-get "sessions.site.host")) (= (state-get "sessions.site.host") "")) (string.join (list "Your storage: " (state-get "files.storage")) "") (string.join (list "Your storage on " (state-get "sessions.site.host") ": " (state-get "files.storage")) ""))'
+        visible_when: (!= (state-get "files.storage") "")
       - text: ""
         runs: (state-get "files.fin_status")
         size: 608
@@ -1663,10 +1822,6 @@ units:
         size: 608
       - { text: "Your share", bind: files.share_status }
       - text: ""
-        runs: (state-get "files.share_note")
-        size: 608
-        visible_when: (!= (state-get "files.share_note") "")
-      - text: ""
         runs: (state-get "files.share_skipped")
         size: 608
         visible_when: (!= (state-get "files.share_skipped") "")
@@ -1683,7 +1838,7 @@ units:
         children:
           - message_input: "Tag"
             bind: edit.files.share_tag
-            hint: "a TX.WTF tag, like music"
+            hint: "a tag, like music"
             multiline: false
             live: true
             on: (begin (state-set "edit.files.share_tag" (get-attr event "text")) (sl-files-share-add))
@@ -1721,7 +1876,7 @@ units:
         on: (sl-files-share-remove)
     columns:
       - { label: name in your share, width: 240 }
-      - { label: TX.WTF tag, width: 720 }
+      - { label: tag, width: 720 }
     cells:
       - text: ""
         runs: (state-get "files.share.rows.{i}.name")

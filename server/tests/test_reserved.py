@@ -147,3 +147,14 @@ def test_an_account_change_reads_the_list_again_soon():
     assert seen == []
     c.post("/user/register")
     assert seen == [1]
+
+
+def test_each_accounts_spelling_is_kept_for_its_login():
+    # TX.WTF matches a username exactly and the hub folds nicks: a client typing TFX logs in as
+    # its account, Tfx. Two accounts folding to one name (TX.WTF allows it) leave the nick as typed.
+    r = names("Tfx", "dora", "Ada", "ada")
+    assert run(r.refresh())
+    assert r.spelling("TFX") == "Tfx" and r.spelling("tfx") == "Tfx"
+    assert r.spelling("DORA") == "dora"
+    assert r.spelling("ADA") == "ADA" and r.spelling("ada") == "ada"
+    assert r.spelling("nobody") == "nobody"

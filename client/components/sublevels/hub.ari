@@ -94,10 +94,14 @@ functions: |
                 (begin (state-set "dms.arg" nick) (state-set "dms.cmd" "nwith")
                        (state-set "ui.view" "Messages") #t)
                 (state-set out "Not in the hub's room yet: try again in a moment."))))
+    ; the site the session signs in to, by its host (sessions.site.host), as the lines name it
+    (set site_host (if (is-null (state-get "sessions.site.host")) "" (state-get "sessions.site.host")))
     (if (or (is-null account) (= account ""))
-      (return (state-set out (str-concat (if (is-null nick) "nobody" nick) " has no TX.WTF account to write to."))))
+      (return (state-set out (str-concat (if (is-null nick) "nobody" nick) " has no account"
+                                         (if (= site_host "") "" (str-concat " on " site_host)) " to write to."))))
     (if (!= (state-get "sessions.site.state") "in")
-      (return (state-set out "Sign in to TX.WTF to write to them.")))
+      (return (state-set out (if (= site_host "") "Sign in to write to them."
+                               (str-concat "Sign in to " site_host " to write to them.")))))
     (if (= (int account) (int (state-get "sessions.site.me.id")))
       (return (state-set out "That's you.")))
     (state-set "dms.arg" account)

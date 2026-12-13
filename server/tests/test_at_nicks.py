@@ -51,8 +51,8 @@ def test_a_shadow_account_is_a_registered_nick():
     acc.put("old@name", hash_password("an-old-password"), "user")
     w = World(HubConfig(), accounts=acc)
     s, conn = nmdc_login(w, "old@name")
-    out = conn.take()  # its password is asked for (here: over TLS only), not the @ refusal
-    assert any("old@name is registered" in m for m in out)
+    out = conn.take()  # its password is asked for (P2 §4: over plain NMDC too), not the @ refusal
+    assert "$GetPass|" in out
     assert f"<sublevels> {AT_REFUSAL}|" not in out
 
 

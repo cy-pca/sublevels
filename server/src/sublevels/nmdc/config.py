@@ -10,6 +10,12 @@ from .limits import Limits
 
 DEFAULT_MOTD = ("Welcome to this sublevels hub.",
                 "This is a test hub: the message of the day is a placeholder.")
+# What a hub account's user hears after logging in with a password over plain NMDC (P2 §4), when the
+# hub has an NMDCS address: {nick} is their nick and {nmdcs} that address. "" says nothing. (A
+# TX.WTF account never logs in over plain NMDC.)
+DEFAULT_PLAIN_PASSWORD_WARNING = (
+    "{nick}, you logged in with your password over an unencrypted connection, so it could be read "
+    "on its way here. To keep it private, connect over TLS instead: {nmdcs}")
 DEFAULT_RULES = ("1. Be civil.",
                  "2. No flooding of chat, private messages or searches.",
                  "These rules are a placeholder until the operator writes the hub's own.")
@@ -51,6 +57,15 @@ def check_media_number(name: str, value) -> int:
     return v
 
 
+def check_plain_password_warning(text: str) -> str:
+    """The warning after a password over plain NMDC: one line of at most 500 characters ("" for
+    none)."""
+    text = str(text).strip()
+    if len(text) > 500 or any(ord(c) < 32 for c in text):
+        raise ValueError("plain_password_warning: one line of at most 500 characters")
+    return text
+
+
 @dataclass(frozen=True)
 class HubConfig:
     hub_id: str = "main"  # its node under sublevels.hubs
@@ -68,7 +83,12 @@ class HubConfig:
     max_users: int = 10000  # online and logging in; past it, $HubIsFull
     reserved_nicks: tuple[str, ...] = ()
     strict_key: bool = False  # P1 §5: a wrong $Key closes the connection
-    password_requires_tls: bool = True  # P2 §4
+    # P2 §4, for the hub's own accounts only: refuse a password over plain NMDC (only NMDCS takes
+    # one). Off by default (Joe, 2026-12-11): a plain login is taken, and warned
+    # (plain_password_warning). An admin may change both while the hub runs; the change is kept
+    # with the documents. A TX.WTF account's password is taken over TLS only, always.
+    password_requires_tls: bool = False
+    plain_password_warning: str = DEFAULT_PLAIN_PASSWORD_WARNING
     tls_required: bool = False  # P7 §1
     nmdcs_address: str = ""  # the nmdcs:// address the bot names, e.g. nmdcs://hub.example:4111
     # The hub's own country (ISO 3166 alpha-2) for its own hub-list entries, where the pinger's
@@ -186,7 +206,10 @@ class HubConfig:
     # p2p_tls: "require" (TLS both ways, P8 §2.4) or "prefer". dc_proxy_check_address: an
     # inbound connection must come from its nick's hub address (P8 §2.2). The rest are per
     # account: upload slots shown in $MyINFO, files downloaded at once, connection requests a
-    # minute (P8 §8), and bytes a second downloaded (0: no cap).
+    # minute (P8 §8), and bytes a second downloaded (0: no cap). dc_proxy_partials_max: the bytes
+    # every account's partial downloads may hold on the hub's disk together (FU2b; 0: no cap).
+    # dc_proxy_hash_threads: threads in each of the two hashing pools, resume checks and stored
+    # files' checks (download.py; 0: half the CPUs, 2 to 8).
     dc_proxy: bool = True
     dc_proxy_listen: str = "0.0.0.0:412"
     dc_proxy_address: str = ""
@@ -197,6 +220,8 @@ class HubConfig:
     dc_proxy_downloads: int = 3
     dc_proxy_connects: int = 10
     dc_proxy_rate: int = 0
+    dc_proxy_partials_max: int = 64 << 30
+    dc_proxy_hash_threads: int = 0
     # The media relay (media.py; libcvc's ARIADNE_SHELL_SH18b §8): pictures and videos from other
     # sites for the browser page, through the hub's own origin, for signed-in TX.WTF users only.
     # media_relay: the operator's switch. Its limits: a ticket's life in seconds; per account,
@@ -313,7 +338,9 @@ class HubConfig:
         for var, name in {"SUBLEVELS_DC_PROXY_SLOTS": "dc_proxy_slots",
                           "SUBLEVELS_DC_PROXY_DOWNLOADS": "dc_proxy_downloads",
                           "SUBLEVELS_DC_PROXY_CONNECTS": "dc_proxy_connects",
-                          "SUBLEVELS_DC_PROXY_RATE": "dc_proxy_rate"}.items():
+                          "SUBLEVELS_DC_PROXY_RATE": "dc_proxy_rate",
+                          "SUBLEVELS_DC_PROXY_PARTIALS_MAX": "dc_proxy_partials_max",
+                          "SUBLEVELS_DC_PROXY_HASH_THREADS": "dc_proxy_hash_threads"}.items():
             if env.get(var):
                 kw[name] = int(env[var])
         from ..media import check_networks, check_ports, check_types
@@ -337,6 +364,9 @@ class HubConfig:
             raise ValueError(f"SUBLEVELS_P2P_TLS {kw['p2p_tls']!r}: require or prefer")
         if env.get("SUBLEVELS_ZPIPE_MIN"):
             kw["zpipe_min"] = int(env["SUBLEVELS_ZPIPE_MIN"])
+        if "SUBLEVELS_PLAIN_PASSWORD_WARNING" in env:
+            kw["plain_password_warning"] = check_plain_password_warning(
+                env["SUBLEVELS_PLAIN_PASSWORD_WARNING"])
         if env.get("SUBLEVELS_MAX_USERS"):
             kw["max_users"] = int(env["SUBLEVELS_MAX_USERS"])
         if env.get("SUBLEVELS_TXWTF_SESSION_SECONDS"):

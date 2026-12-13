@@ -124,8 +124,30 @@ and share size, and the TLS flag. The proxy does everything the client can't do 
 - **Safety:**
   - Outbound connects go only to addresses the hub itself rewrote to the sender's IP (P5). They
     never go to private, loopback or metadata ranges, and the #92 SSRF rules apply.
-  - Rate, slot and bandwidth limits are per account. A proxy lives only while its client's hub
-    session does.
+  - Rate, slot and bandwidth limits are per account. A proxy lives while its client's hub session
+    does, and longer while a download into the account's TX.WTF storage is still to do (FU2,
+    CLIENT_FILES Q1). Its queue and settings are kept in the hub's database by TX.WTF user id (two
+    TX.WTF accounts can fold to one nick), and it is started again at startup for such a download.
+  - **A proxy without its client** ("away", FU2) only finishes those downloads:
+    - It shares nothing (Joe, 2026-12-11: "no sharing while offline"). Its roots stay kept with
+      the account and are shared again when its client opens or touches the proxy. Going away,
+      or the proxy stopping, lets the answer already being sent finish. After that, a connection
+      still open is refused everything, its file list and partial lists too, and new
+      connections get an empty share.
+    - Its account is checked when it starts and every minute: the TX.WTF user exists, is enabled
+      and still has that username, and the nick isn't banned here. On a failure the proxy is
+      dropped and its downloads fail.
+    - At most 32 proxies are away at once, with 4 downloads among them hub-wide. Each free slot
+      goes to the away proxy served least recently, so one account can't keep them all. A proxy
+      whose client leaves when there's no room is stopped. Its downloads go on once there is
+      room (the hub looks every 5 minutes), or when its client is back.
+    - A restored proxy waits 2 minutes before its first try, for the NMDC users to reconnect. A
+      download still to do after 7 days fails, whether or not a slot was free.
+    - At startup the restore runs beside the service, not before it. It stops at the first
+      account TX.WTF can't answer for, and tries again next round.
+    - While one account's proxy is away, another TX.WTF account whose name differs only in case
+      ("Joe" and "joe" fold to one nick) is refused a DC proxy until it's gone, for up to the 7
+      days its downloads may wait. That's the safe failure: neither ever gets the other's.
   - It isn't a general TCP tunnel. It speaks only P8.
 - **Analytics (D14):** the bytes go into `bytes.relay` with `mode=proxy`, plus transfers and
   failures.
@@ -180,6 +202,50 @@ Until cy-pca/txwtf#43 (`UserFile.path`), #44 (streaming and Range) and #45 (cont
 | Local (native) | Directly to the peer over TLS (§2.7). Otherwise the client streams the ranges to the proxy over the relay. | The proxy streams to the client over the relay, which writes at offsets (X7). |
 
 Between sublevels clients, the bytes go client to client over the relay in every case, except that the hub copies end-to-end encrypted files' ciphertext into TX.WTF storage (§2.8, Q6).
+
+**A download into TX.WTF storage on its way** (FU2b):
+- **The partial file.** It is written at its offsets into a partial file on the hub's disk,
+  `<data_dir>/dc/partial/<user id>-<TTH>.part`, with the file's tree beside it (`.tthl`). Both are
+  kept between attempts and over a restart.
+- **Resuming.** The next attempt hashes the blocks already there against their leaves and fetches
+  only the rest. One whose blocks are all there is stored without asking any source.
+- **Bounds** (#202 review, B2):
+  - An account's partial files count against its TX.WTF storage: a download starts only if its
+    size fits beside what the account's other unfinished downloads hold (those under way at their
+    whole size).
+  - When it doesn't fit, now or when it is stored, it waits until the user frees some space,
+    and its partial file is kept: a download already whole on disk is then stored without asking
+    any source. Each wait costs none of its tries, and the 7-day age is the limit. One that could
+    never fit, larger than the file size limit or than the account's whole storage, fails.
+  - Every account's partial files together stay under `dc_proxy_partials_max` (64 GiB by
+    default), and the hub's disk keeps 64 MiB free. A download that would pass either waits and
+    is tried again, using none of its tries and keeping its partial file, for as long as its age
+    allows.
+- **When it goes.** The partial file is removed:
+  - once the file is stored;
+  - when the download is removed, fails for good, or expires: 7 days after it was queued, or for
+    a paused one, after it was last paused (checked every 5 minutes, whether or not its account
+    has a proxy);
+  - when its account fails the check that runs at startup and every 5 minutes (gone, disabled,
+    renamed or banned). That includes an account whose downloads are all paused: it gets no proxy,
+    but it is still checked.
+  At startup the hub removes the partial files no kept download owns.
+- **Hashing** (the blocks a resume finds on disk, a stored file's TTH) runs off the hub's loop in
+  two pools of threads, one for each, so neither waits on the other: `dc_proxy_hash_threads`
+  each, half the CPUs (2 to 8) by default. librhash runs without Python's lock, so they hash in
+  parallel.
+- **Only the file's bytes are stored.**
+  - An attempt that ends (done, failed, paused, removed) cancels and waits for every source
+    connection it had open, and its file refuses writes once closed.
+  - Attempts at one file run one at a time.
+  - Storing hashes what it stores against the TTH: a file that doesn't match is never stored, its
+    partial file goes, and it is tried again.
+- **No duplicates.** Before an attempt, the account's storage is looked at for the file at the
+  same path with the same TTH, and still the bytes it was stored with (the checksum kept in its
+  metadata). Such a file, stored by an attempt whose "done" was never written (a crash), makes
+  the download done, not a second copy.
+- **Pause** keeps the partial file. A paused download doesn't keep a proxy without its client
+  alive.
 
 ### 2.6 TTH and encrypted storage
 

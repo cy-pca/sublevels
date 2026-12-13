@@ -119,9 +119,13 @@ case "$app" in
     cp "$shell_doc" "$work/shell.ari"
     ln -s "$components/components" "$work/components"
     cp -R "$(cd "$nicotina" && pwd)" "$work/nicotina"
-    printf '{"demos": [\n {"slug": "sublevels", "title": "sublevels", "desc": "the hub", "doc": "app.ari"},\n {"slug": "nicotina", "title": "TX.WTF", "desc": "nicotina", "doc": "nicotina/main.ari"}\n]}\n' >"$work/apps.json"
-    "${PYTHON:-python3}" -c 'import json, sys; json.dump({"instance": sys.argv[1], "shell": "1", "conference": sys.argv[2]}, open(sys.argv[3], "w")); json.dump({"instance": sys.argv[1]}, open(sys.argv[4], "w"))' \
-      "$txwtf" "$conference" "$work/sublevels_entry.json" "$work/nicotina/shell_entry.json"
+    # nicotina's app titled by its site's host, as nicotina names a site (lower case, no default
+    # port): Apps › thistledown.sublevels.net (Joe, 2026-12-12: the host, never "TX.WTF")
+    title=$(printf '%s' "${txwtf#*://}" | tr 'A-Z' 'a-z')
+    [[ "$txwtf" == https://* ]] && title=${title%:443}
+    [[ "$txwtf" == http://* ]] && title=${title%:80}
+    "${PYTHON:-python3}" -c 'import json, sys; json.dump({"instance": sys.argv[1], "shell": "1", "conference": sys.argv[2]}, open(sys.argv[3], "w")); json.dump({"instance": sys.argv[1]}, open(sys.argv[4], "w")); json.dump({"demos": [{"slug": "sublevels", "title": "sublevels", "desc": "the hub", "doc": "app.ari"}, {"slug": "nicotina", "title": sys.argv[6] or "nicotina", "desc": "nicotina", "doc": "nicotina/main.ari"}]}, open(sys.argv[5], "w"), indent=1)' \
+      "$txwtf" "$conference" "$work/sublevels_entry.json" "$work/nicotina/shell_entry.json" "$work/apps.json" "$title"
     printf 'allow %s
 allow %s
 credential %s %s

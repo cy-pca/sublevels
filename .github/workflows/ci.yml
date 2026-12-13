@@ -56,8 +56,11 @@ permissions:
 
 env:
   # TX.WTF for the steps that run against it: the release recipes/sublevels asks for
-  # (txwtf-full >=0.7.1,<0.8.0). cvcpkg install takes an exact version; ==0.7.1 matches any +cvc.N.
-  TXWTF_FULL: "0.7.1"
+  # (txwtf-full >=0.7.2,<0.8.0), with the backend it was released for: txwtf-full 0.7.2 accepts any
+  # txwtf-cp312 0.7, so name 0.7.2's (#80's settings reads) too. cvcpkg install takes an exact
+  # version; ==0.7.2 matches any +cvc.N.
+  TXWTF_FULL: "0.7.2"
+  TXWTF_BACKEND: "0.7.2"
   # nicotina, whose components the app and the page run: a fixed commit, not its main, so a
   # sublevels build can't break when nicotina moves on. 779e8a1 is nicotina#83, on libcvc 4.0.14's
   # menus (SH19: main.ari's Sites menu is role: app, its Quit hidden while mounted), which needs
@@ -118,7 +121,7 @@ jobs:
       - name: The authenticate hook and downloads into storage against TX.WTF itself (txwtf-full)
         working-directory: server
         run: |
-          cvcpkg install "txwtf-full==$TXWTF_FULL" --prefix ~/sublevels-ci/deps --config release --link shared \
+          cvcpkg install "txwtf-full==$TXWTF_FULL" "txwtf-cp312==$TXWTF_BACKEND" --prefix ~/sublevels-ci/deps --config release --link shared \
             --no-fallback-to-source
           SUBLEVELS_REQUIRE_TXWTF=1 ~/sublevels-ci/deps/bin/python3.12 -m pytest -rs \
             -p no:cacheprovider tests/test_identity.py tests/test_dc_storage.py tests/test_dc_share.py
@@ -318,7 +321,7 @@ jobs:
           ${PY:-python} server/interop/zpipe_probe.py \
             --airdcppd "$RUNNER_TEMP/airdcpp/airdcpp-webclient/airdcppd" --out "$RUNNER_TEMP/interop/zpipe"
           cat "$RUNNER_TEMP/interop/zpipe/findings.md" >> "$GITHUB_STEP_SUMMARY"
-      - name: +passwd with AirDC++ and ncdc (G4)
+      - name: +passwd, a hub account over plain NMDC, a TX.WTF account moved to NMDCS, with AirDC++ and ncdc (G4, P2 §4)
         run: |
           ${PY:-python} server/interop/passwd_probe.py --ncdc "$(command -v ncdc)" \
             --airdcppd "$RUNNER_TEMP/airdcpp/airdcpp-webclient/airdcppd" --out "$RUNNER_TEMP/interop/passwd"
@@ -693,8 +696,10 @@ jobs:
     timeout-minutes: 30
     env:
       # arigl-web for the web page; 4.0.13 (libcvc#1715) runs the shell page's hub app, and 4.0.14 the
-      # shell's SH19 menus (web_smoke walks its Windows menu, grouped per application).
-      ARIGL_WEB: "4.0.14+cvc.1"
+      # shell's SH19 menus (web_smoke walks its Windows menu, grouped per application), and 4.0.16
+      # (libcvc#1812) the policy's media-relay line, which build.sh writes (SH18b §8.3). The rest
+      # of the job is on 4.0.14 still, its shell.ari too: 4.0.16's arigl-web runs it.
+      ARIGL_WEB: "4.0.16+cvc.1"
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-cvcpkg
@@ -718,7 +723,7 @@ jobs:
           path: nicotina
       - name: The app (app.ari) with nicotina, and against a hub with TX.WTF embedded
         run: |
-          cvcpkg install "txwtf-full==$TXWTF_FULL" --prefix ~/sublevels-ci/deps --config release --link shared \
+          cvcpkg install "txwtf-full==$TXWTF_FULL" "txwtf-cp312==$TXWTF_BACKEND" --prefix ~/sublevels-ci/deps --config release --link shared \
             --no-fallback-to-source
           ARISRVX=~/sublevels-ci/deps/bin/arisrvx REQUIRE_SHELL=1 bash client/tests/app.sh ~/sublevels-ci/deps nicotina
       - name: The app as a web page (client/web/build.sh)
@@ -746,7 +751,10 @@ jobs:
           # libcvc's shell runs the page, the hub app and nicotina's its catalog (CLIENT_UI §8.5)
           assert c["src"] == "shell.ari" and "app.ari" in c["preload"], c["src"]
           assert c["args"] == ["--catalog", "apps.json", "--open", "sublevels,nicotina"], c["args"]
-          assert [d["doc"] for d in json.load(open("apps.json"))["demos"]] == ["app.ari", "nicotina/main.ari"]
+          demos = json.load(open("apps.json"))["demos"]
+          assert [d["doc"] for d in demos] == ["app.ari", "nicotina/main.ari"]
+          # nicotina's app titled by its site's host, never "TX.WTF" (CLIENT_UI CU-D7)
+          assert [d["title"] for d in demos] == ["sublevels", "thistledown.sublevels.net"], demos
           assert json.load(open("sublevels_entry.json")) == {"instance": "https://thistledown.sublevels.net", "shell": "1"}
           assert json.load(open("nicotina/shell_entry.json")) == {"instance": "https://thistledown.sublevels.net"}
           for f in ("index.html", "arigl.wasm", "arigl-web.js", "app.policy"):
@@ -760,10 +768,37 @@ jobs:
               assert os.path.isfile(f) and filecmp.cmp(os.path.join(pkg, f), f, shallow=False), f"not staged: {f}"
           assert "--relay-credential" not in c["flags"], "the page joins as a guest (Joe, 2026-11-30)"
           assert c["device_identity"] is True, "each browser its own client id (DM1's account)"
-          assert "credential txwtf.thistledown.sublevels.net" in open("app.policy").read()
+          policy = open("app.policy").read().splitlines()
+          assert "credential txwtf.thistledown.sublevels.net https://thistledown.sublevels.net" in policy, policy
+          # the hub's media relay (SH18b §8.3): the page's origin's /media/, sent with that sign-in
+          assert "media-relay https://thistledown.sublevels.net/media/ txwtf.thistledown.sublevels.net" in policy, policy
           print("web page:", len(c["preload"]), "documents preloaded; flags", c["flags"], "helpers", helpers)
           PY
           cat app.policy
+      - name: build.sh's media-relay line (elsewhere, none, an arigl-web before 4.0.16)
+        run: |
+          web="$RUNNER_TEMP/web-prefix/share/arigl-web" t="$RUNNER_TEMP/media-relay-cases"
+          fail() { echo "media-relay: FAIL $*"; exit 1; }
+          b() { bash client/web/build.sh "$t/$1" --nicotina nicotina/share/nicotina --origin https://hub.example \
+                  --shell-doc ~/sublevels-ci/deps/share/libcvc/ariadne/components/shell.ari "${@:2}"; }
+          # another base URL: its origin allowed, and the sign-in bound to it there too
+          b elsewhere --arigl-web "$web" --media-relay https://media.example:8443/m/ >/dev/null
+          for line in "allow https://media.example:8443" "credential txwtf.hub.example https://media.example:8443" \
+                      "media-relay https://media.example:8443/m/ txwtf.hub.example"; do
+            grep -qxF "$line" "$t/elsewhere/app.policy" || fail "elsewhere: no '$line'"
+          done
+          b none --arigl-web "$web" --media-relay none >/dev/null
+          if grep -q media-relay "$t/none/app.policy"; then fail "none: a media-relay line"; fi
+          # An arigl-web before 4.0.16 stops at start on the line: build.sh writes none and warns,
+          # or stops when --media-relay asks for one. A stand-in package without the line's parser:
+          mkdir -p "$t/old" && touch "$t/old/index.html" "$t/old/arigl.wasm"
+          b older --arigl-web "$t/old" >/dev/null 2>"$t/older.err"
+          if grep -q media-relay "$t/older/app.policy"; then fail "older: a media-relay line"; fi
+          grep -q "before 4.0.16" "$t/older.err" || fail "older: no warning"
+          if b asked --arigl-web "$t/old" --media-relay https://hub.example/media/ >/dev/null 2>&1; then
+            fail "older: --media-relay URL built"
+          fi
+          echo "media-relay: PASS elsewhere, none, an older arigl-web"
       - name: The web page end to end (headless Chromium, client/tests/web_smoke.py)
         run: |
           # The page is libcvc's shell with the hub app as a catalog application, whose relay: block

@@ -107,7 +107,8 @@ the account root: sign-in, accounts and roles (IDENTITY.md).
      embedded app reads the first and the `txwtf` CLI the second; since #64 the hub copies one to
      the other;
    - `TXWTF_API_JWT_SECRET` and `TXWTF_JWT_SECRET`: one random secret;
-   - `TXWTF_LOCAL_DOMAIN=HOST`;
+   - `TXWTF_LOCAL_DOMAIN=HOST`. The hub names its TX.WTF by this host in what it says to users
+     (the bot's lines, the admin console), and without it by `SUBLEVELS_PUBLIC_ADDRESS`'s host;
    - `TXWTF_FEDERATION_ENABLED=1` for a hub whose TX.WTF joins a federation ring (5c); leave it
      unset otherwise;
    - `TXWTF_STORAGE_PATH` under the hub's state directory (the unit's file system is read-only
@@ -253,6 +254,14 @@ Follow [DEPLOY.md](DEPLOY.md) §2, §3 and §5: `sublevels unit` writes the temp
   - `SUBLEVELS_HUB_COUNTRY` (when there's no GeoIP database);
 - the addresses: `SUBLEVELS_PUBLIC_ADDRESS=HOST:411`, `SUBLEVELS_NMDCS_ADDRESS=nmdcs://HOST:411`;
 - the hub's texts: `SUBLEVELS_MOTD_FILE`, `SUBLEVELS_RULES_FILE`;
+- passwords (P2 §4): a TX.WTF account's password is taken over TLS only, always; on plain NMDC
+  the hub sends the client to `SUBLEVELS_NMDCS_ADDRESS` (`$ForceMove`), so set it. The hub's own
+  accounts (TX.WTF off) log in over plain NMDC too by default, and the bot then tells the user to
+  connect over `nmdcs://`. For those accounts only, `SUBLEVELS_PASSWORD_REQUIRES_TLS=1` takes
+  passwords over TLS only, and `SUBLEVELS_PLAIN_PASSWORD_WARNING` replaces the warning (`{nick}`
+  and `{nmdcs}` are filled in; empty sends none). An admin can change both while the hub runs, in
+  the console or with `sublevels client set password_requires_tls true`, and the change outlives a
+  restart;
 - `SUBLEVELS_HUBLISTS`, the push targets (§9), and `SUBLEVELS_HUBLIST_NAME`, `SUBLEVELS_HUBLIST_URL`
   for its own list;
 - `SUBLEVELS_ADMIN_TOKEN_FILE`.
@@ -276,6 +285,8 @@ for them. Guests never get one.
 | `SUBLEVELS_DC_PROXY_DOWNLOADS` | `3` | files each account downloads at once (more wait in its queue) |
 | `SUBLEVELS_DC_PROXY_CONNECTS` | `10` | connection requests each account sends a minute (more wait) |
 | `SUBLEVELS_DC_PROXY_RATE` | `0` | bytes a second each account downloads; `0` is no cap |
+| `SUBLEVELS_DC_PROXY_HASH_THREADS` | `0` | threads in each of the two hashing pools (resume checks, stored files' TTH checks); `0` is half the CPUs, 2 to 8 |
+| `SUBLEVELS_DC_PROXY_PARTIALS_MAX` | `68719476736` (64 GiB) | bytes every account's unfinished downloads may hold on the hub's disk together (FILES §2.5); a download that would pass it waits; `0` is no cap |
 
 - **Ports.** Port 412 needs the same privilege as 411. Open it for **TCP and UDP**: without UDP
   the proxy's searches find only what comes back through the hub.
@@ -342,9 +353,12 @@ seek. It is not an open proxy (server/src/sublevels/media.py has the whole list)
   (`SetEnvIf Request_URI "^/media/fetch/" nolog` and `env=!nolog` on the `CustomLog`).
 - **A site that stalls** before its first bytes holds that fetch's slot for up to 30 seconds,
   even when the page has gone: nothing has been sent yet, so nothing hears it go.
-- **The page uses it** once `client/web/build.sh` writes a `media-relay` line into `app.policy`.
-  That waits for a libcvc release with SH18b-3 (the relay's client) in the arigl-web the page
-  serves: an older arigl-web refuses a policy line it doesn't know, and the page doesn't start.
+- **The page uses it** through the `media-relay` line `client/web/build.sh` writes into
+  `app.policy`: `media-relay https://HOST/media/ txwtf.HOST`, the page's origin's `/media/` with
+  its TX.WTF sign-in (`--media-relay URL` names another, `none` writes none). arigl-web reads the
+  line from 4.0.16 on (SH18b-3, the relay's client). An older one refuses a policy line it doesn't
+  know and the page doesn't start, so with one build.sh writes no line and warns; the page then
+  shows no picture or video from a site without CORS.
 
 ## 8. Apache and the browser app
 
@@ -396,7 +410,7 @@ ProxyPassReverse / http://127.0.0.1:8086/
 - **The app** ([client/README.md](../client/README.md)):
 
   ```sh
-  cvcpkg install arigl-web --platform wasm --prefix W
+  cvcpkg install arigl-web --platform wasm --prefix W   # 4.0.16+ for the media relay (§7b)
   client/web/build.sh OUT --nicotina NICOTINA/share/nicotina --arigl-web W/share/arigl-web \
       --origin https://HOST --base / --room <hub> \
       --shell-doc P/share/libcvc/ariadne/components/shell.ari  # libcvc's shell, the page's document
@@ -455,6 +469,7 @@ trusting it.
   `/hublist.xml.bz2` lists the hub. `wss://HOST/relay-ws` upgrades (101).
 - The media relay is reached and refuses a guest: `POST /media/ticket` with no bearer answers 401
   (from the hub, not TX.WTF's 404), and `GET /media/fetch/x.y` answers 410.
+  `https://HOST/app.policy` has the line `media-relay https://HOST/media/ txwtf.HOST`.
 - TX.WTF's `/user/` refuses a bogus token (401). That's the call the relay's hook makes.
 - The operator's account is admin (§6), and nothing else exists that you didn't create.
 
@@ -495,7 +510,44 @@ Migrations run at start.
 
 ### What changes on upgrade
 
-- **After 0.3.13: IPv6 clients by /64** (P6 §3). This doesn't touch IPv4 clients, their client ids or their bans.
+- **0.3.14: back up first.** Two migrations run at start:
+  - 0008 adds `dc_queue` and `dc_accounts`: each account's downloads and DC settings, keyed by TX.WTF user id (FU2a,
+    #200);
+  - 0009 adds the queue's priority, resume and report columns and `paused_at` (FU2b, #202).
+
+  TX.WTF 0.7.2 migrates its own database too (below).
+- **0.3.14: TX.WTF 0.7.2** (txwtf-full 0.7.2 with txwtf-cp312 0.7.2). Install `txwtf-full==0.7.2` and
+  `txwtf-cp312==0.7.2` with the new version (§3): txwtf-full 0.7.2 accepts any txwtf-cp312 0.7.
+  - TX.WTF's web app comes only from txwtf-spa, which txwtf-full installs into the prefix; the hub points
+    `TXWTF_WEB_DIR` at it, so `/app` stays.
+  - On its first start, TX.WTF 0.7.2 copies its settings into its new settings tree (cy-pca/txwtf LC2). It reads the
+    old settings tables and doesn't change them. Its settings reads no longer write, so two first reads at once can't
+    make duplicate setting rows (cy-pca/txwtf#82).
+  - libcvc moves to 4.0.14 (#190): libcvc 4.0.14+cvc.2, and arisrvx and pycvc-cp312 4.0.14+cvc.1 (§3's pins). TX.WTF
+    0.7.2 pins the same builds.
+- **0.3.14: passwords (P2 §4, #198).**
+  - A TX.WTF account's password is taken over TLS only. A plain NMDC login is sent to `SUBLEVELS_NMDCS_ADDRESS`
+    (`$ForceMove`), so set it.
+  - The hub's own accounts may now log in over plain NMDC, and the bot warns them. `password_requires_tls` now
+    defaults off (it was on) and applies to those accounts only.
+  - New: `SUBLEVELS_PLAIN_PASSWORD_WARNING` replaces the warning. Both it and `password_requires_tls` are in the state
+    tree under `admin.<h>.settings.tls`. An admin can change either while the hub runs, from the console or with
+    `sublevels client set` (§7). The change is kept in the hub's database and wins over the variable.
+- **0.3.14: downloads into storage keep going** (FU2a/b, #200, #202, #204).
+  - A download into a user's TX.WTF storage goes on while the user is away, and after a restart. While away, the
+    account shares nothing.
+  - Partial downloads stay in `<data dir>/dc/partial`, under the state directory, between attempts.
+  - New (§7a): `SUBLEVELS_DC_PROXY_PARTIALS_MAX` caps every account's partial files together (default 64 GiB), and
+    `SUBLEVELS_DC_PROXY_HASH_THREADS` sizes the hashing pools (`0`, the default, is half the CPUs). Both are read at
+    start only. They're not in `admin.<h>.settings.dc_proxy` and can't be changed while the hub runs; set them in the
+    unit's env file.
+- **0.3.14: the media relay** (SH18b §8, #191, #201). `client/web/build.sh` writes the `media-relay` line into
+  `app.policy`. It needs the `/media/` proxy rule (§8) and arigl-web 4.0.16 or later; with an older one, build.sh
+  writes no line and warns.
+- **0.3.14: the provider's name** (#203, #205). The hub and the shell name its TX.WTF by host. Set
+  `TXWTF_LOCAL_DOMAIN` (§5); without it, the host comes from `SUBLEVELS_PUBLIC_ADDRESS`.
+- **0.3.14: TX.WTF DMs in the hub app** (DM1, #195) need nothing new on the server.
+- **0.3.14: IPv6 clients by /64** (P6 §3). This doesn't touch IPv4 clients, their client ids or their bans.
   - A stored `ip:` ban on an IPv6 address now covers that address's /64. To ban one address alone, replace it with
     `net:<address>/128`.
   - An IPv6 client's id is now a hash of its /64, so it changes once. `id:` bans, and `nick:` bans' recorded ids,

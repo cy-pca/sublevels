@@ -93,7 +93,7 @@ when the relay can't be reached (a browser page joins from its frames and says s
 ## In a browser
 
 ```sh
-cvcpkg install arigl-web --platform wasm --prefix W      # 4.0.14+
+cvcpkg install arigl-web --platform wasm --prefix W      # 4.0.14+; 4.0.16+ for the media relay
 sublevels-client web OUT --nicotina NICOTINA/share/nicotina --arigl-web W/share/arigl-web \
   --origin https://thistledown.sublevels.net --room thistledown   # serve OUT at /apps/sublevels/
 ```
@@ -101,6 +101,12 @@ sublevels-client web OUT --nicotina NICOTINA/share/nicotina --arigl-web W/share/
 **The site.** It serves OUT at `--base` (`/apps/sublevels/`), TX.WTF at its origin, and proxies
 `--relay-path` (`/relay-ws`) to the relay's `--ws-listen`, passing `Sec-WebSocket-Protocol`
 through, which carries the token.
+
+**The media relay.** A picture or video from a site that sends no CORS headers comes through the
+hub (docs/SERVER_SETUP.md §7b): `app.policy` gets `media-relay <origin>/media/ txwtf.<host>`, the
+site's `/media/` proxied to the hub, sent with the TX.WTF sign-in. `--media-relay URL` names
+another, `none` writes none. An arigl-web before 4.0.16 can't read the line, so build.sh writes
+none for one and warns.
 
 **libcvc's page helpers.** OUT gets every `cvc-*.js` the arigl-web package has, beside `arigl.js`,
 which loads them from there. The site must serve each one as JavaScript (docs/SERVER_SETUP.md §8):

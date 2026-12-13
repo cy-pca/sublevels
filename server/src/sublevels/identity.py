@@ -278,3 +278,39 @@ def local_url(url: str) -> str:
     """An embedded TX.WTF's URL as this process reaches it: a wildcard listen address is
     loopback."""
     return re.sub(r"^(https?://)(0\.0\.0\.0|\[::\])(:\d+)", r"\g<1>127.0.0.1\g<3>", url.rstrip("/"))
+
+
+def url_host(url: str) -> str:
+    """A URL's host as a person reads it, nicotina's way (its site.ari's site-host): lower case,
+    with its port unless the scheme's own (``https://Tx.Example:443/x`` is ``tx.example``,
+    ``http://127.0.0.1:8086`` is ``127.0.0.1:8086``); "" for none."""
+    from urllib.parse import urlsplit
+
+    try:
+        p = urlsplit(url if "://" in url else f"//{url}")
+    except ValueError:
+        return ""
+    host = p.netloc.rpartition("@")[2].lower()
+    for scheme, port in (("https", ":443"), ("http", ":80")):
+        if p.scheme == scheme and host.endswith(port):
+            host = host[: -len(port)]
+    return host
+
+
+def provider_host(mode: str, url: str, env=None, public_address: str = "") -> str:
+    """The host the hub's TX.WTF goes by, for the lines that name the site its users sign in to
+    (Joe, 2026-12-12: "it should show which hostname we are logged in under and not show
+    everything as 'TX.WTF'"): ``TXWTF_LOCAL_DOMAIN`` when set (the public name SERVER_SETUP §5
+    gives an embedded one); else a separate one's URL host; else, embedded, the host of the
+    hub's public address, since it is served at the hub's own host. "" when none is known (TX.WTF
+    off, or embedded with neither): a line then names no host."""
+    env = os.environ if env is None else env
+    named = (env.get("TXWTF_LOCAL_DOMAIN") or "").strip().lower()
+    if named:
+        return named
+    if mode == "external":
+        return url_host(url)
+    if mode == "embedded" and public_address:
+        host = url_host(public_address)  # without its port: the NMDC port isn't the web's
+        return host.partition("]")[0] + "]" if host.startswith("[") else host.partition(":")[0]
+    return ""
