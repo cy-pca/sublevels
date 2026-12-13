@@ -130,6 +130,10 @@ export TXWTF_DB_URL="sqlite+aiosqlite:///$tx/txwtf.sqlite3" TXWTF_STORAGE_PATH="
 TXWTF_API_JWT_SECRET=$(head -c 32 /dev/urandom | base64 | tr -dc A-Za-z0-9)   # this run's only
 export TXWTF_API_JWT_SECRET
 (cd "$tx" && "$py" -m txwtf init-db --skip-root-user >"$work/initdb.log" 2>&1)
+pw="Aa1#$(head -c 12 /dev/urandom | base64 | tr -dc A-Za-z0-9)"   # this run's only, never echoed
+# hubadmin (registered below, TX.WTF's first account and so its admin, which holds GuestLoginAsHub)
+# is the hub's service account for its NMDC guests (DM3b): its password from a file, never argv
+(umask 077 && printf '%s\n' "$pw" >"$work/hubsvc.pw")
 # exec: $! is the hub itself, so the cleanup stops it (a subshell's kill would leave it running)
 (cd "$server" && exec env SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
    SUBLEVELS_NMDCS_LISTEN=127.0.0.1:$ns SUBLEVELS_NMDCS_ADDRESS=nmdcs://127.0.0.1:$ns \
@@ -137,14 +141,14 @@ export TXWTF_API_JWT_SECRET
    SUBLEVELS_TLS_KEY="$work/hub.key" SUBLEVELS_DATA_DIR="$work/data" SUBLEVELS_HUBLISTS=off \
    SUBLEVELS_HUB_NAME="App Test Hub" SUBLEVELS_TXWTF=embedded SUBLEVELS_TXWTF_LISTEN=127.0.0.1:$tp \
    SUBLEVELS_PUBLIC_ADDRESS=127.0.0.1:$nm SUBLEVELS_DC_PROXY_LISTEN=127.0.0.1:$dp \
-   SUBLEVELS_DC_PROXY_ALLOW_PRIVATE=1 \
+   SUBLEVELS_DC_PROXY_ALLOW_PRIVATE=1 SUBLEVELS_TXWTF_HUB_ACCOUNT=hubadmin \
+   SUBLEVELS_TXWTF_HUB_PASSWORD_FILE="$work/hubsvc.pw" \
    "$ARISRVX" --python main.py --doc share/sublevels/server.ari --state-listen 127.0.0.1:$st \
    --media-listen 127.0.0.1:$me --ws-listen 127.0.0.1:$ws --shutdown-timeout 5 \
    >"$work/hub.log" 2>&1) &
 pids+=($!)
 txwtf=http://127.0.0.1:$tp
 for _ in $(seq 120); do curl -fsS -o /dev/null "$txwtf/docs" 2>/dev/null && break; sleep 0.5; done
-pw="Aa1#$(head -c 12 /dev/urandom | base64 | tr -dc A-Za-z0-9)"   # this run's only, never echoed
 body=$(printf '{"username":"hubadmin","password":"%s","verify_password":"%s","name":"Hub Admin","email":"hubadmin@example.org"}' "$pw" "$pw")
 curl -fsS -o /dev/null -X POST "$txwtf/user/register" -H 'Content-Type: application/json' -d "$body" \
   || { fail "TX.WTF: register the admin"; exit 1; }
@@ -435,6 +439,72 @@ if grep -q "^kept \['hello dmone from NMDC'\]" "$work/dm3a.log" \
    && grep -q '^got \$To: hubadmin From: dmone \$<dmone> hi hubadmin from TX.WTF|' "$work/dm3a.log"; then
   pass "an NMDC TX.WTF login's \$To: is its TX.WTF conversation, and the answer there comes back as a \$To: (DM3a)"
 else fail "NMDC TX.WTF logins' private messages in TX.WTF (DM3a)"; cat "$work/dm3a.log"; grep -i "txwtf dms" "$work/hub.log" | tail -5; fi
+# DM3b: an NMDC guest (zed, no password) is a TX.WTF guest of its own for the session, signed in by
+# the hub's service account (hubadmin): its $To: to dmone is dmone's conversation with that guest,
+# and dmone's answer from TX.WTF reaches zed's DC client as a $To:.
+(cd "$server" && TXWTF="$txwtf" "$py" - "$nm" "$work/hub.log" <<'EOF' >"$work/dm3b.log" 2>&1) || true
+import asyncio, json, os, sys, urllib.request
+sys.path.insert(0, "tools")
+from nmdc_client import Client
+def api(method, path, token, body=None):
+    req = urllib.request.Request(os.environ["TXWTF"] + path, method=method,
+                                 data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Authorization": "Bearer " + token,
+                                          "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.load(r)
+def in_log(what):
+    with open(sys.argv[2], errors="replace") as f:
+        return f.read().count(what)
+signed, up = "txwtf guests: zed is a TX.WTF guest", "txwtf dms: zed's event socket is up"
+async def go():
+    before = (in_log(signed), in_log(up))
+    c = Client("zed")
+    await c.connect("127.0.0.1", int(sys.argv[1]))
+    await c.login(timeout=8)
+    # signed in as a guest of its own, and its event socket up: the answer below comes over it
+    for _ in range(150):
+        if in_log(signed) > before[0] and in_log(up) > before[1]:
+            break
+        await asyncio.sleep(0.1)
+    else:
+        print("no guest" if in_log(signed) == before[0] else "no event socket")
+    c.send("$To: dmone From: zed $<zed> hello dmone from a guest|")
+    tok = os.environ["DM1_TOKEN"]
+    conv = None
+    for _ in range(20):
+        await asyncio.sleep(0.5)
+        for cv in api("GET", "/social/dm/conversations?limit=50&offset=0", tok):
+            ms = api("GET", f"/social/dm/conversations/{cv['id']}/messages?limit=5", tok)
+            if any(m.get("content") == "hello dmone from a guest" for m in ms):
+                conv = cv
+                break
+        if conv:
+            break
+    if conv:
+        who = api("GET", f"/social/dm/conversations/{conv['id']}/participants", tok)
+        print("with", sorted(p.get("username") for p in who if p.get("username") != "dmone"))
+        api("POST", f"/social/dm/conversations/{conv['id']}/messages", tok, {"content": "hi guest from TX.WTF"})
+    else:
+        print("no conversation for dmone")
+    lines = []
+    for _ in range(40 if conv else 5):
+        try:
+            m = await c.read(timeout=1.0)
+        except Exception:
+            continue
+        lines.append(m)
+        if m.startswith("$To: zed From: dmone ") and "from TX.WTF" in m:
+            break
+    for m in lines:
+        print("got" if m.startswith("$To: zed From: ") else "line", m[:300])
+    await c.close()
+asyncio.run(go())
+EOF
+if grep -q "^with \['guest-" "$work/dm3b.log" \
+   && grep -q '^got \$To: zed From: dmone \$<dmone> hi guest from TX.WTF|' "$work/dm3b.log"; then
+  pass "an NMDC guest is a TX.WTF guest of its own for the session: its \$To: is dmone's conversation with it, and the answer comes back (DM3b)"
+else fail "NMDC guests' private messages in TX.WTF (DM3b)"; cat "$work/dm3b.log"; grep -iE "txwtf (dms|guests)" "$work/hub.log" | tail -6; fi
 # --- the shell: the hub app and nicotina's full app as catalog applications (CLIENT_UI §8.5) ---------
 # Needs an ari whose mounted applications join their relay: blocks (transfix/libcvc#1715): SHELL_ARI,
 # else this prefix's ari, which is skipped when it predates that (min_libcvc in shell_apps.ari),
@@ -526,6 +596,7 @@ else
     pass "the shell's Apps › sublevels: the Views menu's items straight in it (role: app), then the shell's Quit sublevels; nicotina's app titled by its site's host"
   else fail "the shell's Apps › sublevels"; cat "$work/launcher-menu.txt"; fi
 fi
-if grep -qF -e "$TXWTF_TOKEN" -e "$DM1_TOKEN" -e "$DM2_TOKEN" "$out" "$work/hub.log" "$work"/cli-*.txt; then fail "a session token was printed"; else
-  pass "the session token appears in no output"; fi
+if grep -qF -e "$TXWTF_TOKEN" -e "$DM1_TOKEN" -e "$DM2_TOKEN" -e "$pw" "$out" "$work/hub.log" "$work"/cli-*.txt \
+     "$work/dm3a.log" "$work/dm3b.log"; then fail "a session token or the service account's password was printed"; else
+  pass "the session tokens and the service account's password appear in no output"; fi
 exit "$failed"

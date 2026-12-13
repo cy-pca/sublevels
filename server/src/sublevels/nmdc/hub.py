@@ -166,7 +166,7 @@ class Session:
                  "close_reason", "login_timer", "fanout", "groups", "pinger", "pinger_timer",
                  "visit", "location", "account", "opened_wall", "role", "last_pm",
                  "location_refusal", "refusal", "keyed", "hubinfo_due", "supports_sent", "pass_pending", "grant", "grant_timer",
-                 "legacy_identity")
+                 "legacy_identity", "txwtf_guest")
 
     def __init__(self, sid: int, conn: Conn, ip: str, port: int, protocol: str, tls: bool,
                  now: float, limits):
@@ -231,6 +231,9 @@ class Session:
         self.pass_pending = False  # its $MyPass is being checked (off the hub's loop)
         self.grant = None  # a TX.WTF login's session (txwtf_accounts.Grant): memory only
         self.grant_timer = None  # its end (no renewal without the password)
+        # an NMDC guest's TX.WTF guest session for this connection (txwtf_guests.GuestGrant, DM3b):
+        # memory only, and not a login: the hub's roles and accounts never see it
+        self.txwtf_guest = None
 
     @property
     def mode(self) -> str:
@@ -314,6 +317,9 @@ class Hub:
         # DM3a: NMDC TX.WTF logins' private messages as TX.WTF conversations (txwtf_dms.py), when
         # the accounts are TX.WTF's (server.py)
         self.txwtf_dms = None
+        # DM3b: NMDC guests as TX.WTF guests of their own (txwtf_guests.py), when a service account
+        # is set (server.py)
+        self.txwtf_guests = None
         self.reserved = None  # reserved.ReservedNames: TX.WTF's usernames, no guest's (P2 §3)
         self.txwtf_host = ""  # the host its TX.WTF goes by, which lines name it by ("": none known)
         self.app_speakers: dict[str, str] = {}  # casefolded name -> name, of the app's speakers
@@ -630,8 +636,10 @@ class Hub:
         for t in (s.login_timer, s.info_timer, s.pinger_timer, s.grant_timer):
             if t is not None:
                 t.cancel()
-        if s.grant is not None and self.txwtf_dms is not None:
+        if (s.grant is not None or s.txwtf_guest is not None) and self.txwtf_dms is not None:
             self.txwtf_dms.closed(s)
+        if self.txwtf_guests is not None:
+            self.txwtf_guests.closed(s)  # its TX.WTF guest session ends (DM3b)
         if s.grant is not None and hasattr(self.accounts, "closed"):
             self.accounts.closed(s)  # its TX.WTF session ends too (POST /user/logout)
         self.pingers.pop(s.id, None)
@@ -1091,6 +1099,8 @@ class Hub:
             self.bridge.online(s)
         if s.grant is not None and self.txwtf_dms is not None:
             self.txwtf_dms.opened(s)  # its conversations' first look, now (DM3a)
+        elif s.grant is None and self.txwtf_guests is not None:
+            self.txwtf_guests.online(s)  # a guest: a TX.WTF guest of its own (DM3b)
         self._dirty()
 
     # -- hub-list pingers (P9 §2) ------------------------------------------------------------------
@@ -2653,7 +2663,9 @@ class Hub:
                                    "" if i.slots is None else str(i.slots), i.hubs, i.tag,
                                    i.connection, i.email, i.share) if i else tagged("", "")),
                          "via": "nmdc",  # an NMDC user: the app's Message is a room DM (DM2)
-                         **account(getattr(u.grant, "user_id", ""))})
+                         # a TX.WTF login's account, or an NMDC guest's TX.WTF guest (DM3b)
+                         **account(getattr(u.grant, "user_id", "")
+                                   or getattr(u.txwtf_guest, "user_id", ""))})
         for p in sorted(self.participants.values(), key=lambda p: p.name.casefold()):
             rows.append({"nick": p.name, "share": "0 B", "description": f"[{p.label}]",
                          "mode": "P", "country": "", "tls": "", "op": "",
