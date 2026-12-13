@@ -134,8 +134,15 @@ pw="Aa1#$(head -c 12 /dev/urandom | base64 | tr -dc A-Za-z0-9)"   # this run's o
 # hubadmin (registered below, TX.WTF's first account and so its admin, which holds GuestLoginAsHub)
 # is the hub's service account for its NMDC guests (DM3b): its password from a file, never argv
 (umask 077 && printf '%s\n' "$pw" >"$work/hubsvc.pw")
-# exec: $! is the hub itself, so the cleanup stops it (a subshell's kill would leave it running)
+# exec: $! is the hub itself, so the cleanup stops it (a subshell's kill would leave it running).
+# TXWTF_RATE_LIMIT_EXEMPT_IPS: this test's TX.WTF only, never the hub's defaults. TX.WTF limits
+# requests per address, and here every one (the hub's for each login, its sockets' tickets, the
+# cases' own calls, the shell's links) comes from 127.0.0.1: a run spent the write budget, and a
+# later case failed on 429s meant for one abusive address (the shell's link, on CI). The 429
+# paths stay tested in the server suite (a post refused, messages read again at the next look, a
+# +dms read tried again) and app_events.ari (a refused link).
 (cd "$server" && exec env SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
+   TXWTF_RATE_LIMIT_EXEMPT_IPS=127.0.0.1 \
    SUBLEVELS_NMDCS_LISTEN=127.0.0.1:$ns SUBLEVELS_NMDCS_ADDRESS=nmdcs://127.0.0.1:$ns \
    SUBLEVELS_TLS_CERT="$work/hub.crt" \
    SUBLEVELS_TLS_KEY="$work/hub.key" SUBLEVELS_DATA_DIR="$work/data" SUBLEVELS_HUBLISTS=off \
