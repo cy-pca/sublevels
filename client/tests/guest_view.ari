@@ -1,0 +1,37 @@
+# What a relay connection's mirror holds of the hub's subtree and the room (scope.py), over a real
+# relay: client/tests/run.sh joins it as a guest of a hub for registered users only, turns guests on
+# while it waits, and joins it as a hub account. It prints FILES-VIEW1, what it holds once joined,
+# then (--set gv.wait=1) waits up to 40 s for the user rows (the scope asked again) and prints
+# FILES-VIEW2. Each line is JSON: which of the hub's nodes it holds, and whether it holds the room's
+# chat and bridged users (conf.rooms.standup).
+meta: { name: sublevels guest view, min_libcvc: 4.0.14 }
+requires: [room-call, json-parse]
+relay: { room: standup, subscribe: [sublevels, conf] }
+functions: |
+  (defun gv-text (v) (if (is-null v) "" (if (is-string v) v (json-encode v))))
+  (defun gv-has (k) (not (is-null (state-get (str-concat "sublevels.hubs.main." k)))))
+  (defun gv-view ()
+    (dict "name" (gv-text (state-get "sublevels.hubs.main.name"))
+          "count" (gv-has "users.count") "rows" (gv-has "users.rows") "list" (gv-has "users.list")
+          "names" (gv-has "users.names") "chat" (gv-has "chat") "accounts" (gv-has "users.rows_accounts")
+          "room_chat" (not (is-null (state-get "conf.rooms.standup.chat")))
+          "room_bridge" (not (is-null (state-get "conf.rooms.standup.bridge")))))
+root:
+  - text: sublevels guest view
+tests:
+  guest_view: |
+    (set n 0)
+    (while (and (or (!= (gv-text (state-get "relay.status")) "joined")
+                    (= (gv-text (state-get "sublevels.hubs.main.name")) "")) (< n 150))
+      (sleep 0.2)
+      (set n (+ n 1)))
+    (sleep 1.0)  ; the rest of the bootstrap
+    (print (str-concat "FILES-VIEW1 " (json-encode (gv-view))))
+    (if (= (state-get "gv.wait") "1")
+      (begin
+        (set n 0)
+        (while (and (not (gv-has "users.rows")) (< n 200))
+          (sleep 0.2)
+          (set n (+ n 1)))
+        (sleep 1.0)
+        (print (str-concat "FILES-VIEW2 " (json-encode (gv-view))))) #f)
