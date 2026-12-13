@@ -1802,15 +1802,7 @@ class Hub:
         # as one, a DC proxy, an account not on the hub): the TX.WTF conversation between them,
         # which also delivers it here once TX.WTF has taken it (txwtf_dms.py)
         if self.txwtf_dms is not None and self.txwtf_dms.bridges(s, k, target):
-            if not s.pm_rate.allow(self.clock()):
-                self.counters.drop("pm_rate")
-                self.bot_pm(s, "Message not sent: you are sending too fast.")
-                return
-            if u is not None and s.is_op:  # the reason a $Kick that follows it gives (P6 §2)
-                s.last_pm[u.key] = (self.clock(), body)
-                if len(s.last_pm) > 64:
-                    s.last_pm.pop(next(iter(s.last_pm)))
-            self.txwtf_dms.send(s, k, target, body, text)
+            self._txwtf_pm(s, u, k, target, body, text)
             return
         # A room user who wrote by room DM (the bridge knows its pid) can read one back, whatever
         # its label; then a listed relay client (Hub._pm_participant).
@@ -1826,6 +1818,13 @@ class Hub:
             self.bot_pm(s, f"{target} is on the sublevels app and can't receive private "
                            "messages yet.")
             return
+        if u is None and self.txwtf_dms is not None and self.txwtf_dms.grant(s) is not None:
+            # DM3a: a TX.WTF login's message to a name the reserved list doesn't hold, which may
+            # still be an account's (one made in the last seconds, before the list is read again,
+            # or an external TX.WTF's, with no list): TX.WTF says (GET /user/by-username/), and
+            # one that isn't gets "not online" as before
+            self._txwtf_pm(s, u, k, target, body, text)
+            return
         if u is None:
             self.counters.drop("pm_offline")
             self.bot_pm(s, f"{target} is not online.")
@@ -1840,6 +1839,20 @@ class Hub:
             if len(s.last_pm) > 64:
                 s.last_pm.pop(next(iter(s.last_pm)))
         self.send(u, text)
+
+    def _txwtf_pm(self, s: Session, u: Session | None, k: str, target: str, body: str,
+                  text: str) -> None:
+        """``s``'s ``$To:`` into its TX.WTF conversation with ``target`` (txwtf_dms.py), under the
+        hub's PM rate."""
+        if not s.pm_rate.allow(self.clock()):
+            self.counters.drop("pm_rate")
+            self.bot_pm(s, "Message not sent: you are sending too fast.")
+            return
+        if u is not None and s.is_op:  # the reason a $Kick that follows it gives (P6 §2)
+            s.last_pm[u.key] = (self.clock(), body)
+            if len(s.last_pm) > 64:
+                s.last_pm.pop(next(iter(s.last_pm)))
+        self.txwtf_dms.send(s, k, target, body, text)
 
     def _command(self, s: Session, body: str, private: bool) -> None:
         self.ops.command(s, body, private)  # P6 §3

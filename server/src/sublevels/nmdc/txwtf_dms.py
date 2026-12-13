@@ -7,11 +7,13 @@ it acts with it here as that user, through TX.WTF's own HTTP API:
   conversation between them (``POST /social/dm/conversations?other_user_id=``, then ``POST
   .../messages``). That someone is an NMDC user who logged in the same way, a relay client whose
   own calls act as an account (its row's ``account``), a DC proxy, or an account not on the hub
-  (a TX.WTF username, looked up with ``GET /user/by-username/``). An NMDC recipient online gets
-  the ``$To:`` too, once TX.WTF has taken it, so its blocks and DM settings hold on NMDC as well:
-  any 4xx is a refusal, the bot's line instead, and nothing is delivered (a 403 is a block or the
-  recipient's DM settings, a 422 an empty message). A 401 is the sender's session, not a refusal:
-  asked again (``GET /user/``), an ended one closes the login as the accounts' re-check would.
+  (a TX.WTF username, looked up with ``GET /user/by-username/``, whether or not the hub's list of
+  usernames has it yet: Hub._to asks for any name it would say "not online" to). An NMDC
+  recipient online gets the ``$To:`` too, once TX.WTF has taken it, so its blocks and DM settings
+  hold on NMDC as well: any 4xx is a refusal, the bot's line instead, and nothing is delivered (a
+  403 is a block or the recipient's DM settings, a 422 an empty message). A 401 is the sender's
+  session, not a refusal: asked again (``GET /user/``), an ended one closes the login as the
+  accounts' re-check would.
   TX.WTF away (no answer, or a 5xx), it goes to an online recipient as before DM3, unkept. An app
   user reads it in the app's Messages (DM1), which reads TX.WTF.
 - **In.** Every ``POLL`` seconds each such login's conversations are read (``GET

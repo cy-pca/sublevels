@@ -139,6 +139,10 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
      - **Out:** a `$To:` from such a login goes into the TX.WTF conversation with the target. The
        target is an NMDC login, a relay client acting as an account (its row's `account`), a DC
        proxy, or an account not on the hub (`GET /user/by-username/`).
+       - The hub asks TX.WTF about any name it would otherwise call not online. So an account the
+         hub's list of usernames doesn't hold yet still gets it: one made a moment ago (the list
+         is read 2 s after an account is made), or any account on an external TX.WTF that gives
+         the hub no list.
        - An NMDC recipient online gets the `$To:` once TX.WTF has taken it, so TX.WTF's blocks and
          DM settings hold on NMDC too. Any 4xx is a refusal: a bot line instead, and nothing is
          delivered (a 403 is a block or the recipient's DM settings, a 422 an empty message).
@@ -182,7 +186,7 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
          - a look while the hub's post is under way;
          - the first look at the login, and a first look that fails;
          - a conversation whose messages got a 429, read at the next look;
-         - an account not on the hub;
+         - an account not on the hub, and one the hub's list of usernames doesn't hold yet;
          - an encrypted conversation;
          - an app user with an account;
          - TX.WTF away, and guests as before;

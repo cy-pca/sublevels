@@ -26,7 +26,24 @@ ari=$prefix/bin/ari
 py=$prefix/bin/python3.12
 work=$(mktemp -d)
 pids=()
-cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; rm -rf "$work"; }
+# APP_OUT=DIR keeps this run's logs there (CI uploads them with the client's snapshots): the hub's,
+# the cases', and the requests TX.WTF refused (its request log's rows with a status of 400 or more)
+keep() {
+  [[ -n "${APP_OUT:-}" ]] || return 0
+  mkdir -p "$APP_OUT"
+  cp "$work"/*.log "$work"/*.txt "$APP_OUT"/ 2>/dev/null || true
+  [[ -f "$work/txwtf/txwtf.sqlite3" ]] || return 0
+  "$py" - "$work/txwtf/txwtf.sqlite3" >"$APP_OUT/txwtf-refused.txt" 2>&1 <<'EOF' || true
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+print("by status:", db.execute("select status_code, count(*) from requestlog group by status_code"
+                               " order by 1").fetchall())
+for row in db.execute("select timestamp, method, endpoint, status_code, user_id, remote_addr"
+                      " from requestlog where status_code >= 400 order by timestamp"):
+    print(*row)
+EOF
+}
+cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; keep; rm -rf "$work"; }
 trap cleanup EXIT
 failed=0
 pass() { echo "app: PASS $*"; }
@@ -377,19 +394,24 @@ async def go():
             break
     msgs = api("GET", f"/social/dm/conversations/{conv['id']}/messages?limit=20", tok) if conv else []
     print("kept", [m["content"] for m in msgs])
-    api("POST", f"/social/dm/conversations/{conv['id']}/messages", tok, {"content": "hi hubadmin from TX.WTF"})
-    got = []
-    for _ in range(40):
-        try:
-            m = await c.read(timeout=1.0)
-        except Exception:
-            continue
-        if m.startswith("$To: hubadmin From: "):
-            got.append(m)
-            if "from TX.WTF" in m:
-                break
-    for m in got:
-        print("got", m)
+    lines = []  # everything hubadmin's client got, the bot's lines included, for a failure's log
+    async def read(n):
+        for _ in range(n):
+            try:
+                m = await c.read(timeout=1.0)
+            except Exception:
+                continue
+            lines.append(m)
+            if m.startswith("$To: hubadmin From: ") and "from TX.WTF" in m:
+                return
+    if conv is None:
+        await read(5)
+        print("no conversation for dmone")
+    else:
+        api("POST", f"/social/dm/conversations/{conv['id']}/messages", tok, {"content": "hi hubadmin from TX.WTF"})
+        await read(40)
+    for m in lines:
+        print("got" if m.startswith("$To: hubadmin From: ") else "line", m[:300])
     await c.close()
 asyncio.run(go())
 EOF

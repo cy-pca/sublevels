@@ -389,6 +389,31 @@ def test_a_look_while_the_hubs_post_is_under_way_leaves_it_for_the_next():
     asyncio.run(go())
 
 
+def test_an_account_the_reserved_list_doesnt_hold_yet_is_asked_of_txwtf():
+    async def go():
+        w, acc, stub, dms = bridged()
+        stub.users["newbie"] = {"id": 7, "password": "nb-pw-1", "is_admin": False, "groups": [],
+                                "2fa": False}  # made after the hub read the list (it's read 2 s on)
+        assert not w.hub.reserved.holds("newbie")
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        g, cg = await login(w, "visitor", None, ip="10.0.0.9")
+        w.send(g, "$Version 1,0091|", myinfo("visitor"))
+        await looked(dms)
+        ct.take(), cg.take()
+        w.send(t, "$To: newbie From: tfx $<tfx> welcome|")
+        await settle()
+        (conv,) = stub.convs.values()
+        assert conv["members"] == ["tfx", "newbie"]
+        assert [m["content"] for m in conv["messages"]] == ["welcome"]
+        assert ct.take() == ["$To: tfx From: sublevels $<sublevels> newbie isn't on the hub: your "
+                             "message is in your conversation on tx.example.|"]
+        w.send(g, "$To: newbie From: visitor $<visitor> hi|")  # a guest has no TX.WTF session
+        await settle()
+        assert cg.take() == ["$To: visitor From: sublevels $<sublevels> newbie is not online.|"]
+        assert len(stub.convs) == 1
+    asyncio.run(go())
+
+
 def test_an_encrypted_conversation_is_never_bridged():
     async def go():
         w, acc, stub, dms = bridged()
