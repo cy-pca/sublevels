@@ -260,6 +260,9 @@ class Hub:
         self.db = db
         self.limits = self.config.limits
         self.tree = tree
+        # the relay scopes what each principal reads (scope.py): per-account state, an account's
+        # DC proxy's search results, may be written to the tree (FU2c part 2)
+        self.read_scoped = False
         self.accounts = accounts or NoAccounts()
         self.clock = clock
         self._call_later = call_later

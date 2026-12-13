@@ -119,7 +119,10 @@ TX.WTF, `GET /user/` per session until T1 offers a batch). It calls `host.discon
 one. The client dials again with whatever credential it now holds, or as a guest.
 
 **What this unblocks.** The hook is what `host.read_scope` needs (ARIADNE.md §9.8.5). So operator-only
-analytics series (D14) and members-only rooms follow from it.
+analytics series (D14) and members-only rooms follow from it. The first use is Files' pushed search
+results (CLIENT_FILES FU2c, server/src/sublevels/scope.py): every principal reads the tree every
+connection read before, plus only its own account's `sublevels.files.<key>`, a linked guest
+connection its account's while the link lasts.
 
 ### 3.3 The NMDC hub
 

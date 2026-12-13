@@ -97,6 +97,7 @@ class Links:
         self.oplog = oplog
         self.relay_log = relay_log
         self.name_of = name_of or (lambda pid: "")
+        self.on_change: Callable[[str], None] | None = None  # (pid): a link began or ended (scope.py)
         self.rows: dict[tuple[str, str], dict] = {}  # (principal id, transport:peer) -> open row
         self.nonces: dict[str, tuple[str, float]] = {}  # nonce -> (guest principal id, made at)
         self.links: dict[str, dict] = {}  # guest principal id -> {principal, token, checked}
@@ -177,6 +178,7 @@ class Links:
             self._record("unlink", link["principal"], pid, why)
             for r in self._rows_of(pid):  # signing out clears the account on the open row
                 r["account"] = None
+            self._changed(pid)
         return link is not None
 
     # -- the HTTP side -----------------------------------------------------------------------------
@@ -217,6 +219,7 @@ class Links:
             r["account"] = str(principal.get("name") or "")
             if address and _loopback(r.get("address") or "") and not _loopback(address):
                 r["address"], r["port"] = address, None
+        self._changed(pid)
         return {**principal, "link_secret": secret}
 
     # -- what the hub's functions ask --------------------------------------------------------------
@@ -267,6 +270,14 @@ class Links:
     def sweep(self) -> None:
         """Drop expired nonces, and the links of connections gone quiet (call it every minute)."""
         self._sweep()
+
+    def _changed(self, pid: str) -> None:
+        """What PID's connection reads follows its link (its account's Files results, scope.py)."""
+        if self.on_change is not None:
+            try:
+                self.on_change(pid)
+            except Exception:  # noqa: BLE001 - the link stands or ends as it did
+                log.exception("links: telling of %s's link failed", pid)
 
     def _record(self, action: str, principal: dict, pid: str, why: str) -> None:
         roles = set(principal.get("roles") or ())

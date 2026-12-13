@@ -7,7 +7,9 @@
 #      each checked for what that tab must show;
 #   3. arigl snapshot of the same in a window (needs DISPLAY, e.g. cvcpkg's Xvfb with Mesa);
 #   4. with ARISRVX set (an arisrvx binary): a real hub, and the native adapter against it
-#      (admin_native.ari), with the admin token handed to the host as a credential.
+#      (admin_native.ari), with the admin token handed to the host as a credential; and over its
+#      relay, which scopes reads, two hub accounts' and a guest's view of Files' pushed results
+#      (files_scope.ari, FU2c part 2).
 #
 # PREFIX holds ari (and arigl for step 3). Every step prints PASS or FAIL; the exit status is the
 # number of failures.
@@ -270,9 +272,9 @@ fi
 
 # 4. the native adapter against a real hub
 if [[ -n "${ARISRVX:-}" ]]; then
-  read -r st me ws ht nm < <(python3 -c "
+  read -r st me ws ht nm dc < <(python3 -c "
 import socket
-ss=[socket.socket() for _ in range(5)]
+ss=[socket.socket() for _ in range(6)]
 [s.bind(('127.0.0.1', 0)) for s in ss]
 print(*[s.getsockname()[1] for s in ss])")
   token=$(head -c 24 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 32)  # this run's only
@@ -280,6 +282,7 @@ print(*[s.getsockname()[1] for s in ss])")
   # exec: $! is the hub itself, so the kill below stops it
   (cd "$server" && exec env SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
      SUBLEVELS_NMDCS_LISTEN=off SUBLEVELS_ADMIN_TOKEN="$token" SUBLEVELS_DATA_DIR="$work/data" \
+     SUBLEVELS_PUBLIC_ADDRESS=127.0.0.1:$nm SUBLEVELS_DC_PROXY_LISTEN=127.0.0.1:$dc \
      SUBLEVELS_TXWTF=off SUBLEVELS_HUBLISTS=off "$ARISRVX" --python main.py \
      --doc share/sublevels/server.ari --state-listen 127.0.0.1:$st --media-listen 127.0.0.1:$me \
      --ws-listen 127.0.0.1:$ws --shutdown-timeout 5 >"$work/hub.log" 2>&1) &
@@ -309,6 +312,12 @@ print(*[s.getsockname()[1] for s in ss])")
   py=$prefix/bin/python3.12
   printf '%s\n' "$hpw" | (cd "$server" && PYTHONPATH=src SUBLEVELS_DB_URL="sqlite:///$work/data/sublevels.sqlite3" \
     "$py" -m sublevels.nmdc.accounts add localboss --role admin >"$work/acct.log" 2>&1) || true
+  # FU2c part 2's two accounts, filesa and filesb (below)
+  fpw="Aa1#$(head -c 12 /dev/urandom | base64 | tr -dc A-Za-z0-9)"   # this run's only, never echoed
+  for who in filesa filesb; do
+    printf '%s\n' "$fpw" | (cd "$server" && PYTHONPATH=src SUBLEVELS_DB_URL="sqlite:///$work/data/sublevels.sqlite3" \
+      "$py" -m sublevels.nmdc.accounts add $who --role user >>"$work/acct.log" 2>&1) || true
+  done
   sleep 6   # the hub reads its accounts again every 5 s
   hubcli() {  # hubcli OUT PASSWORD COMMAND...
     local out=$1 pw=$2; shift 2
@@ -326,6 +335,48 @@ print(*[s.getsockname()[1] for s in ss])")
     pass "no TX.WTF: a hub account runs sublevels client (whoami, set); a wrong password is refused"
   else
     fail "a hub account on the relay ($w $x $y)"; cat "$work/acct.log" "$work"/hubcli-*.txt; grep identity: "$work/hub.log"
+  fi
+  # FU2c part 2 over the real relay, whose read scope (scope.py) is on with hub accounts: each
+  # account's search is pushed to its own sublevels.files.<key>, which no other account's
+  # connection, and no guest's, is sent. filesa searches; then filesb, while filesa's subtree is
+  # there, holds nothing of it, and only its own once it searches; a guest holds no sublevels.files
+  # at all; and filesa, joining again, has its own from the bootstrap.
+  fkey() { (cd "$server" && PYTHONPATH=src "$py" -c "from sublevels.scope import files_key; print(files_key('account:$1'))"); }
+  fscope() {  # fscope OUT WHO(filesa|filesb|guest) ARI-FLAGS...: files_scope.ari's line, as JSON
+    local out=$1 who=$2; shift 2
+    if [[ $who == guest ]]; then
+      "$ari" test --relay "grpc://127.0.0.1:$st" --relay-room standup --timeout 40 \
+        --component-path "$client" "$@" "$here/files_scope.ari" >"$out" 2>&1
+    else
+      FS_TOKEN=$(python3 -c "import base64,sys; print('slacct~' + base64.urlsafe_b64encode(sys.argv[1].encode()).decode().rstrip('='))" "$who:$fpw") \
+        "$ari" test --net-policy "$work/fs-policy" --credential-env txwtf=FS_TOKEN \
+        --relay "grpc://127.0.0.1:$st" --relay-room standup --relay-credential txwtf --timeout 40 \
+        --component-path "$client" "$@" "$here/files_scope.ari" >"$out" 2>&1
+    fi
+    grep -h "FILES-SCOPE " "$out" | sed 's/.*FILES-SCOPE //' | tail -1
+  }
+  printf 'allow http://127.0.0.1:%s\ncredential txwtf http://127.0.0.1:%s\n' "$st" "$st" >"$work/fs-policy"
+  ka=$(fkey filesa) kb=$(fkey filesb)
+  fa=$(fscope "$work/fs-a.txt" filesa --set fs.search=1 --set "fs.other=$kb")
+  fb=$(fscope "$work/fs-b.txt" filesb --set fs.search=1 --set "fs.other=$ka")
+  fg=$(fscope "$work/fs-g.txt" guest --set "fs.other=$ka")
+  fa2=$(fscope "$work/fs-a2.txt" filesa --set "fs.other=$kb" --set "fs.own=$ka")
+  if python3 - "$ka" "$kb" "$fa" "$fb" "$fg" "$fa2" <<'PY' && ! grep -qF "$fpw" "$work"/fs-*.txt "$work/hub.log"
+import json, sys
+ka, kb = sys.argv[1:3]
+a, b, g, a2 = (json.loads(x.rstrip('"')) for x in sys.argv[3:7])
+assert a["before"] == "" and a["after"] == ka and a["own"] == a["id"] != "", a  # its own, pushed
+assert a["path"] == f"sublevels.files.{ka}.search" and a["other"] == "/", a
+assert b["before"] == "" and b["other"] == "/", b  # nothing of filesa's, which is there (a2)
+assert b["after"] == kb and b["own"] == b["id"] != "", b  # only its own, once it searches
+assert g["before"] == g["after"] == "" and g["other"] == "/", g  # a guest: no sublevels.files
+assert a2["before"] == ka and a2["own"] == a["id"], a2  # filesa's own, from the bootstrap
+PY
+  then
+    pass "FU2c over the real relay: each account's pushed results reach its own connections alone, none a guest's"
+  else
+    fail "FU2c's read scope over the real relay"; printf 'A %s\nB %s\nG %s\nA2 %s\n' "$fa" "$fb" "$fg" "$fa2"
+    tail -5 "$work"/fs-*.txt; grep "dc proxy\|identity:" "$work/hub.log" | tail -5
   fi
   kill -TERM "$hub" 2>/dev/null; wait "$hub" 2>/dev/null
 else
