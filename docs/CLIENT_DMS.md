@@ -303,13 +303,21 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
        never in a URL. A `direct_message` notification is a look at once.
      - **Before the commit:** TX.WTF sends the notification before it commits the message. So a
        look that finds the conversation hasn't moved yet is made again after 0.5 s and 2 s.
+     - **One pass at a time:** a login has at most one such pass. Notifications during it make one
+       more pass after it, so a burst of DMs costs a couple of looks, not one each against the
+       recipient's budget. A look reads a conversation's new messages 50 at a time, paging back
+       with `before_id` (up to 200), so a burst isn't cut short.
+     - **The first look's floor:** a conversation the first look didn't list (beyond the first
+       50) that moves later only brings messages newer than the newest the first look saw. Its
+       older ones are what came while away, and stay in the app.
      - **Fewer looks:** a login whose socket is up is looked at every 60 s, and once after each
        connect, for what came while it was down. One without a socket (no `websockets` here, or
        the socket down) is looked at every 5 s, as before.
      - **Connects:** 0.5 s apart, since TX.WTF limits handshakes per address (30 per 10 s). A
        refused one (a 429 at the ticket or the handshake) waits its `Retry-After`, else doubling
-       from 1 s to 60 s. A 4001 close (the session revoked or expired) stops the socket; the
-       accounts' re-check closes the login.
+       from 1 s to 60 s. So does one that closes within 10 s of opening (a flapping socket): only
+       one that stayed up starts the backoff over. A 4001 close (the session revoked or expired)
+       stops the socket; the accounts' re-check closes the login.
      - **Whose address:** every call for a login (its DM calls, its `GET /user/` re-checks, its
        ticket and its handshake) carries the login's own address in `X-Forwarded-For`, as its
        login does. TX.WTF trusts that from loopback, so an embedded TX.WTF charges each login to
@@ -319,7 +327,11 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
          looks;
        - a notification before its commit, looked at again;
        - a drop, the socket back with a fresh ticket, and the look that catches up;
-       - a refused connect: its Retry-After, then doubling;
+       - a refused connect: its Retry-After, then doubling; a socket closed at once backing off
+         1, 2, 4 … 60 s;
+       - a burst of 70 notifications in one conversation: at most two list reads, and all 70
+         messages, over two pages;
+       - a conversation the first look didn't list, its older message kept back;
        - the 60 s fallback with the socket up, a 4001 stopping it, every tick without one, and a
          leave closing it.
        - app.sh: hubadmin's answer from dmone arrives only after the hub's "event socket is up"

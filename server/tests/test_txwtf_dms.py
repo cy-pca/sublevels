@@ -126,10 +126,13 @@ class DmStub(StubTxwtf):
                 return httpx.Response(200, json={"messages": [
                     {"id": m["id"], "sender_id": self.uid(m["sender"])}
                     for m in reversed(c["messages"])][:1]})
-            if request.method == "GET":
+            if request.method == "GET":  # newest first, `limit` of them, before `before_id`
+                before = int(request.url.params.get("before_id", 0) or 0)
+                limit = int(request.url.params.get("limit", 50))
+                ms = [m for m in reversed(self.visible(c)) if not before or m["id"] < before]
                 return httpx.Response(200, json=[
                     {"id": m["id"], "sender_id": self.uid(m["sender"]), "content": m["content"],
-                     "created_at": m["at"]} for m in reversed(self.visible(c))])
+                     "created_at": m["at"]} for m in ms[:limit]])
             content = json.loads(request.content)["content"]
             if not content:
                 return httpx.Response(422, json={"detail": [{
@@ -335,6 +338,62 @@ def test_a_refused_connect_waits_its_retry_after_then_backs_off():
         # 3 s (its Retry-After), then 2 and 4 (a 429 with none, a 503), doubling from 1
         assert dms.fake_clock.waits == [3.0, 2.0, 4.0]
         assert len(conn.calls) == 3
+    asyncio.run(go())
+
+
+def test_a_burst_of_notifications_is_a_couple_of_looks_and_every_message_arrives():
+    async def go():
+        sock = FakeSocket()
+        w, acc, stub, dms = bridged(connect=FakeConnect(sock))
+        conv = stub.conv_between("dora", "tfx")
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        await until(lambda: t.id in dms.live, "the socket up")
+        await looked(dms)
+        ct.take()
+        lists = lambda: sum(1 for r in stub.requests  # noqa: E731
+                            if r.url.path == "/social/dm/conversations" and r.method == "GET")
+        before = lists()
+        # 70 DMs in one conversation, and a notification for each: more than a page (50)
+        for i in range(70):
+            stub.write(conv, "dora", f"m{i}", "2026-12-13T10:%02d:%02d" % (i // 60, i % 60))
+            sock.push(note(stub.uid("tfx"), conv["id"]))
+        await until(lambda: not dms.waking, "the passes done")
+        await looked(dms)
+        await settle()
+        assert ct.take() == [f"$To: tfx From: dora $<dora> m{i}|" for i in range(70)]
+        assert lists() - before <= 2
+    asyncio.run(go())
+
+
+def test_a_socket_closed_at_once_backs_off_as_a_refusal():
+    async def go():
+        flaps = []
+        for _ in range(8):
+            f = FakeSocket()
+            f.drop()  # TX.WTF accepts it, then closes it at once
+            flaps.append(f)
+        conn = FakeConnect(*flaps)
+        w, acc, stub, dms = bridged(connect=conn)
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        await until(lambda: len(conn.calls) == 9, "the ninth connect")
+        assert dms.fake_clock.waits[:8] == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 60.0, 60.0]
+    asyncio.run(go())
+
+
+def test_a_conversation_the_first_look_didnt_list_keeps_its_older_messages_back():
+    async def go():
+        w, acc, stub, dms = bridged()
+        seen = stub.conv_between("dora", "tfx")
+        stub.write(seen, "dora", "listed", "2026-12-13T09:00:00")
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        await looked(dms)
+        ct.take()
+        # one beyond the list's first 50 at the first look: its older message stays in the app
+        later = stub.conv_between("mary", "tfx")
+        stub.write(later, "mary", "from before", "2026-12-13T08:30:00")
+        stub.write(later, "mary", "from now", "2026-12-13T09:30:00")
+        assert await dms.look(t) == 1
+        assert ct.take() == ["$To: tfx From: mary $<mary> from now|"]
     asyncio.run(go())
 
 
