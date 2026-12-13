@@ -134,8 +134,15 @@ pw="Aa1#$(head -c 12 /dev/urandom | base64 | tr -dc A-Za-z0-9)"   # this run's o
 # hubadmin (registered below, TX.WTF's first account and so its admin, which holds GuestLoginAsHub)
 # is the hub's service account for its NMDC guests (DM3b): its password from a file, never argv
 (umask 077 && printf '%s\n' "$pw" >"$work/hubsvc.pw")
-# exec: $! is the hub itself, so the cleanup stops it (a subshell's kill would leave it running)
+# exec: $! is the hub itself, so the cleanup stops it (a subshell's kill would leave it running).
+# TXWTF_RATE_LIMIT_EXEMPT_IPS: this test's TX.WTF only, never the hub's defaults. TX.WTF limits
+# requests per address, and here every one (the hub's for each login, its sockets' tickets, the
+# cases' own calls, the shell's links) comes from 127.0.0.1: a run spent the write budget, and a
+# later case failed on 429s meant for one abusive address (the shell's link, on CI). The 429
+# paths stay tested in the server suite (a post refused, messages read again at the next look, a
+# +dms read tried again) and app_events.ari (a refused link).
 (cd "$server" && exec env SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
+   TXWTF_RATE_LIMIT_EXEMPT_IPS=127.0.0.1 \
    SUBLEVELS_NMDCS_LISTEN=127.0.0.1:$ns SUBLEVELS_NMDCS_ADDRESS=nmdcs://127.0.0.1:$ns \
    SUBLEVELS_TLS_CERT="$work/hub.crt" \
    SUBLEVELS_TLS_KEY="$work/hub.key" SUBLEVELS_DATA_DIR="$work/data" SUBLEVELS_HUBLISTS=off \
@@ -505,6 +512,90 @@ if grep -q "^with \['guest-" "$work/dm3b.log" \
    && grep -q '^got \$To: zed From: dmone \$<dmone> hi guest from TX.WTF|' "$work/dm3b.log"; then
   pass "an NMDC guest is a TX.WTF guest of its own for the session: its \$To: is dmone's conversation with it, and the answer comes back (DM3b)"
 else fail "NMDC guests' private messages in TX.WTF (DM3b)"; cat "$work/dm3b.log"; grep -iE "txwtf (dms|guests)" "$work/hub.log" | tail -6; fi
+# DM3b: what came while away. dmone writes to hubadmin, who isn't on the hub; hubadmin logs in again.
+# A TX.WTF that lists the caller's own unread_count (0.7.3, cy-pca/txwtf#88): a bot PM with dmone's
+# count at login, and +dms replays them as $To: from dmone and marks the conversation read. One
+# without it (0.7.2): no count, and +dms says it needs a newer TX.WTF.
+(cd "$server" && HUB_PW="$pw" TXWTF="$txwtf" "$py" - "$ns" "$work/hub.log" <<'EOF' >"$work/dm3b-away.log" 2>&1) || true
+import asyncio, json, os, sys, urllib.request
+sys.path.insert(0, "tools")
+from nmdc_client import Client
+def api(method, path, token, body=None):
+    req = urllib.request.Request(os.environ["TXWTF"] + path, method=method,
+                                 data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Authorization": "Bearer " + token,
+                                          "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.load(r)
+def in_log(what):
+    with open(sys.argv[2], errors="replace") as f:
+        return f.read().count(what)
+def mine(conv_id):  # hubadmin's own row for the conversation in its list
+    return next((cv for cv in api("GET", "/social/dm/conversations?limit=50&offset=0",
+                                  os.environ["TXWTF_TOKEN"]) if cv["id"] == conv_id), {})
+first = "txwtf dms: hubadmin's conversations taken as they are"
+async def go():
+    tok = os.environ["DM1_TOKEN"]
+    conv = None  # DM3a's conversation, dmone's with hubadmin
+    for cv in api("GET", "/social/dm/conversations?limit=50&offset=0", tok):
+        ms = api("GET", f"/social/dm/conversations/{cv['id']}/messages?limit=20", tok)
+        if any(m.get("content") == "hello dmone from NMDC" for m in ms):
+            conv = cv
+    if conv is None:
+        print("no conversation with hubadmin")
+        return
+    for text in ("away one", "away two"):
+        api("POST", f"/social/dm/conversations/{conv['id']}/messages", tok, {"content": text})
+    row = mine(conv["id"])
+    print("fields", "unread_count" in row, "unread", row.get("unread_count"))
+    before = in_log(first)
+    c = Client("hubadmin")
+    await c.connect("127.0.0.1", int(sys.argv[1]), tls=True)
+    await c.login(timeout=8, password=os.environ["HUB_PW"])
+    for _ in range(150):
+        if in_log(first) > before:
+            break
+        await asyncio.sleep(0.1)
+    else:
+        print("no first look")
+    lines = []
+    async def read(n, done=lambda m: False):
+        for _ in range(n):
+            try:
+                m = await c.read(timeout=0.5)
+            except Exception:
+                continue
+            lines.append(m)
+            if done(m):
+                return
+    await read(6)  # the first look's PM, if any
+    print("sent +dms")
+    lines.append("--- +dms")
+    c.send("$To: sublevels From: hubadmin $<hubadmin> +dms|")
+    await read(40, lambda m: m.startswith("$To: hubadmin From: sublevels ")
+                             and ("unread message" in m or "needs a newer" in m))
+    await asyncio.sleep(0.5)  # the read is posted after the summary line's send
+    print("after", mine(conv["id"]).get("unread_count"))
+    for m in lines:
+        print("got" if m.startswith("$To: hubadmin From: ") else "line", m[:300])
+    await c.close()
+asyncio.run(go())
+EOF
+if grep -q "^fields True unread [0-9]" "$work/dm3b-away.log"; then
+  n=$(sed -n 's/^fields True unread \([0-9]*\)$/\1/p' "$work/dm3b-away.log")
+  if [[ "$n" -ge 2 ]] \
+     && grep -q "^got \$To: hubadmin From: sublevels \$<sublevels> While you were away: dmone ($n)\. Type +dms" "$work/dm3b-away.log" \
+     && sed -n '/^line --- +dms/,$p' "$work/dm3b-away.log" | grep -q '^got \$To: hubadmin From: dmone \$<dmone> away one|' \
+     && sed -n '/^line --- +dms/,$p' "$work/dm3b-away.log" | grep -q '^got \$To: hubadmin From: dmone \$<dmone> away two|' \
+     && grep -q "^got \$To: hubadmin From: sublevels \$<sublevels> $n unread messages here, marked read\.|" "$work/dm3b-away.log" \
+     && grep -q "^after 0$" "$work/dm3b-away.log"; then
+    pass "a login is told what came while it was away, and +dms replays it and marks it read (DM3b)"
+  else fail "what came while away, and +dms (DM3b)"; cat "$work/dm3b-away.log"; grep -i "txwtf dms" "$work/hub.log" | tail -5; fi
+elif grep -q "^fields False" "$work/dm3b-away.log" \
+     && ! grep -q "While you were away" "$work/dm3b-away.log" \
+     && grep -q '^got \$To: hubadmin From: sublevels \$<sublevels> +dms needs a newer TX.WTF on ' "$work/dm3b-away.log"; then
+  pass "on a TX.WTF without unread counts: none at login, and +dms says it needs a newer one (DM3b)"
+else fail "what came while away, and +dms (DM3b)"; cat "$work/dm3b-away.log"; grep -i "txwtf dms" "$work/hub.log" | tail -5; fi
 # --- the shell: the hub app and nicotina's full app as catalog applications (CLIENT_UI §8.5) ---------
 # Needs an ari whose mounted applications join their relay: blocks (transfix/libcvc#1715): SHELL_ARI,
 # else this prefix's ari, which is skipped when it predates that (min_libcvc in shell_apps.ari),

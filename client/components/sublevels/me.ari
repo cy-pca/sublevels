@@ -22,7 +22,7 @@
 #                         <secret>), or #f: the secret the link answered with (me.link_secret),
 #                         which only this app holds (a principal used again by another
 #                         connection has no link without it)
-#   (sl-me-text V)        V as text ("" for nil)
+#   (sl-me-text V)        V as text ("" for nil; bytes, an HTTP reply's body, decoded)
 #
 # Two interims, until libcvc can (1) re-authenticate a joined relay connection once a credential
 # holds a token, and (2) keep a document's settings across runs: the link, and the guest settings
@@ -33,7 +33,12 @@ meta: { name: sublevels me, min_libcvc: 4.0.11 }
 requires: [room-call]  # http-request is optional: only sl-me-link needs it
 
 functions: |
-  (defun sl-me-text (v) (if (is-null v) "" (if (is-string v) v (json-encode v))))
+  ; Bytes have no JSON form: an HTTP reply's body (http-request's is bytes) is decoded instead, so
+  ; a link TX.WTF refuses (a 429 when its budget for the address is spent) is an error to try
+  ; again, not a failure of the app's tick.
+  (defun sl-me-text (v)
+    (if (is-null v) "" (if (is-string v) v
+      (try (json-encode v) (catch (e) (try (bytes.decode v) (catch (e2) "")))))))
   (defun sl-me-key ()
     (if (= (sl-me-text (state-get "me.link_secret")) "") #f
       (dict "__link" (state-get "me.link_secret"))))
