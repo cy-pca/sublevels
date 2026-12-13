@@ -855,6 +855,44 @@ class MediaRelay:
             if resp is not None:
                 await resp.aclose()
 
+    async def fetch_whole(self, url: str, cap: int,
+                          kind_of: Callable[[bytes], str | None] = sniff) -> tuple[str, bytes]:
+        """The hub's own fetch of a picture (its logo and icon, copied into TX.WTF by
+        txwtf_site.SiteSync): the link checked as a ticket's is (``check_url``, every address,
+        each redirect, so the same ports, refused addresses and redirects), with the relay's own
+        headers and no credential. It is for no account, so it takes no ticket and counts against
+        no account's limits, and it runs whether or not the relay is on. The whole reply, at most
+        CAP bytes: (what ``kind_of`` says its first bytes are, the bytes). Raises Refused, or
+        MediaError: 413 past CAP, 415 when ``kind_of`` says None, 502 and 504 the site's trouble."""
+        import httpcore
+
+        s = self.settings()
+        resp, t = await self._open(check_url(url, s), [], s)
+        try:
+            if resp.status != 200:
+                raise MediaError(502, f"{t.host} answered HTTP {resp.status}")
+            length = (_header(resp, b"content-length") or "").strip()
+            if length.isdigit() and int(length) > cap:
+                raise MediaError(413, f"{int(length):,} bytes, more than {cap:,}")
+            chunks = resp.aiter_stream()
+            data = await self._head(chunks, t.host)
+            kind = kind_of(data)
+            if kind is None:
+                raise MediaError(415, "not a picture of a kind it takes")
+            while len(data) <= cap:
+                try:
+                    data += await chunks.__anext__()
+                except StopAsyncIteration:
+                    return kind, data
+                except httpcore.TimeoutException:
+                    raise MediaError(504, f"{t.host} didn't send in time") from None
+                except (httpcore.NetworkError, httpcore.ProtocolError) as e:
+                    raise MediaError(502, f"couldn't fetch from {t.host} "
+                                          f"({e.__class__.__name__})") from None
+            raise MediaError(413, f"more than {cap:,} bytes")
+        finally:
+            await resp.aclose()
+
     async def _body(self, head: bytes, chunks: AsyncIterator[bytes], start: int, cap: int,
                     acct: _Account, s: MediaSettings, rec: dict) -> AsyncIterator[bytes]:
         """The reply's bytes from ``start``: cut off (_Cut) past ``cap``, past the account's
