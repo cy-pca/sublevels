@@ -169,6 +169,11 @@ the prefix. The hub sets `TXWTF_WEB_DIR=<prefix>/share/txwtf-spa/web`; to serve 
     the setting and the URL in its metadata. It is kept out of TX.WTF's search and media grid. A
     copy found at start is used again, not fetched again. A replaced one is soft-deleted, as
     TX.WTF deletes files.
+  - **A new image at the same URL is not fetched again:** the hub copies a URL once. To pick it up:
+    - change the URL, for example by adding `?v=2`;
+    - or delete the hub's copy in TX.WTF. It is the file with purpose `sublevels-site-logo`, and
+      its id is site-info's `logo_file_id` (`logo_small_file_id` for the icon). The next 5-minute
+      pass fetches the image again.
   - **When the fetch fails,** the last good copy stays. With none, TX.WTF shows the URL. The hub
     logs `txwtf: could not copy the hub's logo from <host>: …` once, and the next 5-minute pass
     tries again.
