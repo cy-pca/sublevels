@@ -247,9 +247,10 @@ def hub_config(args: argparse.Namespace) -> HubConfig:
     return cfg
 
 
-def follow_hub_in_txwtf(hub, plan, txwtf_db: str, loop):
+def follow_hub_in_txwtf(hub, plan, txwtf_db: str, loop, media=None):
     """TX.WTF's name, description and logos are the hub's (SERVER_SETUP §5b): an embedded one is
-    set to match and kept so (txwtf_site.SiteSync); one elsewhere is only compared, once."""
+    set to match and kept so (txwtf_site.SiteSync, which fetches a logo kept on another site
+    through MEDIA, the hub's media relay); one elsewhere is only compared, once."""
     if plan.mode == "embedded":
         if not txwtf_db:
             log.warning("txwtf: no database URL (TXWTF_API_DB_URL), so its name, description and "
@@ -259,7 +260,7 @@ def follow_hub_in_txwtf(hub, plan, txwtf_db: str, loop):
 
         from .identity import local_url
 
-        sync = SiteSync(hub, txwtf_db, ready_url=local_url(plan.url))
+        sync = SiteSync(hub, txwtf_db, ready_url=local_url(plan.url), media=media)
         sync.start(loop.call_later, loop)
         return sync
     if plan.mode == "external":
@@ -390,7 +391,8 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
             server.hub.accounts.start(host.loop.call_later, host.loop)
         if server.hub.txwtf_dms is not None:  # TX.WTF logins' conversations, every 5 s (DM3a)
             server.hub.txwtf_dms.start()
-        server.hub.site_sync = follow_hub_in_txwtf(server.hub, plan, txwtf_db, host.loop)
+        server.hub.site_sync = follow_hub_in_txwtf(server.hub, plan, txwtf_db, host.loop,
+                                                   media=server.service.media)
         if server.service.hublist is not None:
             host.loop.run_until_complete(server.service.hublist.start())
     server.service.start()
