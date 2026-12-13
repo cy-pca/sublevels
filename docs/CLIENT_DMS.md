@@ -2,7 +2,9 @@
 
 Status: AGREED (Joe, 2026-12-11). DM1 BUILT (2026-12-11, its "As built" in §2). DM2 BUILT, on with
 a libcvc that has the room and chat verbs on a relay, off before (its "As built" in §2). DM3a BUILT
-(its "As built" in §2); the rest of DM3, and DM4, not started. Joe, 2026-12-10: "We need to support DMs in the sublevels client." The target is
+(its "As built" in §2). DM3b and DM3c AGREED (2026-12-13, §2), DM3b's event socket BUILT; the rest
+of DM3, and DM4, not started. Joe, 2026-12-10: "We need to support DMs in the sublevels client."
+The target is
 D21's C-D5 ([CALLS.md](CALLS.md) §4): one set of DMs. In the sublevels and NMDC context, nicotina
 and TX.WTF DMs are the same conversations as sublevels DMs and NMDC private messages, and TX.WTF's
 conversations are the source of truth. This plan comes from a survey of cy-pca/sublevels main at
@@ -197,9 +199,10 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
          re-check does (`GET /user/`), and a session that ended closes the login the same way.
        - An app user reads it in Messages (DM1), not as a room DM.
        - One not on the hub gets it in TX.WTF, and the sender is told so, once.
-     - **In:** every 5 s each such login's conversations are read. New messages from anyone but
-       them come to their DC client as `$To:`, from the name the hub lists the sender by (a
-       nick, a relay name) or their TX.WTF username.
+     - **In:** each such login's conversations are read when TX.WTF notifies it of a new DM
+       (DM3b's event socket, below), and every 60 s, or every 5 s while it has no socket up. New
+       messages from anyone but them come to their DC client as `$To:`, from the name the hub
+       lists the sender by (a nick, a relay name) or their TX.WTF username.
        - The first look is at the login, and it takes them as they are. What came while they
          were away stays in the app, and what comes after the login reaches them.
        - A conversation counts as read only once its messages are in hand. One that couldn't be
@@ -220,10 +223,13 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
      - **TX.WTF away** (no answer, or a 5xx): it goes as before DM3, unkept.
      - **The app:** Message on a row with an account opens the TX.WTF conversation while signed
        in (DM1), an NMDC login's included, which the hub now bridges to their DC client.
-     - **Left for DM3b and DM3c:** the hub's NMDC guests (a hub service account and `hub:<client
-       id>` guests), app guests (device-key TX.WTF guests), TX.WTF's encrypt refusal for a
-       bridged conversation, `/ws/events` instead of the poll, and what came while away.
-     - **Known limit: every login's DMs share one rate-limit budget.**
+     - **Left for DM3b and DM3c** (their plan below): the hub's NMDC guests, app guests
+       (device-key TX.WTF guests), TX.WTF's encrypt refusal for a bridged conversation, and what
+       came while away. `/ws/events` instead of the poll is DM3b's first part, built.
+     - **Known limit: every login's DMs share one rate-limit budget.** Mostly lifted by DM3b's
+       first part (below): each login's calls carry its own address in `X-Forwarded-For`, and
+       looks come from TX.WTF's notifications, not a poll. What's left is a remote TX.WTF, which
+       doesn't trust the hub's address as a proxy.
        - TX.WTF 0.7.2 limits HTTP requests by address (its `ip:` bucket). Reads get 300 a minute
          and 60 per 10 s; writes get 120 a minute and 20 per 10 s.
        - It trusts `X-Forwarded-For` only from loopback and private addresses. The hub sends that
@@ -263,6 +269,81 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
          - a login that leaves, and a look under way when it left.
        - app.sh against the embedded TX.WTF: hubadmin over NMDCS writes to dmone, the message is
          in their conversation, and dmone's answer from TX.WTF reaches hubadmin as a `$To:`.
+   - **DM3b and DM3c (agreed 2026-12-13, the spec writer's review after Joe's "merge greens and
+     keep going").** DM3b needs only sublevels, one PR each, in this order:
+     1. Event sockets instead of the poll, and each login's address on its calls. Built, below.
+     2. NMDC guests, through a hub service account holding `GuestLoginAsHub` (Joe creates it;
+        its credential is in the hub's environment only, never a repo or a log).
+        - A guest's identity is per NMDC session: `hub:<client id>.<16 random hex chars, made at
+          login>`. The hub's client id hashes the address alone, so a key on the address and
+          nick would let a later user of the nick behind the same NAT, CGNAT or /64 inherit
+          someone else's conversations. Nothing carries across sessions.
+        - Refusals (`dms.guests`, blocks) are bot lines. The guest has its own event socket, and
+          its row carries the guest's account while the session holds, so the app's Message
+          opens the TX.WTF DM.
+        - Messages labels one "guest-ab12 · NMDC: zed": a guest can't name itself.
+     3. What came while away, for logins only (a guest has nothing that carries over): at login,
+        a bot PM with each conversation's unread count. No replay, and nothing marked read.
+        Whether a `+dms` command replays them, and marks them read, is Joe's call.
+
+     DM3c waits on releases, both Joe's:
+     4. TX.WTF refuses to encrypt a bridged conversation (cy-pca/txwtf, then a TX.WTF release and
+        sublevels' pin). Bridged means one with a `hub:` guest, or one the hub has posted into for
+        a login, marked by a header TX.WTF honors only from a trusted proxy. It says why, and the
+        hub keeps its guard for conversations encrypted before.
+     5. App guests as device-key TX.WTF guests (libcvc 4.0.17's `device-sign-challenge`, then
+        nicotina's session.ari and the app). The hub side is DM3a's: a relay client acting as an
+        account.
+   - **DM3b's first part as built (2026-12-13): event sockets**
+     (`server/src/sublevels/nmdc/txwtf_dms.py`). TX.WTF 0.7.2 notifies each recipient of a new DM
+     (`notify_direct_message`) on `notifications.user.<id>`, which a user, and a guest, may
+     subscribe to. Authenticated sockets are limited per user (20), not per address.
+     - **The socket:** each TX.WTF login holds one, `/ws/events?channels=notifications.user.<id>`.
+       It's authenticated with a single-use `POST /ws/ticket` per connect, so the session token is
+       never in a URL. A `direct_message` notification is a look at once.
+     - **Before the commit:** TX.WTF sends the notification before it commits the message. So a
+       look that finds the conversation hasn't moved yet is made again after 0.5 s and 2 s.
+     - **One pass at a time:** a login has at most one such pass. Notifications during it make one
+       more pass after it, so a burst of DMs costs a couple of looks, not one each against the
+       recipient's budget. A look reads a conversation's new messages 50 at a time, paging back
+       with `before_id` (up to 200), so a burst isn't cut short.
+     - **New is by id:** TX.WTF's DM ids increase across every conversation (one table). Each
+       conversation keeps the highest id handed on or seen, and a look brings only messages above
+       it. `last_message_at` only says that a conversation changed: its text isn't ordered (a
+       time with no fraction, or with "+00:00", sorts before one with one), and comparing it
+       dropped a reply in CI.
+     - **The first look's floor:** the newest DM id at the first look, from one message read of
+       the most recent plain conversation (TX.WTF lists it first). Every conversation starts
+       from it, including one the first look didn't list (beyond the first 50). Older messages
+       are what came while away, and stay in the app.
+     - **Fewer looks:** a login whose socket is up is looked at every 60 s, and once after each
+       connect, for what came while it was down. One without a socket (no `websockets` here, or
+       the socket down) is looked at every 5 s, as before.
+     - **Connects:** 0.5 s apart, since TX.WTF limits handshakes per address (30 per 10 s). A
+       refused one (a 429 at the ticket or the handshake) waits its `Retry-After`, else doubling
+       from 1 s to 60 s. So does one that closes within 10 s of opening (a flapping socket): only
+       one that stayed up starts the backoff over. A 4001 close (the session revoked or expired)
+       stops the socket; the accounts' re-check closes the login.
+     - **Whose address:** every call for a login (its DM calls, its `GET /user/` re-checks, its
+       ticket and its handshake) carries the login's own address in `X-Forwarded-For`, as its
+       login does. TX.WTF trusts that from loopback, so an embedded TX.WTF charges each login to
+       its own address.
+     - **Tested** (`server/tests/test_txwtf_dms.py`, a fake socket and clock):
+       - a DM over the socket with no poll, and the address on the ticket, the handshake and the
+         looks;
+       - a notification before its commit, looked at again;
+       - a drop, the socket back with a fresh ticket, and the look that catches up;
+       - a refused connect: its Retry-After, then doubling; a socket closed at once backing off
+         1, 2, 4 … 60 s;
+       - a burst of 70 notifications in one conversation: at most two list reads, and all 70
+         messages, over two pages;
+       - a conversation the first look didn't list, its older message kept back;
+       - a reply in the same second as the last message's time, and replies whose times sort
+         before it as text, all delivered;
+       - the 60 s fallback with the socket up, a 4001 stopping it, every tick without one, and a
+         leave closing it.
+       - app.sh: hubadmin's answer from dmone arrives only after the hub's "event socket is up"
+         line, while the tick looks just once a minute.
 4. **DM4: later.**
    - Group DMs reaching NMDC as chatroom bots (CALLS.md §6).
    - Browser E2EE (libcvc IDBFS) and multi-device sealing (nicotina N8).
