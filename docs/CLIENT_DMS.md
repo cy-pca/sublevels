@@ -176,6 +176,29 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
      - **Left for DM3b and DM3c:** the hub's NMDC guests (a hub service account and `hub:<client
        id>` guests), app guests (device-key TX.WTF guests), TX.WTF's encrypt refusal for a
        bridged conversation, `/ws/events` instead of the poll, and what came while away.
+     - **Known limit: every login's DMs share one rate-limit budget.**
+       - TX.WTF 0.7.2 limits HTTP requests by address (its `ip:` bucket). Reads get 300 a minute
+         and 60 per 10 s; writes get 120 a minute and 20 per 10 s.
+       - It trusts `X-Forwarded-For` only from loopback and private addresses. The hub sends that
+         header only on `POST /user/login`, so its DM calls and its `GET /user/` re-checks are
+         all charged to the hub's own address: 127.0.0.1 with an embedded TX.WTF, or the hub's
+         address with a remote one.
+       - Each TX.WTF login costs a conversations read every 5 s, plus a read for each
+         conversation that changed. A few dozen logins use up the read burst.
+       - After that, a look that gets a 429 is read again at the next one, so messages come late.
+         A post that gets a 429 is refused ("Message to X not sent: …"). Other calls the hub
+         makes to TX.WTF from that address are squeezed too.
+       - Any one of these fixes lifts it:
+         - the hub sends each login's own address in `X-Forwarded-For` on its DM calls and
+           re-checks, as it already does on login. This needs only sublevels, and works while
+           TX.WTF trusts the hub's address as a proxy, which loopback is by default;
+         - TX.WTF charges authenticated requests to a per-user bucket;
+         - TX.WTF exempts the hub as a trusted local caller (`TXWTF_RATE_LIMIT_EXEMPT_IPS`);
+         - fewer requests: a look per login only when something changed, driven by TX.WTF's
+           events (`/ws/events`, already on the DM3b/DM3c list).
+       - Meanwhile, a post that gets a 429 could be tried again for up to about 10 s (its
+         `Retry-After`, else a second) before the bot says the site is busy. It would never be
+         delivered unkept.
      - **Tested:**
        - `server/tests/test_txwtf_dms.py`:
          - two logins: kept, delivered once, and the answer;
