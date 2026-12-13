@@ -307,9 +307,15 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
        more pass after it, so a burst of DMs costs a couple of looks, not one each against the
        recipient's budget. A look reads a conversation's new messages 50 at a time, paging back
        with `before_id` (up to 200), so a burst isn't cut short.
-     - **The first look's floor:** a conversation the first look didn't list (beyond the first
-       50) that moves later only brings messages newer than the newest the first look saw. Its
-       older ones are what came while away, and stay in the app.
+     - **New is by id:** TX.WTF's DM ids increase across every conversation (one table). Each
+       conversation keeps the highest id handed on or seen, and a look brings only messages above
+       it. `last_message_at` only says that a conversation changed: its text isn't ordered (a
+       time with no fraction, or with "+00:00", sorts before one with one), and comparing it
+       dropped a reply in CI.
+     - **The first look's floor:** the newest DM id at the first look, from one message read of
+       the most recent plain conversation (TX.WTF lists it first). Every conversation starts
+       from it, including one the first look didn't list (beyond the first 50). Older messages
+       are what came while away, and stay in the app.
      - **Fewer looks:** a login whose socket is up is looked at every 60 s, and once after each
        connect, for what came while it was down. One without a socket (no `websockets` here, or
        the socket down) is looked at every 5 s, as before.
@@ -332,6 +338,8 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
        - a burst of 70 notifications in one conversation: at most two list reads, and all 70
          messages, over two pages;
        - a conversation the first look didn't list, its older message kept back;
+       - a reply in the same second as the last message's time, and replies whose times sort
+         before it as text, all delivered;
        - the 60 s fallback with the socket up, a 4001 stopping it, every tick without one, and a
          leave closing it.
        - app.sh: hubadmin's answer from dmone arrives only after the hub's "event socket is up"

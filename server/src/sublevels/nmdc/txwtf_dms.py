@@ -17,12 +17,17 @@ it acts with it here as that user, through TX.WTF's own HTTP API:
   TX.WTF away (no answer, or a 5xx), it goes to an online recipient as before DM3, unkept. An app
   user reads it in the app's Messages (DM1), which reads TX.WTF.
 - **In.** A look reads the login's conversations (``GET /social/dm/conversations``); one whose
-  last message moved has its new messages, from anyone but the user, sent to the NMDC client as
-  ``$To:`` from the sender's name as the hub lists them (an online user's nick, a relay client's
-  name), else their TX.WTF username. The first look, at the login (``opened``), takes the
-  conversations as they are: what came while the user was away is in the app, and what comes
-  after the login reaches them. A conversation it didn't list (beyond the first 50) has its
-  messages from before the newest it saw kept back too (``floor``).
+  ``last_message_at`` moved has its new messages, from anyone but the user, sent to the NMDC
+  client as ``$To:`` from the sender's name as the hub lists them (an online user's nick, a
+  relay client's name), else their TX.WTF username. New is by id, never by time: TX.WTF's DM ids
+  increase (one table for every conversation), so each conversation keeps the highest id handed
+  on or seen (``marks``), and ``last_message_at`` only says that something changed (its text
+  isn't ordered: a time with no fraction, or with "+00:00", sorts before one with). The first
+  look, at the login (``opened``), takes the conversations as they are: its ``floor`` is the
+  newest DM id then (one message read, of the most recent plain conversation, which TX.WTF lists
+  first), and every conversation, one it didn't list (beyond the first 50) included, starts
+  from it. What came while the user was away is in the app, and what comes after the login
+  reaches them.
 - **When to look (DM3b).** Each login holds an event socket (``/ws/events``, its channel
   ``notifications.user.<id>``, a single-use ``POST /ws/ticket`` per connect), where TX.WTF
   notifies every new DM to its recipient. A DM's notification is a look now, and again after
@@ -112,6 +117,14 @@ def _retry_after(r) -> float:
         return 0.0
 
 
+def _int(v) -> int:
+    """A DM id as a number, 0 for none."""
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _detail(r) -> str:
     """A refusal's ``detail`` when it's a sentence (a 422's is a list of fields: none)."""
     d = _json(r)
@@ -140,8 +153,10 @@ class TxwtfDms:
         self.next_connect = 0.0  # when the next socket may connect (STAGGER)
         # session id -> the conversations notified since its wake-up pass began: one at a time
         self.waking: dict[int, set[str]] = {}
-        # session key -> the newest message its first look saw: older is what came while away
-        self.floor: dict[str, str] = {}
+        # session key -> the newest DM id when its first look ran: older is what came while away
+        self.floor: dict[str, int] = {}
+        # session key -> conversation id -> the highest DM id handed on or seen in it
+        self.marks: dict[str, dict[str, int]] = {}
         self.posted: OrderedDict[str, None] = OrderedDict()  # message ids the hub posted
         self.names: OrderedDict[str, str] = OrderedDict()  # TX.WTF user id -> username
         self.seen: dict[str, dict[str, str]] = {}  # session key -> conversation id -> last message at
@@ -382,7 +397,7 @@ class TxwtfDms:
 
     def closed(self, s) -> None:
         """``s`` left: nothing of its is kept, and its socket closes."""
-        for d in (self.seen, self.said, self.shown, self.locks, self.floor):
+        for d in (self.seen, self.said, self.shown, self.locks, self.floor, self.marks):
             d.pop(s.key, None)
         for d in (self.failing, self.looked_at, self.look_locks, self.waking):
             d.pop(s.id, None)
@@ -551,36 +566,55 @@ class TxwtfDms:
                          if conv.get("id") and not conv.get("is_group")]
                 seen = self.seen.get(s.key)
                 if seen is None:  # the first look: the conversations as they are
+                    floor = await self._newest(c, h, s, convs)
+                    if floor is None or not self._current(s):
+                        return 0  # not read: the next look is the first again
                     self.seen[s.key] = {str(conv["id"]): str(conv.get("last_message_at") or "")
                                         for conv in convs}
-                    # one it didn't list (beyond the first 50) that moves later has its older
-                    # messages kept back too
-                    self.floor[s.key] = max(self.seen[s.key].values(), default="")
+                    self.floor[s.key], self.marks[s.key] = floor, {}
                     log.info("txwtf dms: %s's conversations taken as they are (%d)", s.nick,
                              len(convs))  # a line for each login: app.sh waits for it
                     return 0
+                marks = self.marks.setdefault(s.key, {})
                 for conv in convs:
                     cid = str(conv["id"])
                     lm = str(conv.get("last_message_at") or "")
-                    was = seen.get(cid)
-                    if not lm or was == lm:
+                    if not lm or seen.get(cid) == lm:
                         continue
-                    since = was if was is not None else self.floor.get(s.key, "")
-                    n = await self._news(c, h, s, g, conv, cid, since)
+                    mark = marks.get(cid, self.floor.get(s.key, 0))
+                    got = await self._news(c, h, s, g, conv, cid, mark)
                     if not self._current(s):
                         break
-                    if n is not None:
-                        seen[cid] = lm
+                    if got is not None:
+                        n, top = got
+                        seen[cid], marks[cid] = lm, max(mark, top)
                         sent += n
         except Exception as e:  # noqa: BLE001 - TX.WTF away: the next look
             log.info("txwtf dms: a look failed: %s", type(e).__name__)
         return sent
 
-    async def _news(self, c, h, s, g, conv: dict, cid: str, since: str) -> int | None:
-        """Conversation ``cid``'s messages after ``since``, from anyone but ``s``'s user, as
-        ``$To:``; an encrypted one's announced. None when they couldn't be read, or while the
-        hub's own post into it is under way (a message read may be that post, its id not kept
-        yet): the next look reads them again. Nothing is sent until all of them are in hand."""
+    async def _newest(self, c, h, s, convs: list) -> int | None:
+        """The newest DM id among ``convs`` (as TX.WTF lists them, the most recent first): the
+        first plain one's newest message's, 0 for none; None when it couldn't be read."""
+        first = next((cv for cv in convs
+                      if not cv.get("is_encrypted") and cv.get("last_message_at")), None)
+        if first is None:
+            return 0
+        r = await c.get(f"{self.accounts.base}/social/dm/conversations/{first['id']}/messages",
+                        headers=h, params={"limit": "1"})
+        self._answer(s, f"conversation {first['id']}", r.status_code)
+        if r.status_code != 200:
+            return None
+        page = _json(r) if isinstance(_json(r), list) else []
+        return max((_int(m.get("id")) for m in page), default=0)
+
+    async def _news(self, c, h, s, g, conv: dict, cid: str,
+                    mark: int) -> tuple[int, int] | None:
+        """Conversation ``cid``'s messages above DM id ``mark``, from anyone but ``s``'s user, as
+        ``$To:``; an encrypted one's announced. (How many, the highest id seen), or None when they
+        couldn't be read, or while the hub's own post into it is under way (a message read may be
+        that post, its id not kept yet): the next look reads them again. Nothing is sent until all
+        of them are in hand."""
         base = self.accounts.base
         if conv.get("is_encrypted"):
             r = await c.get(f"{base}/e2ee/dm/conversations/{cid}/messages", headers=h,
@@ -597,9 +631,9 @@ class TxwtfDms:
                     return None
                 self._show(s, who, sid)
                 self.hub.bot_pm(s, f"{who} wrote to you, end-to-end encrypted: read it in the app.")
-                return 1
-            return 0
-        msgs: list = []  # newest first, as TX.WTF lists them, PAGE at a time back to `since`
+                return 1, mark
+            return 0, mark
+        msgs: list = []  # newest first, as TX.WTF lists them, PAGE at a time back to `mark`
         params = {"limit": str(PAGE)}
         for _ in range(PAGES):
             r = await c.get(f"{base}/social/dm/conversations/{cid}/messages", headers=h,
@@ -609,16 +643,17 @@ class TxwtfDms:
                 return None
             page = _json(r) if isinstance(_json(r), list) else []
             msgs.extend(page)
-            if len(page) < PAGE or any(str(m.get("created_at") or "") <= since for m in page) \
+            if len(page) < PAGE or any(_int(m.get("id")) <= mark for m in page) \
                     or not page[-1].get("id"):
                 break
             params = {"limit": str(PAGE), "before_id": str(page[-1]["id"])}
         if cid in self.inflight:
             return None
         new = []
+        top = max((_int(m.get("id")) for m in msgs), default=0)
         for m in reversed(msgs):
             mid, sid = str(m.get("id") or ""), str(m.get("sender_id") or "")
-            if str(m.get("created_at") or "") <= since or sid == g.user_id or mid in self.posted:
+            if _int(mid) <= mark or sid == g.user_id or mid in self.posted:
                 continue
             if m.get("is_locked"):
                 continue  # a paid message, unlocked in the app only
@@ -629,7 +664,7 @@ class TxwtfDms:
             self._show(s, who, sid)
             self.hub.send(s, f"$To: {s.nick} From: {who} $<{who}> {escape(text)}|")
             self.hub.counters.add("pm_from_txwtf")
-        return len(new)
+        return len(new), top
 
     def _answer(self, s, what: str, status: int) -> None:
         """A look's answer from TX.WTF: one that isn't a 200 is logged when it changes for ``s``

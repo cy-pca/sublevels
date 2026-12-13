@@ -34,6 +34,7 @@ class DmStub(StubTxwtf):
         self.refuse: dict[str, int] = {}  # path -> the status it answers instead
         self.gates: dict[tuple[str, str], asyncio.Event] = {}
         self.hidden: set[int] = set()  # message ids written but not committed yet: not shown
+        self.unlisted: set[int] = set()  # conversations beyond the list's first page
         self.ticket_busy: list[int] = []  # each POST /ws/ticket takes one: a 429, Retry-After it
         self.tickets = 0
 
@@ -60,11 +61,12 @@ class DmStub(StubTxwtf):
         return [m for m in c["messages"] if m["id"] not in self.hidden]
 
     def conv_json(self, c):
-        at = [m["at"] for m in self.visible(c)]
+        # as TX.WTF sets it: the time of the last message written, whatever its text sorts as
+        ms = self.visible(c)
         return {"id": c["id"], "is_group": False, "name": None,
                 "participant_1_id": self.uid(c["members"][0]),
                 "participant_2_id": self.uid(c["members"][1]),
-                "last_message_at": max(at) if at else None, "is_encrypted": c["encrypted"]}
+                "last_message_at": ms[-1]["at"] if ms else None, "is_encrypted": c["encrypted"]}
 
     def __call__(self, request: httpx.Request):
         if self.fail:
@@ -109,9 +111,11 @@ class DmStub(StubTxwtf):
         if parts[:2] in (["social", "dm"], ["e2ee", "dm"]) and user:
             self.requests.append(request)
             if parts == ["social", "dm", "conversations"]:
-                if request.method == "GET":
-                    mine = [self.conv_json(c) for c in self.convs.values() if user in c["members"]]
-                    return httpx.Response(200, json=mine)
+                if request.method == "GET":  # the most recent first (by its last message), empty last
+                    mine = [c for c in self.convs.values()
+                            if user in c["members"] and c["id"] not in self.unlisted]
+                    mine.sort(key=lambda c: -max([m["id"] for m in self.visible(c)], default=0))
+                    return httpx.Response(200, json=[self.conv_json(c) for c in mine])
                 other = self.name_of(int(request.url.params["other_user_id"]))
                 had = any(sorted(c["members"]) == sorted([user, other])
                           for c in self.convs.values())
@@ -383,17 +387,47 @@ def test_a_socket_closed_at_once_backs_off_as_a_refusal():
 def test_a_conversation_the_first_look_didnt_list_keeps_its_older_messages_back():
     async def go():
         w, acc, stub, dms = bridged()
-        seen = stub.conv_between("dora", "tfx")
-        stub.write(seen, "dora", "listed", "2026-12-13T09:00:00")
-        t, ct = await login(w, "tfx", "tx-pw-1")
-        await looked(dms)
-        ct.take()
-        # one beyond the list's first 50 at the first look: its older message stays in the app
+        # one beyond the list's first 50 at the first look, with a message from before it
         later = stub.conv_between("mary", "tfx")
         stub.write(later, "mary", "from before", "2026-12-13T08:30:00")
+        stub.unlisted.add(later["id"])
+        listed = stub.conv_between("dora", "tfx")
+        stub.write(listed, "dora", "listed", "2026-12-13T09:00:00")
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        await looked(dms)
+        assert dms.floor[t.key] == listed["messages"][-1]["id"]  # the newest DM id then
+        ct.take()
+        stub.unlisted.clear()
         stub.write(later, "mary", "from now", "2026-12-13T09:30:00")
         assert await dms.look(t) == 1
         assert ct.take() == ["$To: tfx From: mary $<mary> from now|"]
+    asyncio.run(go())
+
+
+def test_new_is_by_id_whatever_the_times_text_sorts_as():
+    async def go():
+        w, acc, stub, dms = bridged()
+        conv = stub.conv_between("dora", "tfx")
+        stub.write(conv, "dora", "first", "2026-12-13T10:00:00")
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        await looked(dms)
+        ct.take()
+        # the same second as the last message's time, written as it was
+        stub.write(conv, "tfx", "mine", "2026-12-13T10:00:01")
+        stub.write(conv, "dora", "same second", "2026-12-13T10:00:01")
+        assert await dms.look(t) == 1
+        assert ct.take() == ["$To: tfx From: dora $<dora> same second|"]
+        # after one with a fraction, one without, and one with an offset: each sorts before it
+        stub.write(conv, "dora", "with a fraction", "2026-12-13T10:00:02.500000")
+        assert await dms.look(t) == 1
+        stub.write(conv, "dora", "no fraction", "2026-12-13T10:00:02")
+        assert await dms.look(t) == 1
+        stub.write(conv, "dora", "an offset", "2026-12-13T10:00:02+00:00")
+        assert await dms.look(t) == 1
+        assert ct.take() == ["$To: tfx From: dora $<dora> with a fraction|",
+                             "$To: tfx From: dora $<dora> no fraction|",
+                             "$To: tfx From: dora $<dora> an offset|"]
+        assert await dms.look(t) == 0
     asyncio.run(go())
 
 
