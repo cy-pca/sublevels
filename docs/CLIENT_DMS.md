@@ -1,9 +1,10 @@
 # DMs in the hub app (DM1 to DM4)
 
-Status: AGREED (Joe, 2026-12-11). DM1 BUILT (2026-12-11, its "As built" in §2); DM2 to DM4 not
-started. Joe, 2026-12-10: "We need to support DMs in the sublevels client." The target is D21's
-C-D5 ([CALLS.md](CALLS.md) §4): one set of DMs. In the sublevels and NMDC context, nicotina and
-TX.WTF DMs are the same conversations as sublevels DMs and NMDC private messages, and TX.WTF's
+Status: AGREED (Joe, 2026-12-11). DM1 BUILT (2026-12-11, its "As built" in §2). DM2 built, waiting
+on a libcvc release (cy-pca/sublevels#199). DM3a BUILT (its "As built" in §2); the rest of DM3, and
+DM4, not started. Joe, 2026-12-10: "We need to support DMs in the sublevels client." The target is
+D21's C-D5 ([CALLS.md](CALLS.md) §4): one set of DMs. In the sublevels and NMDC context, nicotina
+and TX.WTF DMs are the same conversations as sublevels DMs and NMDC private messages, and TX.WTF's
 conversations are the source of truth. This plan comes from a survey of cy-pca/sublevels main at
 ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
 
@@ -131,6 +132,44 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
      TX.WTF refuses to encrypt a conversation with a bridged identity, or the hub tells the NMDC
      side "this conversation is encrypted; read it in the app". Decided: the first (Q2).
    - DM2's relay-memory history becomes the TX.WTF conversation.
+   - **DM3a as built (2026-12-12): NMDC users logged in with their TX.WTF password**
+     (`server/src/sublevels/nmdc/txwtf_dms.py`), the first of DM3's three identities. It needs no
+     new TX.WTF route and no secret: the hub already holds each such login's session (P2 §4),
+     memory only, and acts with it as that user.
+     - **Out:** a `$To:` from such a login goes into the TX.WTF conversation with the target. The
+       target is an NMDC login, a relay client acting as an account (its row's `account`), a DC
+       proxy, or an account not on the hub (`GET /user/by-username/`).
+       - An NMDC recipient online gets the `$To:` once TX.WTF has taken it, so TX.WTF's blocks and
+         DM settings hold on NMDC too: a refusal is a bot line instead.
+       - An app user reads it in Messages (DM1), not as a room DM.
+       - One not on the hub gets it in TX.WTF, and the sender is told so, once.
+     - **In:** every 5 s each such login's conversations are read. New messages from anyone but
+       them come to their DC client as `$To:`, from the name the hub lists the sender by (a
+       nick, a relay name) or their TX.WTF username. The first look takes them as they are, so
+       what came while they were away stays in the app.
+     - **Not twice:** the hub keeps the ids it posted, which the recipient's own look skips.
+     - **Encrypted conversations are never bridged** (Q2's guard, until TX.WTF refuses to encrypt
+       a bridged one). A post into one is refused: an online NMDC recipient still gets the
+       `$To:` (NMDC is plaintext anyway), unkept, and the bot says so once. A message that comes
+       in one is only announced, "read it in the app".
+     - **Groups aren't bridged** (DM4).
+     - **TX.WTF away:** it goes as before DM3, unkept.
+     - **The app:** Message on a row with an account opens the TX.WTF conversation while signed
+       in (DM1), an NMDC login's included, which the hub now bridges to their DC client.
+     - **Left for DM3b and DM3c:** the hub's NMDC guests (a hub service account and `hub:<client
+       id>` guests), app guests (device-key TX.WTF guests), TX.WTF's encrypt refusal for a
+       bridged conversation, `/ws/events` instead of the poll, and what came while away.
+     - **Tested:**
+       - `server/tests/test_txwtf_dms.py`:
+         - two logins: kept, delivered once, and the answer;
+         - a block holding on NMDC;
+         - an account not on the hub;
+         - an encrypted conversation;
+         - an app user with an account;
+         - TX.WTF away, and guests as before;
+         - a login that leaves.
+       - app.sh against the embedded TX.WTF: hubadmin over NMDCS writes to dmone, the message is
+         in their conversation, and dmone's answer from TX.WTF reaches hubadmin as a `$To:`.
 4. **DM4: later.**
    - Group DMs reaching NMDC as chatroom bots (CALLS.md §6).
    - Browser E2EE (libcvc IDBFS) and multi-device sealing (nicotina N8).

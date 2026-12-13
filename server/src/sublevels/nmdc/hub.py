@@ -304,6 +304,9 @@ class Hub:
         self.registry = None  # the relay's tree, for its client registry (participants.Sync)
         self._account_timer = None  # a re-publish when a row's account expires
         self._relay_cids: set[str] = set()  # the relay participants' client ids, last read
+        # DM3a: NMDC TX.WTF logins' private messages as TX.WTF conversations (txwtf_dms.py), when
+        # the accounts are TX.WTF's (server.py)
+        self.txwtf_dms = None
         self.reserved = None  # reserved.ReservedNames: TX.WTF's usernames, no guest's (P2 §3)
         self.txwtf_host = ""  # the host its TX.WTF goes by, which lines name it by ("": none known)
         self.app_speakers: dict[str, str] = {}  # casefolded name -> name, of the app's speakers
@@ -620,6 +623,8 @@ class Hub:
         for t in (s.login_timer, s.info_timer, s.pinger_timer, s.grant_timer):
             if t is not None:
                 t.cancel()
+        if s.grant is not None and self.txwtf_dms is not None:
+            self.txwtf_dms.closed(s)
         if s.grant is not None and hasattr(self.accounts, "closed"):
             self.accounts.closed(s)  # its TX.WTF session ends too (POST /user/logout)
         self.pingers.pop(s.id, None)
@@ -1791,6 +1796,20 @@ class Hub:
                            f"{self.limits.pm_text_max} bytes.")
             return
         u = self.users.get(k)
+        # DM3a: from an NMDC TX.WTF login to a TX.WTF account (an NMDC login, a relay client acting
+        # as one, a DC proxy, an account not on the hub): the TX.WTF conversation between them,
+        # which also delivers it here once TX.WTF has taken it (txwtf_dms.py)
+        if self.txwtf_dms is not None and self.txwtf_dms.bridges(s, k, target):
+            if not s.pm_rate.allow(self.clock()):
+                self.counters.drop("pm_rate")
+                self.bot_pm(s, "Message not sent: you are sending too fast.")
+                return
+            if u is not None and s.is_op:  # the reason a $Kick that follows it gives (P6 §2)
+                s.last_pm[u.key] = (self.clock(), body)
+                if len(s.last_pm) > 64:
+                    s.last_pm.pop(next(iter(s.last_pm)))
+            self.txwtf_dms.send(s, k, target, body, text)
+            return
         # A room user who wrote by room DM (the bridge knows its pid) can read one back, whatever
         # its label; then a listed relay client (Hub._pm_participant).
         if u is None and self.bridge is not None and self.bridge.pm(s, target, body):

@@ -162,6 +162,9 @@ and its logic as `functions:`, so the sublevels app, or another app, can mount i
      verbs and nicotina's keys, natively); the page stages `dm_e2ee_web.ari` in its place, which
      says to open them in nicotina on a computer, so the page declares no verb it lacks.
    - **DM2:** an NMDC user's private messages in the same list, marked as NMDC, over room DMs.
+   - **DM3a (built):** an NMDC user logged in with their TX.WTF password has their private
+     messages in TX.WTF, which the hub bridges to their DC client: Message on their row (it has
+     an account) opens that conversation.
    - **DM3:** the hub bridges them to the TX.WTF conversation, so one person is one conversation
      (CU-D6 as amended by C-D5: merging is the hub's bridge, between the same two identities, not
      a guess from names). A conversation with an NMDC member is never encrypted.
