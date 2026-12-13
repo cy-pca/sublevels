@@ -48,6 +48,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import ipaddress
+import json
 import logging
 import secrets
 import socket
@@ -83,6 +84,12 @@ SEARCHES_KEPT = 4
 RESULT_ROWS = 1000
 ROW_SOURCES = 50
 RESULTS_FOR = 600.0
+# Its latest search's results pushed to its own account's connections (FU2c part 2, scope.py), at
+# sublevels.files.<key>.search: what changed, at most every PUSH_EVERY seconds, in batches of at
+# most PUSH_ROWS rows, PUSH_BATCHES a search (then ``full``, and the client polls the rest).
+PUSH_EVERY = 0.25
+PUSH_ROWS = 100
+PUSH_BATCHES = 200
 METADATA = (ipaddress.ip_network("169.254.0.0/16"), ipaddress.ip_network("100.100.100.200/32"),
             ipaddress.ip_network("fd00:ec2::254/128"))
 
@@ -215,6 +222,10 @@ class Proxy:
         self.searches: deque[tuple[int, float, list[str], str]] = deque(maxlen=16)
         self.sr_sent: dict[tuple[int, str], int] = {}  # (search, responder) -> results kept
         self.found: OrderedDict[int, Found] = OrderedDict()  # search id -> its results (FU2c)
+        # the search whose results are pushed (FU2c part 2): its id, cursor and batches so far,
+        # whether it's full, and whether a push is scheduled
+        self.pushed, self.push_seq, self.push_n = 0, 0, 0
+        self.push_full = self.push_due = False
         self.tasks: set[asyncio.Task] = set()
         self.stats = Stats()
         from .queue import Queue
@@ -369,6 +380,7 @@ class Proxy:
             self.found.popitem(last=False)
         self.sr_sent = {k: v for k, v in self.sr_sent.items()
                         if any(k[0] == s[0] for s in self.searches)}
+        self._push_start(self.search_id)
         self.manager.hub.proxy_search(self, q)
         return self.search_id
 
@@ -388,7 +400,8 @@ class Proxy:
             if f is None:
                 continue
             self.sr_sent[k] = self.sr_sent.get(k, 0) + 1
-            f.take(r, now)
+            if f.take(r, now) and sid == self.pushed and not self.push_full:
+                self._push_soon()
             kept += 1
         return kept
 
@@ -407,6 +420,79 @@ class Proxy:
     def results_of(self, search_id: int) -> list[S.Result]:
         f = self.found.get(int(search_id or 0))
         return list(f.raw) if f is not None else []
+
+    # -- the pushed results (FU2c part 2) ----------------------------------------------------------
+
+    @property
+    def files_path(self) -> str:
+        """Its account's subtree, which only that account's connections read (scope.py)."""
+        from ..scope import files_path
+
+        return files_path(f"txwtf:{self.user_id}" if self.user_id is not None else self.pid)
+
+    def push_path(self) -> str:
+        """Where its latest search's results are pushed, or "" when the relay doesn't scope reads
+        (no authenticate hook: every connection would read them), and the client polls."""
+        hub = self.manager.hub
+        if not getattr(hub, "read_scoped", False) or hub.tree is None:
+            return ""
+        return f"{self.files_path}.search"
+
+    def _push_start(self, sid: int) -> None:
+        """Search SID is the one pushed now: its subtree replaces the last search's (the rows
+        come in numbered batches, ``batch.<n>``, as they change), and once its window is over it
+        is ``done``."""
+        base = self.push_path()
+        if not base:
+            return
+        self.pushed, self.push_seq, self.push_n, self.push_full = sid, 0, 0, False
+        self.manager.hub.tree.set_tree(base, {"id": str(sid), "n": "0", "done": "", "full": ""})
+        lim = self.manager.hub.limits
+        self.manager.hub.call_later(lim.sr_window + PUSH_EVERY, lambda: self._push_done(sid))
+
+    def _push_soon(self) -> None:
+        if not self.push_due:
+            self.push_due = True
+            self.manager.hub.call_later(PUSH_EVERY, self._push_now)
+
+    def _push_now(self) -> None:
+        """Write what changed since the last batch: each batch a JSON ``{seq, rows}``, the rows
+        whole (upserts by TTH), ``seq`` the cursor after them (sublevels.files.results's), and
+        ``n`` the batches so far, written after them."""
+        self.push_due = False
+        f = self.found.get(self.pushed)
+        base = self.push_path()
+        if f is None or not base or self.manager.proxies.get(self.key) is not self:
+            return
+        tree = self.manager.hub.tree
+        for _ in range(4):
+            if f.seq <= self.push_seq:
+                return
+            if self.push_n >= PUSH_BATCHES:  # the client asks for the rest
+                self.push_full = True
+                tree.set_tree(f"{base}.full", "1")
+                return
+            rows, cursor, more = f.since(self.push_seq, PUSH_ROWS)
+            self.push_n += 1
+            tree.set_tree(f"{base}.batch.{self.push_n}",
+                          json.dumps({"seq": cursor, "rows": rows}, separators=(",", ":")))
+            tree.set_tree(f"{base}.n", str(self.push_n))
+            self.push_seq = cursor
+        if f.seq > self.push_seq:
+            self._push_soon()
+
+    def _push_done(self, sid: int) -> None:
+        if sid != self.pushed or not self.push_path():
+            return
+        self._push_now()
+        if sid == self.pushed and self.manager.proxies.get(self.key) is self:
+            self.manager.hub.tree.set_tree(f"{self.push_path()}.done", "1")
+
+    def push_clear(self) -> None:
+        """Gone: its account's connections read no results of it any more."""
+        if self.pushed and self.push_path():
+            self.manager.hub.tree.set_tree(self.files_path, {})
+        self.pushed = 0
 
 
 class Source:
@@ -929,6 +1015,7 @@ class ProxyManager:
         for t in list(p.tasks):
             t.cancel()
         p.unshare()  # its open upload connections serve nothing more
+        p.push_clear()
         if p.user_id is not None:
             self.kept.evict(p.user_id)
         log.info("dc proxy: %s's proxy stopped (%s)", p.nick, why)

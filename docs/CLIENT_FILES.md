@@ -1,7 +1,7 @@
 # The hub app's Files tab: a redesign (FU1 to FU5)
 
 Status: FU1 BUILT (2026-12-11; §3.1 says where it differs from this plan), agreed by Joe on
-2026-12-11. FU2a BUILT (cy-pca/sublevels#200); FU2b BUILT (2026-12-12); FU2c's first part BUILT (2026-12-13), its second and FU3 to FU5 PROPOSED. Q1 is decided
+2026-12-11. FU2a BUILT (cy-pca/sublevels#200); FU2b BUILT (2026-12-12); FU2c BUILT (2026-12-13), FU3 to FU5 PROPOSED. Q1 is decided
 (§4). Joe, 2026-12-10: "the NMDC file download and share UI
 needs a lot of work, it's basically unusable right now". This plan comes from a survey of
 cy-pca/sublevels main at ea3029c, with renders of the current view at 80x24, 120x40 and in the
@@ -135,9 +135,23 @@ Rules for all of them:
        - **The client:** it polls with its cursor every 2 s while a search is live and merges the
          rows by file hash, sorted as the hub sorted them. An expired search says so and offers
          Search again. Against an older hub it asks for the whole set, as before.
-     - **FU2c, second part (approved in principle, not built):** the latest search pushed through
-       the published tree, made private by a `@host.read_scope`. The decision waits on an
-       inventory of everything the hub publishes under `sublevels.*`.
+     - **FU2c, second part (built, 2026-12-13): the latest search pushed, read only by its
+       account.**
+       - **The scope:** with an authenticate hook (TX.WTF, or hub accounts), the hub declares a
+         `@host.read_scope` (server/src/sublevels/scope.py). Every principal reads what every
+         connection read before: `sublevels.server`, `sublevels.hubs`, `sublevels.hublist` and the
+         room's `conf`. A signed-in principal, or a guest connection linked to an account, also
+         reads its account's `sublevels.files.<key>` (`u<id>` for a TX.WTF user, a hash for a hub
+         account), and nothing of another's. A link or a sign-out asks the hook again
+         (`refresh_scope`). Without the hook, nothing is written there and the client polls.
+       - **The hub:** each proxy pushes its latest search to `sublevels.files.<key>.search`: the
+         rows that changed, in numbered batches (`batch.<i>`, a JSON `{seq, rows}`) at most 4 a
+         second, then `done`. After 200 batches it says `full`, and the client polls the rest. The
+         next search replaces it, and it is cleared when the proxy goes. `sublevels.files.search`
+         answers its `path` (P5's call table).
+       - **The client:** while the subtree holds its search (another device's search there, or
+         `full`, and it polls), it reads the new batches every 0.25 s with no call, merged as the
+         poll's rows are, and its cursor follows them, so the poll can take over at any point.
 3. **FU3: browsing** (hub and client).
    - `sublevels.files.list {user, base}`, paged under the 1 MiB room-call cap. The pieces exist:
      the list fetch, `filelist.parse` and `ShareIndex.listing`.

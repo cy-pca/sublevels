@@ -156,6 +156,7 @@ def authenticate(server: Server, plan) -> None:
                              relay_tls=tls)
         host.authenticate(auth)
         server.service.identity = auth
+        _read_scope(server)
         log.info("identity: no TX.WTF; the hub's own accounts sign in on the relay (%s)",
                  "TLS" if tls else "loopback only: sublevels serve --relay-tls for others")
         return
@@ -176,8 +177,21 @@ def authenticate(server: Server, plan) -> None:
     # Every admitted connection opens its relay row (D13), and a guest principal admitted again
     # inherits no link.
     auth.on_admit = server.service.links.admit
+    _read_scope(server, server.service.links)
     log.info("identity: TX.WTF sessions at %s become principals; %s", auth.txwtf_url,
              "the room token admits guests" if auth.room_token else "guests are admitted")
+
+
+def _read_scope(server: Server, links=None) -> None:
+    """With an authenticate hook: what each principal reads (scope.py), so an account's DC proxy
+    can push its search results to that account's connections alone (FU2c part 2). A pycvc without
+    the hook keeps the relay sending every connection everything, and the client polls."""
+    if not hasattr(server.host, "read_scope"):
+        log.info("identity: this pycvc has no read_scope: Files results are polled")
+        return
+    from . import scope
+
+    scope.install(server.host, server.hub, links)
 
 
 def split_address(address: str) -> tuple[str, int]:

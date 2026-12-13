@@ -57,7 +57,8 @@ def search(hub, principal, query: str = "", type_: str = "any", size: int = 0,
                        max_size=bool(max_size), tth=str(tth or ""))
     except (TypeError, ValueError) as e:
         return {"ok": False, "error": str(e)}
-    return {"ok": True, "id": sid}
+    path = p.push_path()  # its results pushed there, for this account's connections alone (FU2c)
+    return {"ok": True, "id": sid, **({"path": path} if path else {})}
 
 
 RESULTS_LIMIT = 500  # rows a results call gives at most (FU2c)

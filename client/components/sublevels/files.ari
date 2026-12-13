@@ -465,9 +465,14 @@ functions: |
     (state-set "files.note" "")
     (state-set "files.search_id" (str (get-attr r "id")))
     (state-set "files.search_key" key)
-    ; FU2c: what changed since this cursor is all a poll brings; the rows so far, by file hash
+    ; FU2c: what changed since this cursor is all a poll brings; the rows so far, by file hash.
+    ; A hub that pushes the results (part 2) says where: this account's own subtree.
     (state-set "files.res_cursor" "0")
     (state-set "files.res_items" "{}")
+    (state-set "files.res_path" (sl-files-text (sl-files-of r "path" "")))
+    (state-set "files.res_batch" "0")
+    (state-set "files.res_via" "")
+    (state-set "files.res_push_done" "")
     (state-set "files.search_expired" "")
     (state-set-tree "files.search_again" (dict "q" q "tth" tth "label" label))
     (state-set "files.search_at" (str (time-now)))
@@ -491,11 +496,17 @@ functions: |
     (sl-files-hold "files.res" (list) "tth")
     #t)
   ; The current search's results (FU2c): what changed since the cursor (files.res_cursor), whole
-  ; rows by file hash merged into files.res_items, then shown. An older hub, which takes no
-  ; cursor, gets its whole set asked for instead, from then on (files.res_legacy).
+  ; rows by file hash merged into files.res_items, then shown. Pushed to this account's subtree
+  ; (part 2) while it holds this search, and not full; else asked for. An older hub, which takes
+  ; no cursor, gets its whole set asked for instead, from then on (files.res_legacy).
   (defun sl-files-poll ()
     (if (= (sl-files-text (state-get "files.search_id")) "") (return #f))
     (set id (int (state-get "files.search_id")))
+    (set path (sl-files-text (state-get "files.res_path")))
+    (if (and (!= path "") (= (sl-files-text (state-get (str-concat path ".id"))) (str id))
+             (!= (state-get (str-concat path ".full")) "1"))
+      (return (sl-files-pushed path)) #f)
+    (state-set "files.res_via" "")
     (if (= (state-get "files.res_legacy") "1")
       (begin
         (set r (try (sl-files-call "sublevels.files.results" (list id)) (catch (e) #f)))
@@ -513,16 +524,45 @@ functions: |
         (sl-files-search-status)
         (return #f)) #f)
     (set items (if (sl-files-of r "reset" #f) (dict) (sl-files-json (state-get "files.res_items") (dict))))
-    (for x (get-attr r "rows")
-      (set-attr x "n" (length (get-attr x "sources")))
-      (set-attr items (get-attr x "tth") x))
+    (sl-files-merge items (get-attr r "rows"))
     (state-set "files.res_items" (json-encode items))
     (state-set "files.res_cursor" (str (get-attr r "seq")))
     (if (sl-files-of r "more" #f) (state-set "files.next_poll" "0") #f)  ; the rest at the next tick
-    ; the most shared first, then the most free slots, then by name (as the hub sorted them)
-    (set rows (collections.sort-by (collections.sort-by (collections.sort-by
-                (collections.dict-values items) "name") "free" #t) "n" #t))
-    (sl-files-results rows))
+    (sl-files-show-items items))
+  (defun sl-files-merge (items rows)
+    (for x rows
+      (set-attr x "n" (length (get-attr x "sources")))
+      (set-attr items (get-attr x "tth") x)))
+  ; the most shared first, then the most free slots, then by name (as the hub sorted them)
+  (defun sl-files-show-items (items)
+    (sl-files-results (collections.sort-by (collections.sort-by (collections.sort-by
+                        (collections.dict-values items) "name") "free" #t) "n" #t)))
+  ; FU2c part 2: the batches at PATH (PATH.batch.<n>, each a JSON {seq, rows}) after the last one
+  ; read (files.res_batch), merged as a poll's; files.res_cursor follows them, so a poll can take
+  ; over. Done once the hub says its window is over and every batch is in.
+  (defun sl-files-pushed (path)
+    (state-set "files.res_via" "push")
+    (state-set "files.next_poll" (str (+ (time-now) 0.25)))
+    (set n (sl-files-int (state-get (str-concat path ".n"))))
+    (set k (sl-files-int (state-get "files.res_batch")))
+    (set got (list))
+    (set gap #f)
+    (for i (range (+ k 1) (+ n 1))
+      (if (not gap)
+        (begin
+          (set b (sl-files-json (state-get (str-concat path ".batch." (str i))) nil))
+          (if (is-null b) (set gap #t)  ; not here yet: the next look
+            (begin (append got b) (set k i))))
+        #f))
+    (if (and (not gap) (= (state-get (str-concat path ".done")) "1"))
+      (state-set "files.res_push_done" "1") #f)
+    (if (= (length got) 0) (return #t))
+    (set items (sl-files-json (state-get "files.res_items") (dict)))
+    (for b got (sl-files-merge items (sl-files-of b "rows" (list))))
+    (state-set "files.res_items" (json-encode items))
+    (state-set "files.res_batch" (str k))
+    (state-set "files.res_cursor" (str (get-attr (nth got (- (length got) 1)) "seq")))
+    (sl-files-show-items items))
   (defun sl-files-search-again ()
     (set a (sl-files-of (state-get "files.search_again") "q" nil))
     (if (is-null a) (return #f))
@@ -1246,10 +1286,13 @@ functions: |
     (if (and view (!= (sl-files-text (state-get "files.search_id")) ""))
       (if (< now (sl-files-num (state-get "files.search_until")))
         (if (> now (sl-files-num (state-get "files.next_poll")))
-          (begin (sl-files-poll) (state-set "files.next_poll" (str (+ now 2.0)))) #f)
+          (begin (state-set "files.next_poll" (str (+ now 2.0))) (sl-files-poll)) #f)
+        ; the last look once its window is over; pushed, until the hub says every batch is out
         (if (!= (state-get "files.search_done") (state-get "files.search_id"))
           (begin (sl-files-poll)
-                 (state-set "files.search_done" (state-get "files.search_id"))
+                 (if (or (!= (state-get "files.res_via") "push") (= (state-get "files.res_push_done") "1")
+                         (> now (+ (sl-files-num (state-get "files.search_until")) 5.0)))
+                   (state-set "files.search_done" (state-get "files.search_id")) #f)
                  (sl-files-search-status)) #f)) #f)
     (if (and down (or view (= (state-get "files.busy") "1"))
              (> now (sl-files-num (state-get "files.next_load"))))
