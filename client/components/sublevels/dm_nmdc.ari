@@ -6,7 +6,10 @@
 #
 # A fragment the app loads, with no widgets, for the room and chat verbs it requires on a `relay:`
 # document (libcvc's CR2a, transfix/libcvc#1807), which a document with no relay doesn't have, so
-# messages.ari, which the tests run alone, holds none of them:
+# messages.ari, which the tests run alone, holds none of them. They're optional: on a libcvc
+# without them (before 4.0.17) the app still loads, with a warning for each, and this does nothing
+# but set dms.nmdc_off, which Messages shows; NMDC users who write to the app keep the hub's answer
+# that it can't receive them yet, since no hello says it reads them (dms.nmdc_ready stays ""):
 #
 #   - load: components/sublevels/dm_nmdc.ari
 #     as: dm_nmdc
@@ -33,11 +36,17 @@
 
 meta: { name: sublevels NMDC messages, min_libcvc: 4.0.14 }
 
-requires: [room-join, room-roster, chat-post, chat-info, chat-messages, chat-conversations, chat-rev,
-           state-set-tree, {name: notify, optional: true}]
+requires: [{name: room-join, optional: true}, {name: room-roster, optional: true},
+           {name: chat-post, optional: true}, {name: chat-info, optional: true},
+           {name: chat-messages, optional: true}, {name: chat-conversations, optional: true},
+           {name: chat-rev, optional: true}, state-set-tree, {name: notify, optional: true}]
 
 functions: |
   (defun dn-text (v) (if (is-null v) "" (if (is-string v) v (str v))))
+  ; the room and chat verbs on this relay, all of them (libcvc's CR2a)
+  (defun dn-able ()
+    (and (has? "room-join") (has? "room-roster") (has? "chat-post") (has? "chat-info")
+         (has? "chat-messages") (has? "chat-conversations") (has? "chat-rev")))
   (defun dn-sget (k) (if (state-exists k) (dn-text (state-get k)) ""))
   (defun dn-int (k dflt) (try (int (dn-sget k)) (catch (e) dflt)))
   (defun dn-opt (d k dflt)
@@ -198,9 +207,14 @@ functions: |
     #t)
 
 on_tick: |
-  ; the host made dms.* first (an unresolved link can't be written through): until then, wait
-  (if (state-exists "dms.nrows")
+  ; the host made dms.* first (an unresolved link can't be written through): until then, wait.
+  ; Without the room and chat verbs, nothing but dms.nmdc_off (Messages says so).
+  (if (and (state-exists "dms.nrows") (not (dn-able)))
+    (if (!= (dn-sget "dms.nmdc_off") "1") (state-set "dms.nmdc_off" "1") #f)
+    #f)
+  (if (and (state-exists "dms.nrows") (dn-able))
     (begin
+      (if (= (dn-sget "dms.nmdc_off") "1") (state-set "dms.nmdc_off" "") #f)
       (if (= (dn-room) "") (dn-join) #f)
       (set cmd (dn-sget "dms.ncmd"))
       (if (!= cmd "")

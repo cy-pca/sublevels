@@ -61,7 +61,7 @@ phases.
 | NMDC and NMDC | `$To:` | works |
 | NMDC and a room user (cyprty) | room DMs through the bridge (P3 §5) | works in the bridge today; the TX.WTF conversation in DM3 |
 | an app user and an app or nicotina user, both signed in | the TX.WTF DM between their accounts (§4) | works (DM1): Message in the hub's Users tab, or the Messages tab |
-| NMDC and an app user | room DMs to the app's connection (P3 §5), shown in the same Messages list, guests included; Message on an NMDC user's row (one with an account gets the TX.WTF DM while signed in, DM3a) | DM2: built, and ships with the libcvc release that has the room and chat verbs on `relay:` documents (transfix/libcvc#1805, #1807); until then an honest bot answer |
+| NMDC and an app user | room DMs to the app's connection (P3 §5), shown in the same Messages list, guests included; Message on an NMDC user's row (one with an account gets the TX.WTF DM while signed in, DM3a) | DM2: built, on with a libcvc that has the room and chat verbs on `relay:` documents (transfix/libcvc#1805, #1807); before that the app says it's off, and NMDC users get an honest bot answer |
 | NMDC and anyone, kept | the hub bridges `$To:` to and from the TX.WTF DM between the same two identities (CALLS.md §3: an NMDC guest gets one too) | DM3a built for NMDC users logged in with their TX.WTF password; guests in DM3b and DM3c |
 | an app user who joined the conference (§5) and anyone above | as a room user | follows from §5 |
 

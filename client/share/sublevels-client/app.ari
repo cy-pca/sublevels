@@ -121,7 +121,8 @@ init: |
   ; they write through them
   (state-set-tree "dms" (dict "rows" (list) "conv" (dict "id" "") "count" ""
                               "e2ee" (dict "line" "" "cmd" "" "id" "" "text" "")
-                              "nrows" (list) "nunread" "0" "nrev" "0" "nmdc_ready" ""))
+                              "nrows" (list) "nunread" "0" "nrev" "0" "nmdc_ready" ""
+                              "nmdc_off" ""))
   ; Files (files.ari): what the hub lets this user do, where downloads go, and the sub-tabs' tables
   (sl-files-init)
   ; the admin console's state (components/sublevels/admin.ari, over room-call: admin_rpc.ari)
@@ -237,7 +238,8 @@ windows:
     link:
       session: {to: sessions.site, mode: ro}
       dms: {to: dms, mode: rw}
-  # NMDC users' private messages (DM2): the room and chat verbs on this relay (libcvc's CR2a)
+  # NMDC users' private messages (DM2): the room and chat verbs on this relay (libcvc's CR2a). On
+  # a libcvc without them it stays off (dms.nmdc_off) and the rest of the app runs
   - load: components/sublevels/dm_nmdc.ari
     as: dm_nmdc
     link:

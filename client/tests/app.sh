@@ -334,7 +334,15 @@ if has "$work/linked.txt" "Signed in to ${txwtf#http://} as hubadmin" && has "$w
 else fail "a guest's link to its account"; cat "$work/linked.txt"; grep "links:" "$work/hub.log"; fi
 # DM2: an NMDC user's private messages in the app's Messages, over room DMs through the hub's bridge,
 # both ways (tests/nmdc_dms.py: a hub of its own, an NMDC client, messages_nmdc.ari in this ari).
-if "$py" -I -B "$here/nmdc_dms.py" "$prefix" "$ari" "$work/nmdc_dms" >"$work/nmdc_dms.txt" 2>&1; then
+# They need the room and chat verbs on a relay: document (transfix/libcvc#1807). An ari without
+# them (before libcvc 4.0.17) runs the app with dm_nmdc.ari's optional requirements unmet: DM2 is
+# off, and Messages says so.
+if grep -q "optional requirement room-join" "$work/out-ftxui.txt"; then
+  if has "$work/messages-ftxui.txt" "NMDC users' private messages need a newer libcvc"; then
+    pass "NMDC users' private messages (DM2) are off on an ari with no room and chat verbs on a relay, and Messages says so"
+  else fail "DM2 off: Messages' line"; cat "$work/messages-ftxui.txt"; fi
+  echo "app: SKIP NMDC users' private messages end to end (DM2): this ari has no room and chat verbs on a relay (transfix/libcvc#1807)"
+elif "$py" -I -B "$here/nmdc_dms.py" "$prefix" "$ari" "$work/nmdc_dms" >"$work/nmdc_dms.txt" 2>&1; then
   pass "NMDC users' private messages: a room DM to the app, listed and opened with Message, the reply a \$To: back (DM2)"
 else fail "NMDC users' private messages (DM2)"; cat "$work/nmdc_dms.txt"; fi
 # nicotina's sign-in events (COMPONENTS.md §3.11) drive the link: each kind (tests/app_events.ari).

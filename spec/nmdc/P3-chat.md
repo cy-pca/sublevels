@@ -134,7 +134,7 @@ built (P2 §2).
     Message. That id is visible to every relay client, so it ties a signed-in user's row (even a
     guest-named one) to their TX.WTF account. A relay row has it only from a verified device's
     single connection (docs/CLIENT_DMS.md). NMDC users aren't in them yet.
-  - **DM2 (built; it ships with the libcvc release that carries #1805 and #1807):** the room DMs
+  - **DM2 (built; on with a libcvc that carries #1805 and #1807, off before):** the room DMs
     above, in the same Messages list, marked as NMDC users, guests included. The hub routes an
     NMDC user's PM as a room DM to an app connection that said it reads them (above), as to a
     `cyprty` one. The history is the relay's, in memory, until DM3.

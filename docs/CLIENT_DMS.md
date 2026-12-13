@@ -1,8 +1,8 @@
 # DMs in the hub app (DM1 to DM4)
 
-Status: AGREED (Joe, 2026-12-11). DM1 BUILT (2026-12-11, its "As built" in §2). DM2 BUILT, waiting
-on a libcvc release (its "As built" in §2). DM3a BUILT (its "As built" in §2); the rest of DM3, and
-DM4, not started. Joe, 2026-12-10: "We need to support DMs in the sublevels client." The target is
+Status: AGREED (Joe, 2026-12-11). DM1 BUILT (2026-12-11, its "As built" in §2). DM2 BUILT, on with
+a libcvc that has the room and chat verbs on a relay, off before (its "As built" in §2). DM3a BUILT
+(its "As built" in §2); the rest of DM3, and DM4, not started. Joe, 2026-12-10: "We need to support DMs in the sublevels client." The target is
 D21's C-D5 ([CALLS.md](CALLS.md) §4): one set of DMs. In the sublevels and NMDC context, nicotina
 and TX.WTF DMs are the same conversations as sublevels DMs and NMDC private messages, and TX.WTF's
 conversations are the source of truth. This plan comes from a survey of cy-pca/sublevels main at
@@ -119,11 +119,17 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
    - The hub routes NMDC PMs to `sublevels` and `nicotina` participants through `bridge.dm_to`,
      not only `cyprty` (`hub.py` `_pm_participant`, `is_app_user`).
    - A stopgap: history lives in the relay's memory, as P3 §5 says, until DM3.
-   - **As built (2026-12-11), waiting on a libcvc release.** It needs the room and chat verbs on a
-     `relay:` document (transfix/libcvc#1807, stacked on #1805), so it ships with the libcvc
-     release that carries them: sublevels' pins (CI's `LIBCVC`, `install.sh`, `ARIGL_WEB`, the
-     documents' `min_libcvc`) move to it then. Built and tested against a local build of #1807's
-     head (8c6290004) beside arisrvx 4.0.14, which needs nothing new.
+   - **As built (2026-12-11), on with a libcvc that has the room and chat verbs.** It needs those
+     verbs on a `relay:` document (transfix/libcvc#1807, stacked on #1805). Built and tested
+     against a local build of #1807's head (8c6290004) beside arisrvx 4.0.14, which needs nothing
+     new.
+     - **Off before that** (Joe, 2026-12-13: "Dormant on 4.0.14"): the verbs are optional
+       requirements of `dm_nmdc.ari`. On libcvc 4.0.14 to 4.0.16 the app loads with a warning for
+       each, and `dm_nmdc.ari` touches none of them (`dn-able`, its `(has? ...)` guard). It sets
+       `dms.nmdc_off`, which Messages shows ("NMDC users' private messages need a newer libcvc
+       than this app runs on"), and no hello says the app reads room DMs. So the hub keeps telling
+       NMDC users that it can't receive them yet. It turns on by itself on a libcvc with the verbs;
+       sublevels' pins (CI's `LIBCVC`, `install.sh`, `ARIGL_WEB`) move to that release then.
      - **The client:** `client/components/sublevels/dm_nmdc.ari`, a fragment the app loads (its
        own `requires:`: a document with no relay has no room verbs, so `messages.ari`, which the
        tests run alone, holds none). It links the app's `relay`, `conf` (the room the relay sends;
