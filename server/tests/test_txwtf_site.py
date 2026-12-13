@@ -254,7 +254,9 @@ def test_a_locked_sqlite_database_is_logged_once_and_retried(txwtf, caplog):
             clock.t += 301
             assert await sync.step() == []
         assert caplog.text.count("could not set its name, description and logos") == 1
-        assert "locked" in caplog.text
+        # the reason, as TX.WTF words it: 0.7.1 passes SQLite's "database is locked" on, 0.7.2
+        # says "the database refused the write"
+        assert "locked" in caplog.text or "the database refused the write" in caplog.text
         lock.execute("ROLLBACK")  # the other writer is done
         clock.t += 301
         assert "site_title" in await sync.step()  # retried on the next pass
