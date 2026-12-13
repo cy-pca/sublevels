@@ -2,10 +2,9 @@
 
 Status: AGREED (Joe, 2026-12-11). DM1 BUILT (2026-12-11, its "As built" in §2). DM2 BUILT, on with
 a libcvc that has the room and chat verbs on a relay, off before (its "As built" in §2). DM3a BUILT
-(its "As built" in §2). DM3b and DM3c AGREED (2026-12-13, §2), DM3b's event socket BUILT; the rest
-of DM3, and DM4, not started. Joe, 2026-12-10: "We need to support DMs in the sublevels client."
-The target is
-D21's C-D5 ([CALLS.md](CALLS.md) §4): one set of DMs. In the sublevels and NMDC context, nicotina
+(its "As built" in §2). DM3b and DM3c AGREED (2026-12-13, §2); DM3b's event socket and NMDC
+guests BUILT; the rest of DM3, and DM4, not started. Joe, 2026-12-10: "We need to support DMs in
+the sublevels client." The target is D21's C-D5 ([CALLS.md](CALLS.md) §4): one set of DMs. In the sublevels and NMDC context, nicotina
 and TX.WTF DMs are the same conversations as sublevels DMs and NMDC private messages, and TX.WTF's
 conversations are the source of truth. This plan comes from a survey of cy-pca/sublevels main at
 ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
@@ -344,6 +343,44 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
          leave closing it.
        - app.sh: hubadmin's answer from dmone arrives only after the hub's "event socket is up"
          line, while the tick looks just once a minute.
+   - **DM3b's second part as built (2026-12-13): NMDC guests**
+     (`server/src/sublevels/nmdc/txwtf_guests.py`).
+     - **The service account:** `SUBLEVELS_TXWTF_HUB_ACCOUNT`, an account holding TX.WTF's
+       `GuestLoginAsHub` (a site admin holds every permission). Its password is in
+       `SUBLEVELS_TXWTF_HUB_PASSWORD`, or the first line of the file
+       `SUBLEVELS_TXWTF_HUB_PASSWORD_FILE` names; it is never logged. Without them, guests are
+       as before. It logs in when a guest first needs it, its session in memory only, and again
+       on a 401 or near its end.
+     - **A guest per NMDC session:** an NMDC guest, once online, is signed in with `POST
+       /guest/login/hub {client_id: "<its client id>.<16 random hex>"}`, made at its login, with
+       its own address in `X-Forwarded-For`. Its session (`Session.txwtf_guest`) is in memory
+       only and isn't a login: the hub's roles and accounts never see it. It is signed in again
+       with the same client id before it ends, or after a 401, and logged out when the NMDC
+       session closes.
+     - **Its DMs:** the bridge's, as for a login. A `$To:` to a TX.WTF account (an NMDC login, an
+       app user, one not on the hub) is in their conversation, the answers come to the guest's
+       DC client, and refusals (a block, `dms.guests`) are bot lines. An account's `$To:` to the
+       guest is their conversation too. One between two NMDC guests stays NMDC's: neither has an
+       app to read it in. The guest has its own event socket.
+     - **The app:** the guest's row carries its TX.WTF guest's account while the session holds,
+       so Message opens that conversation. Messages names it "guest-ab12 · NMDC: zed", the nick
+       from the hub's row with that account, since a guest can't name itself.
+     - **Tested:**
+       - `server/tests/test_txwtf_guests.py`:
+         - a guest's PM to an account and the answer, by the guest's nick both ways;
+         - the client id, and the guest's address on its sign-in;
+         - the row's account;
+         - a new guest for each NMDC session (the same nick and address later sees nothing);
+         - a refusal as a bot line, and two guests staying NMDC's;
+         - an account writing to a guest;
+         - a 401 signing the guest in again with the same client id, without closing it;
+         - no service account (a wrong password), with guests as before and one warning;
+         - no token or password logged.
+       - `client/tests/run.sh`: Message on an NMDC guest's row, and its conversation named
+         "guest-ab12 · NMDC: zed".
+       - app.sh: hubadmin as the service account. An NMDC guest, zed, writes to dmone, the
+         message is in dmone's conversation with a `guest-` user, and dmone's answer reaches zed.
+         The service account's password appears in no output.
 4. **DM4: later.**
    - Group DMs reaching NMDC as chatroom bots (CALLS.md §6).
    - Browser E2EE (libcvc IDBFS) and multi-device sealing (nicotina N8).

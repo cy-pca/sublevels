@@ -106,11 +106,26 @@ functions: |
   (defun sl-dm-handle (S id conv)
     (set u (get-attr (sl-dm-who S id conv) "username"))
     (if (= u "") (if (= (sl-dm-id id) "") "someone" (str-concat "user " (sl-dm-id id))) u))
+  ; An NMDC guest's TX.WTF guest (DM3b) has a username of its own (guest-ab12) and no name: the
+  ; nick the hub lists it by, from the hub's rows (an NMDC row whose account is ID); "" for none
+  (defun sl-dm-nmdc-nick (id)
+    (set rows "sublevels.hubs.main.users.rows")
+    (set id (sl-dm-id id))
+    (set nick "")
+    (if (and (!= id "") (state-exists rows))
+      (for i (range 0 (int (state-get rows)))
+        (if (and (= (sl-dm-sget (str-concat rows "." (str i) ".account")) id)
+                 (= (sl-dm-sget (str-concat rows "." (str i) ".via")) "nmdc"))
+          (set nick (sl-dm-sget (str-concat rows "." (str i) ".nick"))) #f))
+      #f)
+    nick)
   (defun sl-dm-person (S id conv)
     (set w (sl-dm-who S id conv))
     (set name (get-attr w "name"))
+    (set nick (sl-dm-nmdc-nick id))
     (str-concat (sl-dm-handle S id conv)
-                (if (or (= name "") (= name (get-attr w "username"))) "" (str-concat " (" name ")"))))
+                (if (or (= name "") (= name (get-attr w "username"))) "" (str-concat " (" name ")"))
+                (if (or (= nick "") (= nick (get-attr w "username"))) "" (str-concat " · NMDC: " nick))))
   ; What the session's rows don't say: whether each conversation is a group, its name, the other
   ; person in a 1:1 (GET /social/dm/conversations, once a conversation is new here). dms.convs.<id>.
   (defun sl-dm-learn (S)

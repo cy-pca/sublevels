@@ -174,9 +174,15 @@ class TxwtfDms:
 
     @staticmethod
     def grant(s):
-        """``s``'s TX.WTF session (a Grant), or None."""
-        g = getattr(s, "grant", None)
+        """``s``'s TX.WTF session: a login's (a Grant), else an NMDC guest's TX.WTF guest's
+        (txwtf_guests.GuestGrant, DM3b); None for none."""
+        g = getattr(s, "grant", None) or getattr(s, "txwtf_guest", None)
         return g if g is not None and getattr(g, "token", "") and getattr(g, "user_id", "") else None
+
+    @staticmethod
+    def is_guest(s) -> bool:
+        """Whether ``s``'s TX.WTF session is an NMDC guest's (txwtf_guests), not a login's."""
+        return getattr(s, "grant", None) is None and getattr(s, "txwtf_guest", None) is not None
 
     @staticmethod
     def _headers(s, g) -> dict:
@@ -194,8 +200,9 @@ class TxwtfDms:
 
     def account_of(self, k: str, s=None) -> str:
         """The TX.WTF user id behind nick key ``k``: for ``s``, the one a From: it was shown by
-        that name came from, first; else as the hub knows it, an NMDC login's, a relay client's
-        (its row's account), a DC proxy's; "" for none."""
+        that name came from, first; else as the hub knows it, an NMDC login's, an NMDC guest's
+        TX.WTF guest's (DM3b), a relay client's (its row's account), a DC proxy's; "" for
+        none."""
         if s is not None:
             uid = self.shown.get(s.key, {}).get(k)
             if uid:
@@ -211,7 +218,7 @@ class TxwtfDms:
 
     def name_for(self, uid: str) -> str:
         """The name a TX.WTF user's message comes from on NMDC: the nick the hub lists them by
-        (an NMDC login's, a relay client's), else their TX.WTF username."""
+        (an NMDC login's, an NMDC guest's, a relay client's), else their TX.WTF username."""
         for u in self.hub.users.values():
             g = self.grant(u)
             if g is not None and g.user_id == uid:
@@ -241,6 +248,9 @@ class TxwtfDms:
         if g is None:
             return False
         uid = self.account_of(k, s)
+        u = self.hub.users.get(k)
+        if uid and self.is_guest(s) and u is not None and self.is_guest(u):
+            return False  # two NMDC guests: neither has an app to read it in, NMDC's (DM3b)
         if uid:
             return uid != g.user_id
         if k in self.hub.users or k in self.hub.participants:
@@ -309,6 +319,11 @@ class TxwtfDms:
         """A 401 for ``s``'s post: its session, asked again as the accounts' re-check asks
         (``GET /user/``). One that ended closes the login the same way (txwtf_accounts.end)."""
         self.hub.counters.drop("pm_txwtf_session")
+        guests = getattr(self.hub, "txwtf_guests", None)
+        if self.is_guest(s) and guests is not None:  # a guest's session: signed in again (DM3b)
+            self.hub.bot_pm(s, f"Message to {target} not sent: try again in a moment.")
+            guests.renew(s)
+            return
         check = getattr(self.accounts, "still_valid", None)
         valid = await check(g, getattr(s, "ip", "")) if check is not None else None
         if valid:  # the session holds: TX.WTF refused this one

@@ -235,6 +235,17 @@ owns it.
      `--no-txwtf` uses its own accounts: `sublevels accounts add NICK --role admin --generate`
      prints a password once, and `!reg`, `!unreg`, `!setrole` and `+passwd` manage them.
 5. **Optional:** TX.WTF's invite-only mode closes sign-up to people with an invite.
+6. **Optional: NMDC guests' private messages in TX.WTF** (DM3b, docs/CLIENT_DMS.md §2). The hub
+   signs each NMDC guest in as a TX.WTF guest of its own for that session, through a service
+   account that holds TX.WTF's `GuestLoginAsHub`.
+   - Create an account for the hub. Give it `GuestLoginAsHub`: a site admin holds every
+     permission, or use a group that grants just that one.
+   - In the hub's environment, set `SUBLEVELS_TXWTF_HUB_ACCOUNT=<its username>` and
+     `SUBLEVELS_TXWTF_HUB_PASSWORD_FILE=<a file only the hub can read>`, with the password as
+     its first line (`SUBLEVELS_TXWTF_HUB_PASSWORD` works too, but a file keeps it out of the
+     process environment). The password is never logged, nor in the repository.
+   - The hub logs "NMDC guests are TX.WTF guests of their own for each session" at start, and a
+     warning if the account can't log in. Without it, guests' private messages stay NMDC's.
 
 ## 7. The hub's settings and unit
 
