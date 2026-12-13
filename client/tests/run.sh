@@ -180,7 +180,7 @@ dm_checks=(
   "encrypted, the page|ada|--open 901|These messages are end-to-end encrypted|a browser keeps no keys yet|in nicotina on your computer.|Encrypted conversations stay locked in a browser|!Message:"
   "a new message while Messages isn't shown: a notification|ada|--view Hub --news 1|Notified: Message from grace: Thursday at noon, then?|Messages (1)"
   "Message offered on a TX.WTF account's row|ada|--view Hub --pick carol|User: carol|[ Message ]"
-  "no Message for an NMDC user's row before the room is joined|ada|--view Hub --pick alice|User: alice|![ Message ]"
+  "Message on an NMDC login's row: their TX.WTF conversation, which the hub bridges (DM3a)|ada|--view Hub --pick alice|User: alice|[ Message ]"
   "no Message for a guest's row|ada|--view Hub --pick bob|User: bob|![ Message ]"
   "no Message for your own row|carol|--view Hub --pick carol|User: carol|![ Message ]"
   "no TX.WTF session: no Message|ada|--view Hub --pick carol --out 1|User: carol|![ Message ]"

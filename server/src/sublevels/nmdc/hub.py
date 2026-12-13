@@ -308,6 +308,9 @@ class Hub:
         self.registry = None  # the relay's tree, for its client registry (participants.Sync)
         self._account_timer = None  # a re-publish when a row's account expires
         self._relay_cids: set[str] = set()  # the relay participants' client ids, last read
+        # DM3a: NMDC TX.WTF logins' private messages as TX.WTF conversations (txwtf_dms.py), when
+        # the accounts are TX.WTF's (server.py)
+        self.txwtf_dms = None
         self.reserved = None  # reserved.ReservedNames: TX.WTF's usernames, no guest's (P2 §3)
         self.txwtf_host = ""  # the host its TX.WTF goes by, which lines name it by ("": none known)
         self.app_speakers: dict[str, str] = {}  # casefolded name -> name, of the app's speakers
@@ -624,6 +627,8 @@ class Hub:
         for t in (s.login_timer, s.info_timer, s.pinger_timer, s.grant_timer):
             if t is not None:
                 t.cancel()
+        if s.grant is not None and self.txwtf_dms is not None:
+            self.txwtf_dms.closed(s)
         if s.grant is not None and hasattr(self.accounts, "closed"):
             self.accounts.closed(s)  # its TX.WTF session ends too (POST /user/logout)
         self.pingers.pop(s.id, None)
@@ -1081,6 +1086,8 @@ class Hub:
                 self.send(s, line)
         if self.bridge is not None:
             self.bridge.online(s)
+        if s.grant is not None and self.txwtf_dms is not None:
+            self.txwtf_dms.opened(s)  # its conversations' first look, now (DM3a)
         self._dirty()
 
     # -- hub-list pingers (P9 §2) ------------------------------------------------------------------
@@ -1795,6 +1802,12 @@ class Hub:
                            f"{self.limits.pm_text_max} bytes.")
             return
         u = self.users.get(k)
+        # DM3a: from an NMDC TX.WTF login to a TX.WTF account (an NMDC login, a relay client acting
+        # as one, a DC proxy, an account not on the hub): the TX.WTF conversation between them,
+        # which also delivers it here once TX.WTF has taken it (txwtf_dms.py)
+        if self.txwtf_dms is not None and self.txwtf_dms.bridges(s, k, target):
+            self._txwtf_pm(s, u, k, target, body, text)
+            return
         # A room user who wrote by room DM (the bridge knows its pid) can read one back, whatever
         # its label; then a listed relay client (Hub._pm_participant).
         if u is None and self.bridge is not None and self.bridge.pm(s, target, body):
@@ -1808,6 +1821,13 @@ class Hub:
             self.counters.drop("pm_participant")
             self.bot_pm(s, f"{target} is on the sublevels app and can't receive private "
                            "messages yet.")
+            return
+        if u is None and self.txwtf_dms is not None and self.txwtf_dms.grant(s) is not None:
+            # DM3a: a TX.WTF login's message to a name the reserved list doesn't hold, which may
+            # still be an account's (one made in the last seconds, before the list is read again,
+            # or an external TX.WTF's, with no list): TX.WTF says (GET /user/by-username/), and
+            # one that isn't gets "not online" as before
+            self._txwtf_pm(s, u, k, target, body, text)
             return
         if u is None:
             self.counters.drop("pm_offline")
@@ -1823,6 +1843,20 @@ class Hub:
             if len(s.last_pm) > 64:
                 s.last_pm.pop(next(iter(s.last_pm)))
         self.send(u, text)
+
+    def _txwtf_pm(self, s: Session, u: Session | None, k: str, target: str, body: str,
+                  text: str) -> None:
+        """``s``'s ``$To:`` into its TX.WTF conversation with ``target`` (txwtf_dms.py), under the
+        hub's PM rate."""
+        if not s.pm_rate.allow(self.clock()):
+            self.counters.drop("pm_rate")
+            self.bot_pm(s, "Message not sent: you are sending too fast.")
+            return
+        if u is not None and s.is_op:  # the reason a $Kick that follows it gives (P6 §2)
+            s.last_pm[u.key] = (self.clock(), body)
+            if len(s.last_pm) > 64:
+                s.last_pm.pop(next(iter(s.last_pm)))
+        self.txwtf_dms.send(s, k, target, body, text)
 
     def _command(self, s: Session, body: str, private: bool) -> None:
         self.ops.command(s, body, private)  # P6 §3

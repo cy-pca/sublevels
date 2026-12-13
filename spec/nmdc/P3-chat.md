@@ -138,6 +138,11 @@ built (P2 §2).
     above, in the same Messages list, marked as NMDC users, guests included. The hub routes an
     NMDC user's PM as a room DM to an app connection that said it reads them (above), as to a
     `cyprty` one. The history is the relay's, in memory, until DM3.
+  - **DM3a (built):** for an NMDC user logged in with their TX.WTF password, a `$To:` to a TX.WTF
+    account goes into their TX.WTF conversation (an online NMDC recipient gets it once TX.WTF has
+    taken it, so TX.WTF's blocks hold), and new messages there come to their DC client as `$To:`
+    (looked for every 5 s). Encrypted conversations aren't bridged, only announced.
+    docs/CLIENT_DMS.md has the rules.
   - **DM3:** the hub bridges `$To:` to and from the TX.WTF DM between the same two identities: an
     NMDC account through the session the hub holds for its login (P2 §4), an NMDC guest as a hub
     guest of TX.WTF's (`/guest/login/hub`, cy-pca/txwtf#61). The hub then keeps no history of its
