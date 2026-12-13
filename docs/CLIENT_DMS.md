@@ -140,20 +140,29 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
        target is an NMDC login, a relay client acting as an account (its row's `account`), a DC
        proxy, or an account not on the hub (`GET /user/by-username/`).
        - An NMDC recipient online gets the `$To:` once TX.WTF has taken it, so TX.WTF's blocks and
-         DM settings hold on NMDC too: a refusal is a bot line instead.
+         DM settings hold on NMDC too. Any 4xx is a refusal: a bot line instead, and nothing is
+         delivered (a 403 is a block or the recipient's DM settings, a 422 an empty message).
+       - A 401 is the sender's session, not a refusal. The hub asks again, as the accounts'
+         re-check does (`GET /user/`), and a session that ended closes the login the same way.
        - An app user reads it in Messages (DM1), not as a room DM.
        - One not on the hub gets it in TX.WTF, and the sender is told so, once.
      - **In:** every 5 s each such login's conversations are read. New messages from anyone but
        them come to their DC client as `$To:`, from the name the hub lists the sender by (a
        nick, a relay name) or their TX.WTF username. The first look takes them as they are, so
        what came while they were away stays in the app.
-     - **Not twice:** the hub keeps the ids it posted, which the recipient's own look skips.
+     - **A reply goes to whoever wrote.** Each name a `From:` showed a login is kept with the
+       account behind it, and a `$To:` to that name goes to that account first. TX.WTF doesn't
+       check a username's characters, so one that isn't a nick is shown changed (`a b` as
+       `a_b`), and a guest may hold the changed name: the guest gets nothing.
+     - **Not twice:** the hub keeps the ids it posted, which the recipient's own look skips. A
+       look that reads a conversation while the hub's post into it is under way leaves it for the
+       next look.
      - **Encrypted conversations are never bridged** (Q2's guard, until TX.WTF refuses to encrypt
        a bridged one). A post into one is refused: an online NMDC recipient still gets the
        `$To:` (NMDC is plaintext anyway), unkept, and the bot says so once. A message that comes
        in one is only announced, "read it in the app".
      - **Groups aren't bridged** (DM4).
-     - **TX.WTF away:** it goes as before DM3, unkept.
+     - **TX.WTF away** (no answer, or a 5xx): it goes as before DM3, unkept.
      - **The app:** Message on a row with an account opens the TX.WTF conversation while signed
        in (DM1), an NMDC login's included, which the hub now bridges to their DC client.
      - **Left for DM3b and DM3c:** the hub's NMDC guests (a hub service account and `hub:<client
@@ -162,12 +171,16 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
      - **Tested:**
        - `server/tests/test_txwtf_dms.py`:
          - two logins: kept, delivered once, and the answer;
-         - a block holding on NMDC;
+         - a block holding on NMDC, in a new conversation and in one they already have;
+         - an empty message and a 429 refused, not delivered, and a 503 delivered unkept;
+         - a 401: the session still holds, and the session ended (the login closes);
+         - a reply to a changed name going to whoever wrote, not to a guest holding the name;
+         - a look while the hub's post is under way;
          - an account not on the hub;
          - an encrypted conversation;
          - an app user with an account;
          - TX.WTF away, and guests as before;
-         - a login that leaves.
+         - a login that leaves, and a look under way when it left.
        - app.sh against the embedded TX.WTF: hubadmin over NMDCS writes to dmone, the message is
          in their conversation, and dmone's answer from TX.WTF reaches hubadmin as a `$To:`.
 4. **DM4: later.**

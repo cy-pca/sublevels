@@ -9,16 +9,24 @@ it acts with it here as that user, through TX.WTF's own HTTP API:
   own calls act as an account (its row's ``account``), a DC proxy, or an account not on the hub
   (a TX.WTF username, looked up with ``GET /user/by-username/``). An NMDC recipient online gets
   the ``$To:`` too, once TX.WTF has taken it, so its blocks and DM settings hold on NMDC as well:
-  a refusal is the bot's line instead. TX.WTF away (no answer, or a 5xx), it goes to an online
-  recipient as before DM3, unkept. An app user reads it in the app's Messages (DM1), which reads
-  TX.WTF.
+  any 4xx is a refusal, the bot's line instead, and nothing is delivered (a 403 is a block or the
+  recipient's DM settings, a 422 an empty message). A 401 is the sender's session, not a refusal:
+  asked again (``GET /user/``), an ended one closes the login as the accounts' re-check would.
+  TX.WTF away (no answer, or a 5xx), it goes to an online recipient as before DM3, unkept. An app
+  user reads it in the app's Messages (DM1), which reads TX.WTF.
 - **In.** Every ``POLL`` seconds each such login's conversations are read (``GET
   /social/dm/conversations``); one whose last message moved has its new messages, from anyone
   but the user, sent to the NMDC client as ``$To:`` from the sender's name as the hub lists them
   (an online user's nick, a relay client's name), else their TX.WTF username. The first look
   takes the conversations as they are: what came while the user was away is in the app.
+- **A reply goes to whoever wrote.** Each name a ``From:`` showed is kept per login (``shown``)
+  with the TX.WTF user behind it, and a ``$To:`` to that name goes to that user first. A
+  username that isn't a nick as it is (``nick_safe``) is shown changed, and someone else on the
+  hub may hold the changed name: they get nothing.
 - **Not twice.** The ids of the messages the hub posted are kept (``posted``): the recipient's
-  own poll skips them, since it had them as ``$To:`` already.
+  own poll skips them, since it had them as ``$To:`` already. While a post into a conversation
+  is under way (``inflight``) its id isn't known, so a look that reads that conversation then
+  leaves it for the next.
 - **End-to-end encrypted conversations** are never bridged (NMDC is plaintext, Joe 2026-12-11:
   refuse to encrypt one with an NMDC member, TX.WTF's side, DM3's E2EE guard). A post into one is
   refused (409): an online NMDC recipient still gets the ``$To:``, unkept, and the bot says so,
@@ -39,12 +47,15 @@ from collections import OrderedDict
 from typing import Any
 from urllib.parse import quote
 
+from ..participants import nick_safe
 from .codec import escape, unescape
+from .hub import nick_key
 
 log = logging.getLogger("sublevels.txwtf_dms")
 
 POLL = 5.0  # seconds between the looks at each login's conversations
 KEEP = 4096  # posted message ids kept, and names known
+SHOWN = 256  # names a login was shown in a From:, kept per login
 TIMEOUT = 5.0
 
 
@@ -56,8 +67,10 @@ def _json(r) -> Any:
 
 
 def _detail(r) -> str:
+    """A refusal's ``detail`` when it's a sentence (a 422's is a list of fields: none)."""
     d = _json(r)
-    return str(d.get("detail") or "") if isinstance(d, dict) else ""
+    detail = d.get("detail") if isinstance(d, dict) else None
+    return detail.strip().rstrip(".") if isinstance(detail, str) else ""
 
 
 class TxwtfDms:
@@ -73,6 +86,9 @@ class TxwtfDms:
         self.names: OrderedDict[str, str] = OrderedDict()  # TX.WTF user id -> username
         self.seen: dict[str, dict[str, str]] = {}  # session key -> conversation id -> last message at
         self.said: dict[str, set[str]] = {}  # session key -> what the bot said once (per target)
+        # session key -> nick key of a name shown in a From: -> the TX.WTF user id behind it
+        self.shown: dict[str, OrderedDict[str, str]] = {}
+        self.inflight: dict[str, int] = {}  # conversation id -> the hub's posts into it under way
         self.locks: dict[str, asyncio.Lock] = {}  # session key -> its posts, in order
         self.polling: set[str] = set()
         self.timer = None
@@ -86,9 +102,18 @@ class TxwtfDms:
         g = getattr(s, "grant", None)
         return g if g is not None and getattr(g, "token", "") and getattr(g, "user_id", "") else None
 
-    def account_of(self, k: str) -> str:
-        """The TX.WTF user id behind nick key ``k``, as the hub knows it: an NMDC login's, a relay
-        client's (its row's account), a DC proxy's; "" for none."""
+    def _current(self, s) -> bool:
+        """Whether ``s`` is still the hub's session for its nick (it hasn't left)."""
+        return self.hub.users.get(getattr(s, "key", None)) is s
+
+    def account_of(self, k: str, s=None) -> str:
+        """The TX.WTF user id behind nick key ``k``: for ``s``, the one a From: it was shown by
+        that name came from, first; else as the hub knows it, an NMDC login's, a relay client's
+        (its row's account), a DC proxy's; "" for none."""
+        if s is not None:
+            uid = self.shown.get(s.key, {}).get(k)
+            if uid:
+                return uid
         u = self.hub.users.get(k)
         if u is not None:
             g = self.grant(u)
@@ -108,17 +133,28 @@ class TxwtfDms:
         for p in self.hub.participants.values():
             if (p.account or self.hub.relay_account(p)) == uid:
                 return p.name
-        from ..participants import nick_safe
         return nick_safe(self.names.get(uid) or f"user{uid}")
+
+    def _on_hub(self, k: str, uid: str):
+        """(the NMDC user, the relay participant) at nick key ``k`` who is TX.WTF user ``uid``;
+        neither when someone else holds that name now."""
+        u = self.hub.users.get(k)
+        if u is not None:
+            g = self.grant(u)
+            return (u, None) if g is not None and g.user_id == uid else (None, None)
+        p = self.hub.participants.get(k)
+        if p is not None and uid and (p.account or self.hub.relay_account(p)) == uid:
+            return None, p
+        return None, None
 
     def bridges(self, s, k: str, target: str) -> bool:
         """Whether ``s``'s ``$To: target`` (nick key ``k``) goes through TX.WTF: ``s`` is a TX.WTF
-        login and the target has an account that isn't ``s``'s, or is a TX.WTF username no one on
-        the hub has."""
+        login and the target has an account that isn't ``s``'s (a name a From: showed it counts
+        first), or is a TX.WTF username no one on the hub has."""
         g = self.grant(s)
         if g is None:
             return False
-        uid = self.account_of(k)
+        uid = self.account_of(k, s)
         if uid:
             return uid != g.user_id
         if k in self.hub.users or k in self.hub.participants:
@@ -134,27 +170,30 @@ class TxwtfDms:
         self._spawn(self._send(s, k, target, body, text))
 
     async def _send(self, s, k: str, target: str, body: str, text: str) -> None:
-        lock = self.locks.setdefault(s.key, asyncio.Lock())
+        # a session that left keeps nothing here (closed): its last post still goes, unlocked
+        lock = self.locks.setdefault(s.key, asyncio.Lock()) if self._current(s) else asyncio.Lock()
         async with lock:
             g = self.grant(s)
             if g is None:
                 return
-            uid = self.account_of(k)
-            status, got = await self._post(g, uid, target, unescape(body))
-            u = self.hub.users.get(k)
-            p = None if u is not None else self.hub.participants.get(k)
+            status, got, uid = await self._post(g, self.account_of(k, s), target, unescape(body))
+            u, p = self._on_hub(k, uid)  # the recipient here, only if it's that account
             if status == 200:
                 self.hub.counters.add("pm_txwtf")
                 if u is not None:
                     self.hub.send(u, text)
-                elif p is None:
+                elif p is not None:
+                    pass  # an app user: it reads the conversation in Messages (DM1)
+                elif k in self.hub.users or k in self.hub.participants:
+                    self._once(s, f"kept:{k}", f"{target} here isn't the {target} who wrote to you: "
+                                               f"your message is in your conversation with them"
+                                               f"{self._on()}.")
+                else:
                     self._once(s, f"kept:{k}", f"{target} isn't on the hub: your message is in your "
                                                f"conversation{self._on()}.")
                 return
-            if status in (401, 403):
-                self.hub.counters.drop("pm_txwtf_refused")
-                why = got or "they don't take your messages"
-                self.hub.bot_pm(s, f"Message to {target} not sent: {why}.")
+            if status == 401:  # the sender's session, not the recipient's choice
+                await self._unauthorized(s, g, target, got)
                 return
             if status == 404:
                 self.hub.counters.drop("pm_offline")
@@ -164,18 +203,39 @@ class TxwtfDms:
                 self._once(s, f"e2ee:{k}", f"Your conversation with {target}{self._on()} is "
                                            "end-to-end encrypted, so messages from here aren't kept "
                                            "in it. Read and write it in the app.")
-            else:  # TX.WTF away: as before DM3
+            elif status == 0 or status >= 500:  # TX.WTF away: as before DM3
                 log.info("txwtf dms: a message wasn't kept (%s)", status or "no answer")
+            else:  # any other 4xx is a refusal (a block, their DM settings, an empty message)
+                self.hub.counters.drop("pm_txwtf_refused")
+                self.hub.bot_pm(s, f"Message to {target} not sent: {got or self._refused()}.")
+                return
             if u is not None:
                 self.hub.send(u, text)
             elif p is not None:
                 self.hub._pm_participant(s, p, body)
+            elif k in self.hub.users or k in self.hub.participants:  # someone else has the name
+                self.hub.bot_pm(s, f"Message to {target} not sent: {self._site()} didn't answer.")
             else:
                 self.hub.bot_pm(s, f"{target} is not online.")
 
-    async def _post(self, g, uid: str, target: str, content: str) -> tuple[int, str]:
-        """(status, why) of posting ``content`` to user ``uid`` (or ``target`` by username), as
-        ``g``'s user. 200 once TX.WTF took it."""
+    async def _unauthorized(self, s, g, target: str, why: str) -> None:
+        """A 401 for ``s``'s post: its session, asked again as the accounts' re-check asks
+        (``GET /user/``). One that ended closes the login the same way (txwtf_accounts.end)."""
+        self.hub.counters.drop("pm_txwtf_session")
+        check = getattr(self.accounts, "still_valid", None)
+        valid = await check(g) if check is not None else None
+        if valid:  # the session holds: TX.WTF refused this one
+            self.hub.bot_pm(s, f"Message to {target} not sent: {why or self._refused()}.")
+        elif valid is False and self._current(s) and hasattr(self.accounts, "end"):
+            self.hub.bot_pm(s, f"Message to {target} not sent: your session{self._on()} ended.")
+            self.accounts.end(s)  # its line, and the login closes
+        else:
+            self.hub.bot_pm(s, f"Message to {target} not sent: your session{self._on()} ended. "
+                               "Reconnect to sign in again.")
+
+    async def _post(self, g, uid: str, target: str, content: str) -> tuple[int, str, str]:
+        """(status, why, the user id) of posting ``content`` to user ``uid`` (or ``target`` by
+        username), as ``g``'s user. 200 once TX.WTF took it."""
         base = self.accounts.base
         h = {"Authorization": f"Bearer {g.token}"}
         try:
@@ -183,26 +243,33 @@ class TxwtfDms:
                 if not uid:
                     r = await c.get(f"{base}/user/by-username/{quote(target, safe='')}", headers=h)
                     if r.status_code != 200:
-                        return (404 if r.status_code == 404 else r.status_code), _detail(r)
+                        return r.status_code, _detail(r), ""
                     uid = str(_json(r).get("id") or "")
                     if not uid or uid == g.user_id:
-                        return 404, ""
+                        return 404, "", ""
                 r = await c.post(f"{base}/social/dm/conversations", headers=h,
                                  params={"other_user_id": uid})
                 if r.status_code != 200:
-                    return r.status_code, _detail(r)
+                    return r.status_code, _detail(r), uid
                 conv = _json(r)
                 if conv.get("is_encrypted"):
-                    return 409, ""
-                r = await c.post(f"{base}/social/dm/conversations/{conv.get('id')}/messages",
-                                 headers=h, json={"content": content})
-                if r.status_code != 200:
-                    return r.status_code, _detail(r)
-                self._keep(self.posted, str(_json(r).get("id") or ""), None)
-                return 200, ""
+                    return 409, "", uid
+                cid = str(conv.get("id") or "")
+                self.inflight[cid] = self.inflight.get(cid, 0) + 1
+                try:
+                    r = await c.post(f"{base}/social/dm/conversations/{cid}/messages",
+                                     headers=h, json={"content": content})
+                    if r.status_code != 200:
+                        return r.status_code, _detail(r), uid
+                    self._keep(self.posted, str(_json(r).get("id") or ""), None)
+                finally:
+                    n = self.inflight.pop(cid, 1) - 1
+                    if n > 0:
+                        self.inflight[cid] = n
+                return 200, "", uid
         except Exception as e:  # noqa: BLE001 - TX.WTF away: the caller falls back
             log.info("txwtf dms: TX.WTF didn't answer: %s", type(e).__name__)
-            return 0, ""
+            return 0, "", uid
 
     # -- in ----------------------------------------------------------------------------------------
 
@@ -218,7 +285,7 @@ class TxwtfDms:
 
     def closed(self, s) -> None:
         """``s`` left: nothing of its is kept."""
-        for d in (self.seen, self.said, self.locks):
+        for d in (self.seen, self.said, self.shown, self.locks):
             d.pop(s.key, None)
 
     async def _look(self, s) -> None:
@@ -230,8 +297,8 @@ class TxwtfDms:
     async def look(self, s) -> int:
         """One look at ``s``'s conversations: their new messages to its NMDC client. How many."""
         g = self.grant(s)
-        if g is None:
-            return 0
+        if g is None or not self._current(s):
+            return 0  # it left: closed() dropped its state, which this mustn't make again
         base = self.accounts.base
         h = {"Authorization": f"Bearer {g.token}"}
         first = s.key not in self.seen
@@ -241,7 +308,7 @@ class TxwtfDms:
             async with self._client() as c:
                 r = await c.get(f"{base}/social/dm/conversations", headers=h,
                                 params={"limit": "50", "offset": "0"})
-                if r.status_code != 200:
+                if r.status_code != 200 or not self._current(s):
                     return 0
                 for conv in _json(r) if isinstance(_json(r), list) else []:
                     cid = str(conv.get("id") or "")
@@ -252,14 +319,24 @@ class TxwtfDms:
                     seen[cid] = lm
                     if first or not lm or was == lm:
                         continue
-                    sent += await self._news(c, h, s, g, conv, cid, was or "")
+                    n = await self._news(c, h, s, g, conv, cid, was or "")
+                    if n is None:  # the hub's own post into it was under way: the next look
+                        if was is None:
+                            seen.pop(cid, None)
+                        else:
+                            seen[cid] = was
+                        continue
+                    sent += n
+                    if not self._current(s):
+                        break
         except Exception as e:  # noqa: BLE001 - TX.WTF away: the next look
             log.info("txwtf dms: a look failed: %s", type(e).__name__)
         return sent
 
-    async def _news(self, c, h, s, g, conv: dict, cid: str, since: str) -> int:
+    async def _news(self, c, h, s, g, conv: dict, cid: str, since: str) -> int | None:
         """Conversation ``cid``'s messages after ``since``, from anyone but ``s``'s user, as
-        ``$To:``; an encrypted one's announced."""
+        ``$To:``; an encrypted one's announced. None while the hub's own post into it is under
+        way: a message it read may be that post, its id not kept yet."""
         base = self.accounts.base
         if conv.get("is_encrypted"):
             r = await c.get(f"{base}/e2ee/dm/conversations/{cid}/messages", headers=h,
@@ -267,7 +344,9 @@ class TxwtfDms:
             msgs = (_json(r) or {}).get("messages") or [] if r.status_code == 200 else []
             if msgs and str(msgs[0].get("sender_id")) != g.user_id \
                     and str(msgs[0].get("id")) not in self.posted:
-                who = await self._who(c, h, cid, str(msgs[0].get("sender_id")))
+                sid = str(msgs[0].get("sender_id"))
+                who = await self._who(c, h, cid, sid)
+                self._show(s, who, sid)
                 self.hub.bot_pm(s, f"{who} wrote to you, end-to-end encrypted: read it in the app.")
                 return 1
             return 0
@@ -275,6 +354,8 @@ class TxwtfDms:
                         params={"limit": "20"})
         if r.status_code != 200:
             return 0
+        if cid in self.inflight:
+            return None
         n = 0
         for m in reversed(_json(r) if isinstance(_json(r), list) else []):
             mid, sid = str(m.get("id") or ""), str(m.get("sender_id") or "")
@@ -284,10 +365,17 @@ class TxwtfDms:
                 continue  # a paid message, unlocked in the app only
             who = await self._who(c, h, cid, sid)
             text = str(m.get("content") or "")
+            self._show(s, who, sid)
             self.hub.send(s, f"$To: {s.nick} From: {who} $<{who}> {escape(text)}|")
             self.hub.counters.add("pm_from_txwtf")
             n += 1
         return n
+
+    def _show(self, s, who: str, uid: str) -> None:
+        """``s`` was shown ``who`` for TX.WTF user ``uid``: a ``$To: who`` from it goes to them."""
+        if uid and self._current(s):
+            self._keep(self.shown.setdefault(s.key, OrderedDict()), nick_key(who), uid,
+                       limit=SHOWN)
 
     async def _who(self, c, h, cid: str, uid: str) -> str:
         if uid not in self.names:
@@ -300,23 +388,34 @@ class TxwtfDms:
 
     # -- helpers -----------------------------------------------------------------------------------
 
+    # The lines name the site by its host, never as "TX.WTF" (txwtf_accounts; Joe, 2026-12-12).
+
     def _on(self) -> str:
         host = getattr(self.accounts, "host", "")
         return f" on {host}" if host else ""
 
+    def _site(self) -> str:
+        return getattr(self.accounts, "host", "") or "the site"
+
+    def _refused(self) -> str:
+        host = getattr(self.accounts, "host", "")
+        return f"{host} refused it" if host else "it was refused"
+
     def _once(self, s, key: str, line: str) -> None:
+        if not self._current(s):
+            return
         said = self.said.setdefault(s.key, set())
         if key not in said:
             said.add(key)
             self.hub.bot_pm(s, line)
 
     @staticmethod
-    def _keep(d: OrderedDict, k: str, v) -> None:
+    def _keep(d: OrderedDict, k: str, v, limit: int = KEEP) -> None:
         if not k:
             return
         d[k] = v
         d.move_to_end(k)
-        while len(d) > KEEP:
+        while len(d) > limit:
             d.popitem(last=False)
 
     def _client(self):

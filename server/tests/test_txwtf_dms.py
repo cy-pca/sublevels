@@ -16,7 +16,10 @@ from test_txwtf_accounts import StubTxwtf, hub, login, settle
 
 class DmStub(StubTxwtf):
     """StubTxwtf, plus conversations: GET/POST /social/dm/conversations, their messages and
-    participants, /user/by-username, and an encrypted conversation's messages."""
+    participants, /user/by-username, and an encrypted conversation's messages. As TX.WTF 0.7.2:
+    a block refuses a new conversation and a post (403, one detail for both), an empty post is a
+    422 first (DMCreate's min_length), a token it doesn't know a 401. ``gates`` holds an answer
+    (method, path) until its event is set, after the route did its work."""
 
     def __init__(self):
         super().__init__()
@@ -26,6 +29,8 @@ class DmStub(StubTxwtf):
         self.blocks: set[tuple[str, str]] = set()  # (blocker, blocked)
         self.next_msg = 1000
         self.fail = False  # TX.WTF away
+        self.status = None  # every DM route answers this instead (a 503, a 429)
+        self.gates: dict[tuple[str, str], asyncio.Event] = {}
 
     def uid(self, name):
         return self.users[name]["id"]
@@ -53,13 +58,31 @@ class DmStub(StubTxwtf):
                 "participant_2_id": self.uid(c["members"][1]),
                 "last_message_at": max(at) if at else None, "is_encrypted": c["encrypted"]}
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
+    def __call__(self, request: httpx.Request):
         if self.fail:
             raise httpx.ConnectError("away")
+        r = self.route(request)
+        gate = self.gates.get((request.method, request.url.path))
+        if gate is None:
+            return r
+
+        async def later():
+            await gate.wait()
+            return r
+        return later()
+
+    def route(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         token = request.headers.get("authorization", "")[len("Bearer "):]
         user = self.tokens.get(token)
         parts = path.strip("/").split("/")
+        dm = parts[:2] in (["user", "by-username"], ["social", "dm"], ["e2ee", "dm"])
+        if dm and self.status is not None:
+            self.requests.append(request)
+            return httpx.Response(self.status, json={"detail": "Slow down"})
+        if dm and not user:
+            self.requests.append(request)
+            return httpx.Response(401, json={"detail": "Not authenticated"})
         if parts[:2] == ["user", "by-username"] and user:
             self.requests.append(request)
             name = parts[2].casefold()
@@ -73,9 +96,10 @@ class DmStub(StubTxwtf):
                     mine = [self.conv_json(c) for c in self.convs.values() if user in c["members"]]
                     return httpx.Response(200, json=mine)
                 other = self.name_of(int(request.url.params["other_user_id"]))
-                if (other, user) in self.blocks:
-                    return httpx.Response(403, json={"detail": "This user doesn't take your "
-                                                               "direct messages"})
+                had = any(sorted(c["members"]) == sorted([user, other])
+                          for c in self.convs.values())
+                if (other, user) in self.blocks and not had:
+                    return httpx.Response(403, json={"detail": "You can't message this user"})
                 return httpx.Response(200, json=self.conv_json(self.conv_between(user, other)))
             c = self.convs[int(parts[3])]
             if parts[4:] == ["participants"]:
@@ -89,12 +113,19 @@ class DmStub(StubTxwtf):
                 return httpx.Response(200, json=[
                     {"id": m["id"], "sender_id": self.uid(m["sender"]), "content": m["content"],
                      "created_at": m["at"]} for m in reversed(c["messages"])])
+            content = json.loads(request.content)["content"]
+            if not content:
+                return httpx.Response(422, json={"detail": [{
+                    "loc": ["body", "content"], "msg": "String should have at least 1 character",
+                    "type": "string_too_short"}]})
             if c["encrypted"]:
                 return httpx.Response(409, json={"detail": "E2EEConversationEncrypted"})
-            mid = self.write(c, user, json.loads(request.content)["content"], "2026-12-12T10:00:%02d"
-                             % (len(c["messages"]) + 1))
+            other = next(m for m in c["members"] if m != user)
+            if (other, user) in self.blocks:
+                return httpx.Response(403, json={"detail": "You can't message this user"})
+            mid = self.write(c, user, content, "2026-12-12T10:00:%02d" % (len(c["messages"]) + 1))
             return httpx.Response(200, json={"id": mid})
-        return super().__call__(request)
+        return StubTxwtf.__call__(self, request)
 
 
 def bridged(**cfg):
@@ -138,7 +169,74 @@ def test_a_block_on_txwtf_holds_on_nmdc():
         await settle()
         assert cd.take() == []
         assert ct.take() == ["$To: tfx From: sublevels $<sublevels> Message to dora not sent: "
-                             "This user doesn't take your direct messages.|"]
+                             "You can't message this user.|"]
+    asyncio.run(go())
+
+
+def test_a_block_holds_in_a_conversation_they_already_have_and_an_empty_pm_is_refused_too():
+    async def go():
+        w, acc, stub, dms = bridged()
+        stub.conv_between("tfx", "dora")
+        stub.blocks.add(("dora", "tfx"))
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        d, cd = await login(w, "dora", "dora-pw-1", ip="10.0.0.8")
+        ct.take(), cd.take()
+        w.send(t, "$To: dora From: tfx $<tfx> still me|")
+        await settle()
+        assert cd.take() == []
+        assert ct.take() == ["$To: tfx From: sublevels $<sublevels> Message to dora not sent: "
+                             "You can't message this user.|"]
+        # an empty one is a 422 before the block is looked at: refused all the same, not delivered
+        w.send(t, "$To: dora From: tfx $<tfx> |")
+        await settle()
+        assert cd.take() == []
+        assert ct.take() == ["$To: tfx From: sublevels $<sublevels> Message to dora not sent: "
+                             "tx.example refused it.|"]
+        # any other 4xx too (a 429); only a 5xx is the site away, delivered as before DM3, unkept
+        stub.blocks.clear()
+        stub.status = 429
+        w.send(t, "$To: dora From: tfx $<tfx> too fast|")
+        await settle()
+        assert cd.take() == []
+        assert ct.take() == ["$To: tfx From: sublevels $<sublevels> Message to dora not sent: "
+                             "Slow down.|"]
+        stub.status = 503
+        w.send(t, "$To: dora From: tfx $<tfx> it's down|")
+        await settle()
+        assert cd.take() == ["$To: dora From: tfx $<tfx> it's down|"]
+        assert ct.take() == []
+    asyncio.run(go())
+
+
+def test_a_401_is_the_senders_session_not_a_refusal():
+    async def go():
+        w, acc, stub, dms = bridged()
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        d, cd = await login(w, "dora", "dora-pw-1", ip="10.0.0.8")
+        ct.take(), cd.take()
+        # the session holds (GET /user/ says so): this route refused this one
+        token = t.grant.token
+        user = stub.tokens.pop(token)
+        real_route = stub.route
+        stub.route = lambda r: (real_route(r) if r.url.path != "/user/" else
+                                httpx.Response(200, json=stub.user_json(user)))
+        w.send(t, "$To: dora From: tfx $<tfx> one|")
+        await settle()
+        assert cd.take() == []
+        assert ct.take() == ["$To: tfx From: sublevels $<sublevels> Message to dora not sent: "
+                             "Not authenticated.|"]
+        assert t.state != "closed"
+        # the session ended: it says so, and the login closes as the accounts' re-check would
+        stub.route = real_route
+        w.send(t, "$To: dora From: tfx $<tfx> two|")
+        await settle()
+        assert not any(x.startswith("$To:") for x in cd.take())  # only tfx's $Quit
+        got = ct.take()
+        assert got[0] == ("$To: tfx From: sublevels $<sublevels> Message to dora not sent: your "
+                          "session on tx.example ended.|")
+        assert any("Your session on tx.example ended. Reconnect to sign in again." in x for x in got)
+        assert t.state == "closed" and t.key not in dms.seen
+        assert not any("they don't take" in x for x in got)
     asyncio.run(go())
 
 
@@ -160,6 +258,67 @@ def test_an_account_not_on_the_hub_gets_it_in_their_conversation():
         w.send(t, "$To: nobody From: tfx $<tfx> hi|")  # no such account, no such user
         await settle()
         assert ct.take() == ["$To: tfx From: sublevels $<sublevels> nobody is not online.|"]
+    asyncio.run(go())
+
+
+def test_a_reply_goes_to_whoever_wrote_not_to_a_guest_with_the_shown_name():
+    async def go():
+        w, acc, stub, dms = bridged()
+        stub.users["a b"] = {"id": 6, "password": "ab-pw-1", "is_admin": False, "groups": [],
+                             "2fa": False}  # TX.WTF 0.7.2 doesn't check a username's characters
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        g, cg = await login(w, "a_b", None, ip="10.0.0.9")  # a guest: "a_b" isn't reserved
+        w.send(g, "$Version 1,0091|", myinfo("a_b"))
+        await dms.look(t)
+        ct.take(), cg.take()
+        w.send(t, "$To: a_b From: tfx $<tfx> hi guest|")  # nothing shown yet: the guest's
+        await settle()
+        assert cg.take() == ["$To: a_b From: tfx $<tfx> hi guest|"] and stub.convs == {}
+        # "a b" writes in the app, and tfx is shown it from a_b: the nick it can be
+        conv = stub.conv_between("a b", "tfx")
+        stub.write(conv, "a b", "it's me", "2026-12-12T14:00:00")
+        assert await dms.look(t) == 1
+        assert ct.take() == ["$To: tfx From: a_b $<a_b> it's me|"]
+        # the answer goes to "a b", whom it came from; the guest gets nothing
+        w.send(t, "$To: a_b From: tfx $<tfx> back to you|")
+        await settle()
+        assert [m["content"] for m in conv["messages"]] == ["it's me", "back to you"]
+        assert cg.take() == []
+        assert ct.take() == ["$To: tfx From: sublevels $<sublevels> a_b here isn't the a_b who "
+                             "wrote to you: your message is in your conversation with them on "
+                             "tx.example.|"]
+        # the site away: still not the guest's
+        stub.fail = True
+        w.send(t, "$To: a_b From: tfx $<tfx> and again|")
+        await settle()
+        assert cg.take() == []
+        assert ct.take() == ["$To: tfx From: sublevels $<sublevels> Message to a_b not sent: "
+                             "tx.example didn't answer.|"]
+        assert dms.bridges(t, "a_b", "a_b") and dms.account_of("a_b", t) == "6"
+        assert dms.account_of("a_b") == ""  # for anyone else, the guest's name as before
+    asyncio.run(go())
+
+
+def test_a_look_while_the_hubs_post_is_under_way_leaves_it_for_the_next():
+    async def go():
+        w, acc, stub, dms = bridged()
+        conv = stub.conv_between("tfx", "dora")
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        d, cd = await login(w, "dora", "dora-pw-1", ip="10.0.0.8")
+        await dms.look(t)
+        await dms.look(d)
+        ct.take(), cd.take()
+        gate = asyncio.Event()  # TX.WTF has the message; its answer, with the id, isn't back
+        stub.gates[("POST", f"/social/dm/conversations/{conv['id']}/messages")] = gate
+        w.send(t, "$To: dora From: tfx $<tfx> in flight|")
+        await settle()
+        assert [m["content"] for m in conv["messages"]] == ["in flight"]
+        assert await dms.look(d) == 0 and cd.take() == []
+        gate.set()
+        await settle()
+        assert cd.take() == ["$To: dora From: tfx $<tfx> in flight|"]  # once
+        assert await dms.look(d) == 0 and cd.take() == []
+        assert dms.inflight == {}
     asyncio.run(go())
 
 
@@ -240,4 +399,16 @@ def test_a_login_that_leaves_takes_nothing_with_it_and_its_token_is_never_logged
         w.hub.close(t, "bye")
         assert t.key not in dms.seen
         assert token not in caplog.text
+        # a look under way when it left makes nothing of its again
+        u, cu = await login(w, "dora", "dora-pw-1", ip="10.0.0.8")
+        await dms.look(u)
+        gate = asyncio.Event()
+        stub.gates[("GET", "/social/dm/conversations")] = gate
+        stub.write(stub.conv_between("tfx", "dora"), "tfx", "late", "2026-12-12T15:00:00")
+        look = asyncio.get_running_loop().create_task(dms.look(u))
+        await settle()
+        w.hub.close(u, "bye")
+        gate.set()
+        assert await look == 0
+        assert u.key not in dms.seen and u.key not in dms.shown and u.key not in dms.said
     asyncio.run(go())

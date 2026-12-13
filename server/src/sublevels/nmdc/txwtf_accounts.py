@@ -255,6 +255,19 @@ class TxwtfAccounts:
                     hub.refresh_roles()
         return closed
 
+    async def still_valid(self, grant) -> bool | None:
+        """Whether ``grant``'s session still holds, asked as the re-check asks (``GET /user/``):
+        False on a 401, None when TX.WTF doesn't answer (txwtf_dms, after a 401 of its own)."""
+        try:
+            async with self._client() as c:
+                r = await c.get(f"{self.base}/user/", headers=_bearer(grant.token))
+        except Exception as e:  # noqa: BLE001 - TX.WTF away: not known
+            log.info("accounts: re-checking a session failed: %s", type(e).__name__)
+            return None
+        if r.status_code == 401:
+            return False
+        return True if r.status_code == 200 else None
+
     def end(self, u) -> None:
         """``u``'s TX.WTF session ended: the bot says so, and the login closes."""
         hub = self.hub
