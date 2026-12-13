@@ -30,6 +30,7 @@ class DmStub(StubTxwtf):
         self.next_msg = 1000
         self.fail = False  # TX.WTF away
         self.status = None  # every DM route answers this instead (a 503, a 429)
+        self.refuse: dict[str, int] = {}  # path -> the status it answers instead
         self.gates: dict[tuple[str, str], asyncio.Event] = {}
 
     def uid(self, name):
@@ -77,9 +78,9 @@ class DmStub(StubTxwtf):
         user = self.tokens.get(token)
         parts = path.strip("/").split("/")
         dm = parts[:2] in (["user", "by-username"], ["social", "dm"], ["e2ee", "dm"])
-        if dm and self.status is not None:
+        if dm and (self.status is not None or path in self.refuse):
             self.requests.append(request)
-            return httpx.Response(self.status, json={"detail": "Slow down"})
+            return httpx.Response(self.refuse.get(path, self.status), json={"detail": "Slow down"})
         if dm and not user:
             self.requests.append(request)
             return httpx.Response(401, json={"detail": "Not authenticated"})
@@ -128,6 +129,15 @@ class DmStub(StubTxwtf):
         return StubTxwtf.__call__(self, request)
 
 
+async def looked(dms):
+    """The looks under way (a login's first, from ``opened``) done."""
+    for _ in range(500):
+        if not dms.polling:
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("a look didn't finish")
+
+
 def bridged(**cfg):
     stub = DmStub()
     w, acc, stub = hub(stub, **cfg)
@@ -155,6 +165,63 @@ def test_a_pm_between_two_logins_is_their_conversation_and_reaches_the_other_onc
         assert await dms.look(t) == 1
         assert ct.take() == ["$To: tfx From: dora $<dora> hi &#124; there|"]
         assert await dms.look(t) == 0
+    asyncio.run(go())
+
+
+def test_the_first_look_is_at_the_login_so_what_comes_after_it_arrives(caplog):
+    async def go():
+        caplog.set_level("INFO", logger="sublevels.txwtf_dms")
+        w, acc, stub, dms = bridged()
+        conv = stub.conv_between("dora", "tfx")
+        stub.write(conv, "dora", "while you were away", "2026-12-12T09:00:00")
+        t, ct = await login(w, "tfx", "tx-pw-1")  # its first look, now: taken as it is
+        await looked(dms)
+        assert t.key in dms.seen
+        assert "txwtf dms: tfx's conversations taken as they are (1)" in caplog.text
+        ct.take()
+        # before any tick: it isn't taken as already there
+        stub.write(conv, "dora", "just after", "2026-12-12T09:00:05")
+        assert await dms.look(t) == 1
+        assert ct.take() == ["$To: tfx From: dora $<dora> just after|"]
+    asyncio.run(go())
+
+
+def test_a_conversation_that_couldnt_be_read_is_read_again(caplog):
+    async def go():
+        caplog.set_level("INFO", logger="sublevels.txwtf_dms")
+        w, acc, stub, dms = bridged()
+        conv = stub.conv_between("dora", "tfx")
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        await looked(dms)
+        ct.take()
+        # its last message moved, but its messages get a 429 (TX.WTF's budget is per address)
+        stub.refuse[f"/social/dm/conversations/{conv['id']}/messages"] = 429
+        stub.write(conv, "dora", "are you there", "2026-12-12T16:00:00")
+        assert await dms.look(t) == 0 and ct.take() == []
+        assert f"txwtf dms: tfx's look at conversation {conv['id']} got 429" in caplog.text
+        stub.refuse.clear()
+        assert await dms.look(t) == 1  # not taken as read: it comes now
+        assert ct.take() == ["$To: tfx From: dora $<dora> are you there|"]
+        assert await dms.look(t) == 0
+    asyncio.run(go())
+
+
+def test_a_first_look_that_fails_leaves_the_next_one_first():
+    async def go():
+        w, acc, stub, dms = bridged()
+        conv = stub.conv_between("dora", "tfx")
+        stub.write(conv, "dora", "long ago", "2026-12-12T08:00:00")
+        stub.refuse["/social/dm/conversations"] = 503
+        t, ct = await login(w, "tfx", "tx-pw-1")  # its first look gets a 503
+        await looked(dms)
+        assert await dms.look(t) == 0  # and so does the next
+        assert t.key not in dms.seen  # neither took anything as it is
+        stub.refuse.clear()
+        ct.take()
+        assert await dms.look(t) == 0 and ct.take() == []  # this one takes them as they are
+        stub.write(conv, "dora", "now", "2026-12-12T16:30:00")
+        assert await dms.look(t) == 1
+        assert ct.take() == ["$To: tfx From: dora $<dora> now|"]
     asyncio.run(go())
 
 

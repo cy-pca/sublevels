@@ -17,8 +17,9 @@ it acts with it here as that user, through TX.WTF's own HTTP API:
 - **In.** Every ``POLL`` seconds each such login's conversations are read (``GET
   /social/dm/conversations``); one whose last message moved has its new messages, from anyone
   but the user, sent to the NMDC client as ``$To:`` from the sender's name as the hub lists them
-  (an online user's nick, a relay client's name), else their TX.WTF username. The first look
-  takes the conversations as they are: what came while the user was away is in the app.
+  (an online user's nick, a relay client's name), else their TX.WTF username. The first look,
+  at the login (``opened``), takes the conversations as they are: what came while the user was
+  away is in the app, and what comes after the login reaches them.
 - **A reply goes to whoever wrote.** Each name a ``From:`` showed is kept per login (``shown``)
   with the TX.WTF user behind it, and a ``$To:`` to that name goes to that user first. A
   username that isn't a nick as it is (``nick_safe``) is shown changed, and someone else on the
@@ -89,8 +90,9 @@ class TxwtfDms:
         # session key -> nick key of a name shown in a From: -> the TX.WTF user id behind it
         self.shown: dict[str, OrderedDict[str, str]] = {}
         self.inflight: dict[str, int] = {}  # conversation id -> the hub's posts into it under way
+        self.failing: dict[int, int] = {}  # session id -> the status its looks last got, not a 200
         self.locks: dict[str, asyncio.Lock] = {}  # session key -> its posts, in order
-        self.polling: set[str] = set()
+        self.polling: set[int] = set()  # sessions (by id) with a look under way
         self.timer = None
         self.tasks: set[asyncio.Task] = set()
 
@@ -278,98 +280,129 @@ class TxwtfDms:
         def tick():
             self.timer = self.hub.call_later(self.poll, tick)
             for s in list(self.hub.users.values()):
-                if self.grant(s) is not None and s.key not in self.polling and s.online:
-                    self.polling.add(s.key)
-                    self._spawn(self._look(s))
+                if s.online:
+                    self._begin(s)
         self.timer = self.hub.call_later(self.poll, tick)
+
+    def opened(self, s) -> None:
+        """``s`` is online with its TX.WTF session: its first look now, which takes its
+        conversations as they are. At the next tick instead, up to ``poll`` seconds later, it would
+        take a message that came after the login as one that was already there."""
+        self._begin(s)
+
+    def _begin(self, s) -> None:
+        if self.grant(s) is not None and s.id not in self.polling:
+            self.polling.add(s.id)
+            if not self._spawn(self._look(s)):
+                self.polling.discard(s.id)  # no loop to run it: not under way
 
     def closed(self, s) -> None:
         """``s`` left: nothing of its is kept."""
         for d in (self.seen, self.said, self.shown, self.locks):
             d.pop(s.key, None)
+        self.failing.pop(s.id, None)
 
     async def _look(self, s) -> None:
         try:
             await self.look(s)
         finally:
-            self.polling.discard(s.key)
+            self.polling.discard(s.id)
 
     async def look(self, s) -> int:
-        """One look at ``s``'s conversations: their new messages to its NMDC client. How many."""
+        """One look at ``s``'s conversations: their new messages to its NMDC client. How many.
+        A conversation counts as read only once its messages are in hand: one that couldn't be
+        read (a 429, a 5xx, no answer, the hub's own post into it under way) is read again at
+        the next look."""
         g = self.grant(s)
         if g is None or not self._current(s):
             return 0  # it left: closed() dropped its state, which this mustn't make again
         base = self.accounts.base
         h = {"Authorization": f"Bearer {g.token}"}
-        first = s.key not in self.seen
-        seen = self.seen.setdefault(s.key, {})
         sent = 0
         try:
             async with self._client() as c:
                 r = await c.get(f"{base}/social/dm/conversations", headers=h,
                                 params={"limit": "50", "offset": "0"})
+                self._answer(s, "its conversations", r.status_code)
                 if r.status_code != 200 or not self._current(s):
                     return 0
-                for conv in _json(r) if isinstance(_json(r), list) else []:
-                    cid = str(conv.get("id") or "")
+                convs = [conv for conv in (_json(r) if isinstance(_json(r), list) else [])
+                         if conv.get("id") and not conv.get("is_group")]
+                seen = self.seen.get(s.key)
+                if seen is None:  # the first look: the conversations as they are
+                    self.seen[s.key] = {str(conv["id"]): str(conv.get("last_message_at") or "")
+                                        for conv in convs}
+                    log.info("txwtf dms: %s's conversations taken as they are (%d)", s.nick,
+                             len(convs))  # a line for each login: app.sh waits for it
+                    return 0
+                for conv in convs:
+                    cid = str(conv["id"])
                     lm = str(conv.get("last_message_at") or "")
-                    if not cid or conv.get("is_group"):
-                        continue
                     was = seen.get(cid)
-                    seen[cid] = lm
-                    if first or not lm or was == lm:
+                    if not lm or was == lm:
                         continue
                     n = await self._news(c, h, s, g, conv, cid, was or "")
-                    if n is None:  # the hub's own post into it was under way: the next look
-                        if was is None:
-                            seen.pop(cid, None)
-                        else:
-                            seen[cid] = was
-                        continue
-                    sent += n
                     if not self._current(s):
                         break
+                    if n is not None:
+                        seen[cid] = lm
+                        sent += n
         except Exception as e:  # noqa: BLE001 - TX.WTF away: the next look
             log.info("txwtf dms: a look failed: %s", type(e).__name__)
         return sent
 
     async def _news(self, c, h, s, g, conv: dict, cid: str, since: str) -> int | None:
         """Conversation ``cid``'s messages after ``since``, from anyone but ``s``'s user, as
-        ``$To:``; an encrypted one's announced. None while the hub's own post into it is under
-        way: a message it read may be that post, its id not kept yet."""
+        ``$To:``; an encrypted one's announced. None when they couldn't be read, or while the
+        hub's own post into it is under way (a message read may be that post, its id not kept
+        yet): the next look reads them again. Nothing is sent until all of them are in hand."""
         base = self.accounts.base
         if conv.get("is_encrypted"):
             r = await c.get(f"{base}/e2ee/dm/conversations/{cid}/messages", headers=h,
                             params={"limit": "1"})
-            msgs = (_json(r) or {}).get("messages") or [] if r.status_code == 200 else []
+            self._answer(s, f"conversation {cid}", r.status_code)
+            if r.status_code != 200:
+                return None
+            msgs = (_json(r) or {}).get("messages") or []
             if msgs and str(msgs[0].get("sender_id")) != g.user_id \
                     and str(msgs[0].get("id")) not in self.posted:
                 sid = str(msgs[0].get("sender_id"))
                 who = await self._who(c, h, cid, sid)
+                if not self._current(s):
+                    return None
                 self._show(s, who, sid)
                 self.hub.bot_pm(s, f"{who} wrote to you, end-to-end encrypted: read it in the app.")
                 return 1
             return 0
         r = await c.get(f"{base}/social/dm/conversations/{cid}/messages", headers=h,
                         params={"limit": "20"})
-        if r.status_code != 200:
-            return 0
-        if cid in self.inflight:
+        self._answer(s, f"conversation {cid}", r.status_code)
+        if r.status_code != 200 or cid in self.inflight:
             return None
-        n = 0
+        new = []
         for m in reversed(_json(r) if isinstance(_json(r), list) else []):
             mid, sid = str(m.get("id") or ""), str(m.get("sender_id") or "")
             if str(m.get("created_at") or "") <= since or sid == g.user_id or mid in self.posted:
                 continue
             if m.get("is_locked"):
                 continue  # a paid message, unlocked in the app only
-            who = await self._who(c, h, cid, sid)
-            text = str(m.get("content") or "")
+            new.append((await self._who(c, h, cid, sid), sid, str(m.get("content") or "")))
+        if not self._current(s):
+            return None
+        for who, sid, text in new:
             self._show(s, who, sid)
             self.hub.send(s, f"$To: {s.nick} From: {who} $<{who}> {escape(text)}|")
             self.hub.counters.add("pm_from_txwtf")
-            n += 1
-        return n
+        return len(new)
+
+    def _answer(self, s, what: str, status: int) -> None:
+        """A look's answer from TX.WTF: one that isn't a 200 is logged when it changes for ``s``
+        (the looks keep going, and the log says why nothing came)."""
+        if status == 200:
+            self.failing.pop(s.id, None)
+        elif self.failing.get(s.id) != status:
+            self.failing[s.id] = status
+            log.info("txwtf dms: %s's look at %s got %d", s.nick, what, status)
 
     def _show(self, s, who: str, uid: str) -> None:
         """``s`` was shown ``who`` for TX.WTF user ``uid``: a ``$To: who`` from it goes to them."""
@@ -422,11 +455,12 @@ class TxwtfDms:
         import httpx
         return httpx.AsyncClient(timeout=TIMEOUT, transport=self.accounts.transport)
 
-    def _spawn(self, coro) -> None:
+    def _spawn(self, coro) -> bool:
         try:
             t = asyncio.get_running_loop().create_task(coro)
         except RuntimeError:
             coro.close()
-            return
+            return False
         self.tasks.add(t)
         t.add_done_callback(self.tasks.discard)
+        return True

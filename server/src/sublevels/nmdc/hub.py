@@ -1082,6 +1082,8 @@ class Hub:
                 self.send(s, line)
         if self.bridge is not None:
             self.bridge.online(s)
+        if s.grant is not None and self.txwtf_dms is not None:
+            self.txwtf_dms.opened(s)  # its conversations' first look, now (DM3a)
         self._dirty()
 
     # -- hub-list pingers (P9 §2) ------------------------------------------------------------------

@@ -148,8 +148,12 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
        - One not on the hub gets it in TX.WTF, and the sender is told so, once.
      - **In:** every 5 s each such login's conversations are read. New messages from anyone but
        them come to their DC client as `$To:`, from the name the hub lists the sender by (a
-       nick, a relay name) or their TX.WTF username. The first look takes them as they are, so
-       what came while they were away stays in the app.
+       nick, a relay name) or their TX.WTF username.
+       - The first look is at the login, and it takes them as they are. What came while they
+         were away stays in the app, and what comes after the login reaches them.
+       - A conversation counts as read only once its messages are in hand. One that couldn't be
+         read (a 429, a 5xx, no answer) is read again at the next look, and the hub logs the
+         status.
      - **A reply goes to whoever wrote.** Each name a `From:` showed a login is kept with the
        account behind it, and a `$To:` to that name goes to that account first. TX.WTF doesn't
        check a username's characters, so one that isn't a nick is shown changed (`a b` as
@@ -176,6 +180,8 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
          - a 401: the session still holds, and the session ended (the login closes);
          - a reply to a changed name going to whoever wrote, not to a guest holding the name;
          - a look while the hub's post is under way;
+         - the first look at the login, and a first look that fails;
+         - a conversation whose messages got a 429, read at the next look;
          - an account not on the hub;
          - an encrypted conversation;
          - an app user with an account;

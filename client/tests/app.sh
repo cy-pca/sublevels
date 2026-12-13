@@ -339,7 +339,7 @@ export DM1_TOKEN DM2_TOKEN
 # DM3a: an NMDC user logged in with their TX.WTF password (hubadmin, over NMDCS) has their private
 # messages in TX.WTF: a $To: to dmone, an account not on the hub, is in their conversation there
 # (read back as dmone), and dmone's answer from TX.WTF reaches hubadmin's NMDC client as a $To:.
-(cd "$server" && HUB_PW="$pw" TXWTF="$txwtf" "$py" - "$ns" <<'EOF' >"$work/dm3a.log" 2>&1) || true
+(cd "$server" && HUB_PW="$pw" TXWTF="$txwtf" "$py" - "$ns" "$work/hub.log" <<'EOF' >"$work/dm3a.log" 2>&1) || true
 import asyncio, json, os, sys, urllib.request
 sys.path.insert(0, "tools")
 from nmdc_client import Client
@@ -350,11 +350,22 @@ def api(method, path, token, body=None):
                                           "Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=10) as r:
         return json.load(r)
+def first_looks():
+    with open(sys.argv[2], errors="replace") as f:
+        return f.read().count("txwtf dms: hubadmin's conversations taken as they are")
 async def go():
+    before = first_looks()
     c = Client("hubadmin")
     await c.connect("127.0.0.1", int(sys.argv[1]), tls=True)
     await c.login(timeout=8, password=os.environ["HUB_PW"])
-    await asyncio.sleep(7)  # the hub's first look at its conversations (every 5 s) takes them as they are
+    # the hub's first look at the login's conversations, which takes them as they are: after it,
+    # what comes reaches the login
+    for _ in range(100):
+        if first_looks() > before:
+            break
+        await asyncio.sleep(0.1)
+    else:
+        print("no first look")
     c.send("$To: dmone From: hubadmin $<hubadmin> hello dmone from NMDC|")
     tok = os.environ["DM1_TOKEN"]
     conv = None
