@@ -380,22 +380,24 @@ def api(method, path, token, body=None):
                                           "Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=10) as r:
         return json.load(r)
-def first_looks():
+def in_log(what):
     with open(sys.argv[2], errors="replace") as f:
-        return f.read().count("txwtf dms: hubadmin's conversations taken as they are")
+        return f.read().count(what)
+first, up = "txwtf dms: hubadmin's conversations taken as they are", "txwtf dms: hubadmin's event socket is up"
 async def go():
-    before = first_looks()
+    before = (in_log(first), in_log(up))
     c = Client("hubadmin")
     await c.connect("127.0.0.1", int(sys.argv[1]), tls=True)
     await c.login(timeout=8, password=os.environ["HUB_PW"])
-    # the hub's first look at the login's conversations, which takes them as they are: after it,
-    # what comes reaches the login
-    for _ in range(100):
-        if first_looks() > before:
+    # the hub's first look at the login's conversations, which takes them as they are (after it,
+    # what comes reaches the login), and its event socket (DM3b): with the socket up the hub looks
+    # only once a minute otherwise, so the answer below comes over the socket
+    for _ in range(150):
+        if in_log(first) > before[0] and in_log(up) > before[1]:
             break
         await asyncio.sleep(0.1)
     else:
-        print("no first look")
+        print("no first look" if in_log(first) == before[0] else "no event socket")
     c.send("$To: dmone From: hubadmin $<hubadmin> hello dmone from NMDC|")
     tok = os.environ["DM1_TOKEN"]
     conv = None

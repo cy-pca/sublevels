@@ -240,7 +240,8 @@ class TxwtfAccounts:
                 continue
             try:
                 async with self._client() as c:
-                    r = await c.get(f"{self.base}/user/", headers=_bearer(grant.token))
+                    r = await c.get(f"{self.base}/user/",
+                                    headers=_bearer(grant.token, getattr(u, "ip", "")))
             except Exception as e:  # noqa: BLE001 - TX.WTF away: keep the login
                 log.info("accounts: re-checking a session failed: %s", type(e).__name__)
                 continue
@@ -255,12 +256,12 @@ class TxwtfAccounts:
                     hub.refresh_roles()
         return closed
 
-    async def still_valid(self, grant) -> bool | None:
+    async def still_valid(self, grant, address: str = "") -> bool | None:
         """Whether ``grant``'s session still holds, asked as the re-check asks (``GET /user/``):
         False on a 401, None when TX.WTF doesn't answer (txwtf_dms, after a 401 of its own)."""
         try:
             async with self._client() as c:
-                r = await c.get(f"{self.base}/user/", headers=_bearer(grant.token))
+                r = await c.get(f"{self.base}/user/", headers=_bearer(grant.token, address))
         except Exception as e:  # noqa: BLE001 - TX.WTF away: not known
             log.info("accounts: re-checking a session failed: %s", type(e).__name__)
             return None
@@ -291,8 +292,14 @@ class TxwtfAccounts:
             self.timer = None
 
 
-def _bearer(token: str) -> dict:
-    return {"Authorization": f"Bearer {token}"}
+def _bearer(token: str, address: str = "") -> dict:
+    """The session's header, with the login's own address in ``X-Forwarded-For`` as its login
+    sent it: TX.WTF trusts that from loopback and private addresses, so each login is charged to
+    its own address rather than every login to the hub's (CLIENT_DMS's known limit, #208)."""
+    h = {"Authorization": f"Bearer {token}"}
+    if address:
+        h["X-Forwarded-For"] = address
+    return h
 
 
 def _json(r) -> dict:
