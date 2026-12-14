@@ -107,14 +107,19 @@ functions: |
     (set u (get-attr (sl-dm-who S id conv) "username"))
     (if (= u "") (if (= (sl-dm-id id) "") "someone" (str-concat "user " (sl-dm-id id))) u))
   ; An NMDC guest's TX.WTF guest (DM3b) has a username of its own (guest-ab12) and no name: the
-  ; nick the hub lists it by, from the hub's rows (an NMDC row whose account is ID); "" for none
+  ; nick the hub lists it by, from the hub's rows (an NMDC row whose account is ID); "" for none.
+  ; A row's account is beside the rows (users.rows_accounts.<i>, read by signed-in connections
+  ; only); an older hub's is in the row.
+  (defun sl-dm-row-account (rows i)
+    (set v (sl-dm-sget (str-concat rows "_accounts." (str i))))
+    (if (= v "") (sl-dm-sget (str-concat rows "." (str i) ".account")) v))
   (defun sl-dm-nmdc-nick (id)
     (set rows "sublevels.hubs.main.users.rows")
     (set id (sl-dm-id id))
     (set nick "")
     (if (and (!= id "") (state-exists rows))
       (for i (range 0 (int (state-get rows)))
-        (if (and (= (sl-dm-sget (str-concat rows "." (str i) ".account")) id)
+        (if (and (= (sl-dm-row-account rows i) id)
                  (= (sl-dm-sget (str-concat rows "." (str i) ".via")) "nmdc"))
           (set nick (sl-dm-sget (str-concat rows "." (str i) ".nick"))) #f))
       #f)
