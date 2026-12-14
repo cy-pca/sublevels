@@ -1,0 +1,107 @@
+# DM3c item 5 (docs/CLIENT_DMS.md §2): an app guest's TX.WTF conversations, against a real hub
+# with TX.WTF embedded. client/tests/app.sh runs a copy, @TXWTF@ and @NICOTINA@ replaced, with
+# `ari test --relay ... --relay-room standup`, no sign-in, a device key of this run's own
+# (CVC_DEVICE_KEY_FILE), and dmone's session as credential dmone:
+#
+#   1. a hub guest has its name (the one the hub keeps for this address's guests: app_guest.ari's
+#      rename, which the launcher's case after this one expects, so this one renames nothing);
+#   2. Messages' first look signs in a TX.WTF guest of its own (nicotina's guest-account), by the
+#      device's key, for the site's own issuer;
+#   3. it links its relay connection to that guest (me.ari, on guest_in): whoami says guest, linked,
+#      its own name and the guest's TX.WTF id;
+#   4. dmone writes to it, Messages lists and opens the conversation, and its answer reaches dmone.
+meta: { name: sublevels app guest DMs test, min_libcvc: 4.0.17 }
+requires: [room-call, net, net.auth, json-parse, state-set-tree, {name: notify, optional: true},
+           {name: notify-read, optional: true}, {name: notify-list, optional: true}]
+import: [cvc://components/sublevels/me.ari, cvc://components/sublevels/messages.ari]
+relay: { room: standup, subscribe: [sublevels] }
+state:
+  sites: { site: { instance: "@TXWTF@" } }
+# the app's start (app.ari): the session resumed, which finds none kept here
+init: |
+  (state-set "sessions.site.slot" 0)
+  (state-set "sessions.site.cmd" "resume")
+windows:
+  - load: "@NICOTINA@/share/nicotina/components/session.ari"
+    as: site
+    link:
+      session: {to: sessions.site, mode: rw}
+      args: {to: sites.site, mode: ro}
+root:
+  - text: guest DMs
+# Messages' tick, as the app's on_tick runs it (app.ari), shown while ui.view is Messages
+on_tick: |
+  (sl-dm-tick "sessions.site" (= (state-get "ui.view") "Messages") #f)
+functions: |
+  ;; Wait until key reads v, about N tenths of a second at most; whether it came to.
+  (defun wait (key v n)
+    (set i 0)
+    (while (and (< i n) (!= (sl-me-text (state-get key)) v)) (begin (sleep 0.1) (set i (+ i 1))))
+    (= (sl-me-text (state-get key)) v))
+  ;; Wait until key's text holds s, as wait does.
+  (defun wait-has (key s n)
+    (set i 0)
+    (while (and (< i n) (not (string.contains (sl-me-text (state-get key)) s)))
+      (begin (sleep 0.1) (set i (+ i 1))))
+    (string.contains (sl-me-text (state-get key)) s))
+  (defun as-dmone (method path body)
+    (http-request method (str-concat "@TXWTF@" path)
+      (if (= (type-of body) "nil")
+        (dict "auth" "dmone" "headers" (dict "Accept" "application/json"))
+        (dict "auth" "dmone" "headers" (dict "Accept" "application/json" "Content-Type" "application/json")
+              "body" (json-encode body)))))
+  (defun j (r) (try (json-parse (get-attr r "body")) (catch (e) (dict))))
+tests:
+  names_itself: |
+    (assert (wait "sessions.site.state" "out" 100) (sl-me-text (state-get "sessions.site.state")))
+    (assert (sl-me-name) "server.whoami answered")
+    (assert (!= (sl-me-text (state-get "me.name")) "") (sl-me-text (state-get "me.name_error")))
+  messages_signs_in_its_own_guest: |
+    ;; Messages shown, a hub guest: its first look asks the session for guest-account
+    (assert (has? "device-sign-challenge") "this ari signs no guest challenge (libcvc 4.0.17)")
+    (state-set "ui.view" "Messages")
+    (assert (wait "dms.guest_asked" "1" 100) "Messages asked for no guest")
+    (assert (wait "sessions.site.state" "guest-in" 300) (sl-me-text (state-get "sessions.site.guest_error")))
+    (assert (= (sl-me-text (state-get "sessions.site.me.is_guest")) "1"))
+    (assert (string.starts-with (sl-me-text (state-get "sessions.site.me.username")) "guest-")
+            (sl-me-text (state-get "sessions.site.me.username")))
+    (assert (string.starts-with (sl-me-text (state-get "sessions.site.auth")) "txwtf-guest.")
+            "the guest's own credential")
+  links_as_its_guest: |
+    (assert (= (sl-me-on-event) "guest_in") (sl-me-text (state-get "sessions.site.event.kind")))
+    (assert (sl-me-link-step) (sl-me-text (state-get "me.link_error")))
+    (set me (room-call "sublevels.whoami" (sl-me-key)))
+    (assert (get-attr me "linked") "linked")
+    (assert (get-attr me "guest") "still a guest of the hub's")
+    (assert (= (sl-me-text (get-attr me "name")) (sl-me-text (state-get "me.name")))
+            (str-concat (sl-me-text (get-attr me "name")) ", not its own name"))
+    (assert (= (sl-me-text (get-attr me "account")) (sl-me-text (state-get "sessions.site.me.id")))
+            (sl-me-text (get-attr me "account")))
+    (assert (= (length (get-attr me "roles")) 0) "no roles")
+  an_account_writes_to_it: |
+    (set gid (sl-me-text (state-get "sessions.site.me.id")))
+    (set r (as-dmone "POST" (str-concat "/social/dm/conversations?other_user_id=" gid) nil))
+    (assert (= (get-attr r "status") 200) (str (get-attr r "status")))
+    (state-set "t.cid" (sl-me-text (get-attr (j r) "id")))
+    (set r (as-dmone "POST" (str-concat "/social/dm/conversations/" (state-get "t.cid") "/messages")
+                     (dict "content" "hello, guest")))
+    (assert (= (get-attr r "status") 200) (str (get-attr r "status")))
+    ;; the guest's session sees it: its socket, else a look asked now
+    (state-set "sessions.site.cmd" "news")
+    (assert (wait "sessions.site.dm.n" "1" 400) (sl-me-text (state-get "sessions.site.dm.n")))
+  messages_lists_it: |
+    (assert (wait "dms.rows.0.id" (state-get "t.cid") 300) (sl-me-text (state-get "dms.rows.0.id")))
+  and_opens_it: |
+    (state-set "dms.arg" (state-get "t.cid"))
+    (state-set "dms.cmd" "open")
+    (assert (wait-has "dms.thread" "hello, guest" 100) (sl-me-text (state-get "dms.thread")))
+  its_answer_reaches_dmone: |
+    (state-set "dms.send" "hi dmone, from a guest")
+    (state-set "dms.cmd" "send")
+    (assert (wait "dms.send" "" 100) "not sent")
+    (set path (str-concat "/social/dm/conversations/" (state-get "t.cid") "/messages?limit=10"))
+    (set i 0)
+    (while (and (< i 50) (not (string.contains (sl-me-text (get-attr (as-dmone "GET" path nil) "body"))
+                                               "hi dmone, from a guest")))
+      (begin (sleep 0.2) (set i (+ i 1))))
+    (assert (< i 50) (str-concat "dmone hasn't the answer: " (sl-me-text (state-get "dms.error"))))

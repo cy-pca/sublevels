@@ -606,6 +606,18 @@ elif [[ "$txwtf_counts" != 1 ]] && grep -q "^fields False" "$work/dm3b-away.log"
   pass "on a TX.WTF without unread counts: none at login, and +dms says it needs a newer one (DM3b)"
 else fail "what came while away, and +dms (DM3b$([[ "$txwtf_counts" == 1 ]] && echo ": TX.WTF 0.7.3 or later lists unread_count"))"
   cat "$work/dm3b-away.log"; grep -i "txwtf dms" "$work/hub.log" | tail -5; fi
+# DM3c item 5: an app guest's TX.WTF conversations (tests/app_guest_dms.ari). A hub guest names
+# itself; Messages' first look signs in a TX.WTF guest of its own by the device's key (a key of this
+# run's own); it links to it, staying a guest of the hub's under its own name; dmone writes to it,
+# and its answer reaches dmone. Needs an ari that signs a guest's challenge (libcvc 4.0.17).
+sed -e "s#@TXWTF@#$txwtf#g" -e "s#@NICOTINA@#$nicotina#g" "$here/app_guest_dms.ari" >"$work/app_guest_dms.ari"
+{ cat "$work/real.policy"; printf 'credential dmone %s\n' "$txwtf"; } >"$work/guest-dms.policy"
+if CVC_DEVICE_KEY_FILE="$work/device-key" DMONE_TOKEN="$DM1_TOKEN" "$ari" test \
+     --net-policy "$work/guest-dms.policy" --credential-env dmone=DMONE_TOKEN \
+     --relay "grpc://127.0.0.1:$st" --relay-room standup --component-path "$client" \
+     "$work/app_guest_dms.ari" >"$work/guest-dms.log" 2>&1; then
+  pass "an app guest's TX.WTF guest: signed in by its device key on Messages' first look, linked under its own name, and its conversation with dmone both ways (DM3c)"
+else fail "an app guest's TX.WTF conversations (DM3c)"; cat "$work/guest-dms.log"; grep -iE "links:|identity:" "$work/hub.log" | tail -6; fi
 # --- the shell: the hub app and nicotina's full app as catalog applications (CLIENT_UI §8.5) ---------
 # Needs an ari whose mounted applications join their relay: blocks (transfix/libcvc#1715): SHELL_ARI,
 # else this prefix's ari, which is skipped when it predates that (min_libcvc in shell_apps.ari),

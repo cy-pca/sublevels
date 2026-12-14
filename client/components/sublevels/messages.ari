@@ -65,15 +65,25 @@ functions: |
     (if (= (sl-dm-status r) 0) (str-concat (sl-dm-host S "Your account's site") " can't be reached: "
                                            (sl-dm-text (sl-dm-opt r "error" "")))
       (str-concat (if (= d "") "" (str-concat d " ")) "(HTTP " (str (sl-dm-status r)) ")")))
-  ; A request at the session's site, signed in: the host adds the session's token (S.cred) to
+  ; The credential S's calls carry: S.auth, the site's own TX.WTF guest's (nicotina's COMPONENTS.md
+  ; 3.13; DM3c), while it's in, else S.cred, the account's.
+  (defun sl-dm-auth (S)
+    (set a (sl-dm-sget (str-concat S ".auth")))
+    (if (= a "") (sl-dm-sget (str-concat S ".cred")) a))
+  ; Whether S's DMs may be read: an account's session, or the site's own guest's.
+  (defun sl-dm-in? (S)
+    (set st (sl-dm-sget (str-concat S ".state")))
+    (or (= st "in") (= st "guest-in")))
+  (defun sl-dm-guest? (S) (= (sl-dm-sget (str-concat S ".state")) "guest-in"))
+  ; A request at the session's site, signed in: the host adds the session's token (sl-dm-auth) to
   ; requests to that origin only; the document never holds it.
   (defun sl-dm-get (S path q)
     (http-get (str-concat (sl-dm-sget (str-concat S ".site")) path)
-              (dict "auth" (sl-dm-sget (str-concat S ".cred")) "headers" (dict "Accept" "application/json")
+              (dict "auth" (sl-dm-auth S) "headers" (dict "Accept" "application/json")
                     "query" q)))
   (defun sl-dm-post (S path body)
     (http-request "POST" (str-concat (sl-dm-sget (str-concat S ".site")) path)
-                  (dict "auth" (sl-dm-sget (str-concat S ".cred"))
+                  (dict "auth" (sl-dm-auth S)
                         "headers" (dict "Accept" "application/json" "Content-Type" "application/json")
                         "body" (json-encode body))))
   ; An id TX.WTF gave, as digits only ("" otherwise): it goes into paths and into a notification's
@@ -106,31 +116,37 @@ functions: |
   (defun sl-dm-handle (S id conv)
     (set u (get-attr (sl-dm-who S id conv) "username"))
     (if (= u "") (if (= (sl-dm-id id) "") "someone" (str-concat "user " (sl-dm-id id))) u))
-  ; An NMDC guest's TX.WTF guest (DM3b) has a username of its own (guest-ab12) and no name: the
-  ; nick the hub lists it by, from the hub's rows (an NMDC row whose account is ID); "" for none.
+  ; A TX.WTF guest has a username of its own (guest-ab12) and no name: the nick the hub lists it by,
+  ; from the hub's rows (the row whose account is ID), and where: an NMDC guest's (DM3b) on an NMDC
+  ; row, an app guest's (DM3c) on its client's row (" · sublevels: zed"); "" for none.
   ; A row's account is beside the rows (users.rows_accounts.<i>, read by signed-in connections
   ; only); an older hub's is in the row.
   (defun sl-dm-row-account (rows i)
     (set v (sl-dm-sget (str-concat rows "_accounts." (str i))))
     (if (= v "") (sl-dm-sget (str-concat rows "." (str i) ".account")) v))
-  (defun sl-dm-nmdc-nick (id)
-    (set rows "sublevels.hubs.main.users.rows")
+  (defun sl-dm-hub-nick (id) (sl-dm-hub-nick-in "sublevels.hubs.main.users.rows" id))
+  (defun sl-dm-hub-nick-in (rows id)
     (set id (sl-dm-id id))
-    (set nick "")
+    (set out (dict "nick" "" "where" ""))
     (if (and (!= id "") (state-exists rows))
       (for i (range 0 (int (state-get rows)))
-        (if (and (= (sl-dm-row-account rows i) id)
-                 (= (sl-dm-sget (str-concat rows "." (str i) ".via")) "nmdc"))
-          (set nick (sl-dm-sget (str-concat rows "." (str i) ".nick"))) #f))
+        (if (= (sl-dm-row-account rows i) id)
+          (set out (dict "nick" (sl-dm-sget (str-concat rows "." (str i) ".nick"))
+                         "where" (if (= (sl-dm-sget (str-concat rows "." (str i) ".via")) "nmdc") "NMDC"
+                                   (sl-dm-sget (str-concat rows "." (str i) ".client")))))
+          #f))
       #f)
-    nick)
+    out)
   (defun sl-dm-person (S id conv)
     (set w (sl-dm-who S id conv))
     (set name (get-attr w "name"))
-    (set nick (sl-dm-nmdc-nick id))
+    (set hn (sl-dm-hub-nick id))
+    (set nick (get-attr hn "nick"))
+    (set where (get-attr hn "where"))
     (str-concat (sl-dm-handle S id conv)
                 (if (or (= name "") (= name (get-attr w "username"))) "" (str-concat " (" name ")"))
-                (if (or (= nick "") (= nick (get-attr w "username"))) "" (str-concat " · NMDC: " nick))))
+                (if (or (= nick "") (= nick (get-attr w "username"))) ""
+                  (str-concat " · " (if (= where "") "the hub" where) ": " nick))))
   ; What the session's rows don't say: whether each conversation is a group, its name, the other
   ; person in a 1:1 (GET /social/dm/conversations, once a conversation is new here). dms.convs.<id>.
   (defun sl-dm-learn (S)
@@ -251,6 +267,8 @@ functions: |
                     "Not encrypted: the server can read these messages.")))
     ; Read (sl-dm-read) only once its messages were shown: a plaintext one loaded here; an
     ; encrypted one when the fragment opened it (dms.e2ee.read), not while it stays locked.
+    (if (and enc (sl-dm-guest? S))  ; TX.WTF's guests have no /e2ee (DM3c)
+      (return (state-set "dms.thread" "End-to-end encrypted: a guest can't read it. Sign in to read it.")))
     (if enc
       (begin (state-set "dms.thread" "Opening the encrypted conversation...")
              (state-set "dms.e2ee.id" id)
@@ -312,6 +330,8 @@ functions: |
     (if (or (= id "") (= txt "")) (return #f))
     (if (= (sl-dm-sget "dms.conv.kind") "nmdc")
       (return (begin (state-set "dms.ntext" txt) (state-set "dms.ncmd" "send"))))
+    (if (and (= (sl-dm-sget "dms.conv.encrypted") "1") (sl-dm-guest? S))
+      (return (state-set "dms.error" "Couldn't send it: a guest can't write in an encrypted conversation. Sign in to.")))
     (if (= (sl-dm-sget "dms.conv.encrypted") "1")
       (return (begin (state-set "dms.e2ee.text" txt) (state-set "dms.e2ee.id" id) (state-set "dms.e2ee.cmd" "send"))))
     (set r (sl-dm-post S (str-concat "/social/dm/conversations/" id "/messages") (dict "content" txt)))
@@ -414,7 +434,15 @@ functions: |
     (state-set-tree "dms.who" (dict))
     #t)
   (defun sl-dm-tick (S shown tell)
-    (set in (= (sl-dm-sget (str-concat S ".state")) "in"))
+    (set in (sl-dm-in? S))
+    ; DM3c: a hub guest's first look at Messages signs in a TX.WTF guest of its own (nicotina's
+    ; guest-account, on a host that signs its challenge), once a run; until then, NMDC users reach
+    ; it through DM2. guest_error says why there's none.
+    (set st (sl-dm-sget (str-concat S ".state")))
+    (if (and shown (or (= st "out") (= st "guest")) (!= (sl-dm-sget "dms.guest_asked") "1")
+             (= (sl-dm-sget (str-concat S ".cmd")) "") (!= (sl-dm-sget (str-concat S ".site")) "")
+             (has? "device-sign-challenge"))
+      (begin (state-set "dms.guest_asked" "1") (state-set (str-concat S ".cmd") "guest-account")) #f)
     ; for dm_nmdc.ari: the hub's room (its mirror's), whether the tab shows, and whether the app
     ; may post a notification
     (set room (sl-dm-sget "sublevels.hubs.main.room"))
@@ -461,7 +489,14 @@ units:
       # (DM2) need no sign-in
       - text: ""
         bind: '(string.join (list (if (or (is-null (state-get "{session}.host")) (= (state-get "{session}.host") "")) "Sign in for your direct messages." (string.join (list "Sign in to " (state-get "{session}.host") " for your direct messages there.") "")) (if (= (state-get "dms.nmdc_off") "1") "" " NMDC users'' private messages are here either way.")) "")'
-        visible_when: (!= (state-get "{session}.state") "in")
+        visible_when: (and (!= (state-get "{session}.state") "in") (!= (state-get "{session}.state") "guest-in"))
+      # DM3c: the site's own guest (its conversations stay with this device), or why there's none
+      - text: ""
+        bind: '(string.join (list "You''re a guest here (" (state-get "{session}.me.username") "): your direct messages stay with this device. Sign in for your account''s.") "")'
+        visible_when: (= (state-get "{session}.state") "guest-in")
+      - text: ""
+        bind: '(string.join (list "No guest for your direct messages: " (state-get "{session}.guest_error") ".") "")'
+        visible_when: (and (not (is-null (state-get "{session}.guest_error"))) (!= (state-get "{session}.guest_error") "") (!= (state-get "{session}.state") "in") (!= (state-get "{session}.state") "guest-in"))
       # NMDC users' private messages need the room and chat verbs on this relay, which an older
       # libcvc lacks: dm_nmdc.ari then calls none of them and sets dms.nmdc_off
       - text: "NMDC users' private messages need a newer libcvc than this app runs on. Until then, NMDC users who write to you are told you can't receive them yet."
@@ -492,7 +527,7 @@ units:
                   - { text: "", bind: "dms.rows.{i}.at" }
               - text: ""
                 bind: dms.e2ee.line
-                visible_when: (= (state-get "{session}.state") "in")
+                visible_when: (= (state-get "{session}.state") "in")  # a guest has no keys here
           - type: group
             id: "{id}_thread"
             children:

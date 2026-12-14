@@ -2678,7 +2678,8 @@ class Hub:
         # The TX.WTF user id of the accounts the hub knows to be TX.WTF's (a TX.WTF login over
         # NMDC, a relay client whose calls act as one, a DC proxy), for the app's Message (DM1),
         # is beside the rows, in ``rows_accounts.<i>``, which only signed-in principals read
-        # (scope.py), and only where the relay scopes reads. Never a guest's or a hub account's.
+        # (scope.py), and only where the relay scopes reads. A TX.WTF guest's too (an NMDC guest's,
+        # DM3b; the app's own, DM3c); never a relay guest's with none, nor a hub account's.
         accounts: dict[str, str] = {}
 
         def account(a) -> dict:
