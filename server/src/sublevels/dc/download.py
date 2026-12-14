@@ -44,10 +44,12 @@ MIN_REQUEST, MAX_REQUEST = 1 << 20, 64 << 20
 AIM = 60.0  # seconds per request after the first
 MAX_SOURCES = 4
 # Hashing what's on disk, off the loop and off asyncio's default executor: CHECKING for a resume's
-# blocks (download), STORING for the stored file's TTH (storage.put). Two pools, so a burst of big
-# resumes never holds up storing finished files, nor the other way round. librhash is called
-# through ctypes.CDLL, which lets go of the GIL, so their threads hash in parallel. Sized by
-# configure_hashing (dc_proxy_hash_threads; 0: from the CPUs).
+# blocks (download), STORING for the stored file's TTH (storage.put), SHARING for a share's files
+# (share.build, FU4a). Three pools, so a burst of big resumes never holds up storing finished
+# files, nor an account's first big share build either, and none of them the default executor's
+# other work (browsed lists, FU3a). librhash is called through ctypes.CDLL, which lets go of the
+# GIL, so their threads hash in parallel. Sized by configure_hashing (dc_proxy_hash_threads, the
+# threads of each pool; 0: from the CPUs).
 
 
 def hash_threads(n: int = 0) -> int:
@@ -57,17 +59,19 @@ def hash_threads(n: int = 0) -> int:
 
 CHECKING = ThreadPoolExecutor(max_workers=hash_threads(), thread_name_prefix="dc-check")
 STORING = ThreadPoolExecutor(max_workers=hash_threads(), thread_name_prefix="dc-store")
+SHARING = ThreadPoolExecutor(max_workers=hash_threads(), thread_name_prefix="dc-share")
 
 
 def configure_hashing(threads: int = 0) -> int:
-    """Size both hashing pools (the hub's dc_proxy_hash_threads); returns the threads each has.
-    Work already given to the old pools finishes there."""
-    global CHECKING, STORING
+    """Size the three hashing pools (the hub's dc_proxy_hash_threads); returns the threads each
+    has. Work already given to the old pools finishes there."""
+    global CHECKING, STORING, SHARING
     n = hash_threads(threads)
     if n != CHECKING._max_workers:
-        old = (CHECKING, STORING)
+        old = (CHECKING, STORING, SHARING)
         CHECKING = ThreadPoolExecutor(max_workers=n, thread_name_prefix="dc-check")
         STORING = ThreadPoolExecutor(max_workers=n, thread_name_prefix="dc-store")
+        SHARING = ThreadPoolExecutor(max_workers=n, thread_name_prefix="dc-share")
         for pool in old:
             pool.shutdown(wait=False)
     return n

@@ -30,6 +30,8 @@ tests:
     (set own "")
     (set browse "")
     (set bpath "")
+    (set spush "")
+    (set upush "")
     (if (= (state-get "fs.search") "1")
       (begin
         (set r (try (room-call "sublevels.files.search" "scope probe" "any" 0 #f "")
@@ -51,7 +53,10 @@ tests:
             (while (and (!= bpath "") (= (fs-text (state-get (str-concat bpath ".state"))) "") (< n 100))
               (sleep 0.1)
               (set n (+ n 1)))
-            (set browse (fs-text (state-get (str-concat bpath ".state")))))
+            (set browse (fs-text (state-get (str-concat bpath ".state"))))
+            ; FU4a: where files.share and files.uploads say their state is pushed
+            (set spush (fs-text (try (get-attr (room-call "sublevels.files.share" "get" (list)) "push") (catch (e) ""))))
+            (set upush (fs-text (try (get-attr (room-call "sublevels.files.uploads") "push") (catch (e) "")))))
           (set own (str-concat "error: " (fs-text (get-attr r "error"))))))
       ; no search: its own subtree (--set fs.own=KEY), from the bootstrap
       (set own (fs-text (state-get (str-concat "sublevels.files." (fs-text (state-get "fs.own")) ".search.id")))))
@@ -60,4 +65,5 @@ tests:
                                   "/" (string.join (state-children (str-concat "sublevels.files." (state-get "fs.other"))) ","))))
     (print (str-concat "FILES-SCOPE " (json-encode (dict "before" before "after" (fs-files) "path" path
                                                          "id" id "own" own "other" seen_other
-                                                         "browse" browse "push" bpath))))
+                                                         "browse" browse "push" bpath
+                                                         "share_push" spush "uploads_push" upush))))

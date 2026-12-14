@@ -75,6 +75,7 @@ RESTORE_GRACE = 120.0  # a restored proxy's first try waits for the NMDC users t
 CHECK_EVERY = 60.0  # an away proxy's account is checked again this often
 RESTORE_EVERY = 300.0  # accounts with downloads to do and no proxy: started when there's room
 REBUILD = 300.0  # a shared index is rebuilt at least this often (FILES §2.4)
+REFRESH_EVERY = 60.0  # an account may ask for a rebuild at most this often (FU4a)
 WAIT = 60.0  # for a source to connect in after $ConnectToMe (P8 §2.2's expected connection)
 TLS_FLAG = 0x10
 # A proxy's search results (FU2c): kept per search, for its SEARCHES_KEPT latest searches, each
@@ -230,6 +231,13 @@ class Proxy:
         self.stats = Stats()
         from .browse import Browser
         self.browser = Browser(self)  # the users' lists it has got (FU3a)
+        # FU4a: its share build's progress while it runs, its uploads, and when it last refreshed
+        from .upload import Uploads
+        self.uploads = Uploads(clock=manager.clock, on_change=self._uploads_changed)
+        self.share_state: dict | None = None
+        self.refreshed_at = -1e18
+        self._up_pushed_at = -1e18
+        self.files_pushed = False  # something of FU4a's written to the account's subtree
         from .queue import Queue
         self.queue = Queue(self, clock=manager.clock)
         self.config = P.Config(nick=self.nick, cert=manager.cert, key=manager.key,
@@ -276,12 +284,15 @@ class Proxy:
         from .share import ShareIndex, build
         try:
             idx = (await build(SharedFilesFor(self.manager), self.user_id, self.roots,
-                               db=self.manager.hub.db) if self.roots else ShareIndex())
+                               db=self.manager.hub.db, progress=self._share_progress,
+                               now=self.manager.clock) if self.roots else ShareIndex())
         except Exception as e:  # noqa: BLE001 - the last index stays; tried again next time
             log.warning("dc share: %s's index not rebuilt: %s", self.nick, e)
             return
         finally:
             self.built_at = self.manager.clock()
+            self.share_state = None
+            self._push_share()
         self.index = idx
         log.info("dc share: %s shares %d files, %d bytes%s", self.nick, len(idx.entries),
                  idx.size, f" (left out: {idx.skipped})" if idx.skipped else "")
@@ -303,7 +314,7 @@ class Proxy:
         gen = self.share_gen
         return Share(self.index, recheck=self.recheck, reader=self.reader, slots=self.up_slots,
                      cid=self.cid, leaves=self._leaves, on_sent=self._on_sent,
-                     alive=lambda: self.share_gen == gen)
+                     alive=lambda: self.share_gen == gen, uploads=self.uploads)
 
     async def _leaves(self, entry):
         from .share import stored_leaves
@@ -490,12 +501,76 @@ class Proxy:
         if sid == self.pushed and self.manager.proxies.get(self.key) is self:
             self.manager.hub.tree.set_tree(f"{self.push_path()}.done", "1")
 
+    # -- FU4a: its share's state and its uploads, in its account's subtree ------------------------
+
+    def share_push(self) -> str:
+        """Where its share's state is pushed (``<key>.share``), or "" where the relay doesn't
+        scope reads."""
+        hub = self.manager.hub
+        if not getattr(hub, "read_scoped", False) or hub.tree is None:
+            return ""
+        return f"{self.files_path}.share"
+
+    def uploads_push(self) -> str:
+        return f"{self.files_path}.uploads" if self.share_push() else ""
+
+    def _share_progress(self, state: dict) -> None:
+        """share.build's progress (at most once a second): kept for files.share and pushed to the
+        account's own subtree alone. Its paths are the account's: never logged."""
+        self.share_state = state
+        self._push_share()
+
+    def _push_share(self) -> None:
+        path = self.share_push()
+        if not path or self.manager.proxies.get(self.key) is not self:
+            return
+        st = self.share_state
+        idx = self.index
+        tree = {"state": "indexing" if st is not None else "ready",
+                "at": str(round(self.manager.clock(), 3))}
+        if st is not None:
+            tree.update(total=str(st["total"]), done=str(st["done"]),
+                        hashed=str(st["hashed"]), root=st["root"], current=st["current"])
+        else:
+            tree.update(files=str(len(idx.entries) if idx else 0), size=str(idx.size if idx else 0))
+        self.files_pushed = True
+        self.manager.hub.tree.set_tree(path, tree)
+
+    def _uploads_changed(self, final: bool) -> None:
+        """Its uploads moved: pushed at most once a second, and at once when one begins or ends."""
+        path = self.uploads_push()
+        if not path or self.manager.proxies.get(self.key) is not self:
+            return
+        now = self.manager.clock()
+        if not final and now - self._up_pushed_at < 1.0:
+            return
+        self._up_pushed_at = now
+        self.files_pushed = True
+        self.manager.hub.tree.set_tree(path, {"at": str(round(now, 3)),
+                                              "json": json.dumps(self.uploads.view(self.up_slots),
+                                                                 separators=(",", ":"))})
+
+    def refresh_share(self) -> str:
+        """Its share built again now (FU4a): "" when started, else why not, in a line. One build
+        at a time (a refresh during one is refused, not queued), and at most one a minute."""
+        if self.building is not None and not self.building.done():
+            return "your share is being built now: it'll be ready shortly"
+        now = self.manager.clock()
+        if now - self.refreshed_at < REFRESH_EVERY:
+            return "you refreshed your share less than a minute ago: wait a little"
+        if not self.roots:
+            return "you share nothing yet"
+        self.refreshed_at = now
+        self.rebuild()
+        return ""
+
     def push_clear(self) -> None:
         """Gone: its account's connections read no results or lists of it any more."""
-        if (self.pushed or self.browser.pushed) and self.push_path():
+        if (self.pushed or self.browser.pushed or self.files_pushed) and self.push_path():
             self.manager.hub.tree.set_tree(self.files_path, {})
         self.pushed = 0
         self.browser.pushed = False
+        self.files_pushed = False
 
 
 class Source:

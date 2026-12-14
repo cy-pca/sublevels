@@ -268,6 +268,25 @@ class SharedFiles:
             d["tags"].append(tag)
         return list(out.values())
 
+    async def tag_counts(self, user_id: int, limit: int = 500) -> list[dict]:
+        """The account's own file tags (FU4a, the Share tab's picker): ``[{tag, files, size}]``,
+        the most files first, at most LIMIT, counted as :meth:`tagged` counts (not deleted, not
+        end-to-end encrypted). USER_ID is the caller's own, from its principal (files.py)."""
+        from sqlalchemy import func
+        from sqlmodel import select
+        from txwtf.core.model import UserFile, UserFileTag
+
+        n = func.count(UserFile.id)
+        async with self.store._session(user_id) as session:
+            rows = (await session.exec(
+                select(UserFileTag.tag, n, func.coalesce(func.sum(UserFile.file_size), 0))
+                .join(UserFile, UserFileTag.user_file_id == UserFile.id)
+                .where(UserFile.user_id == user_id, UserFileTag.owner_user_id == user_id,
+                       UserFile.deleted == False, UserFile.is_encrypted == False)  # noqa: E712
+                .group_by(UserFileTag.tag).order_by(n.desc(), UserFileTag.tag)
+                .limit(max(1, int(limit))))).all()
+        return [{"tag": t, "files": int(c), "size": int(z or 0)} for t, c, z in rows]
+
     async def still_shared(self, user_id: int, file_id: int, tags: list[str],
                            sha256: str = "") -> bool:
         """The serve-time check (FILES §2.4): the file is still the account's own, not deleted,

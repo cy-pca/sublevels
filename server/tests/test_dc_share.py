@@ -209,6 +209,15 @@ def test_an_nmdc_user_downloads_from_a_proxys_share(tmp_path):
             w.send(eve, "$RevConnectToMe eve joe|")
             out = await D.download(T.tth(data), len(data), str(tmp_path / "got"), [Src()])
             assert out.complete and (tmp_path / "got").read_bytes() == data
+            # FU4a: the account's uploads view saw both, by the nick alone (never an address)
+            v = p.uploads.view(p.up_slots)
+            assert v["active"] == [] and ("eve", "file list", "done") in [
+                (u["nick"], u["path"], u["outcome"]) for u in v["recent"]]
+            track = [u for u in v["recent"] if u["path"] == "Music/Track.flac"]
+            assert track and all(u["nick"] == "eve" and u["outcome"] == "done" for u in track)
+            assert sum(u["sent"] for u in track) == len(data) and v["sent"] >= len(data)
+            assert all(set(u) <= {"nick", "path", "size", "sent", "rate", "seconds", "outcome",
+                                  "ago"} for u in v["recent"])
             # untagged in TX.WTF: refused at serve time, and out of the index
             from txwtf.core import blob_store
             import txwtf.core.db as db

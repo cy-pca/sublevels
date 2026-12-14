@@ -109,9 +109,12 @@ UNREAD = "the hub can't read its kept download settings right now: try again sho
 
 
 def share(hub, principal, op: str = "get", roots=None) -> dict:
-    """The caller's share roots: ``get``, or ``set`` with ``[{tag, name?}, …]`` (``[]`` shares
-    nothing). Returns them, with the index's files, bytes, what was left out, and whether it is
-    being built."""
+    """The caller's share roots: ``get``; ``set`` with ``[{tag, name?}, …]`` (``[]`` shares
+    nothing); ``refresh``, built again now (FU4a: one build at a time, at most once a minute).
+    Returns them, each with its files, bytes, what was left out and its state (``ready``,
+    ``indexing`` or ``waiting``); the index's totals; while building, ``progress`` (``total``,
+    ``done``, ``hashed``, ``root``, ``current``); and ``push`` where the state is pushed. The tag
+    list is :func:`share_tags`."""
     from .share import Root
 
     p, why = _proxy(hub, principal)
@@ -135,14 +138,73 @@ def share(hub, principal, op: str = "get", roots=None) -> dict:
             return {"ok": False, "error": str(e)}
         hub.dc.kept.save_settings(p.user_id, p.account,
                                   share_roots=[{"tag": r.tag, "name": r.name} for r in parsed])
+    elif op == "refresh":
+        why = p.refresh_share()
+        if why:
+            return {"ok": False, "error": why}
     elif op != "get":
         return {"ok": False, "error": f"no share operation {op!r}"}
     idx = p.index
-    return {"ok": True, "roots": [{"tag": r.tag, "name": r.name} for r in p.roots],
-            "files": len(idx.entries) if idx is not None else 0,
-            "size": idx.size if idx is not None else 0,
-            "skipped": dict(idx.skipped) if idx is not None else {},
-            "building": bool(p.building is not None and not p.building.done())}
+    building = bool(p.building is not None and not p.building.done())
+    st = p.share_state if building else None
+    counts = idx.per_root(p.roots) if idx is not None else {}
+    names = [r.name for r in p.roots]
+    at = names.index(st["root"]) if st is not None and st["root"] in names else -1
+
+    def state(i: int) -> str:
+        if st is None:
+            return "indexing" if building else "ready"
+        return "ready" if i < at else ("indexing" if i == at else "waiting")
+    out = {"ok": True,
+           "roots": [{"tag": r.tag, "name": r.name, **counts.get(r.name, {"files": 0, "size": 0,
+                                                                          "skipped": {}}),
+                      "state": state(i)} for i, r in enumerate(p.roots)],
+           "files": len(idx.entries) if idx is not None else 0,
+           "size": idx.size if idx is not None else 0,
+           "skipped": dict(idx.skipped) if idx is not None else {},
+           "building": building}
+    if st is not None:
+        out["progress"] = {k: st[k] for k in ("total", "done", "hashed", "root", "current")}
+    if p.share_push():
+        out["push"] = p.share_push()
+    return out
+
+
+TAGS_MAX = 500  # tags the Share tab's picker is given at most (FU4a)
+
+
+async def share_tags(hub, principal) -> dict:
+    """``share op=tags`` (FU4a): the caller's own file tags, ``[{tag, files, size}]``, the most
+    files first, at most TAGS_MAX, from the TX.WTF database this hub stores in. Its TX.WTF id is
+    its principal's, never an argument. Where the hub has no such database, it says so, and the
+    picker is left to typing."""
+    from .storage import SharedFiles
+    p, why = _proxy(hub, principal)
+    if p is None:
+        return {"ok": False, "error": why}
+    uid = txwtf_user(principal)
+    if hub.dc.store is None or uid is None:
+        return {"ok": False, "error": "your tags aren't listed on this hub: type one"}
+    try:
+        tags = await SharedFiles(hub.dc.store).tag_counts(uid, TAGS_MAX)
+    except Exception:  # noqa: BLE001 - said, not raised
+        return {"ok": False, "error": "the hub can't read your tags right now: try again shortly"}
+    return {"ok": True, "tags": tags}
+
+
+def uploads(hub, principal) -> dict:
+    """The caller's uploads (FU4a): those under way (``nick``, ``path``, ``size``, ``sent``,
+    ``rate``, ``seconds``), the last 20 finished or broken (``outcome``, ``ago``), its slots
+    (``used``, ``total``, ``mini_used``, ``mini_total``), how many wait for one, the bytes sent
+    this run, and ``push`` where it is pushed. A downloader is its NMDC nick alone: never an
+    address."""
+    p, why = _proxy(hub, principal)
+    if p is None:
+        return {"ok": False, "error": why}
+    out = {"ok": True, **p.uploads.view(p.up_slots)}
+    if p.uploads_push():
+        out["push"] = p.uploads_push()
+    return out
 
 
 def settings(hub, principal, op: str = "get", value=None) -> dict:
