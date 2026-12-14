@@ -31,7 +31,7 @@ import logging
 import os
 import time
 import zlib
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable
 
 from .peer import Peer
@@ -87,6 +87,74 @@ class Slots:
     def release(self, conn: object) -> None:
         self.normal.discard(conn)
         self.mini.discard(conn)
+
+
+RECENT_UPLOADS = 20  # finished or broken uploads an account's view keeps (FU4a)
+
+
+class Uploads:
+    """One proxy's uploads, for its account's own view (FU4a): those under way (at most its slots
+    and mini-slots: an upload begins only once it holds one) and the last RECENT_UPLOADS finished
+    or broken, in memory only. An upload is the NMDC nick that asked, never its address, and the
+    file's path in the share (or "file list"). ON_CHANGE(final) is told as they move: final when
+    one begins or ends."""
+
+    def __init__(self, clock=time.monotonic, on_change: Callable[[bool], None] | None = None):
+        self.clock, self.on_change = clock, on_change
+        self.active: dict[int, dict] = {}
+        self.recent: deque = deque(maxlen=RECENT_UPLOADS)
+        self.sent = 0  # bytes sent this run, every upload's
+        self._next = 1
+
+    def _tell(self, final: bool) -> None:
+        if self.on_change is not None:
+            try:
+                self.on_change(final)
+            except Exception:  # noqa: BLE001 - its view's trouble never stops an upload
+                log.exception("dc share: telling of an upload failed")
+
+    def begin(self, nick: str, path: str, size: int) -> int:
+        uid = self._next
+        self._next += 1
+        self.active[uid] = {"nick": nick, "path": path, "size": int(size), "sent": 0,
+                            "started": self.clock()}
+        self._tell(True)
+        return uid
+
+    def advance(self, uid: int, n: int) -> None:
+        u = self.active.get(uid)
+        if u is not None:
+            u["sent"] += n
+            self.sent += n
+            self._tell(False)
+
+    def end(self, uid: int, outcome: str) -> None:
+        """Upload UID is over: ``done`` or ``broken``."""
+        u = self.active.pop(uid, None)
+        if u is not None:
+            self.recent.appendleft({**u, "outcome": outcome, "ended": self.clock()})
+            self._tell(True)
+
+    def view(self, slots: "Slots") -> dict:
+        """What the account sees: who is downloading what, the rate, the last finished, its slots
+        and how many wait for one."""
+        now = self.clock()
+
+        def row(u, live):
+            t = max(1e-3, (now if live else u["ended"]) - u["started"])
+            out = {"nick": u["nick"], "path": u["path"], "size": u["size"], "sent": u["sent"],
+                   "rate": int(u["sent"] / t), "seconds": round(t, 1)}
+            if not live:
+                out["outcome"] = u["outcome"]
+                out["ago"] = round(now - u["ended"], 1)
+            return out
+        cut = now - WAITING
+        return {"active": [row(u, True) for u in self.active.values()],
+                "recent": [row(u, False) for u in self.recent],
+                "slots": {"used": len(slots.normal), "total": slots.slots,
+                          "mini_used": len(slots.mini), "mini_total": slots.minislots},
+                "waiting": sum(1 for t in slots.waiting.values() if t > cut),
+                "sent": self.sent}
 
 
 class Reader:
@@ -145,9 +213,10 @@ class Share:
                  reader: Reader, slots: Slots, cid: str,
                  leaves: Callable[[Entry], Awaitable[bytes | None]] | None = None,
                  on_sent: Callable[[int], Awaitable[None]] | None = None,
-                 alive: Callable[[], bool] | None = None):
+                 alive: Callable[[], bool] | None = None, uploads: Uploads | None = None):
         self.index, self.recheck, self.reader = index, recheck, reader
         self.slots, self.cid, self.on_sent = slots, cid, on_sent
+        self.uploads = uploads  # its account's view of them (FU4a)
         self.leaves = leaves or (lambda e: _entry_leaves(e))
         self.alive = alive or (lambda: True)
 
@@ -262,10 +331,19 @@ async def _answer(peer, share: Share, type_, ident, start, count, zl1, re1, mini
         if pos:
             return await _maxed(s, pos)
         compress = zl1 and (type_ == "list" or ident == "files.xml")
+        u = share.uploads.begin(peer.nick, "file list", len(lst)) if share.uploads else 0
         s.write(f"$ADCSND {type_} {adc_escape(ident)} 0 {len(lst)}{' ZL1' if compress else ''}|"
                 .encode("utf-8"))
         s.write_data(zlib.compress(lst) if compress else lst)
-        await s.drain()
+        try:
+            await s.drain()
+        except BaseException:
+            if u:
+                share.uploads.end(u, "broken")
+            raise
+        if u:
+            share.uploads.advance(u, len(lst))
+            share.uploads.end(u, "done")
         return 1
 
     if type_ == "tthl" and start != 0:
@@ -310,20 +388,30 @@ async def _answer(peer, share: Share, type_, ident, start, count, zl1, re1, mini
         return 0
     s.write(f"$ADCSND file {adc_escape(ident)} {start} {count}|".encode("utf-8"))
     sent = 0
+    u = share.uploads.begin(peer.nick, entry.path, count) if share.uploads else 0
+    done = False
     try:
         if first:
             s.write_data(first)
             sent += len(first)
             await s.drain()
+            if u:
+                share.uploads.advance(u, len(first))
             async for piece in it:
                 s.write_data(piece)
                 sent += len(piece)
                 await s.drain()
+                if u:
+                    share.uploads.advance(u, len(piece))
                 if share.on_sent is not None:
                     await share.on_sent(len(piece))
+        done = True
     except (OSError, FileNotFoundError) as e:  # mid-data: only closing is left (P8 §4.6)
         log.info("dc share: file %d broke off after %d bytes: %s", entry.file_id, sent, e)
         raise ProtocolError("the stored file could not be read to the end") from None
+    finally:
+        if u:
+            share.uploads.end(u, "done" if done else "broken")
     if share.on_sent is not None and first:
         await share.on_sent(len(first))
     return 1

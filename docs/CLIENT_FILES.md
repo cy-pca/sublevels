@@ -186,7 +186,16 @@ Rules for all of them:
      - **While the hub fetches a list:** the tick reads its state where `files.list` says the hub
        pushes it (`push`, the account's own subtree), and asks again once it is ready or failed
        (every 5 s even so); with no `push` (a relay that doesn't scope reads), every second.
-4. **FU4: the share manager in depth** (hub and TX.WTF).
+4. **FU4: the share manager in depth** (hub and TX.WTF). Designed and approved (2026-12-14).
+   - **FU4a, the hub (built, 2026-12-14):** `sublevels.files.share` gives each root's files,
+     size, what was left out and its state, and while building the progress (done of total, the
+     current file), with `refresh` (one build at a time, once a minute) and `tags` (your own file
+     tags with counts, from the hub's TX.WTF database); `sublevels.files.uploads` gives who is
+     downloading what (by the nick alone), the last 20 finished, the slots and how many wait.
+     Both are pushed to the account's own subtree where reads are scoped. Share hashing runs on
+     a pool of its own (SHARING). The TX.WTF route for tags is cy-pca/txwtf#95.
+   - **FU4b, the client (next):** the Share table's counts and state, a tag picker, Refresh, and
+     Uploads in Transfers.
    - Hashing progress (done, total, current file), per-root counts, an uploads view.
    - A TX.WTF route listing a user's file tags (not filed yet; there is none today).
    - Then cy-pca/txwtf#43 (folders) replaces tags, #44 (streaming, Range) lifts the size caps and

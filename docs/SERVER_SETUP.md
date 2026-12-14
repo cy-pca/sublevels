@@ -340,7 +340,7 @@ for them. Guests never get one.
 | `SUBLEVELS_DC_PROXY_DOWNLOADS` | `3` | files each account downloads at once (more wait in its queue) |
 | `SUBLEVELS_DC_PROXY_CONNECTS` | `10` | connection requests each account sends a minute (more wait) |
 | `SUBLEVELS_DC_PROXY_RATE` | `0` | bytes a second each account downloads; `0` is no cap |
-| `SUBLEVELS_DC_PROXY_HASH_THREADS` | `0` | threads in each of the two hashing pools (resume checks, stored files' TTH checks); `0` is half the CPUs, 2 to 8 |
+| `SUBLEVELS_DC_PROXY_HASH_THREADS` | `0` | threads in each of the three hashing pools: resume checks, stored files' TTH checks, and share builds (FU4a); `0` is half the CPUs, 2 to 8. So the hub hashes on up to three times this many threads in all (24 at most with `0`) |
 | `SUBLEVELS_DC_PROXY_PARTIALS_MAX` | `68719476736` (64 GiB) | bytes every account's unfinished downloads may hold on the hub's disk together (FILES §2.5); a download that would pass it waits; `0` is no cap |
 | `SUBLEVELS_DC_PROXY_LIST_ENTRIES` | `300000` | entries (files and folders) every account's browsed file lists may hold in memory together (FU3a, about 200 bytes each, so about 60 MB); past it the least recently used list goes; one list larger than it can't be browsed on this hub. Read at start. Each fetch under way takes up to 64 MiB of list, plus its parse (up to this many entries), on top of the lists kept: one fetch at a time an account |
 

@@ -376,15 +376,17 @@ assert a["before"] == "" and a["after"] == ka and a["own"] == a["id"] != "", a  
 assert a["path"] == f"sublevels.files.{ka}.search" and a["other"] == "/", a
 assert a["browse"] in ("ready", "failed"), a  # FU3a: its list's state, pushed to it alone
 assert a["push"] == f"sublevels.files.{ka}.browse", a  # where files.list says, read from there
+assert (a["share_push"], a["uploads_push"]) == (f"sublevels.files.{ka}.share", f"sublevels.files.{ka}.uploads"), a  # FU4a
 assert b["before"] == "" and b["other"] == "/", b  # nothing of filesa's, which is there (a2)
 assert b["after"] == kb and b["own"] == b["id"] != "", b  # only its own, once it searches
 assert b["browse"] in ("ready", "failed"), b
 assert b["push"] == f"sublevels.files.{kb}.browse", b
+assert (b["share_push"], b["uploads_push"]) == (f"sublevels.files.{kb}.share", f"sublevels.files.{kb}.uploads"), b
 assert g["before"] == g["after"] == "" and g["other"] == "/", g  # a guest: no sublevels.files
 assert a2["before"] == ka and a2["own"] == a["id"], a2  # filesa's own, from the bootstrap
 PY
   then
-    pass "FU2c and FU3a over the real relay: each account's pushed results and list state reach its own connections alone, none a guest's"
+    pass "FU2c, FU3a and FU4a over the real relay: each account's pushed results, list state and share and uploads paths are its own alone, none a guest's"
   else
     fail "FU2c's read scope over the real relay"; printf 'A %s\nB %s\nG %s\nA2 %s\n' "$fa" "$fb" "$fg" "$fa2"
     tail -5 "$work"/fs-*.txt; grep "dc proxy\|identity:" "$work/hub.log" | tail -5

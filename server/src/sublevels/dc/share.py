@@ -92,6 +92,7 @@ class ShareIndex:
     entries: list[Entry] = field(default_factory=list)
     skipped: dict[str, int] = field(default_factory=dict)  # why -> how many left out
     hashed: int = 0  # files hashed this time (not from the cache)
+    root_skipped: dict[str, dict[str, int]] = field(default_factory=dict)  # root -> why -> n
 
     def __post_init__(self):
         self.by_tth = {e.tth: e for e in self.entries}
@@ -234,8 +235,24 @@ class ShareIndex:
     def size(self) -> int:
         return sum(e.size for e in self.entries)
 
-    def skip(self, why: str) -> None:
+    def skip(self, why: str, root: str = "") -> None:
         self.skipped[why] = self.skipped.get(why, 0) + 1
+        if root:
+            r = self.root_skipped.setdefault(root, {})
+            r[why] = r.get(why, 0) + 1
+
+    def per_root(self, roots) -> dict[str, dict]:
+        """Each of ROOTS' (share.Root) files, bytes and files left out, by its name (FU4a): an
+        entry's first path component is its root's name, which is unique, case aside."""
+        out = {r.name: {"files": 0, "size": 0, "skipped": dict(self.root_skipped.get(r.name, {}))}
+               for r in roots}
+        by = {r.name.casefold(): r.name for r in roots}
+        for e in self.entries:
+            name = by.get(e.path.split("/", 1)[0].casefold())
+            if name is not None:
+                out[name]["files"] += 1
+                out[name]["size"] += e.size
+        return out
 
 
 def _attr(v: str) -> str:
@@ -283,9 +300,14 @@ def place(root: Root, name: str, metadata) -> list[str] | None:
 
 
 async def _hash(files, f: dict, block_for=T.block_size_for) -> T.Tree:
+    """F's tree, hashed on the SHARING pool (download.py, FU4a): bounded, and apart from the
+    default executor's other work."""
+    from . import download as D
+
+    loop = asyncio.get_running_loop()
     path = files.local_path(f["storage_key"])
     if path is not None:
-        return await asyncio.to_thread(T.hash_file, path)
+        return await loop.run_in_executor(D.SHARING, T.hash_file, path)
     if f["size"] > MAX_WHOLE:
         raise ValueError(f"over {MAX_WHOLE} bytes on a backend read whole")
     data = await files.read_all(f["storage_key"])
@@ -295,7 +317,7 @@ async def _hash(files, f: dict, block_for=T.block_size_for) -> T.Tree:
         t.update(data)
         t.done()
         return t
-    return await asyncio.to_thread(go)
+    return await loop.run_in_executor(D.SHARING, go)
 
 
 async def _cached(db, user_id: int) -> dict[int, tuple[str, int, str, bool]]:
@@ -345,22 +367,43 @@ def _remember(db, user_id: int, f: dict, tth: str, leaves: bytes, clock) -> None
     db.op(put)
 
 
-async def build(files, user_id: int, roots: list[Root], *, db=None,
-                clock=time.time) -> ShareIndex:
+async def build(files, user_id: int, roots: list[Root], *, db=None, clock=time.time,
+                progress=None, now=time.monotonic) -> ShareIndex:
     """The share index of USER_ID's files under ROOTS (FILES, a ``storage.SharedFiles``), its
-    TTHs from the cache in DB, or hashed now (and cached)."""
+    TTHs from the cache in DB, or hashed now (and cached). PROGRESS (FU4a), when given, is told
+    ``{total, done, hashed, root, current}`` as it goes: at the start, at most once a second of
+    NOW, and at the end. ``current`` is the file's path in the share: the account's own, for its
+    own view only (never logged)."""
     idx = ShareIndex()
     got = await files.tagged(user_id, [r.tag for r in roots])
+    state = {"total": sum(1 for r in roots for f in got if r.tag in f["tags"]), "done": 0,
+             "hashed": 0, "root": "", "current": ""}
+    told = [-1e18]
+
+    def tell(force: bool = False) -> None:
+        if progress is None:
+            return
+        t = now()
+        if force or t - told[0] >= 1.0:
+            told[0] = t
+            progress(dict(state))
+    tell(True)
     cache = await _cached(db, user_id)
     fresh: dict[int, tuple[str, bytes]] = {}  # file id -> (tth, leaves) hashed in this build
     entries: list[Entry] = []
     taken: dict[str, set[str]] = {}  # directory (casefolded) -> names in it (casefolded)
     for root in roots:
+        state["root"] = root.name
         for f in sorted((f for f in got if root.tag in f["tags"]), key=lambda f: f["file_id"]):
+            state["done"] += 1
+            state["hashed"] = idx.hashed
             comps = place(root, f["name"], f["metadata"])
             if comps is None:
-                idx.skip("name")
+                idx.skip("name", root.name)
+                tell()
                 continue
+            state["current"] = "/".join(comps)
+            tell()
             c = cache.get(f["file_id"])
             leaves = None
             if f["file_id"] in fresh:  # tagged into another root too: hashed once a build
@@ -374,7 +417,7 @@ async def build(files, user_id: int, roots: list[Root], *, db=None,
                 except Exception as e:  # noqa: BLE001 - left out, and logged
                     log.info("dc share: file %d of user %d not hashed: %s", f["file_id"],
                              user_id, e)
-                    idx.skip("unreadable")
+                    idx.skip("unreadable", root.name)
                     continue
                 tth = T.base32(tree.root)
                 leaves = b"".join(tree.leaves)
@@ -388,4 +431,6 @@ async def build(files, user_id: int, roots: list[Root], *, db=None,
             entries.append(Entry(f["file_id"], "/".join(comps[:-1] + [leaf]), f["size"], tth,
                                  f["storage_key"], leaves if db is None else None,
                                  f["sha256"]))
-    return ShareIndex(entries, idx.skipped, idx.hashed)
+    state.update(hashed=idx.hashed, root="", current="")
+    tell(True)
+    return ShareIndex(entries, idx.skipped, idx.hashed, idx.root_skipped)

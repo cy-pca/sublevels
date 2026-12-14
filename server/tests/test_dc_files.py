@@ -224,7 +224,7 @@ def test_the_share_roots_call():
         m.store = object()
         built = []
 
-        async def fake_build(files, user_id, roots, db=None):
+        async def fake_build(files, user_id, roots, db=None, **kw):  # kw: FU4a's progress, now
             built.append((user_id, [r.tag for r in roots]))
             return _index()
 
@@ -234,8 +234,9 @@ def test_the_share_roots_call():
             assert F.share(w.hub, JOE) == {"ok": True, "roots": [], "files": 0, "size": 0,
                                            "skipped": {}, "building": False}
             got = F.share(w.hub, JOE, "set", [{"tag": "Music", "name": "My Music"}, "photos"])
-            assert got["ok"] and got["roots"] == [{"tag": "music", "name": "My Music"},
-                                                  {"tag": "photos", "name": "photos"}]
+            assert got["ok"] and [(r["tag"], r["name"]) for r in got["roots"]] == [
+                ("music", "My Music"), ("photos", "photos")]
+            assert {r["state"] for r in got["roots"]} == {"indexing"}  # FU4a: being built
             p = m.get("joe")
             await p.building
             assert built == [(42, ["music", "photos"])]

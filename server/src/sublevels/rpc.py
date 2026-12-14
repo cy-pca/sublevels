@@ -42,7 +42,7 @@ ACCOUNTS = ("sublevels.accounts", "sublevels.account_add", "sublevels.account_re
 # download queue into the caller's TX.WTF storage. Signed-in accounts only (Q4).
 FILES = ("sublevels.files.search", "sublevels.files.results", "sublevels.files.queue",
          "sublevels.files.share", "sublevels.files.settings", "sublevels.files.list",
-         "sublevels.files.list_find")
+         "sublevels.files.list_find", "sublevels.files.uploads")
 # Who has been here, and from where (D13), for ops as well as admins (Joe, 2026-11-30).
 PEOPLE = ("sublevels.people", "sublevels.person", "sublevels.geo", "sublevels.console_people",
           "sublevels.console_person", "sublevels.console_geo", "sublevels.series",
@@ -444,9 +444,11 @@ def register(service: Service) -> list[str]:
     @export(name=FILES[3], clients=True, timeout=10)
     @with_link
     async def files_share(ctx, op="get", roots=None):
-        """The caller's share roots (TX.WTF tags; nothing is shared until it names one): get, or
-        set [{tag, name}, …]."""
+        """The caller's share roots (TX.WTF tags; nothing is shared until it names one): get,
+        set [{tag, name}, …], refresh (FU4a), or tags (its own file tags, FU4a)."""
         from .dc import files
+        if str(op or "") == "tags":  # the caller's own file tags, read from its TX.WTF database
+            return await files.share_tags(service.hub, await acting(service, ctx))
         return files.share(service.hub, await acting(service, ctx), str(op or "get"), roots)
 
     @export(name=FILES[4], clients=True, timeout=10)
@@ -474,6 +476,13 @@ def register(service: Service) -> list[str]:
         from .dc import files
         return await files.browse_find(service.hub, await acting(service, ctx), user, query,
                                        offset, limit)
+
+    @export(name=FILES[7], clients=True, timeout=10)
+    @with_link
+    async def files_uploads(ctx):
+        """The caller's uploads: under way, the last finished, its slots (FU4a)."""
+        from .dc import files
+        return files.uploads(service.hub, await acting(service, ctx))
 
     @op("sublevels.register_lists")
     async def register_lists(ctx):
