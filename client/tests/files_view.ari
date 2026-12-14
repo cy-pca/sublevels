@@ -167,7 +167,13 @@ functions: |
     (if (= (state-get "fv.br_fetch") "1")
       (begin (state-set "fv.br_fetch" "")
              (return (dict "ok" #t "user" (nth args 0) "state" "fetching" "bytes" 2048 "error" ""
-                           "dirs" (list) "files" (list) "total" 0 "more" #f))) #f)
+                           "dirs" (list) "files" (list) "total" 0 "more" #f
+                           "push" (sl-files-text (state-get "fv.br_push"))))) #f)
+    (if (= (state-get "fv.br_still") "1")  ; still fetching, as long as this is set
+      (return (dict "ok" #t "user" (nth args 0) "state" "fetching" "bytes" 2048 "error" ""
+                    "dirs" (list) "files" (list) "total" 0 "more" #f
+                    "push" (sl-files-text (state-get "fv.br_push"))))
+      #f)
     (if (= name "sublevels.files.list_find")
       (return (dict "ok" #t "state" "ready" "total" 2 "more" #f "capped" #f
                     "files" (list (dict "path" (list "Music") "name" "single song.mp3" "size" 50 "tth" (fv-tth 3))
@@ -899,4 +905,33 @@ tests:
     (fv-act "tick")
     (assert (= (state-get "files.br.user") "carol") (state-get "files.br.user"))
     (assert (= (sl-files-text (state-get "files.browse_ask")) ""))
+  fu3b_the_pushed_state_says_when_to_ask_again: |
+    ; where the hub pushes the list's state (files.list's push), the tick reads it there and
+    ; asks again once it is ready; with no push, every second
+    (fv-wait "fv.done" "1")
+    (state-set "fv.br_fail" "")
+    (state-set "fv.br_push" "sublevels.files.u42.browse")
+    (state-set-tree "sublevels.files.u42.browse" (dict "user" "alice" "state" "fetching" "bytes" "4096" "error" "" "at" "1"))
+    (state-set "fv.br_still" "1")
+    (fv-act "browse|alice")
+    (assert (= (state-get "files.br.push") "sublevels.files.u42.browse") (state-get "files.br.push"))
+    (state-set "fv.n.list" "0")
+    (fv-act "tick")
+    (assert (= (sl-files-text (state-get "fv.n.list")) "0") "no call while the pushed state says fetching")
+    (assert (= (state-get "files.br.status") "Getting alice's file list… 4.0 KiB") (state-get "files.br.status"))
+    (state-set "fv.br_still" "")
+    (state-set "sublevels.files.u42.browse.state" "ready")
+    (fv-act "tick")
+    (assert (= (state-get "fv.n.list") "1") (state-get "fv.n.list"))
+    (assert (= (state-get "files.br.state") "ready"))
+    ; another user's pushed state doesn't count; with no push, the 1 s poll asks
+    (state-set "fv.br_push" "")
+    (state-set "fv.br_still" "1")
+    (fv-act "browse|bob")
+    (assert (= (sl-files-text (state-get "files.br.push")) ""))
+    (state-set "fv.n.list" "0")
+    (state-set "files.br.next" "0")
+    (fv-act "tick")
+    (assert (= (state-get "fv.n.list") "1") "asked: no push")
+    (state-set "fv.br_still" "")
 

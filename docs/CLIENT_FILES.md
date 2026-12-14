@@ -183,7 +183,9 @@ Rules for all of them:
      - **Opened from** the search results' "Browse this user's files" (the first who has it),
        the Users tab's "Browse files" (row menu and picked pane, for a user whose share isn't
        0), and "Browse my share" (Share, and the empty Browse tab).
-     - **Polling:** while the hub fetches a list, the tick asks `files.list` every second.
+     - **While the hub fetches a list:** the tick reads its state where `files.list` says the hub
+       pushes it (`push`, the account's own subtree), and asks again once it is ready or failed
+       (every 5 s even so); with no `push` (a relay that doesn't scope reads), every second.
 4. **FU4: the share manager in depth** (hub and TX.WTF).
    - Hashing progress (done, total, current file), per-root counts, an uploads view.
    - A TX.WTF route listing a user's file tags (not filed yet; there is none today).

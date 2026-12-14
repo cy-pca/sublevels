@@ -375,9 +375,11 @@ a, b, g, a2 = (json.loads(x.rstrip('"')) for x in sys.argv[3:7])
 assert a["before"] == "" and a["after"] == ka and a["own"] == a["id"] != "", a  # its own, pushed
 assert a["path"] == f"sublevels.files.{ka}.search" and a["other"] == "/", a
 assert a["browse"] in ("ready", "failed"), a  # FU3a: its list's state, pushed to it alone
+assert a["push"] == f"sublevels.files.{ka}.browse", a  # where files.list says, read from there
 assert b["before"] == "" and b["other"] == "/", b  # nothing of filesa's, which is there (a2)
 assert b["after"] == kb and b["own"] == b["id"] != "", b  # only its own, once it searches
 assert b["browse"] in ("ready", "failed"), b
+assert b["push"] == f"sublevels.files.{kb}.browse", b
 assert g["before"] == g["after"] == "" and g["other"] == "/", g  # a guest: no sublevels.files
 assert a2["before"] == ka and a2["own"] == a["id"], a2  # filesa's own, from the bootstrap
 PY
