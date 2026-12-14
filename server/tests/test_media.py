@@ -786,6 +786,53 @@ def test_redirects_are_followed_three_times_each_checked():
     run(go())
 
 
+def test_the_hubs_own_fetch_is_checked_as_a_tickets_and_whole_to_its_cap():
+    """MediaRelay.fetch_whole, as the hub copies its logo (txwtf_site): no account or ticket, the
+    relay on or off; the link, its addresses and its redirects checked as a ticket's are; what
+    the first bytes say; the whole reply, at most the cap."""
+    from sublevels.media import MediaError
+
+    async def go():
+        async with Rig(on=False) as rig:  # the page's relay off: the hub's own fetch still goes
+            rig.up.route("pics.example", "/logo.png", static(PNG, "text/html"))  # 2056 bytes
+            rig.up.route("pics.example", "/r", redirect("http://cdn.example/logo.png"))
+            rig.up.route("cdn.example", "/logo.png", static(PNG))
+            rig.up.route("pics.example", "/page", static(HTML, "image/png"))
+            rig.up.route("pics.example", "/endless.png", chunked(PNG[:600], b"\0" * 600,
+                                                                 b"\0" * 600))
+            rig.up.route("pics.example", "/gone.png", lambda req: _answer(404))
+            rig.up.route("pics.example", "/to-private", redirect("http://10.0.0.1/x.png"))
+            # the type is the bytes', not the server's Content-Type
+            assert await rig.relay.fetch_whole("http://pics.example/logo.png", 4096) == \
+                ("png", PNG)
+            assert await rig.relay.fetch_whole("http://pics.example/r", 4096) == ("png", PNG)
+            for url, cap, status in (("http://pics.example/logo.png", 2000, 413),  # its length
+                                     ("http://pics.example/endless.png", 1500, 413),  # chunked
+                                     ("http://pics.example/page", 4096, 415),
+                                     ("http://pics.example/gone.png", 4096, 502)):
+                with pytest.raises(MediaError) as e:
+                    await rig.relay.fetch_whole(url, cap)
+                assert e.value.status == status, url
+            assert (await rig.relay.fetch_whole("http://pics.example/endless.png", 1800))[0] == \
+                "png"
+            # a caller's kinds: none of these
+            with pytest.raises(MediaError) as e:
+                await rig.relay.fetch_whole("http://pics.example/logo.png", 4096, lambda b: None)
+            assert e.value.status == 415
+            for url in ("http://127.0.0.1/x.png", "http://pics.example/to-private",
+                        "http://pics.example:8080/logo.png", "file:///etc/passwd"):
+                with pytest.raises(Refused):
+                    await rig.relay.fetch_whole(url, 4096)
+            assert {a for a, _ in rig.connector.calls} <= {"93.184.215.14", "151.101.1.140"}
+            assert not rig.relay.accounts and rig.relay.counts["fetches"] == 0  # no account's
+            assert all("authorization" not in h and "cookie" not in h for _, _, h in rig.up.seen)
+    run(go())
+
+
+async def _answer(status, body=b""):
+    return status, [], body
+
+
 def test_a_site_that_fails_is_502_and_a_slow_one_504():
     async def go():
         async with Rig() as rig:

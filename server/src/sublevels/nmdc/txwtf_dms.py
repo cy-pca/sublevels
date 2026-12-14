@@ -22,12 +22,14 @@ it acts with it here as that user, through TX.WTF's own HTTP API:
   relay client's name), else their TX.WTF username. New is by id, never by time: TX.WTF's DM ids
   increase (one table for every conversation), so each conversation keeps the highest id handed
   on or seen (``marks``), and ``last_message_at`` only says that something changed (its text
-  isn't ordered: a time with no fraction, or with "+00:00", sorts before one with). The first
-  look, at the login (``opened``), takes the conversations as they are: its ``floor`` is the
-  newest DM id then (one message read, of the most recent plain conversation, which TX.WTF lists
-  first), and every conversation, one it didn't list (beyond the first 50) included, starts
-  from it. What came while the user was away is in the app, and what comes after the login
-  reaches them.
+  isn't ordered: a time with no fraction, or with "+00:00", sorts before one with). Messages
+  are read and sent by id too: TX.WTF gives a page of the newest by ``created_at``, the oldest
+  first, and its ``created_at`` is the database's now(), whole seconds on SQLite and MySQL, so
+  messages in one second come in no order (``_pages``). The first look, at the login
+  (``opened``), takes the conversations as they are: its ``floor`` is the newest DM id then (the
+  highest in a page of the most recent plain conversation, which TX.WTF lists first), and every
+  conversation, one it didn't list (beyond the first 50) included, starts from it. What came
+  while the user was away is in the app, and what comes after the login reaches them.
 - **When to look (DM3b).** Each login holds an event socket (``/ws/events``, its channel
   ``notifications.user.<id>``, a single-use ``POST /ws/ticket`` per connect), where TX.WTF
   notifies every new DM to its recipient. A DM's notification is a look now, and again after
@@ -42,6 +44,13 @@ it acts with it here as that user, through TX.WTF's own HTTP API:
   doubling to ``BACKOFF_MAX``) waits, as does one closed within ``UP_MIN`` seconds of opening (a
   flapping socket). A close for the session's end (4001) stops the socket: the accounts'
   re-check closes the login.
+- **What came while away (DM3b), for logins only.** The first look PMs each conversation's
+  unread count, from TX.WTF's own ``unread_count`` (with ``last_read_at``, 0.7.3 on), and ``+dms``
+  replays the unread messages from before it as ``$To:``: the last ``REPLAY_PER`` of each
+  conversation, ``REPLAY_ALL`` in all, under the PM rate, locked and encrypted ones only
+  counted. A conversation is marked read only when every unread message in it came here (then,
+  or as it came). A TX.WTF without those fields (0.7.2): no counts, and ``+dms`` says it needs a
+  newer one. A guest's session starts empty.
 - **Whose address.** Every call for a login (its DM calls, its ticket, its socket's handshake)
   carries the login's own address in ``X-Forwarded-For``, as its login did: TX.WTF trusts it
   from loopback and private addresses and charges each login's requests to its own address, not
@@ -88,6 +97,9 @@ STAGGER = 0.5  # seconds between two logins' socket connects
 BACKOFF_MAX = 60.0  # the longest wait before a socket connects again
 UP_MIN = 10.0  # seconds a socket stays open to count as having been up (else it backs off)
 PAGE, PAGES = 50, 4  # a conversation's new messages read 50 at a time, at most 200 a look
+REPLAY_PER, REPLAY_ALL = 5, 50  # +dms: the last 5 unread of each conversation, 50 in all
+AWAY_LIST = 10  # conversations named in the login's "while you were away"
+READ_WAIT = 10.0  # +dms: a read refused with a 429 is tried once more, after at most this
 KEEP = 4096  # posted message ids kept, and names known
 SHOWN = 256  # names a login was shown in a From:, kept per login
 TIMEOUT = 5.0
@@ -155,6 +167,7 @@ class TxwtfDms:
         self.waking: dict[int, set[str]] = {}
         # session key -> the newest DM id when its first look ran: older is what came while away
         self.floor: dict[str, int] = {}
+        self.replaying: set[int] = set()  # sessions (by id) whose +dms is under way
         # session key -> conversation id -> the highest DM id handed on or seen in it
         self.marks: dict[str, dict[str, int]] = {}
         self.posted: OrderedDict[str, None] = OrderedDict()  # message ids the hub posted
@@ -174,9 +187,15 @@ class TxwtfDms:
 
     @staticmethod
     def grant(s):
-        """``s``'s TX.WTF session (a Grant), or None."""
-        g = getattr(s, "grant", None)
+        """``s``'s TX.WTF session: a login's (a Grant), else an NMDC guest's TX.WTF guest's
+        (txwtf_guests.GuestGrant, DM3b); None for none."""
+        g = getattr(s, "grant", None) or getattr(s, "txwtf_guest", None)
         return g if g is not None and getattr(g, "token", "") and getattr(g, "user_id", "") else None
+
+    @staticmethod
+    def is_guest(s) -> bool:
+        """Whether ``s``'s TX.WTF session is an NMDC guest's (txwtf_guests), not a login's."""
+        return getattr(s, "grant", None) is None and getattr(s, "txwtf_guest", None) is not None
 
     @staticmethod
     def _headers(s, g) -> dict:
@@ -194,8 +213,9 @@ class TxwtfDms:
 
     def account_of(self, k: str, s=None) -> str:
         """The TX.WTF user id behind nick key ``k``: for ``s``, the one a From: it was shown by
-        that name came from, first; else as the hub knows it, an NMDC login's, a relay client's
-        (its row's account), a DC proxy's; "" for none."""
+        that name came from, first; else as the hub knows it, an NMDC login's, an NMDC guest's
+        TX.WTF guest's (DM3b), a relay client's (its row's account), a DC proxy's; "" for
+        none."""
         if s is not None:
             uid = self.shown.get(s.key, {}).get(k)
             if uid:
@@ -211,7 +231,7 @@ class TxwtfDms:
 
     def name_for(self, uid: str) -> str:
         """The name a TX.WTF user's message comes from on NMDC: the nick the hub lists them by
-        (an NMDC login's, a relay client's), else their TX.WTF username."""
+        (an NMDC login's, an NMDC guest's, a relay client's), else their TX.WTF username."""
         for u in self.hub.users.values():
             g = self.grant(u)
             if g is not None and g.user_id == uid:
@@ -241,6 +261,9 @@ class TxwtfDms:
         if g is None:
             return False
         uid = self.account_of(k, s)
+        u = self.hub.users.get(k)
+        if uid and self.is_guest(s) and u is not None and self.is_guest(u):
+            return False  # two NMDC guests: neither has an app to read it in, NMDC's (DM3b)
         if uid:
             return uid != g.user_id
         if k in self.hub.users or k in self.hub.participants:
@@ -309,6 +332,11 @@ class TxwtfDms:
         """A 401 for ``s``'s post: its session, asked again as the accounts' re-check asks
         (``GET /user/``). One that ended closes the login the same way (txwtf_accounts.end)."""
         self.hub.counters.drop("pm_txwtf_session")
+        guests = getattr(self.hub, "txwtf_guests", None)
+        if self.is_guest(s) and guests is not None:  # a guest's session: signed in again (DM3b)
+            self.hub.bot_pm(s, f"Message to {target} not sent: try again in a moment.")
+            guests.renew(s)
+            return
         check = getattr(self.accounts, "still_valid", None)
         valid = await check(g, getattr(s, "ip", "")) if check is not None else None
         if valid:  # the session holds: TX.WTF refused this one
@@ -401,6 +429,7 @@ class TxwtfDms:
             d.pop(s.key, None)
         for d in (self.failing, self.looked_at, self.look_locks, self.waking):
             d.pop(s.id, None)
+        self.replaying.discard(s.id)
         self.live.discard(s.id)
         t = self.sockets.pop(s.id, None)
         if t is not None:
@@ -574,6 +603,8 @@ class TxwtfDms:
                     self.floor[s.key], self.marks[s.key] = floor, {}
                     log.info("txwtf dms: %s's conversations taken as they are (%d)", s.nick,
                              len(convs))  # a line for each login: app.sh waits for it
+                    if not self.is_guest(s):  # a guest's start each session: nothing came
+                        await self._away(c, h, s, g, convs)
                     return 0
                 marks = self.marks.setdefault(s.key, {})
                 for conv in convs:
@@ -595,13 +626,16 @@ class TxwtfDms:
 
     async def _newest(self, c, h, s, convs: list) -> int | None:
         """The newest DM id among ``convs`` (as TX.WTF lists them, the most recent first): the
-        first plain one's newest message's, 0 for none; None when it couldn't be read."""
+        highest id in a page of the first plain one's newest messages, 0 for none; None when it
+        couldn't be read. A page, not one: TX.WTF picks a page by ``created_at``, which is the
+        database's now() (whole seconds on SQLite and MySQL), so messages in one second tie and
+        ``limit=1`` may get an older one of them."""
         first = next((cv for cv in convs
                       if not cv.get("is_encrypted") and cv.get("last_message_at")), None)
         if first is None:
             return 0
         r = await c.get(f"{self.accounts.base}/social/dm/conversations/{first['id']}/messages",
-                        headers=h, params={"limit": "1"})
+                        headers=h, params={"limit": str(PAGE)})
         self._answer(s, f"conversation {first['id']}", r.status_code)
         if r.status_code != 200:
             return None
@@ -633,25 +667,12 @@ class TxwtfDms:
                 self.hub.bot_pm(s, f"{who} wrote to you, end-to-end encrypted: read it in the app.")
                 return 1, mark
             return 0, mark
-        msgs: list = []  # newest first, as TX.WTF lists them, PAGE at a time back to `mark`
-        params = {"limit": str(PAGE)}
-        for _ in range(PAGES):
-            r = await c.get(f"{base}/social/dm/conversations/{cid}/messages", headers=h,
-                            params=params)
-            self._answer(s, f"conversation {cid}", r.status_code)
-            if r.status_code != 200:
-                return None
-            page = _json(r) if isinstance(_json(r), list) else []
-            msgs.extend(page)
-            if len(page) < PAGE or any(_int(m.get("id")) <= mark for m in page) \
-                    or not page[-1].get("id"):
-                break
-            params = {"limit": str(PAGE), "before_id": str(page[-1]["id"])}
-        if cid in self.inflight:
+        msgs = await self._pages(c, h, s, cid, mark)
+        if msgs is None or cid in self.inflight:
             return None
         new = []
         top = max((_int(m.get("id")) for m in msgs), default=0)
-        for m in reversed(msgs):
+        for m in msgs:
             mid, sid = str(m.get("id") or ""), str(m.get("sender_id") or "")
             if _int(mid) <= mark or sid == g.user_id or mid in self.posted:
                 continue
@@ -665,6 +686,30 @@ class TxwtfDms:
             self.hub.send(s, f"$To: {s.nick} From: {who} $<{who}> {escape(text)}|")
             self.hub.counters.add("pm_from_txwtf")
         return len(new), top
+
+    async def _pages(self, c, h, s, cid: str, mark: int, pages: int = PAGES) -> list | None:
+        """Conversation ``cid``'s newest messages, ``PAGE`` at a time back to DM id ``mark`` (at
+        most ``pages`` pages), the oldest first by id; None when they couldn't be read. TX.WTF
+        gives a page of the newest by ``created_at``, the oldest of them first, and ties within a
+        second come in no order, so the hub goes by id, which increases: each page goes back
+        from the lowest id it has, and nothing is taken twice."""
+        got: dict[int, dict] = {}
+        params = {"limit": str(PAGE)}
+        for _ in range(pages):
+            r = await c.get(f"{self.accounts.base}/social/dm/conversations/{cid}/messages",
+                            headers=h, params=params)
+            self._answer(s, f"conversation {cid}", r.status_code)
+            if r.status_code != 200:
+                return None
+            page = [m for m in (_json(r) if isinstance(_json(r), list) else [])
+                    if _int(m.get("id")) > 0]
+            for m in page:
+                got.setdefault(_int(m["id"]), m)
+            low = min((_int(m["id"]) for m in page), default=0)
+            if len(page) < PAGE or low <= mark:
+                break
+            params = {"limit": str(PAGE), "before_id": str(low)}
+        return [got[k] for k in sorted(got)]
 
     def _answer(self, s, what: str, status: int) -> None:
         """A look's answer from TX.WTF: one that isn't a 200 is logged when it changes for ``s``
@@ -680,6 +725,153 @@ class TxwtfDms:
         if uid and self._current(s):
             self._keep(self.shown.setdefault(s.key, OrderedDict()), nick_key(who), uid,
                        limit=SHOWN)
+
+    # -- what came while away, and +dms (DM3b) -----------------------------------------------------
+
+    async def _peer(self, c, h, s, g, conv: dict) -> tuple[str, str]:
+        """(the name, the TX.WTF user id) of the other one in 1:1 ``conv``, as ``s`` is shown
+        them (a reply to the name goes to them)."""
+        uid = next((str(conv.get(k)) for k in ("participant_1_id", "participant_2_id")
+                    if conv.get(k) is not None and str(conv.get(k)) != g.user_id), "")
+        who = await self._who(c, h, str(conv["id"]), uid) if uid else "someone"
+        self._show(s, who, uid)
+        return who, uid
+
+    async def _away(self, c, h, s, g, convs: list) -> None:
+        """What came while ``s``'s user was away (a login's, at its first look): one bot PM of
+        each conversation's unread count, from TX.WTF's own ``unread_count``. A TX.WTF without
+        it (0.7.2) says nothing: a guess would count what they read in the app."""
+        unread = [cv for cv in convs if _int(cv.get("unread_count")) > 0]
+        if not unread:
+            return
+        parts = []
+        for cv in unread[:AWAY_LIST]:
+            who, _ = await self._peer(c, h, s, g, cv)
+            n = _int(cv.get("unread_count"))
+            parts.append(f"{who} ({n}{', end-to-end encrypted' if cv.get('is_encrypted') else ''})")
+        more = len(unread) - AWAY_LIST
+        if not self._current(s):
+            return
+        self.hub.bot_pm(s, "While you were away: " + ", ".join(parts)
+                        + (f", and {more} more conversations" if more > 0 else "")
+                        + f". Type +dms to have them here (the last {REPLAY_PER} of each, "
+                          f"{REPLAY_ALL} in all), or read them in the app.")
+
+    def dms_command(self, s) -> list[str]:
+        """+dms, for a TX.WTF login: its unread private messages, as ``$To:`` from whoever wrote
+        them, the last ``REPLAY_PER`` of each conversation and ``REPLAY_ALL`` in all, under the
+        hub's PM rate (``_replay``). The bot's lines now, if any."""
+        if getattr(s, "grant", None) is None or self.grant(s) is None:
+            return ["+dms is for TX.WTF accounts: log in with your TX.WTF password to have your "
+                    "unread private messages here."]
+        if not s.pm_rate.allow(self.hub.clock()):
+            self.hub.counters.drop("pm_rate")
+            return ["Message not sent: you are sending too fast."]
+        if s.id in self.replaying:
+            return ["Your unread messages are on their way."]
+        self.replaying.add(s.id)
+        if self._spawn(self._replay(s)) is None:
+            self.replaying.discard(s.id)
+        return []
+
+    async def _replay(self, s) -> None:
+        """+dms's replay. TX.WTF's ``unread_count`` says how many of a conversation's newest
+        messages from others are unread. Those from before the first look (DM id at or below
+        ``floor``) are replayed; later ones were handed on as they came (``marks``), or will
+        be at the next look. A conversation is marked read (``POST .../read``) only when every
+        unread message in it was sent here, now or then; locked and encrypted ones never are."""
+        try:
+            g = self.grant(s)
+            if g is None or not self._current(s):
+                return
+            base, h = self.accounts.base, self._headers(s, g)
+            async with self._client() as c:
+                r = await c.get(f"{base}/social/dm/conversations", headers=h,
+                                params={"limit": "50", "offset": "0"})
+                if r.status_code != 200:
+                    self.hub.bot_pm(s, "Your unread messages couldn't be read just now: try again "
+                                       "in a moment.")
+                    return
+                convs = [cv for cv in (_json(r) if isinstance(_json(r), list) else [])
+                         if cv.get("id") and not cv.get("is_group")]
+                if convs and not any("unread_count" in cv for cv in convs):
+                    self.hub.bot_pm(s, f"+dms needs a newer TX.WTF on {self._site()}.")
+                    return
+                unread = [cv for cv in convs if _int(cv.get("unread_count")) > 0]
+                if not unread:
+                    self.hub.bot_pm(s, "No unread private messages.")
+                    return
+                if s.key not in self.floor:  # no first look yet: what's from before is unknown
+                    self.hub.bot_pm(s, "Your private messages from TX.WTF aren't read yet: try "
+                                       "+dms again in a moment.")
+                    return
+                floor = self.floor[s.key]
+                marks = self.marks.get(s.key, {})
+                budget, out, notes, done = REPLAY_ALL, [], [], []
+                for cv in unread:
+                    cid, n = str(cv["id"]), _int(cv.get("unread_count"))
+                    who, _ = await self._peer(c, h, s, g, cv)
+                    if cv.get("is_encrypted"):
+                        notes.append(f"{who}: {n}, end-to-end encrypted: read them in the app")
+                        continue
+                    if budget <= 0:
+                        notes.append(f"{who}: {n}, in the app ({REPLAY_ALL} came here already)")
+                        continue
+                    msgs = await self._pages(c, h, s, cid, 0, pages=1)
+                    if msgs is None:
+                        notes.append(f"{who}: {n}, which couldn't be read just now")
+                        continue
+                    # by id, the oldest first: the newest n from others are the unread ones
+                    others = [m for m in msgs if str(m.get("sender_id") or "") != g.user_id]
+                    theirs = others[len(others) - min(n, len(others)):]
+                    mark = marks.get(cid, floor)
+                    handed = [m for m in theirs if floor < _int(m.get("id")) <= mark]
+                    older = [m for m in theirs if _int(m.get("id")) <= floor]
+                    k = min(REPLAY_PER, budget, len(older))
+                    take = [m for m in older[len(older) - k:] if not m.get("is_locked")]
+                    for m in take:  # the oldest first
+                        sid = str(m.get("sender_id") or "")
+                        out.append((self.name_for(sid), sid, str(m.get("content") or "")))
+                    budget -= len(take)
+                    if len(theirs) == n and len(handed) + len(take) == n:
+                        done.append((cid, who))  # all of it came here: read
+                    else:
+                        notes.append(f"{who}: the last {len(take)} of {n} here, the rest unread "
+                                     "in the app")
+                if not self._current(s):
+                    return
+                for who, sid, text in out:
+                    self._show(s, who, sid)
+                    self.hub.send(s, f"$To: {s.nick} From: {who} $<{who}> {escape(text)}|")
+                    self.hub.counters.add("pm_from_txwtf")
+                unmarked = [who for cid, who in done if not await self._read(c, h, s, cid)]
+                if not self._current(s):
+                    return
+                notes += [f"{who}: not marked read just now, still unread in the app"
+                          for who in unmarked]
+                lines = [f"{len(out)} unread message{'s' if len(out) != 1 else ''} here"
+                         + (", marked read" if done and not notes else "") + "."] + notes
+                self.hub.bot_pm_lines(s, lines)
+        except Exception as e:  # noqa: BLE001 - TX.WTF away: say so
+            log.info("txwtf dms: a +dms failed: %s", type(e).__name__)
+            if self._current(s):
+                self.hub.bot_pm(s, "Your unread messages couldn't be read just now: try again in "
+                                   "a moment.")
+        finally:
+            self.replaying.discard(s.id)
+
+    async def _read(self, c, h, s, cid: str) -> bool:
+        """+dms's ``POST .../read`` of conversation ``cid``, all of whose unread messages came
+        here. A 429 (TX.WTF's write budget, per address) is tried once more after its
+        ``Retry-After``, at most ``READ_WAIT``. True when TX.WTF took it."""
+        url = f"{self.accounts.base}/social/dm/conversations/{cid}/read"
+        r = await c.post(url, headers=h)
+        if r.status_code == 429 and self._current(s):
+            await self.sleep(min(_retry_after(r) or 1.0, READ_WAIT))
+            if self._current(s):
+                r = await c.post(url, headers=h)
+        self._answer(s, f"conversation {cid}'s read", r.status_code)
+        return r.status_code == 200
 
     async def _who(self, c, h, cid: str, uid: str) -> str:
         if uid not in self.names:

@@ -146,9 +146,45 @@ the prefix. The hub sets `TXWTF_WEB_DIR=<prefix>/share/txwtf-spa/web`; to serve 
   differ, logging `txwtf: site_title was "…", set to the hub's` once per change. So an edit made in
   TX.WTF's own admin page is undone, and the hub's settings are where to change these.
 - **Logos:** TX.WTF prefers an uploaded logo file (`site_logo_file_id`, `site_logo_small_file_id`)
-  over the URL. When the hub sets a URL it clears those two, so the URL shows. An empty
-  `hub_logo_url` or `hub_icon_url` clears the matching TX.WTF setting, so TX.WTF falls back to its
-  own default image. A hub that wants its logo everywhere sets both URLs.
+  over the URL. An empty `hub_logo_url` or `hub_icon_url` clears the matching TX.WTF setting, so
+  TX.WTF falls back to its own default image. A hub that wants its logo everywhere sets both URLs.
+- **A logo on another site is copied to the hub's own origin (0.3.15).**
+  - **Why:** the browser page may reach only the hub's origin (its `app.policy`, §8), so
+    nicotina's sign-in can't show a logo kept elsewhere, such as one on the hub's WordPress site.
+    The media relay (§7b) can't help there: it serves signed-in users only, and the sign-in form
+    has none.
+  - **What:** when `hub_logo_url` or `hub_icon_url` is an http(s) URL on another host than the
+    hub's site (`TXWTF_LOCAL_DOMAIN`, else `SUBLEVELS_PUBLIC_ADDRESS`'s host, §5), the hub fetches
+    it once, and again when the URL changes. It stores the copy as TX.WTF's uploaded logo file.
+    `/social/site-info` then gives it as `logo_file_url` (`logo_small_file_url`), an `/uploads/...`
+    path on the hub's origin that TX.WTF serves without a sign-in. `site_logo` and
+    `site_logo_small` stay the URLs.
+  - **The fetch:**
+    - It follows the media relay's rules for where it may connect: `media_relay_ports`,
+      `media_relay_redirects` and `media_relay_deny`, and never a private address or the hub's own.
+    - It sends no credential, and it runs even with `SUBLEVELS_MEDIA_RELAY=off`.
+    - It takes at most 1 MiB, and only a PNG, JPEG, GIF, WebP or ICO picture. The type is judged
+      by the file's first bytes, not by the server's `Content-Type`.
+  - **The copy** is a public file of TX.WTF's system user with purpose `sublevels-site-logo`, and
+    the setting and the URL in its metadata. It is kept out of TX.WTF's search and media grid. A
+    copy found at start is used again, not fetched again. A replaced one is soft-deleted, as
+    TX.WTF deletes files.
+  - **A new image at the same URL is not fetched again:** the hub copies a URL once. To pick it up:
+    - change the URL, for example by adding `?v=2`;
+    - or delete the hub's copy in TX.WTF. It is the file with purpose `sublevels-site-logo`, and
+      its id is site-info's `logo_file_id` (`logo_small_file_id` for the icon). The next 5-minute
+      pass fetches the image again.
+  - **When the fetch fails,** the last good copy stays. With none, TX.WTF shows the URL. The hub
+    logs `txwtf: could not copy the hub's logo from <host>: …` once, and the next 5-minute pass
+    tries again.
+  - **This inverts the earlier rule for such URLs.** Up to 0.3.14, a URL cleared the uploaded file
+    so that the URL showed. Now, for a URL on another site, the file is the hub's copy of it. A
+    logo on the hub's own host, a relative one, or none still clears the file setting, so the URL
+    or TX.WTF's default shows. Either way, a file set from TX.WTF's admin page gives way to the
+    hub's at the next pass.
+  - **It needs a TX.WTF whose site-info gives file URLs.** TX.WTF 0.7.2's `/social/site-info`
+    gives no `*_file_url` at all (cy-pca/txwtf#87). With 0.7.2, the copy is made and served, but
+    nicotina's sign-in still finds no logo.
 - **How:** in process, through TX.WTF's own settings functions (`txwtf.core.set_site_title`,
   `set_site_description`, `set_site_logo`, `set_site_logo_small`, and the two `*_file_id`
   setters), run as TX.WTF's system principal (a session from `txwtf.core.db.get_session(engine,
@@ -163,7 +199,13 @@ the prefix. The hub sets `TXWTF_WEB_DIR=<prefix>/share/txwtf-spa/web`; to serve 
   - After start, TX.WTF's `GET /site/title`, `/site/description`, `/site/logo` and
     `/site/logo/small` give the hub's values.
   - With no `description`, `!topic` changes `/site/description`.
-  - Changing the logo setting moves `/site/logo` and clears an uploaded logo file.
+  - Changing the logo setting moves `/site/logo`.
+  - A logo on another site, fetched from a stand-in site through the relay's checks:
+    - it is copied once, served from `/uploads/` signed out, and found again after a restart;
+    - the last copy is kept when a later fetch fails, and the next pass retries;
+    - a file over 1 MiB, or one that isn't a picture, is not copied;
+    - a logo on the hub's own host, or a relative one, needs no copy;
+    - a file set through TX.WTF's admin API gives way to the hub's.
   - A title set through TX.WTF's admin API is put back by the next pass (the pass can be run on
     demand in tests).
 
@@ -235,6 +277,19 @@ owns it.
      `--no-txwtf` uses its own accounts: `sublevels accounts add NICK --role admin --generate`
      prints a password once, and `!reg`, `!unreg`, `!setrole` and `+passwd` manage them.
 5. **Optional:** TX.WTF's invite-only mode closes sign-up to people with an invite.
+6. **Optional: NMDC guests' private messages in TX.WTF** (DM3b, docs/CLIENT_DMS.md §2). The hub
+   signs each NMDC guest in as a TX.WTF guest of its own for that session, through a service
+   account that holds TX.WTF's `GuestLoginAsHub`.
+   - Create an account for the hub. Give it `GuestLoginAsHub`: a site admin holds every
+     permission, or use a group that grants just that one.
+   - In the hub's environment, set `SUBLEVELS_TXWTF_HUB_ACCOUNT=<its username>` and
+     `SUBLEVELS_TXWTF_HUB_PASSWORD_FILE=<a file only the hub can read>`, with the password as
+     its first line (`SUBLEVELS_TXWTF_HUB_PASSWORD` works too, but a file keeps it out of the
+     process environment). The password is never logged, nor in the repository.
+   - The hub logs "NMDC guests are TX.WTF guests of their own for each session" at start, and a
+     warning if the account can't log in. Without it, guests' private messages stay NMDC's.
+   - §7b has these settings, the cap on guest sessions (`SUBLEVELS_TXWTF_GUESTS_MAX`), and why
+     the password goes over `https://` or to loopback only.
 
 ## 7. The hub's settings and unit
 
@@ -359,6 +414,17 @@ seek. It is not an open proxy (server/src/sublevels/media.py has the whole list)
   line from 4.0.16 on (SH18b-3, the relay's client). An older one refuses a policy line it doesn't
   know and the page doesn't start, so with one build.sh writes no line and warns; the page then
   shows no picture or video from a site without CORS.
+
+### 7b. NMDC guests in TX.WTF (DM3b, docs/CLIENT_DMS.md §2)
+
+With a service account (§6 step 6), each NMDC guest is a TX.WTF guest of its own for its session.
+These are read at start only.
+
+| Setting | Default | What |
+|---|---|---|
+| `SUBLEVELS_TXWTF_HUB_ACCOUNT` | none (guests stay NMDC's) | the service account's username; it holds TX.WTF's `GuestLoginAsHub` |
+| `SUBLEVELS_TXWTF_HUB_PASSWORD_FILE` | none | a file only the hub can read, the password its first line (or `SUBLEVELS_TXWTF_HUB_PASSWORD`). It's sent over `https://`, or plain `http://` to loopback only (an embedded TX.WTF): to another `http://` TX.WTF the account doesn't log in, and the hub says so once |
+| `SUBLEVELS_TXWTF_GUESTS_MAX` | `200` | TX.WTF guest sessions at once. Each is a TX.WTF session, an event socket and its looks, on TX.WTF's per-address budgets. Past it a new guest stays NMDC's (logged once each time it's first reached), and a freed slot goes to the next guest who logs in |
 
 ## 8. Apache and the browser app
 
@@ -510,6 +576,15 @@ Migrations run at start.
 
 ### What changes on upgrade
 
+- **0.3.15: the hub's logo and icon from its own origin** (§5b, #215).
+  - A `hub_logo_url` or `hub_icon_url` on another site is copied into TX.WTF's storage once, and
+    becomes TX.WTF's uploaded logo file. `site_logo` stays the URL.
+  - This changes 0.3.14's rule: a URL used to clear the uploaded file. There's nothing to set.
+  - nicotina's sign-in shows the copy only with a TX.WTF whose `/social/site-info` gives
+    `logo_file_url`, which 0.7.2's doesn't (cy-pca/txwtf#87).
+  - To check after the upgrade: the hub logs `txwtf: the hub's logo copied from <host>`; with such
+    a TX.WTF, `/social/site-info`'s `logo_file_url` is an `/uploads/` path, which answers 200 without
+    a sign-in.
 - **0.3.14: back up first.** Two migrations run at start:
   - 0008 adds `dc_queue` and `dc_accounts`: each account's downloads and DC settings, keyed by TX.WTF user id (FU2a,
     #200);

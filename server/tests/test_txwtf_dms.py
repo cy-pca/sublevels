@@ -5,6 +5,7 @@ session it holds for the login (nmdc/txwtf_dms.py). A stub TX.WTF answers at the
 
 import asyncio
 import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import httpx
@@ -35,6 +36,10 @@ class DmStub(StubTxwtf):
         self.gates: dict[tuple[str, str], asyncio.Event] = {}
         self.hidden: set[int] = set()  # message ids written but not committed yet: not shown
         self.unlisted: set[int] = set()  # conversations beyond the list's first page
+        # TX.WTF 0.7.3's read state in the list (the caller's unread_count and last_read_at);
+        # off, the list is 0.7.2's, without them
+        self.read_state = False
+        self.reads: list[tuple[str, int]] = []  # (user, conversation id) of each POST .../read
         self.ticket_busy: list[int] = []  # each POST /ws/ticket takes one: a 429, Retry-After it
         self.tickets = 0
 
@@ -52,21 +57,33 @@ class DmStub(StubTxwtf):
         self.convs[c["id"]] = c
         return c
 
-    def write(self, conv, sender, content, at):
+    def write(self, conv, sender, content, at, locked=False):
         self.next_msg += 1
-        conv["messages"].append({"id": self.next_msg, "sender": sender, "content": content, "at": at})
+        conv["messages"].append({"id": self.next_msg, "sender": sender, "content": content, "at": at,
+                                 "locked": locked})
+        unread = conv.setdefault("unread", {})
+        for m in conv["members"]:
+            if m != sender:  # as TX.WTF counts: every other participant's
+                unread[m] = unread.get(m, 0) + 1
         return self.next_msg
+
+    def unread(self, conv, user):
+        return conv.get("unread", {}).get(user, 0)
 
     def visible(self, c):
         return [m for m in c["messages"] if m["id"] not in self.hidden]
 
-    def conv_json(self, c):
+    def conv_json(self, c, user=None):
         # as TX.WTF sets it: the time of the last message written, whatever its text sorts as
         ms = self.visible(c)
-        return {"id": c["id"], "is_group": False, "name": None,
-                "participant_1_id": self.uid(c["members"][0]),
-                "participant_2_id": self.uid(c["members"][1]),
-                "last_message_at": ms[-1]["at"] if ms else None, "is_encrypted": c["encrypted"]}
+        out = {"id": c["id"], "is_group": False, "name": None,
+               "participant_1_id": self.uid(c["members"][0]),
+               "participant_2_id": self.uid(c["members"][1]),
+               "last_message_at": ms[-1]["at"] if ms else None, "is_encrypted": c["encrypted"]}
+        if self.read_state and user is not None:  # the list's, and the caller's own only
+            out["unread_count"] = self.unread(c, user)
+            out["last_read_at"] = c.get("read_at", {}).get(user)
+        return out
 
     def __call__(self, request: httpx.Request):
         if self.fail:
@@ -115,7 +132,7 @@ class DmStub(StubTxwtf):
                     mine = [c for c in self.convs.values()
                             if user in c["members"] and c["id"] not in self.unlisted]
                     mine.sort(key=lambda c: -max([m["id"] for m in self.visible(c)], default=0))
-                    return httpx.Response(200, json=[self.conv_json(c) for c in mine])
+                    return httpx.Response(200, json=[self.conv_json(c, user) for c in mine])
                 other = self.name_of(int(request.url.params["other_user_id"]))
                 had = any(sorted(c["members"]) == sorted([user, other])
                           for c in self.convs.values())
@@ -123,6 +140,11 @@ class DmStub(StubTxwtf):
                     return httpx.Response(403, json={"detail": "You can't message this user"})
                 return httpx.Response(200, json=self.conv_json(self.conv_between(user, other)))
             c = self.convs[int(parts[3])]
+            if parts[4:] == ["read"] and request.method == "POST":
+                c.setdefault("unread", {})[user] = 0
+                c.setdefault("read_at", {})[user] = "2026-12-13T12:00:00"
+                self.reads.append((user, c["id"]))
+                return httpx.Response(200, json={"ok": True})
             if parts[4:] == ["participants"]:
                 return httpx.Response(200, json=[{"user_id": self.uid(m), "username": m}
                                                  for m in c["members"]])
@@ -130,13 +152,19 @@ class DmStub(StubTxwtf):
                 return httpx.Response(200, json={"messages": [
                     {"id": m["id"], "sender_id": self.uid(m["sender"])}
                     for m in reversed(c["messages"])][:1]})
-            if request.method == "GET":  # newest first, `limit` of them, before `before_id`
+            if request.method == "GET":
+                # as TX.WTF: the newest `limit` by created_at (before `before_id`), returned
+                # oldest first. created_at is the database's now(), whole seconds on SQLite and
+                # MySQL, so messages in one second tie: ties come out oldest id first here, and a
+                # limit=1 read gets the oldest of the newest second.
                 before = int(request.url.params.get("before_id", 0) or 0)
                 limit = int(request.url.params.get("limit", 50))
-                ms = [m for m in reversed(self.visible(c)) if not before or m["id"] < before]
+                ms = sorted((m for m in self.visible(c) if not before or m["id"] < before),
+                            key=lambda m: _at(m["at"]), reverse=True)  # stable: ties by id
                 return httpx.Response(200, json=[
                     {"id": m["id"], "sender_id": self.uid(m["sender"]), "content": m["content"],
-                     "created_at": m["at"]} for m in ms[:limit]])
+                     "created_at": m["at"], "is_locked": m.get("locked", False)}
+                    for m in reversed(ms[:limit])])
             content = json.loads(request.content)["content"]
             if not content:
                 return httpx.Response(422, json={"detail": [{
@@ -150,6 +178,11 @@ class DmStub(StubTxwtf):
             mid = self.write(c, user, content, "2026-12-12T10:00:%02d" % (len(c["messages"]) + 1))
             return httpx.Response(200, json={"id": mid})
         return StubTxwtf.__call__(self, request)
+
+
+def _at(at: str) -> datetime:
+    t = datetime.fromisoformat(at)
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
 async def looked(dms):
@@ -401,6 +434,23 @@ def test_a_conversation_the_first_look_didnt_list_keeps_its_older_messages_back(
         stub.write(later, "mary", "from now", "2026-12-13T09:30:00")
         assert await dms.look(t) == 1
         assert ct.take() == ["$To: tfx From: mary $<mary> from now|"]
+    asyncio.run(go())
+
+
+def test_the_floor_is_the_newest_id_when_the_last_messages_share_a_second():
+    async def go():
+        w, acc, stub, dms = bridged()
+        # created_at is whole seconds on SQLite and MySQL: TX.WTF's limit=1 gets either of these
+        conv = stub.conv_between("dora", "tfx")
+        stub.write(conv, "dora", "one", "2026-12-13T09:00:00")
+        stub.write(conv, "dora", "two", "2026-12-13T09:00:00")
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        await looked(dms)
+        assert dms.floor[t.key] == conv["messages"][-1]["id"]
+        ct.take()
+        stub.write(conv, "dora", "three", "2026-12-13T09:05:00")
+        assert await dms.look(t) == 1  # "two" came before the login: in the app, not here
+        assert ct.take() == ["$To: tfx From: dora $<dora> three|"]
     asyncio.run(go())
 
 

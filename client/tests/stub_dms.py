@@ -27,8 +27,9 @@ ada (id 1) has four conversations: 900 with grace (plaintext, three messages), 9
 encrypted, two sealed messages from a device that isn't here) and 902 with mary (encrypted, empty).
 carol (id 8) has none with ada: the hub fixture's carol row (a DC proxy's) carries her account, for
 the Users tab's Message (alice's row is an NMDC user's, whom Message writes to over room DMs). alice (id 5) has none with ada: the
-hub fixture's alice row carries her account, for the Users tab's Message. ivy (id 6) has none at
-all. A request's token picks its user (TOKENS); --log FILE gets a JSON line per request.
+hub fixture's alice row carries her account, for the Users tab's Message. carol has one with
+guest-ab12 (id 9), an NMDC guest's TX.WTF guest (DM3b), whose row is the hub fixture's zed. ivy
+(id 6) has none at all. A request's token picks its user (TOKENS); --log FILE gets a JSON line per request.
 
     python3 -I -B stub_dms.py --port 0 --port-file FILE [--log FILE]
 """
@@ -53,6 +54,9 @@ USERS = {
     "ivy": {"id": 6, "name": "Ivy"},
     "nadia": {"id": 7, "name": "Nadia", "blocks_dms": True},
     "carol": {"id": 8, "name": "Carol Shaw"},
+    # an NMDC guest signed in as a TX.WTF guest of its own (DM3b): the hub fixture's zed row
+    # carries its account, and a guest has no name of its own
+    "guest-ab12": {"id": 9, "name": "guest-ab12"},
 }
 CONVERSATIONS = [
     {"id": 900, "members": ["ada", "grace"], "created_at": "2026-10-20T10:00:00",
@@ -70,6 +74,8 @@ CONVERSATIONS = [
     {"id": 901, "members": ["ada", "charles"], "encrypted": True, "created_at": "2026-10-22T10:00:00",
      "sealed": [("charles", "2026-10-29T12:00:00"), ("ada", "2026-10-29T12:05:00")]},
     {"id": 902, "members": ["ada", "mary"], "encrypted": True, "created_at": "2026-10-25T10:00:00"},
+    {"id": 906, "members": ["carol", "guest-ab12"], "created_at": "2026-12-13T10:00:00",
+     "messages": [("guest-ab12", "2026-12-13T10:01:00", "hi from the hub")]},
 ]
 
 

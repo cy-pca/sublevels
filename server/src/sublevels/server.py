@@ -247,9 +247,10 @@ def hub_config(args: argparse.Namespace) -> HubConfig:
     return cfg
 
 
-def follow_hub_in_txwtf(hub, plan, txwtf_db: str, loop):
+def follow_hub_in_txwtf(hub, plan, txwtf_db: str, loop, media=None):
     """TX.WTF's name, description and logos are the hub's (SERVER_SETUP §5b): an embedded one is
-    set to match and kept so (txwtf_site.SiteSync); one elsewhere is only compared, once."""
+    set to match and kept so (txwtf_site.SiteSync, which fetches a logo kept on another site
+    through MEDIA, the hub's media relay); one elsewhere is only compared, once."""
     if plan.mode == "embedded":
         if not txwtf_db:
             log.warning("txwtf: no database URL (TXWTF_API_DB_URL), so its name, description and "
@@ -259,7 +260,7 @@ def follow_hub_in_txwtf(hub, plan, txwtf_db: str, loop):
 
         from .identity import local_url
 
-        sync = SiteSync(hub, txwtf_db, ready_url=local_url(plan.url))
+        sync = SiteSync(hub, txwtf_db, ready_url=local_url(plan.url), media=media)
         sync.start(loop.call_later, loop)
         return sync
     if plan.mode == "external":
@@ -306,6 +307,20 @@ def use_txwtf_accounts(hub, plan, reserved, env=None, transport=None) -> None:
     hub.txwtf_host = host
     from .nmdc.txwtf_dms import TxwtfDms
     hub.txwtf_dms = TxwtfDms(hub, accounts)  # DM3a; started with the accounts' re-checks
+    # DM3b: NMDC guests as TX.WTF guests of their own, signed in by the hub's service account (one
+    # holding GuestLoginAsHub). Its password stays in the environment: never logged.
+    from .nmdc.txwtf_guests import HubGuests, guests_max, service_password
+    service = env.get("SUBLEVELS_TXWTF_HUB_ACCOUNT", "").strip()
+    password = service_password(env) if service else ""
+    if service and password:
+        hub.txwtf_guests = HubGuests(hub, accounts, service, password,
+                                     max_guests=guests_max(env))
+        log.info("accounts: NMDC guests are TX.WTF guests of their own for each session, "
+                 "signed in by the service account %s (at most %d at once)", service,
+                 hub.txwtf_guests.max_guests)
+    elif service:
+        log.warning("accounts: SUBLEVELS_TXWTF_HUB_ACCOUNT is set but no password is: NMDC "
+                    "guests stay NMDC's (SUBLEVELS_TXWTF_HUB_PASSWORD or _PASSWORD_FILE)")
     accounts.on_change = hub.refresh_roles
     hub.accounts = accounts
     log.info("accounts: TX.WTF's (%s, %s): NMDC logs in with the TX.WTF password, over TLS; "
@@ -376,7 +391,8 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
             server.hub.accounts.start(host.loop.call_later, host.loop)
         if server.hub.txwtf_dms is not None:  # TX.WTF logins' conversations, every 5 s (DM3a)
             server.hub.txwtf_dms.start()
-        server.hub.site_sync = follow_hub_in_txwtf(server.hub, plan, txwtf_db, host.loop)
+        server.hub.site_sync = follow_hub_in_txwtf(server.hub, plan, txwtf_db, host.loop,
+                                                   media=server.service.media)
         if server.service.hublist is not None:
             host.loop.run_until_complete(server.service.hublist.start())
     server.service.start()

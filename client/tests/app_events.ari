@@ -23,6 +23,16 @@ functions: |
     (state-set "me.want_link" "")
     (state-set "me.link_count" "0"))
 tests:
+  a_refused_link_is_an_error_to_try_again: |
+    ; a link TX.WTF doesn't take (a 429 when its budget for the address is spent; here a 404, from
+    ; a path it doesn't have): its reply's body, bytes, is the error's text, and the step stays
+    ; pending, not a failure of the tick
+    (fresh)
+    (assert (not (sl-me-link (str-concat (state-get "sessions.site.site") "/no-such")
+                             (state-get "sessions.site.cred"))))
+    (assert (string.contains (sl-me-text (state-get "me.link_error")) "link: 404 {")
+            (state-get "me.link_error"))
+    (assert (= (sl-me-text (string.encode "{}")) "{}"))
   signed_in_links: |
     (fresh)
     (assert (= (ev "signed_in") "signed_in"))

@@ -21,6 +21,7 @@ from nmdc_fakes import World, myinfo  # noqa: E402
 from sublevels.nmdc import HubConfig  # noqa: E402
 from sublevels.nmdc.geo import Location  # noqa: E402
 from sublevels.nmdc.txwtf_accounts import Grant  # noqa: E402
+from sublevels.nmdc.txwtf_guests import GuestGrant  # noqa: E402
 from sublevels.participants import Participant  # noqa: E402
 
 FIXED = 1_800_000_000.0  # 2027-01-15T08:00:00Z
@@ -74,7 +75,8 @@ def build() -> dict:
         w.hub.geo = Geo()
         for nick, ip, share, tag in (
                 ("alice", "81.2.69.1", 5 << 30, "<EiskaltDC++ V:2.6.4,M:A,H:1/0/2,S:5>"),
-                ("bob", "2.16.0.1", 0, "<AirDC++ V:4.21,M:P,H:0/1/0,S:3,O:2>")):
+                ("bob", "2.16.0.1", 0, "<AirDC++ V:4.21,M:P,H:0/1/0,S:3,O:2>"),
+                ("zed", "2.16.0.2", 0, "<AirDC++ V:4.21,M:P,H:0/1/0,S:3,O:2>")):
             w.login(nick, ip=ip, share=share, tag=tag, email=f"{nick}@example.org")
         s, conn = w.connect("10.0.0.9")
         w.send(s, "$Supports NoHello|", f"$Key {w.key_for(conn)}|", "$ValidateNick mod|",
@@ -83,6 +85,10 @@ def build() -> dict:
         # alice logged in as a TX.WTF account (P2 §4), user 5: her row's account (rows_accounts),
         # for the app's Message (DM1); bob is a guest and mod a hub account, so theirs have none
         a.grant = Grant("not-a-token", "alice", [], user_id="5")
+        # zed, an NMDC guest signed in as a TX.WTF guest of its own (DM3b), user 9: its row's
+        # account, for the app's Message and for Messages' "guest-ab12 · NMDC: zed"
+        z = next(u for u in w.hub.users.values() if u.nick == "zed")
+        z.txwtf_guest = GuestGrant("not-a-token", "9", "guest-ab12", None, "zed.0")
         # carol, a signed-in account's DC proxy (TX.WTF user 8): a relay row with an account, which
         # the app's Message writes to as a TX.WTF DM (DM1); NMDC users get a room DM (DM2)
         w.hub.set_participants([Participant("carol", "proxy:carol", "sublevels", "0.3.13", proxy=True,

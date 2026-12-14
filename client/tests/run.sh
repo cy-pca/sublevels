@@ -66,7 +66,7 @@ for backend in ftxui tvision; do
 done
 # The hub view (C2): every tab, in both terminal backends, over what a hub publishes.
 hub_checks=(
-  "Chat|Hub: Example Hub|Topic: the example topic|Users online: 4|Shared: 5.0 GiB|alice: hello everyone|@mod"
+  "Chat|Hub: Example Hub|Topic: the example topic|Users online: 5|Shared: 5.0 GiB|alice: hello everyone|@mod"
   "Users|pick|nick|5.0 GiB|EiskaltDC++|GB|DE|bot|op"
   "Users (op)|Picked: alice|Reason|Ban for|[ Kick ]|[ Redirect ]|[ Ban ]|[ Info ]"
   "Users (picked)|User: alice|Client: EiskaltDC++ 2.6.4|Tag: <EiskaltDC++ V:2.6.4,M:A,H:1/0/2,S:5>|Connection: LAN(T3)|E-mail: alice@example.org|Share (bytes): 5368709120|Slots: 5|Hubs: 1/0/2"
@@ -185,6 +185,8 @@ dm_checks=(
   "Message offered on a TX.WTF account's row|ada|--view Hub --pick carol|User: carol|[ Message ]"
   "Message on an NMDC login's row: their TX.WTF conversation, which the hub bridges (DM3a)|ada|--view Hub --pick alice|User: alice|[ Message ]"
   "no Message for a guest's row|ada|--view Hub --pick bob|User: bob|![ Message ]"
+  "Message on an NMDC guest's row with a TX.WTF guest of its own (DM3b)|ada|--view Hub --pick zed|User: zed|[ Message ]"
+  "an NMDC guest's conversation, named by its nick (DM3b)|carol||1 conversation|guest-ab12 · NMDC: zed|2026-12-13 10:01"
   "no Message for your own row|carol|--view Hub --pick carol|User: carol|![ Message ]"
   "no TX.WTF session: no Message|ada|--view Hub --pick carol --out 1|User: carol|![ Message ]"
   "no TX.WTF session: no TX.WTF conversations|ada|--out 1|Sign in to 127.0.0.1 for your direct messages there.|NMDC users' private messages are here either way.|No conversations yet|!grace|!TX.WTF"

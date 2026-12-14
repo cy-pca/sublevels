@@ -37,7 +37,7 @@
  "share_total": "5.0 GiB",
  "topic": "the example topic",
  "users": {
-  "count": 4,
+  "count": 5,
   "list": {
    "u1": {
     "client": "EiskaltDC++",
@@ -60,6 +60,16 @@
     "share": 0
    },
    "u3": {
+    "client": "AirDC++",
+    "country": "",
+    "description": "",
+    "mode": "P",
+    "nick": "zed",
+    "op": false,
+    "protocol": "nmdc",
+    "share": 0
+   },
+   "u4": {
     "client": "test",
     "country": "",
     "description": "",
@@ -70,7 +80,7 @@
     "share": 1048576
    }
   },
-  "names": "@mod\nalice\nbob\ncarol",
+  "names": "@mod\nalice\nbob\nzed\ncarol",
   "rows": [
    {
     "client": "sublevels",
@@ -148,6 +158,25 @@
     "via": "nmdc"
    },
    {
+    "client": "AirDC++",
+    "connection": "LAN(T3)",
+    "country": "",
+    "description": "",
+    "email": "zed@example.org",
+    "hubs": "0/1/0",
+    "mode": "P",
+    "nick": "zed",
+    "op": "",
+    "share": "0 B",
+    "share_exact": "0",
+    "slots": "3",
+    "software": "AirDC++ 4.21",
+    "tag": "<AirDC++ V:4.21,M:P,H:0/1/0,S:3,O:2>",
+    "tls": "",
+    "version": "4.21",
+    "via": "nmdc"
+   },
+   {
     "client": "sublevels",
     "connection": "Ariadne",
     "country": "",
@@ -168,7 +197,8 @@
   ],
   "rows_accounts": {
    "2": "5",
-   "4": "8"
+   "4": "9",
+   "5": "8"
   }
  }
 }

@@ -34,6 +34,8 @@ HELP = [
     ("user", "+motd", "the message of the day"),
     ("user", "+rules", "the hub's rules"),
     ("account", "+passwd [<current>] <new>", "change your password (over TLS)"),
+    ("txwtf", "+dms", "your unread private messages from TX.WTF, here: the last 5 of each "
+                      "conversation, 50 in all, marked read once all of a conversation's came"),
     ("op", "!kick <nick> [reason]", "disconnect a user (a warning: no ban)"),
     ("op", "!redirect <nick> <address> [reason]", "send a user to another hub"),
     ("op", "!ban <target> <duration> [reason]", "ban nick:, id:, ip:, net: or account: for "
@@ -454,6 +456,10 @@ class Operators:
 
     # -- the hub commands (P6 §3) ------------------------------------------------------------------
 
+    def _txwtf_login(self, s) -> bool:
+        """Whether ``s`` is logged in with its TX.WTF password and the bridge is on (+dms's)."""
+        return self.hub.txwtf_dms is not None and getattr(s, "grant", None) is not None
+
     def command(self, s, body: str, private: bool) -> None:
         hub = self.hub
         say = hub.bot_pm_lines if private else hub.bot_say_lines
@@ -470,7 +476,8 @@ class Operators:
         if sigil == "+" and cmd == "help" or sigil == "!" and cmd == "help":
             lines = ["Commands:"]
             lines += [f"{c}  {what}" for r, c, what in HELP
-                      if (bool(s.account) if r == "account" else RANK[role] >= RANK[r])]
+                      if (bool(s.account) if r == "account"
+                          else self._txwtf_login(s) if r == "txwtf" else RANK[role] >= RANK[r])]
             if hub.hublist is not None:
                 lines.insert(4, "+hublist [filter]  the hubs this server lists")
             if hub.geo.enabled:
@@ -480,6 +487,8 @@ class Operators:
             return hub.documents.lines(cmd) or ["(none yet)"]
         if sigil == "+" and cmd == "passwd":
             return self.passwd(s, rest, private)
+        if sigil == "+" and cmd == "dms" and hub.txwtf_dms is not None:
+            return hub.txwtf_dms.dms_command(s)  # DM3b: its replay comes as the bot's PMs
         if sigil == "+" and cmd == "hublist" and hub.hublist is not None:
             hubs = hub.hublist.listed(rest, limit=20)
             if not hubs:
