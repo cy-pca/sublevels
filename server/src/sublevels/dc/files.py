@@ -22,6 +22,8 @@ Only signed-in TX.WTF accounts on a hub with the DC proxy and the embedded TX.WT
 
 from __future__ import annotations
 
+import asyncio
+
 from .storage import StorageError, txwtf_user
 
 
@@ -191,6 +193,8 @@ def queue(hub, principal, op: str = "list", arg=None) -> dict:
                        a.get("sources") or [], a.get("folder") or "/Downloads")
             q.pump()
             return {"ok": True, "item": it.view(q.clock()), "items": q.list()}
+        if op == "add_folder":  # rpc.py awaits add_folder for this op
+            return {"ok": False, "error": "add_folder runs through add_folder()"}
         if op == "remove":
             if not q.remove(int(arg)):
                 return {"ok": False, "error": "no such download"}
@@ -214,3 +218,132 @@ def queue(hub, principal, op: str = "list", arg=None) -> dict:
     except (StorageError, TypeError, ValueError) as e:
         return {"ok": False, "error": str(e)}
     return {"ok": True, "items": q.list()}
+
+
+# -- browsing (FU3a, browse.py) ---------------------------------------------------------------------
+
+def _listed(p, user, refresh=False):
+    """USER's list as P's account holds it, fetched if need be: (Kept, None) or (None, an answer
+    saying why not)."""
+    k = p.browser.get(str(user or ""), bool(refresh))
+    if isinstance(k, str):
+        return None, {"ok": False, "error": k}
+    return k, None
+
+
+def browse(hub, principal, user: str = "", path=None, offset: int = 0, limit: int = 500,
+           refresh: bool = False) -> dict:
+    """One folder of USER's file list ("" for the caller's own share): its subfolders (with the
+    files, bytes and folders below each), then its files, from OFFSET, at most LIMIT (1000).
+    ``state`` is fetching (``bytes`` so far), ready (its ``age`` in seconds) or failed
+    (``error``); the first call starts the fetch and answers at once. PATH is the folder's names,
+    a list (or ``/``-separated)."""
+    from . import browse as B
+    p, why = _proxy(hub, principal)
+    if p is None:
+        return {"ok": False, "error": why}
+    k, refused = _listed(p, user, refresh)
+    if k is None:
+        return refused
+    names = B.names_of(path)
+    out = {"ok": True, **k.view(p.manager.clock()), "path": names}
+    push = p.browser.push_path()  # its state pushed there (scope.py): the client reads it
+    if push:
+        out["push"] = push
+    if k.state != "ready":
+        return {**out, "dirs": [], "files": [], "total": 0, "more": False}
+    d = k.find(names)
+    if d is None:
+        return {"ok": False, "error": "no such folder in that list", "path": names}
+    try:
+        return {**out, **B.page(k, d, int(offset or 0), int(limit or B.PAGE))}
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "offset and limit are numbers"}
+
+
+async def browse_find(hub, principal, user: str = "", query: str = "", offset: int = 0,
+                      limit: int = 500) -> dict:
+    """The files in USER's list whose path holds every term of QUERY, each with its folder's
+    names (``path``), from OFFSET, at most LIMIT, at most 5000 matches. The list must be in
+    (``files.list`` first). It reads the list in a thread, one find at a time an account."""
+    from . import browse as B
+    p, why = _proxy(hub, principal)
+    if p is None:
+        return {"ok": False, "error": why}
+    k, refused = _listed(p, user)
+    if k is None:
+        return refused
+    out = {"ok": True, **k.view(p.manager.clock())}
+    if k.state != "ready":
+        return {**out, "files": [], "total": 0, "more": False}
+    try:
+        offset, limit = int(offset or 0), int(limit or B.PAGE)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "offset and limit are numbers"}
+    got = await B.find_async(p.browser, k, str(query or ""), offset, limit)
+    if isinstance(got, str):
+        return {"ok": False, "error": got}
+    return {**out, **got}
+
+
+async def add_folder(hub, principal, arg=None) -> dict:
+    """``queue add_folder {user, path, folder}``: every file under PATH in USER's list, each with
+    USER as its source, into FOLDER/<PATH's own name>/<the folders below it>. Every name from the
+    list is cleaned as a single file's is (browse.folder_items, in a thread, off the hub's loop,
+    one at a time an account); at most browse.FOLDER_FILES new files a call (those queued already
+    skipped and counted), the queue's own limits and the quota on top."""
+    from . import browse as B
+    p, why = _proxy(hub, principal)
+    if p is None:
+        return {"ok": False, "error": why}
+    if not available(hub, principal)["download"]:
+        return {"ok": False, "error": available(hub, principal)["why"]}
+    a = arg if isinstance(arg, dict) else {}
+    user = str(a.get("user") or "").strip()
+    if not user:
+        return {"ok": False, "error": "whose folder?"}
+    k = p.browser.lists.get(user.casefold())
+    if k is None or k.state != "ready":
+        return {"ok": False, "error": f"get {user}'s list first"}
+    names = B.names_of(a.get("path"))
+    d = k.find(names)
+    if d is None:
+        return {"ok": False, "error": "no such folder in that list"}
+    q = p.queue
+    known = frozenset(it.tth for it in q.items.values() if it.state not in ("done", "failed"))
+    if p.browser.adding:  # one walk at a time an account: the hub's threads are everyone's
+        return {"ok": False, "error": "still adding a folder: try again in a moment"}
+    p.browser.adding = True
+    try:
+        items, already, deep, seen = await asyncio.to_thread(
+            B.folder_items, d, names[-1] if names else k.user,
+            str(a.get("folder") or "/Downloads"), B.FOLDER_FILES, known)
+    except StorageError as e:
+        return {"ok": False, "error": str(e)}
+    finally:
+        p.browser.adding = False
+    queued = 0
+    total = k.sums.get(id(d), (0, 0, 0))[0]  # the files under PATH, from the list's sums
+    left = {"over_cap": max(0, total - seen), "too_deep": deep, "queue_full": 0, "bad": 0}
+    known = set(known)
+    for i, (folder, f, name) in enumerate(items):
+        try:
+            q.add(f.tth, f.size, name, [k.user], folder)
+        except StorageError:
+            left["bad"] += 1
+            continue
+        except ValueError as e:
+            if "at most" in str(e):  # the queue is full: none of the rest fits either
+                left["queue_full"] = len(items) - i
+                break
+            left["bad"] += 1
+            continue
+        if f.tth in known:
+            already += 1
+        else:
+            known.add(f.tth)
+            queued += 1
+    q.pump()
+    return {"ok": True, "queued": queued, "already": already,
+            "left_out": {k_: v for k_, v in left.items() if v}, "items": q.list()}
+

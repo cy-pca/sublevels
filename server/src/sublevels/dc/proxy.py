@@ -228,6 +228,8 @@ class Proxy:
         self.push_full = self.push_due = False
         self.tasks: set[asyncio.Task] = set()
         self.stats = Stats()
+        from .browse import Browser
+        self.browser = Browser(self)  # the users' lists it has got (FU3a)
         from .queue import Queue
         self.queue = Queue(self, clock=manager.clock)
         self.config = P.Config(nick=self.nick, cert=manager.cert, key=manager.key,
@@ -489,10 +491,11 @@ class Proxy:
             self.manager.hub.tree.set_tree(f"{self.push_path()}.done", "1")
 
     def push_clear(self) -> None:
-        """Gone: its account's connections read no results of it any more."""
-        if self.pushed and self.push_path():
+        """Gone: its account's connections read no results or lists of it any more."""
+        if (self.pushed or self.browser.pushed) and self.push_path():
             self.manager.hub.tree.set_tree(self.files_path, {})
         self.pushed = 0
+        self.browser.pushed = False
 
 
 class Source:
@@ -980,6 +983,7 @@ class ProxyManager:
             if not self.on:
                 self.drop(p, "the DC proxy was switched off")
                 continue
+            p.browser.expire()  # lists unused past LIST_IDLE, failures past their hold (FU3a)
             idle = now - p.last_seen > IDLE
             if idle and not p.queue.busy():
                 self.drop(p, "its client is gone")
@@ -1021,6 +1025,20 @@ class ProxyManager:
         log.info("dc proxy: %s's proxy stopped (%s)", p.nick, why)
         if refresh:
             self.refresh()
+
+    def make_list_room(self, entries: int, browser) -> None:
+        """Room for a list of ENTRIES among every account's (dc_proxy_list_entries together): the
+        least recently used lists go, whoever's, until it fits (FU3a)."""
+        cap = self.hub.config.dc_proxy_list_entries
+        total = sum(p.browser.entries() for p in self.proxies.values())
+        while total + entries > cap:
+            kept = [(k.used, b, key, k) for b in (p.browser for p in self.proxies.values())
+                    for key, k in b.lists.items() if k.state == "ready"]
+            if not kept:
+                return
+            _, b, key, k = min(kept, key=lambda x: x[0])
+            del b.lists[key]
+            total -= k.entries
 
     def refresh(self) -> None:
         self.hub.refresh_participants()

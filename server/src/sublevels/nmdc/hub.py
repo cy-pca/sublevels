@@ -2297,14 +2297,17 @@ class Hub:
                               "text": text, "kind": kind})
         self._dirty()
 
-    def native_name(self, principal: dict, wanted: str = "") -> tuple[str, str]:
+    def native_name(self, principal: dict, wanted: str = "",
+                    client: dict | None = None) -> tuple[str, str]:
         """The name a native client chats as, and why it can't have ``wanted`` ("" when it can).
         An account is its username. A guest (allow_guests) names itself: the relay's
         ``guest-<hex>`` to start with, then any name an NMDC nick could be (P2 §3) that isn't a
         registered account's (P2 §4) or an online NMDC user's. Two active guests can't share one:
         the relay's registry keeps names unique (the client takes it there too, server.set). The
         hub can't tell a guest's new connection from another guest's (a guest's principal is its
-        connection's until IDENTITY.md L1), so it doesn't try."""
+        connection's until IDENTITY.md L1), so it doesn't try. ``client``: the caller's registry
+        record (``ctx.client``, ID4c), by which a listed participant holding ``wanted`` is the
+        caller's own entry, not someone else's (its label may not be its hello's yet)."""
         pid = str(principal.get("id") or "")
         if pid.startswith(("txwtf:", "account:")):  # an account: its own name
             return str(principal.get("name") or pid), ""
@@ -2327,9 +2330,11 @@ class Hub:
             return "", refusal(wanted)  # P2 §3: a TX.WTF account's username (its accounts, #112)
         elif not why and self.accounts.is_registered(wanted):
             why = "registered: sign in to use it"
-        elif not why and k in self.participants and self.participants[k].label == "cyprty":
+        elif not why and k in self.participants and self.participants[k].label == "cyprty" \
+                and not self._own_entry(self.participants[k], client):
             # a conference client's relay name: it never takes a name at the hub, so whoever asks
-            # for it here is someone else (D18)
+            # for it here is someone else (D18). Not the caller's own entry, listed before its
+            # hello (the app asks for its name first, sublevels.nick, then says hello)
             why = "taken by a user online"
         if why:
             return "", f"{wanted!r} can't be used ({why})"
@@ -2348,6 +2353,12 @@ class Hub:
         pid = str(principal.get("id") or "")
         return str(principal.get("via") or pid) if pid.startswith(TXWTF_GUEST) else pid
 
+    @staticmethod
+    def _own_entry(p, client: dict | None) -> bool:
+        """Whether participant P is the caller's own registry entry (its record, ctx.client)."""
+        cid = str((client or {}).get("client_id") or "")
+        return bool(cid) and p.client_id == cid
+
     def is_app_user(self, name: str) -> bool:
         """Whether ``name`` is a sublevels app user's: a guest's chosen name, or a name that has
         spoken through sublevels.say. (pycvc 4.0.11 tells the program nothing when a relay
@@ -2355,14 +2366,15 @@ class Hub:
         k = name.casefold()
         return k in self.app_speakers or any(n.casefold() == k for n in self.native_names.values())
 
-    def say_native(self, principal: dict, text: str, name: str = "") -> dict:
+    def say_native(self, principal: dict, text: str, name: str = "",
+                   client: dict | None = None) -> dict:
         """A native client's main-chat line (sublevels.say): through the room bridge, as the
         conference room's users speak in NMDC (``[room]name``, a prefix no NMDC nick may take),
         under the hub's chat limits. An account speaks as its username; a guest as the name it
         chose (``name``, checked by native_name), when the hub takes guests."""
         if self.bridge is None:
             return {"ok": False, "error": "this hub has no room bridge to speak through"}
-        who, why = self.native_name(principal, name)
+        who, why = self.native_name(principal, name, client)
         if why:
             return {"ok": False, "error": why}
         text = text.replace("\r", " ").replace("\n", " ").strip()
