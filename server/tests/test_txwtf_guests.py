@@ -22,7 +22,7 @@ from test_txwtf_dms import Clock, DmStub, looked, until
 class GuestStub(DmStub):
     """DmStub, plus POST /guest/login/hub as TX.WTF 0.7.2 answers it: for a caller holding
     GuestLoginAsHub only, the guest keyed by the client id (made on first use), a session as
-    POST /user/login returns one."""
+    POST /user/login returns one. A guest gets a 403 on every /e2ee route (GUEST_ROUTES)."""
 
     def __init__(self):
         super().__init__()
@@ -54,6 +54,11 @@ class GuestStub(DmStub):
             return httpx.Response(200, json={"user": {"id": self.users[name]["id"],
                                                       "username": name},
                                              "token": t, "expires": expires, "session_uuid": "g"})
+        caller = self.tokens.get(request.headers.get("authorization", "")[len("Bearer "):])
+        if request.url.path.startswith("/e2ee/") and caller in self.guest_keys.values():
+            self.requests.append(request)
+            return httpx.Response(403, json={
+                "detail": "Guests can't use this; sign in to an account (GuestNotAllowed)"})
         return super().route(request)
 
     def hub_logins(self):
@@ -185,6 +190,29 @@ def test_an_account_writing_to_a_guest_is_their_conversation():
         (conv,) = stub.convs.values()
         assert sorted(conv["members"]) == ["guest-65", "tfx"]
         assert cz.take() == ["$To: zed From: tfx $<tfx> welcome|"]
+    asyncio.run(go())
+
+
+def test_an_encrypted_conversation_is_named_once_and_not_read_again():
+    async def go():
+        w, acc, stub, dms, gs = guests()
+        t, ct = await login(w, "tfx", "tx-pw-1")
+        z, cz = await guest(w, "zed")
+        w.send(t, "$To: zed From: tfx $<tfx> welcome|")
+        await settle()
+        (conv,) = stub.convs.values()
+        cz.take()
+        conv["encrypted"] = True  # tfx turned it on in the app
+        e2ee = lambda: [r for r in stub.requests if r.url.path.startswith("/e2ee/")]  # noqa: E731
+        stub.write(conv, "tfx", "<ciphertext>", "2026-12-14T09:00:00")
+        assert await dms.look(z) == 1
+        assert cz.take() == ["$To: zed From: sublevels $<sublevels> tfx's messages to you on "
+                             "tx.example are end-to-end encrypted, which a guest can't read.|"]
+        stub.write(conv, "tfx", "<ciphertext>", "2026-12-14T09:01:00")
+        assert await dms.look(z) == 0 and cz.take() == []  # said once
+        lists = len(stub.requests)
+        assert await dms.look(z) == 0 and len(stub.requests) == lists + 1  # the list alone
+        assert e2ee() == []  # a guest's look never asks /e2ee, which TX.WTF refuses it
     asyncio.run(go())
 
 

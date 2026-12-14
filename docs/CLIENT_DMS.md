@@ -381,6 +381,10 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
        DC client, and refusals (a block, `dms.guests`) are bot lines. An account's `$To:` to the
        guest is their conversation too. One between two NMDC guests stays NMDC's: neither has an
        app to read it in. The guest has its own event socket.
+     - **An encrypted conversation:** TX.WTF refuses a guest every `/e2ee` route, so a guest's
+       look can't read who wrote. It names the other one, once a conversation ("tfx's messages to
+       you on <host> are end-to-end encrypted, which a guest can't read"), and doesn't read it
+       again at every look (fixed 2026-12-14: it had got a 403 and read it again each time).
      - **The app:** the guest's row carries its TX.WTF guest's account while the session holds,
        so Message opens that conversation. Messages names it "guest-ab12 · NMDC: zed", the nick
        from the hub's row with that account, since a guest can't name itself.
@@ -392,6 +396,7 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
          - a new guest for each NMDC session (the same nick and address later sees nothing);
          - a refusal as a bot line, and two guests staying NMDC's;
          - an account writing to a guest;
+         - an encrypted conversation named once, never asked of `/e2ee`, and not read again;
          - a 401 signing the guest in again with the same client id, without closing it;
          - no service account (a wrong password), with guests as before and one warning;
          - no password sent to an `http://` TX.WTF that isn't on this host;
