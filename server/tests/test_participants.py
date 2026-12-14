@@ -361,6 +361,18 @@ def test_a_relay_row_carries_the_txwtf_account_its_own_connection_acts_as():
     assert accounts(tree)["linked"] == ""
 
 
+def test_a_txwtf_guests_row_carries_its_account():
+    """DM3c: an app guest linked to a TX.WTF guest of its own (``txguest:``) acts as it for its
+    DMs: its row carries that guest's TX.WTF id, as a linked account's does, so Message opens
+    their conversation and an NMDC login's $To: to it is kept there (DM3a)."""
+    w, r, sync, tree = relay(("c5", "zed", ["ari_5"], True))
+    w.hub.note_client(seen("c5"), {"id": "txguest:12", "account": "12",
+                                   "name": "guest-0123456789ab", "roles": [], "guest": True,
+                                   "via": "guest:ws:127.0.0.1:7000"})
+    w.hub.publish()
+    assert accounts(tree) == {"zed": "12"}
+
+
 def test_a_client_id_several_connections_share_shows_no_account():
     """A client id is a device's, and an identifier, not a credential: every page behind the
     site's proxy with no device id hashes to one. Another connection's whoami on it must never put

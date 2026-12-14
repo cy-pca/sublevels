@@ -134,7 +134,7 @@ def register(service: Service) -> list[str]:
         if service.hub is not None:
             service.hub.note_client(getattr(ctx, "client", None), p)  # its row's account (DM1)
         if service.hub is not None and not signed_in(pid):
-            name = service.hub.native_names.get(pid, "")
+            name = service.hub.native_names.get(service.hub.name_key(p), "")
         from .dc import files
         if service.hub is not None and getattr(service.hub, "dc", None) is not None:
             service.hub.dc.touch(p)  # the client is still here: its DC proxy lives on
