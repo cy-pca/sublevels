@@ -329,6 +329,22 @@ The operator can turn guests off in each part: `guests: open | password | off` f
 guest password is ID2's), and `allow_guests` on the hub. TX.WTF gets `allow_anonymous_browsing`
 (T4, nicotina#46 CD-7).
 
+**A TX.WTF guest of its own (DM3c, [CLIENT_DMS.md](CLIENT_DMS.md) §2).** For TX.WTF conversations,
+the app signs a guest in as a TX.WTF guest of its own, by the device's key (nicotina's
+`guest-account`, its COMPONENTS.md 3.13), and links its relay connection to it as 3.5 does.
+
+- **Its principal.** TX.WTF's `GET /user/` says `is_guest` for that token, and nothing else
+  decides it. The hook makes the principal `txguest:<id>`, with the TX.WTF id as its `account` and
+  no roles, whatever its groups. `identity.signed_in` is false for it.
+- **Still the hub's guest.** It keeps the name it chose under the hub's guest rules (3.7), kept as
+  its connection's (`Hub.name_key`), so linking loses none. It has no operator tools and no Files
+  (TX.WTF's guests have no storage). whoami says `guest` and `linked`.
+- **Its DMs are TX.WTF's.** Its relay row carries its TX.WTF id (`Hub.note_client`, by
+  `identity.txwtf_id`), so Message from an account opens their conversation, and an NMDC login's
+  `$To:` to it is kept there (DM3a). #212's rule decides who sees a row's account.
+- **Secrets.** The guest's token is held like an account's: in the link only, never logged, in a
+  URL or in state.
+
 ## 4. Alternatives
 
 - **The device key as the root.** Each device's Ed25519 key is the identity, and a TX.WTF account

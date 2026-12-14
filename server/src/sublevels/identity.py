@@ -63,6 +63,25 @@ def signed_in(pid: str) -> bool:
     return pid.startswith(("txwtf:", "account:"))
 
 
+# A TX.WTF guest's principal (DM3c, docs/CLIENT_DMS.md): a guest of the hub's in every way (its
+# own nick, under the hub's guest rules; no roles; no files), with its TX.WTF user id for its DMs
+# (its row's account). Only TX.WTF's GET /user/ for its token says it is one.
+TXWTF_GUEST = "txguest:"
+
+
+def txwtf_id(principal: dict) -> int | None:
+    """The TX.WTF user id a principal's DMs are: an account's (``txwtf:``) or a TX.WTF guest's
+    (``txguest:``); None for any other."""
+    pid = str((principal or {}).get("id") or "")
+    for prefix in ("txwtf:", TXWTF_GUEST):
+        if pid.startswith(prefix):
+            try:
+                return int(principal.get("account") or pid[len(prefix):])
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
 def peer_address(peer: str) -> str:
     """A peer's address alone: ``ADDR:PORT``, ``[v6]:PORT``, or gRPC's ``ipv4:ADDR:PORT`` and
     ``ipv6:[v6]:PORT``."""
@@ -197,9 +216,14 @@ class Authenticator:
             self.cache.pop(key, None)
             log.info("identity: TX.WTF refused the session of %s (HTTP %s)", who, status)
             return None
-        principal = {"id": f"txwtf:{user['id']}", "account": str(user["id"]),
-                     "name": str(user.get("username") or user["id"]),
-                     "roles": roles_of(user, self.roles), "session": key[:16]}
+        if user.get("is_guest"):  # a TX.WTF guest: the hub's guest, its DMs TX.WTF's (DM3c)
+            principal = {"id": f"{TXWTF_GUEST}{user['id']}", "account": str(user["id"]),
+                         "name": str(user.get("username") or user["id"]), "roles": [],
+                         "session": key[:16], "guest": True}
+        else:
+            principal = {"id": f"txwtf:{user['id']}", "account": str(user["id"]),
+                         "name": str(user.get("username") or user["id"]),
+                         "roles": roles_of(user, self.roles), "session": key[:16]}
         self.cache[key] = (now, principal)
         if len(self.cache) > 4096:  # an old entry is only a lookup saved
             for k in sorted(self.cache, key=lambda k: self.cache[k][0])[:1024]:

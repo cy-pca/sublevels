@@ -11,13 +11,16 @@ from sublevels.links import IDLE, NONCE_TTL, RECHECK, LinkError, Links
 GUEST = "guest:grpc:127.0.0.1:40001"
 JOE = {"id": "txwtf:1", "account": "1", "name": "joe", "roles": ["admin", "op"]}
 ANA = {"id": "txwtf:2", "account": "2", "name": "ana", "roles": []}
+# A TX.WTF guest (DM3c): the app's own guest, signed in by its device key
+GUESTY = {"id": "txguest:9", "account": "9", "name": "guest-0123456789ab", "roles": [],
+          "guest": True}
 
 
 class Sessions:
     """TX.WTF, as the hub asks it: token -> principal, or None once signed out."""
 
     def __init__(self):
-        self.valid = {"tok-joe": JOE, "tok-ana": ANA}
+        self.valid = {"tok-joe": JOE, "tok-ana": ANA, "tok-guest": GUESTY}
         self.asked = 0
 
     async def __call__(self, token):
@@ -161,6 +164,51 @@ def test_over_room_call_a_guest_is_refused_then_linked_then_signed_out(server, h
             guest.call("sublevels.bans", "", key)
         assert e.value.code == "forbidden"
         assert guest.call(WHOAMI)["guest"] is True
+    finally:
+        service.links = old
+
+
+def test_a_txwtf_guests_link_leaves_its_rows_account_alone():
+    """DM3c: a connection linked to a TX.WTF guest stays a guest's row (keyed by its client id),
+    not an account's: the people log keys a row with an account as that account's person. An
+    account's link still stamps it."""
+    lk, now, s, log = links()
+    lk.admit({"id": GUEST, "name": "guest"}, "grpc", "127.0.0.1:40001")
+    run(lk.link(lk.begin(GUEST), "tok-guest", "203.0.113.5"))
+    (row,) = lk.open_rows()
+    assert row["account"] is None
+    run(lk.link(lk.begin(GUEST), "tok-joe", "203.0.113.5"))
+    (row,) = lk.open_rows()
+    assert row["account"] == "joe"
+
+
+def test_linked_to_its_txwtf_guest_a_guest_stays_a_guest_under_its_own_name(server, harness):
+    """DM3c: an app guest linked to a TX.WTF guest of its own: its DMs are that guest's (whoami's
+    account), and everything else stays a guest's: the name it chose, no roles, no files, no
+    staff function."""
+    from pycvc.ariadne.testing import CallError
+
+    from sublevels.rpc import CONSOLE, LINK, NICK, OPERATOR, PEOPLE, WHOAMI
+
+    service = server.service
+    old = service.links
+    service.links = Links(Sessions())
+    try:
+        g = harness.connect("", transport="ws")
+        assert g.call(NICK, "zed")["ok"]
+        got = run(service.links.link(g.call(LINK[0])["nonce"], "tok-guest", "203.0.113.5"))
+        key = {"__link": got["link_secret"]}
+        me = g.call(WHOAMI, key)
+        assert me["linked"] and me["guest"] is True and me["roles"] == []
+        assert me["name"] == "zed" and me["account"] == "9"  # its own name, not guest-0123...
+        assert me["files"]["search"] is False
+        for name in (*OPERATOR, *CONSOLE, *PEOPLE):
+            with pytest.raises(CallError) as e:
+                g.call(name, key)
+            assert e.value.code == "forbidden", name
+        # a new name while linked: the guest's rules, kept as its connection's
+        assert g.call(NICK, "zed2", key) == {"ok": True, "name": "zed2"}
+        assert g.call(WHOAMI, key)["name"] == "zed2" and g.call(WHOAMI)["name"] == "zed2"
     finally:
         service.links = old
 

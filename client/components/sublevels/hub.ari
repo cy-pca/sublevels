@@ -205,6 +205,11 @@ units:
                 - menu_item: Message
                   visible_when: (or (and (= (state-get "view.{hub}.picked.via") "nmdc") (= (state-get "dms.nmdc_ready") "1")) (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (= (state-get "sessions.site.state") "in") (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id")))))
                   on: (sl-hub-message "{hub}" "{root}.users.rows")
+                # their files, on the Files view's Browse tab (FU3b), for a user who shares: asked
+                # for by files.browse_ask, which files.ari's tick takes (hub.ari doesn't need it)
+                - menu_item: Browse files
+                  visible_when: (and (= (state-get "files.can_download") "1") (not (is-null (state-get "view.{hub}.picked.share_exact"))) (!= (state-get "view.{hub}.picked.share_exact") "") (!= (state-get "view.{hub}.picked.share_exact") "0"))
+                  on: (begin (state-set "files.browse_ask" (state-get "view.{hub}.user")) (state-set "ui.view" "Files"))
                 - menu_item: Info
                   on: (sl-hub-op "{hub}" "info" (list (state-get "view.{hub}.user")))
                 - menu_item: Kick
@@ -235,6 +240,9 @@ units:
                   - button: Message
                     visible_when: (or (and (= (state-get "view.{hub}.picked.via") "nmdc") (= (state-get "dms.nmdc_ready") "1")) (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (= (state-get "sessions.site.state") "in") (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id")))))
                     on: (sl-hub-message "{hub}" "{root}.users.rows")
+                  - button: Browse files
+                    visible_when: (and (= (state-get "files.can_download") "1") (not (is-null (state-get "view.{hub}.picked.share_exact"))) (!= (state-get "view.{hub}.picked.share_exact") "") (!= (state-get "view.{hub}.picked.share_exact") "0"))
+                    on: (begin (state-set "files.browse_ask" (state-get "view.{hub}.user")) (state-set "ui.view" "Files"))
               - type: group
                 visible_when: (or (string.contains (str (state-get "me.roles")) "op") (string.contains (str (state-get "me.roles")) "admin"))
                 children:

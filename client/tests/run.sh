@@ -127,6 +127,8 @@ files_checks=(
   "Finished|140x44|folder|…The Dark Side of the Moon|Finished (UTC): 2026-12-10 02:12|In: /Downloads/Music/Pink Floyd/1973 - The Dark Side of the Moon|[ Clear the list ]"
   "Share|80x24|Files you share here can be found and downloaded by anyone on this hub.|Your share: 412 files, 3.2 GiB, open to everyone on this hub|Left out: 3 files whose names can't be shared; 1 file that couldn't be read.|name in your share|Family trip (2019)|sublevels:downloads|Tag: [music|Name: [Music|[ Add ]|[ Rename ]|[ Remove ]"
   "Share|140x44|photos-from-the-2019-family-trip|Nothing is shared until you add it.|name in your share|!TX.WTF tag"
+  "Browse|80x24|(*) Browse|alice: /|[ Up ]|[ Refresh ]|alice: 4 files, 355 B (as of 2 minutes ago)|Find in this list:|[ Download folder ]|Music/|3 files|readme.txt"
+  "Browse|140x44|( ) Search  (*) Browse  ( ) Transfers|Music/|350 B|readme.txt|!Getting alice"
   "search|80x24|You can search here. To download, sign in to hub.example.org|[ Search ]|Searching… 120 files from 8 users|!( ) Transfers|!Files: |![ Download ]"
   "search|140x44|You can search here. To download, sign in to hub.example.org: files go to|folder|Pick a file to see more about it.|!Double-click|!( ) Transfers|![ Download ]"
   "guest|80x24|Sign in to search other people's files and download them.|!( ) Search|![ Search ]|!Files: "
@@ -259,7 +261,7 @@ if [[ -x "$arigl" && -n "${DISPLAY:-}" ]]; then
   else
     fail "arigl snapshot"; cat "$work/arigl.log"
   fi
-  for view in Search Transfers Finished Share search guest; do
+  for view in Search Browse Transfers Finished Share search guest; do
     who=account tab=$view
     [[ $view == search || $view == guest ]] && who=$view tab=Search
     if "$arigl" snapshot --net --component-path "$client" --frames 12 --png "$work/files-$view.png" \
@@ -373,9 +375,11 @@ a, b, g, a2 = (json.loads(x.rstrip('"')) for x in sys.argv[3:7])
 assert a["before"] == "" and a["after"] == ka and a["own"] == a["id"] != "", a  # its own, pushed
 assert a["path"] == f"sublevels.files.{ka}.search" and a["other"] == "/", a
 assert a["browse"] in ("ready", "failed"), a  # FU3a: its list's state, pushed to it alone
+assert a["push"] == f"sublevels.files.{ka}.browse", a  # where files.list says, read from there
 assert b["before"] == "" and b["other"] == "/", b  # nothing of filesa's, which is there (a2)
 assert b["after"] == kb and b["own"] == b["id"] != "", b  # only its own, once it searches
 assert b["browse"] in ("ready", "failed"), b
+assert b["push"] == f"sublevels.files.{kb}.browse", b
 assert g["before"] == g["after"] == "" and g["other"] == "/", g  # a guest: no sublevels.files
 assert a2["before"] == ka and a2["own"] == a["id"], a2  # filesa's own, from the bootstrap
 PY
