@@ -30,11 +30,13 @@ patches: []
 
 depends:
   build: []
+  # 4.0.17: the room and chat verbs on a relay: document (transfix/libcvc#1805, #1807), which NMDC
+  # users' private messages in the app need (DM2); on an older ari the app runs with them off.
   runtime:
     - name: ari
-      version: ">=4.0.14"
+      version: ">=4.0.17"
     - name: arigl  # the window form (--window); the terminal needs only ari
-      version: ">=4.0.14"
+      version: ">=4.0.17"
   host_tools: []
 
 build:

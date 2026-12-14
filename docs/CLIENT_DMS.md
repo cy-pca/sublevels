@@ -130,8 +130,15 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
        each, and `dm_nmdc.ari` touches none of them (`dn-able`, its `(has? ...)` guard). It sets
        `dms.nmdc_off`, which Messages shows ("NMDC users' private messages need a newer libcvc
        than this app runs on"), and no hello says the app reads room DMs. So the hub keeps telling
-       NMDC users that it can't receive them yet. It turns on by itself on a libcvc with the verbs;
-       sublevels' pins (CI's `LIBCVC`, `install.sh`, `ARIGL_WEB`) move to that release then.
+       NMDC users that it can't receive them yet. It turns on by itself on a libcvc with the verbs.
+     - **On with libcvc 4.0.17** (2026-12-14), which has the verbs: an ari, arigl or arigl-web
+       4.0.17 runs the app with DM2 on, and the hub needs nothing new. sublevels' client pins
+       moved: CI's ari, arigl, page (`ARIGL_WEB`) and shell.ari are 4.0.17's, from a prefix of
+       their own (`server/ci/install.sh`'s `ROOT/client`), the sublevels-client package needs ari
+       and arigl 4.0.17, and app.sh's DM2 end-to-end test runs (`REQUIRE_DM2`: a skip is a
+       failure). The hub's own libcvc, arisrvx and pycvc stay on 4.0.14: an embedded TX.WTF runs in
+       the hub's Python, and txwtf-cp312 (0.7.2, and 0.7.3's recipe) pins libcvc and pycvc 4.0.14,
+       so they move when a TX.WTF pins a newer libcvc.
      - **The client:** `client/components/sublevels/dm_nmdc.ari`, a fragment the app loads (its
        own `requires:`: a document with no relay has no room verbs, so `messages.ari`, which the
        tests run alone, holds none). It links the app's `relay`, `conf` (the room the relay sends;

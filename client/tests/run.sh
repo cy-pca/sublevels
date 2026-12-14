@@ -11,14 +11,16 @@
 #      relay, which scopes reads, two hub accounts' and a guest's view of Files' pushed results
 #      (files_scope.ari, FU2c part 2).
 #
-# PREFIX holds ari (and arigl for step 3). Every step prints PASS or FAIL; the exit status is the
-# number of failures.
+# PREFIX holds ari (and arigl for step 3) and, for step 4, cvcpkg's python3.12. ARI names another
+# ari, with its arigl beside it: the client's own prefix (server/ci/install.sh's ROOT/client), whose
+# libcvc may be newer than the hub's. Every step prints PASS or FAIL; the exit status is the number
+# of failures.
 set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 client=$(cd "$here/.." && pwd)
 prefix=${1:?usage: run.sh PREFIX}
-ari=$prefix/bin/ari
-arigl=$prefix/bin/arigl
+ari=${ARI:-$prefix/bin/ari}
+arigl=$(dirname "$ari")/arigl
 work=$(mktemp -d)
 fails=0
 pass() { echo "client: PASS $*"; }

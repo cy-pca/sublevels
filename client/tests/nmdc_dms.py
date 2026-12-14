@@ -81,6 +81,13 @@ async def zed(port: int, log: list, done: asyncio.Event) -> None:
     await c.close()
 
 
+def hub_log(out: str) -> int:
+    """The hub's log's end, for a failure that came before the app ran: 1."""
+    with open(os.path.join(out, "hub.log"), errors="replace") as f:
+        print("".join(f.readlines()[-20:]), flush=True)
+    return 1
+
+
 async def run(prefix: str, ari: str, out: str) -> int:
     os.makedirs(out, exist_ok=True)
     state, media, ws, http, nmdc = free_ports(5)
@@ -102,9 +109,13 @@ async def run(prefix: str, ari: str, out: str) -> int:
                 break
             except OSError:
                 if srv.poll() is not None:
-                    print("nmdc_dms: the hub exited before it served", flush=True)
-                    return 1
+                    print(f"nmdc_dms: the hub exited ({srv.returncode}) before it served",
+                          flush=True)
+                    return hub_log(out)
                 await asyncio.sleep(0.1)
+        else:
+            print("nmdc_dms: the hub didn't serve /healthz in time", flush=True)
+            return hub_log(out)
         done = asyncio.Event()
         z = asyncio.create_task(zed(nmdc, log, done))
         await asyncio.sleep(1.0)

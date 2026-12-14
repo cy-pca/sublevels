@@ -476,7 +476,7 @@ ProxyPassReverse / http://127.0.0.1:8086/
 - **The app** ([client/README.md](../client/README.md)):
 
   ```sh
-  cvcpkg install arigl-web --platform wasm --prefix W   # 4.0.16+ for the media relay (§7b)
+  cvcpkg install arigl-web --platform wasm --prefix W   # 4.0.16+: the media relay (§7b); 4.0.17+: NMDC users' DMs in Messages
   client/web/build.sh OUT --nicotina NICOTINA/share/nicotina --arigl-web W/share/arigl-web \
       --origin https://HOST --base / --room <hub> \
       --shell-doc P/share/libcvc/ariadne/components/shell.ari  # libcvc's shell, the page's document
