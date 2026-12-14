@@ -149,15 +149,19 @@ def test_a_txwtf_logins_user_row_carries_its_account():
     async def go():
         w, acc, stub = hub()
         w.hub.tree = tree = Tree()
+        w.hub.read_scoped = True  # the relay scopes reads: the accounts are written
         d, _ = await login(w, "dora", "dora-pw-1")
         assert d.online and d.grant.user_id == "2"
         g, _ = await login(w, "visitor", None, ip="10.0.0.8")
         w.send(g, "$Version 1,0091|", myinfo("visitor"))
         assert g.online and not g.account
         w.hub.publish()
-        rows = {r["nick"]: r for r in tree.values[w.hub.tree_path]["users"]["rows"]}
-        assert rows["dora"]["account"] == "2"
-        assert "account" not in rows["visitor"] and "account" not in rows[w.hub.config.bot_nick]
+        users = tree.values[w.hub.tree_path]["users"]
+        at = {r["nick"]: str(i) for i, r in enumerate(users["rows"])}
+        assert users["rows_accounts"][at["dora"]] == "2"  # beside the rows (signed-in readers')
+        assert at["visitor"] not in users["rows_accounts"]
+        assert at[w.hub.config.bot_nick] not in users["rows_accounts"]
+        assert all("account" not in r for r in users["rows"])
     asyncio.run(go())
 
 

@@ -9,7 +9,8 @@
 #   4. with ARISRVX set (an arisrvx binary): a real hub, and the native adapter against it
 #      (admin_native.ari), with the admin token handed to the host as a credential; and over its
 #      relay, which scopes reads, two hub accounts' and a guest's view of Files' pushed results
-#      (files_scope.ari, FU2c part 2).
+#      (files_scope.ari, FU2c part 2), and a guest's view of the hub, on a hub that takes guests
+#      and one for registered users only (guest_view.ari).
 #
 # PREFIX holds ari (and arigl for step 3) and, for step 4, cvcpkg's python3.12. ARI names another
 # ari, with its arigl beside it: the client's own prefix (server/ci/install.sh's ROOT/client), whose
@@ -381,6 +382,49 @@ PY
   else
     fail "FU2c's read scope over the real relay"; printf 'A %s\nB %s\nG %s\nA2 %s\n' "$fa" "$fb" "$fg" "$fa2"
     tail -5 "$work"/fs-*.txt; grep "dc proxy\|identity:" "$work/hub.log" | tail -5
+  fi
+  # A guest's view over the real relay (scope.py): the hub's user rows, list, names and chat, and the
+  # room's chat (conf), but never the users' TX.WTF ids (users.rows_accounts), which a signed-in
+  # account reads; on a hub for registered users only, none of them, and back once guests are on
+  # again, on the same connection (the scope asked again). guest_view.ari prints what it holds.
+  gview() {  # gview OUT WHO(filesa|guest) ARI-FLAGS...
+    local out=$1 who=$2; shift 2
+    if [[ $who == guest ]]; then
+      stdbuf -oL "$ari" test --relay "grpc://127.0.0.1:$st" --relay-room standup --timeout 60 \
+        --component-path "$client" "$@" "$here/guest_view.ari" >"$out" 2>&1
+    else
+      FS_TOKEN=$(python3 -c "import base64,sys; print('slacct~' + base64.urlsafe_b64encode(sys.argv[1].encode()).decode().rstrip('='))" "$who:$fpw") \
+        stdbuf -oL "$ari" test --net-policy "$work/fs-policy" --credential-env txwtf=FS_TOKEN \
+        --relay "grpc://127.0.0.1:$st" --relay-room standup --relay-credential txwtf --timeout 60 \
+        --component-path "$client" "$@" "$here/guest_view.ari" >"$out" 2>&1
+    fi
+  }
+  gline() { grep -h "$2 " "$1" | sed "s/.*$2 //" | tail -1; }
+  gview "$work/gv-open.txt" guest
+  s1=0 s2=0 s3=0
+  hubcli "$work/gv-set1.txt" "$hpw" set allow_guests off || s1=$?
+  gview "$work/gv-closed.txt" guest --set gv.wait=1 &
+  gvp=$!
+  for _ in $(seq 100); do grep -q "FILES-VIEW1 " "$work/gv-closed.txt" 2>/dev/null && break; sleep 0.3; done
+  gview "$work/gv-account.txt" filesa  # signed in, on the registered-only hub
+  hubcli "$work/gv-set2.txt" "$hpw" set allow_guests on || s2=$?
+  wait "$gvp"
+  if [[ $s1 == 0 && $s2 == 0 ]] && python3 - "$(gline "$work/gv-open.txt" FILES-VIEW1)" \
+       "$(gline "$work/gv-closed.txt" FILES-VIEW1)" "$(gline "$work/gv-closed.txt" FILES-VIEW2)" \
+       "$(gline "$work/gv-account.txt" FILES-VIEW1)" <<'PY'
+import json, sys
+open_, closed, again, acct = (json.loads(x.rstrip('"')) for x in sys.argv[1:5])
+seen = ("rows", "list", "names", "chat", "room_chat")
+assert open_["name"] and all(open_[k] for k in seen) and not open_["accounts"], open_
+assert closed["name"] and closed["count"] and not any(closed[k] for k in seen), closed
+assert not closed["accounts"], closed
+assert all(again[k] for k in seen) and not again["accounts"], again  # the same connection
+assert all(acct[k] for k in seen) and acct["accounts"], acct  # signed in: all, its ids too
+PY
+  then
+    pass "a guest over the real relay: the hub's users and chat but no TX.WTF ids; none on a registered-only hub, back when guests are on"
+  else
+    fail "a guest's view over the real relay ($s1 $s2)"; tail -4 "$work"/gv-*.txt
   fi
   kill -TERM "$hub" 2>/dev/null; wait "$hub" 2>/dev/null
 else

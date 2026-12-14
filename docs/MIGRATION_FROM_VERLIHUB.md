@@ -168,7 +168,9 @@ either hub refuses countries is a database setting (MD1). The plan:
   operator's MaxMind licence, and `--geoip-asn-db` (`SUBLEVELS_GEOIP_ASN_DB`) with its GeoLite2
   ASN file, for the console's by-network breakdowns (P11 §6.5; without it they are absent);
 - `location_policy` set to match whatever is configured, or `off` if nothing is;
-- the `[CC]` description prefix (D13) off unless Joe wants it.
+- the `[CC]` description prefix (D13) off unless Joe wants it. The country in the hub app's user
+  rows follows the same setting (`country_prefix`); ops and admins see it in a user's Info either
+  way.
 
 The engine-side lookup (ID4c) is waiting on the next libcvc release. Until then sublevels'
 asyncio path geolocates.

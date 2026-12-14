@@ -130,10 +130,14 @@ def test_its_row_carries_the_guests_account_while_the_session_holds():
 
         w, acc, stub, dms, gs = guests()
         w.hub.tree = tree = Tree()
+        w.hub.read_scoped = True  # the relay scopes reads: the accounts are written
         z, cz = await guest(w, "zed")
         w.hub.publish()
-        rows = {r["nick"]: r for r in tree.values[w.hub.tree_path]["users"]["rows"]}
-        assert rows["zed"]["account"] == str(stub.uid("guest-65"))
+        users = tree.values[w.hub.tree_path]["users"]
+        at = {r["nick"]: str(i) for i, r in enumerate(users["rows"])}
+        # beside the rows (signed-in readers'), not in its row
+        assert users["rows_accounts"][at["zed"]] == str(stub.uid("guest-65"))
+        assert all("account" not in r for r in users["rows"])
     asyncio.run(go())
 
 

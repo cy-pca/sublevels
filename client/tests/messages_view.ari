@@ -139,6 +139,18 @@ windows:
               - include: sl_messages_view
                 args: { id: messages, session: sessions.site }
 tests:
+  a_rows_account_beside_the_rows_or_in_an_older_hubs_row: |
+    ; the hub's users.rows_accounts.<i>, read by signed-in connections only; an older hub's row
+    (state-set-tree "t.rows" (list (dict "nick" "a") (dict "nick" "b" "account" "9") (dict "nick" "c")))
+    (state-set-tree "t.rows_accounts" (dict "0" "5"))
+    (assert (= (sl-hub-account "t.rows" 0) "5"))
+    (assert (= (sl-hub-account "t.rows" 1) "9"))
+    (assert (= (sl-hub-account "t.rows" 2) ""))
+    (state-set "me.roles" "")
+    (sl-hub-pick "t" "t.rows" "a")
+    (assert (= (state-get "view.t.picked.account") "5"))
+    (sl-hub-pick "t" "t.rows" "c")
+    (assert (= (state-get "view.t.picked.account") ""))
   ids_and_times: |
     (assert (= (sl-dm-id "900") "900"))
     (assert (= (sl-dm-id 42) "42"))

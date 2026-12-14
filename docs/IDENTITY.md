@@ -122,7 +122,10 @@ one. The client dials again with whatever credential it now holds, or as a guest
 analytics series (D14) and members-only rooms follow from it. The first use is Files' pushed search
 results (CLIENT_FILES FU2c, server/src/sublevels/scope.py): every principal reads the tree every
 connection read before, plus only its own account's `sublevels.files.<key>`, a linked guest
-connection its account's while the link lasts.
+connection its account's while the link lasts. A guest reads what an NMDC guest is shown: not the
+users' TX.WTF ids (`users.rows_accounts`), and on a hub for registered users only (`allow_guests`
+off), no chat, no user list and no `conf`, only the hub's name, topic, documents, NMDCS address and
+user count.
 
 ### 3.3 The NMDC hub
 
@@ -182,10 +185,10 @@ identity.relay     joined | dialing | refused, and as whom (account or guest-xxx
 identity.hub       the hub's view of us: nick, role
 ```
 
-1. **Which TX.WTF.** The relay publishes where its TX.WTF answers. Today
-   `sublevels.server.txwtf.url` is an embedded instance's private listen address
-   (`http://127.0.0.1:8086`), so the service gets a public URL setting (S1). The client reads it
-   at its first, guest, join, or takes it from its launcher config.
+1. **Which TX.WTF.** The relay publishes where its TX.WTF answers, at `sublevels.server.txwtf.url`,
+   but never a loopback address: an embedded instance's private listen address
+   (`http://127.0.0.1:8086`) is published as `""`, so the service gets a public URL setting (S1).
+   The client reads it at its first, guest, join, or takes it from its launcher config.
 2. **Sign in to TX.WTF**, by the best route the site and host offer:
    - **OIDC** (preferred): `(oidc-sign-in ...)` with the site as issuer and the sublevels app's
      first-party public client (ID-D8). The flow is loopback in a window, the device code over
