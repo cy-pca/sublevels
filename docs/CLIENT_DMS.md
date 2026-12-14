@@ -504,6 +504,9 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
          gets no operator tools and no Files, and whoami says `guest` and `linked`.
        - Its row carries its TX.WTF id (`Hub.note_client`, `identity.txwtf_id`), so Message and
          DM3a reach it there.
+       - Its relay connection's log row stays a guest's, keyed by its client id (`Links.link`
+         stamps an account's name only, as `admit` does), so ops' People view never lists a TX.WTF
+         guest as an account.
      - **Tested:**
        - `test_identity.py`: an `is_guest` session's principal;
        - `test_links.py`: over room-call, a guest linked to its TX.WTF guest keeps its name, has
