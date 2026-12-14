@@ -42,6 +42,7 @@ import secrets
 import time
 from typing import Awaitable, Callable
 
+from .identity import signed_in
 from .nmdc.limits import Window, client_group
 
 log = logging.getLogger("sublevels.links")
@@ -215,8 +216,12 @@ class Links:
         log.info("links: %s is now %s (%s)", pid, principal.get("name"),
                  ", ".join(principal.get("roles") or ()) or "no roles")
         self._record("link", principal, pid, "")
-        for r in self._rows_of(pid):  # the open row takes the account, and the real address
-            r["account"] = str(principal.get("name") or "")
+        # The open row takes the account (an account's only, as admit stamps it: a TX.WTF guest,
+        # DM3c, stays a guest's row, keyed by its client id, not an "account:" person in the
+        # people log), and the real address.
+        for r in self._rows_of(pid):
+            if signed_in(acct):
+                r["account"] = str(principal.get("name") or "")
             if address and _loopback(r.get("address") or "") and not _loopback(address):
                 r["address"], r["port"] = address, None
         self._changed(pid)

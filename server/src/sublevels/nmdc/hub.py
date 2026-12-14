@@ -2313,6 +2313,7 @@ class Hub:
             return str(principal.get("name") or pid), ""
         if not self.config.allow_guests:
             return "", "this hub is for registered users only: sign in to chat"
+        pid = self.name_key(principal)
         wanted = wanted.strip()
         if not wanted:
             have = self.native_names.get(pid)
@@ -2341,6 +2342,16 @@ class Hub:
             self.native_names.pop(next(iter(self.native_names)))
         self.native_names[pid] = wanted
         return wanted, ""
+
+    @staticmethod
+    def name_key(principal: dict) -> str:
+        """Whose name a guest chats under (native_names): its principal's, or, for a TX.WTF guest
+        a relay connection is linked to (DM3c), that connection's, so the name it chose before the
+        link stays its own after it."""
+        from ..identity import TXWTF_GUEST
+
+        pid = str(principal.get("id") or "")
+        return str(principal.get("via") or pid) if pid.startswith(TXWTF_GUEST) else pid
 
     @staticmethod
     def _own_entry(p, client: dict | None) -> bool:
@@ -2464,7 +2475,7 @@ class Hub:
             return {"ok": False, "error": "a label is one of sublevels, nicotina, cyprty, ariadne"}
         pid = str(principal.get("id") or "")
         who = (str(principal.get("name") or "") if pid.startswith(("txwtf:", "account:"))
-               else self.native_names.get(pid, ""))
+               else self.native_names.get(self.name_key(principal), ""))
         if not who:
             return {"ok": False, "error": "no name to label"}
         key = who.casefold()
@@ -2483,7 +2494,8 @@ class Hub:
         """Which TX.WTF account a relay connection's calls act as, for its user row's ``account``
         (DM1: the app's Message opens a TX.WTF DM with it). ``client`` is the call's ``ctx.client``,
         the relay's record of the caller (libcvc 4.0.14, ID4c), and ``principal`` who the call acts
-        as (rpc.acting): a ``txwtf:`` account, signed in or linked.
+        as (rpc.acting): a ``txwtf:`` account, signed in or linked, or a TX.WTF guest linked
+        (``txguest:``, DM3c), whose DMs are TX.WTF's too.
 
         A record is a device's (its client id), not a connection's, and it is an identifier, not a
         credential: a device with no device id is hashed on its addresses, so every page behind
@@ -2495,13 +2507,13 @@ class Hub:
         (relay_account). Anything else (a guest, a hub account, two connections, an unverified
         record) clears it. A sign-out shows on the next whoami, a quiet connection after
         ``CLIENT_ACCOUNT_TTL`` seconds, and a record that leaves the registry at once."""
-        from ..dc.storage import txwtf_user
+        from ..identity import txwtf_id
         from ..participants import connections
 
         cid = str(client.get("client_id") or "") if isinstance(client, dict) else ""
         if not cid:
             return
-        uid = txwtf_user(principal)
+        uid = txwtf_id(principal)
         pid = ""
         if uid is not None and client.get("verified") in (True, 1, "1", "true") \
                 and self.registry is not None:

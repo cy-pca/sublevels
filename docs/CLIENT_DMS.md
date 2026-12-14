@@ -479,6 +479,39 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
          hubadmin logs in again over NMDCS. With the fields, the count comes at login, and `+dms`
          replays dmone's messages and leaves the conversation read. Without them (0.7.2), there's
          no count and `+dms` says it needs a newer TX.WTF.
+   - **DM3c item 5, app guests as TX.WTF guests (decided 2026-12-14; being built):**
+     - **The decisions:**
+       - The app signs in a TX.WTF guest of its own, on first DM use (Messages or Message), not
+         at join. Until then, NMDC users reach app guests through DM2.
+       - Its token is under its own credential, `txwtf-guest.<host>`.
+       - Merging is deferred: a guest who signs in to an account starts fresh, and the guest's
+         conversations stay with the guest until its 30 idle days are up.
+       - A TX.WTF account, guest or not, wins over DM2.
+     - **Conditions:**
+       - sign only for an issuer whose host is the site's (localhost for a loopback site);
+       - https or loopback only;
+       - the hub's guest nick rules;
+       - #212's row rule;
+       - the token never logged, in a URL or in state.
+     - **Three PRs:**
+       1. nicotina's `guest-account` (its COMPONENTS.md 3.13);
+       2. the hub's side;
+       3. the app's.
+     - **The hub's side as built** (IDENTITY.md 3.9):
+       - A TX.WTF guest's session is a `txguest:<id>` principal (`identity.py`), with no roles,
+         and not signed in.
+       - Linked to the app's relay connection, it keeps the name the guest chose (`Hub.name_key`),
+         gets no operator tools and no Files, and whoami says `guest` and `linked`.
+       - Its row carries its TX.WTF id (`Hub.note_client`, `identity.txwtf_id`), so Message and
+         DM3a reach it there.
+       - Its relay connection's log row stays a guest's, keyed by its client id (`Links.link`
+         stamps an account's name only, as `admit` does), so ops' People view never lists a TX.WTF
+         guest as an account.
+     - **Tested:**
+       - `test_identity.py`: an `is_guest` session's principal;
+       - `test_links.py`: over room-call, a guest linked to its TX.WTF guest keeps its name, has
+         no roles, Files or staff functions, and a rename while linked keeps the guest's rules;
+       - `test_participants.py`: its row's account.
 4. **DM4: later.**
    - Group DMs reaching NMDC as chatroom bots (CALLS.md §6).
    - Browser E2EE (libcvc IDBFS) and multi-device sealing (nicotina N8).

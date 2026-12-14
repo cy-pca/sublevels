@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from sublevels.identity import (Authenticator, local_url, parse_roles, provider_host, roles_of,
-                                url_host)
+                                signed_in, txwtf_id, url_host)
 
 JWT = "eyJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjoxfQ.c2lnbmF0dXJl"  # the shape only: TX.WTF judges it
 OTHER = "eyJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjoyfQ.b3RoZXI"
@@ -52,6 +52,25 @@ def test_a_session_becomes_a_principal_with_its_roles():
     assert JWT not in str(p)  # the token is never kept in the principal
     assert run(auth(cred(OTHER)))["roles"] == ["op"]
     assert tx.asked[0] == ("http://127.0.0.1:8086/user/", JWT)
+
+
+def test_a_txwtf_guest_is_a_guest_of_the_hubs():
+    """DM3c: TX.WTF's GET /user/ says is_guest (a device-key guest, the app's): a txguest:
+    principal, a guest of the hub's (no roles whatever its groups, not signed in), with its
+    TX.WTF id for its DMs."""
+    guest = {"id": 9, "username": "guest-0123456789ab", "enabled": True, "is_admin": False,
+             "is_guest": True,
+             "groups": [{"group_id": 7, "group_name": "sublevels-ops", "is_group_admin": False}]}
+    auth = Authenticator("http://127.0.0.1:8086", fetch=FakeTxwtf({JWT: guest}),
+                         roles=parse_roles("sublevels-ops=op"))
+    p = run(auth(cred(JWT)))
+    assert p["id"] == "txguest:9" and p["account"] == "9" and p["guest"] is True
+    assert p["roles"] == [] and p["name"] == "guest-0123456789ab"
+    assert not signed_in(p["id"]) and txwtf_id(p) == 9
+    assert JWT not in str(p)
+    assert txwtf_id({"id": "txwtf:1", "account": "1"}) == 1
+    assert txwtf_id({"id": "guest:ws:127.0.0.1:1"}) is None
+    assert txwtf_id({"id": "account:Hubby", "account": "Hubby"}) is None
 
 
 def test_refusals():
