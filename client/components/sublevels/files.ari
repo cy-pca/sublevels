@@ -23,10 +23,11 @@
 # 38 files; 12 couldn't be queued: …"), since one action may take only 5000 steps.
 #
 # Units:
-#   sl_files_view       the sub-tabs (Search, Transfers, Finished, Share) and their pages
+#   sl_files_view       the sub-tabs (Search, Browse, Transfers, Finished, Share) and their pages
 #   sl_files_summary    one line for the main window: "Files: 2 downloading, 38 % · 1 finished"
-#   sl_files_search, sl_files_transfers, sl_files_finished, sl_files_share   the pages
-#   sl_files_results_table, sl_files_tx_table, sl_files_fin_table, sl_files_share_table  their tables
+#   sl_files_search, sl_files_browse, sl_files_transfers, sl_files_finished, sl_files_share   the pages
+#   sl_files_results_table, sl_files_browse_table, sl_files_tx_table, sl_files_fin_table,
+#   sl_files_share_table  their tables
 # Functions:
 #   (sl-files-init)            the keys, before the first frame (app.ari's init)
 #   (sl-files-whoami WHO)      files.* from sublevels.whoami's answer
@@ -35,6 +36,8 @@
 #   (sl-files-alternates TTH)  other copies of a result (sl-files-search-tth TTH NAME)
 #   (sl-files-poll)            the current search's results (sl-files-results) into files.res
 #   (sl-files-get-tth TTH) (sl-files-download-selected)   download from everyone who has it
+#   (sl-files-browse USER)     USER's files ("" your own share) on the Browse tab, a folder at a
+#                              time (FU3b): sl-files-br-open, -up, -find, -download, -download-folder
 #   (sl-files-load)            the queue (sl-files-show) into files.tx, files.summary
 #   (sl-files-remove ID) (sl-files-retry ID), and -selected forms (jobs) that ask first
 #   (sl-files-fin-load)        the finished downloads and storage use, from TX.WTF
@@ -397,6 +400,11 @@ functions: |
     (set page (if (has? "term") 7 50))
     (table-init "files.res" page)
     (table-init "files.fin" page)
+    (table-init "files.br" page)
+    (for k (list "files.br.user" "files.br.state" "files.br.status" "files.br.where" "files.br.find"
+                 "files.br.more" "files.br.sel" "edit.files.br_find" "files.browse_ask" "files.br.push")
+      (state-set k ""))
+    (state-set "files.br.path" "[]")
     (state-set "files.fin.sort" "-when")
     (state-set "files.tx.count" 0)
     (state-set "files.tx.total" 0)
@@ -682,6 +690,206 @@ functions: |
     (if (!= (state-get "files.can_download") "1")
       (sl-files-fail (sl-files-or (state-get "files.why") "You can't download here."))
       (if (= (sl-files-sel-count "files.res") 0) #f (sl-files-job "add" "files.res"))))
+
+  ;; ── Browse (FU3b: sublevels.files.list, files.list_find, files.queue add_folder) ──
+
+  ; Browse USER's files ("" your own share): the Browse tab, at the top of the list
+  (defun sl-files-browse (user)
+    (state-set "ui.view" "Files")
+    (state-set "files.tab" "Browse")
+    (state-set "files.br.user" (sl-files-text user))
+    (state-set "files.br.path" "[]")
+    (state-set "files.br.find" "")
+    (state-set "files.br.more" "")
+    (state-set "edit.files.br_find" "")
+    (state-set "files.br.sel" "")
+    (state-set "files.error" "")
+    (state-set "files.note" "")
+    (sl-files-hold "files.br" (list) "key")
+    (sl-files-br-load #f))
+  ; The user of a search result's row KEY (the first who has it)
+  (defun sl-files-browse-res (key)
+    (set x (sl-files-row "files.res" key))
+    (if (is-null x) #f (sl-files-browse (nth (string.split (get-attr x "who") " ") 0))))
+  (defun sl-files-br-path () (sl-files-json (state-get "files.br.path") (list)))
+  (defun sl-files-br-own () (= (sl-files-text (state-get "files.br.user")) ""))
+  (defun sl-files-br-whose () (if (sl-files-br-own) "Your share" (state-get "files.br.user")))
+  (defun sl-files-br-age (age)
+    (set a (sl-files-num age))
+    (if (< a 60) "" (str-concat " (as of " (sl-files-count (int (/ a 60)) "minute") " ago)")))
+  ; The folder at files.br.path, asked for again; REFRESH: the list fetched again. While the hub
+  ; fetches the list the tick asks every second (files.br.next).
+  (defun sl-files-br-load (refresh)
+    (state-set "files.br.where" (str-concat (sl-files-br-whose) ": /" (string.join (sl-files-br-path) "/")))
+    (set r (try (sl-files-call "sublevels.files.list"
+                  (list (sl-files-text (state-get "files.br.user")) (sl-files-br-path) 0 1000 refresh))
+             (catch (e) (dict "ok" #f "error" (sl-files-text (get-attr e "message"))))))
+    (state-set "files.br.next" (str (+ (time-now) 1.0)))
+    (state-set "files.br.push" (sl-files-text (sl-files-of r "push" "")))
+    (if (not (get-attr r "ok"))
+      (begin (state-set "files.br.state" "failed")
+             (state-set "files.br.status" (sl-files-words (get-attr r "error")))
+             (return #f)) #f)
+    (set st (sl-files-text (get-attr r "state")))
+    (state-set "files.br.state" st)
+    (if (= st "fetching")
+      (begin
+        (set n (sl-files-int (sl-files-of r "bytes" 0)))
+        (state-set "files.br.status" (str-concat "Getting " (if (sl-files-br-own) "your share" (state-get "files.br.user"))
+                                                 "'s file list…" (if (> n 0) (str-concat " " (sl-files-size n)) "")))
+        (return #t)) #f)
+    (if (= st "failed")
+      (begin (state-set "files.br.status" (sl-files-words (get-attr r "error"))) (return #f)) #f)
+    (sl-files-br-show (sl-files-of r "dirs" (list)) (sl-files-of r "files" (list)))
+    (state-set "files.br.more"
+               (if (sl-files-of r "more" #f)
+                 (str-concat "The first " (str (state-get "files.br.total")) " of " (str (get-attr r "total"))
+                             " here: Find in this list for the rest.")
+                 ""))
+    (state-set "files.br.status"
+               (str-concat (sl-files-br-whose) ": " (sl-files-count (sl-files-int (sl-files-of r "all_files" 0)) "file")
+                           ", " (sl-files-size (sl-files-of r "all_size" 0)) (sl-files-br-age (sl-files-of r "age" 0))))
+    #t)
+  ; A folder's subfolders, then its files, into files.br (a row's who: whose list it is)
+  (defun sl-files-br-show (dirs files)
+    (set user (sl-files-text (state-get "files.br.user")))
+    (set kinds (sl-files-kinds))
+    (set rows (list))
+    (for d dirs
+      (append rows (dict "key" (str-concat "d/" (get-attr d "name")) "kind" "dir" "name" (get-attr d "name")
+                         "name_text" (str-concat (sl-files-mid (get-attr d "name") 52) "/")
+                         "size" (get-attr d "size") "size_text" (sl-files-size (get-attr d "size"))
+                         "info_text" (sl-files-count (sl-files-int (get-attr d "files")) "file")
+                         "folder_text" "" "tth" "" "who" user)))
+    (for f files
+      (append rows (dict "key" (str-concat "f/" (get-attr f "name")) "kind" "file" "name" (get-attr f "name")
+                         "name_text" (sl-files-mid (get-attr f "name") 52)
+                         "size" (get-attr f "size") "size_text" (sl-files-size (get-attr f "size"))
+                         "info_text" (sl-files-kind-in kinds (get-attr f "name"))
+                         "folder_text" "" "tth" (get-attr f "tth") "who" user)))
+    (sl-files-hold "files.br" rows "key")
+    #t)
+  ; While the hub fetches the list (the tick): its state, where the hub pushes it (files.list's
+  ; push, this account's own subtree), says when to ask again: ready or failed, for this user.
+  ; Asked again every 5 s even so; with no push, every second.
+  (defun sl-files-br-watch (now)
+    (set push (sl-files-text (state-get "files.br.push")))
+    (if (= push "")
+      (return (if (> now (sl-files-num (state-get "files.br.next"))) (sl-files-br-load #f) #f)) #f)
+    (set st (sl-files-text (state-get (str-concat push ".state"))))
+    (set mine (= (sl-files-text (state-get (str-concat push ".user"))) (sl-files-text (state-get "files.br.user"))))
+    (if (and mine (or (= st "ready") (= st "failed")))
+      (return (sl-files-br-load #f)) #f)
+    (if (> now (+ (sl-files-num (state-get "files.br.next")) 4.0))
+      (return (sl-files-br-load #f)) #f)
+    (set n (sl-files-int (state-get (str-concat push ".bytes"))))
+    (if (and mine (> n 0))
+      (state-set "files.br.status" (str-concat "Getting " (if (sl-files-br-own) "your share" (state-get "files.br.user"))
+                                               "'s file list… " (sl-files-size n))) #f)
+    #f)
+  (defun sl-files-br-go (p)
+    (state-set "files.br.path" (json-encode p))
+    (state-set "files.br.find" "")
+    (state-set "edit.files.br_find" "")
+    (state-set "files.br.sel" "")
+    (sl-files-br-load #f))
+  (defun sl-files-br-up ()
+    (set p (sl-files-br-path))
+    (if (= (length p) 0) #f (sl-files-br-go (slice p 0 (- (length p) 1)))))
+  ; Row KEY opened: a folder goes in, a found file goes to its folder, a file downloads
+  (defun sl-files-br-open (key)
+    (set x (sl-files-row "files.br" key))
+    (if (is-null x) (return #f))
+    (set kind (get-attr x "kind"))
+    (if (= kind "file") (return (sl-files-get-rows (list x))))
+    (if (= kind "found") (return (sl-files-br-go (sl-files-json (get-attr x "path") (list)))))
+    (set p (sl-files-br-path))
+    (append p (get-attr x "name"))
+    (sl-files-br-go p))
+  ; Find TEXT in the whole list (sublevels.files.list_find); "" goes back to the folder
+  (defun sl-files-br-find (text)
+    (set q (string.trim (sl-files-text text)))
+    (state-set "edit.files.br_find" q)
+    (state-set "files.br.sel" "")
+    (if (= q "") (begin (state-set "files.br.find" "") (return (sl-files-br-load #f))) #f)
+    (set user (sl-files-text (state-get "files.br.user")))
+    (set r (try (sl-files-call "sublevels.files.list_find" (list user q 0 1000))
+             (catch (e) (dict "ok" #f "error" (sl-files-text (get-attr e "message"))))))
+    (if (not (get-attr r "ok")) (return (sl-files-fail (get-attr r "error"))))
+    (if (!= (sl-files-text (get-attr r "state")) "ready")
+      (return (state-set "files.br.status" "The list isn't in yet: find in it once it is.")) #f)
+    (set kinds (sl-files-kinds))
+    (set rows (list))
+    (set i 0)
+    (for f (sl-files-of r "files" (list))
+      (set path (sl-files-of f "path" (list)))
+      (append rows (dict "key" (str-concat "x/" (str i)) "kind" "found" "name" (get-attr f "name")
+                         "name_text" (sl-files-mid (get-attr f "name") 52)
+                         "size" (get-attr f "size") "size_text" (sl-files-size (get-attr f "size"))
+                         "info_text" (sl-files-kind-in kinds (get-attr f "name"))
+                         "folder_text" (sl-files-tail (str-concat "/" (string.join path "/")) 24)
+                         "path" (json-encode path) "tth" (get-attr f "tth") "who" user))
+      (set i (+ i 1)))
+    (sl-files-hold "files.br" rows "key")
+    (state-set "files.br.find" q)
+    (state-set "files.br.more" "")
+    (set n (sl-files-int (sl-files-of r "total" 0)))
+    (state-set "files.br.status"
+               (if (= n 0) (str-concat "Nothing in " (if (sl-files-br-own) "your share" (str-concat user "'s list")) " matches " (sl-files-quote q) ".")
+                 (str-concat (sl-files-count n "file") " match " (sl-files-quote q)
+                             (if (sl-files-of r "capped" #f) " (the first 5000 matches)" "")
+                             ": open one to go to its folder.")))
+    #t)
+  ; The picked files downloaded (8 a tick, as Search's), the picked folders whole
+  (defun sl-files-br-download ()
+    (if (!= (state-get "files.can_download") "1")
+      (return (sl-files-fail (sl-files-or (state-get "files.why") "You can't download here."))) #f)
+    (set picked (sl-files-picked "files.br"))
+    (set keys (list))
+    (for x picked
+      (if (= (get-attr x "kind") "dir")
+        (let ((p (sl-files-br-path))) (append p (get-attr x "name")) (sl-files-br-folder p))
+        (append keys (get-attr x "key"))))
+    (if (> (length keys) 0)
+      (begin (state-set "files.br.sel" (string.join keys "\n")) (sl-files-job "add" "files.br")) #f)
+    #t)
+  ; Download the picked folder, else the one shown
+  (defun sl-files-br-download-folder ()
+    (set dirs (collections.filter (sl-files-picked "files.br") (lambda (x) (= (get-attr x "kind") "dir"))))
+    (if (> (length dirs) 0)
+      (for d dirs (let ((p (sl-files-br-path))) (append p (get-attr d "name")) (sl-files-br-folder p)))
+      (if (= (length (sl-files-br-path)) 0) (sl-files-fail "Open a folder first, or pick one.")
+        (sl-files-br-folder (sl-files-br-path))))
+    #t)
+  ; Every file under folder P of the list (files.queue add_folder), into the download folder
+  (defun sl-files-br-folder (p)
+    (if (!= (state-get "files.can_download") "1")
+      (return (sl-files-fail (sl-files-or (state-get "files.why") "You can't download here."))) #f)
+    (set r (try (sl-files-call "sublevels.files.queue"
+                  (list "add_folder" (dict "user" (sl-files-text (state-get "files.br.user")) "path" p
+                                           "folder" (sl-files-folder))))
+             (catch (e) (dict "ok" #f "error" (sl-files-text (get-attr e "message"))))))
+    (if (not (get-attr r "ok")) (return (sl-files-fail (get-attr r "error"))))
+    (state-set "files.error" "")
+    (state-set "files.next_load" "0")
+    (set q (sl-files-int (sl-files-of r "queued" 0)))
+    (set had (sl-files-int (sl-files-of r "already" 0)))
+    (set left (sl-files-of r "left_out" (dict)))
+    (set name (if (= (length p) 0) "the list" (sl-files-quote (nth p (- (length p) 1)))))
+    (state-set "files.note"
+               (str-concat (if (> q 0) (str-concat "Downloading " (sl-files-count q "file") " from " name ": see Transfers.")
+                             (str-concat "Nothing new to download from " name "."))
+                           (if (> had 0) (str-concat " " (sl-files-count had "file") (if (= had 1) " was" " were")
+                                                     " queued already.") "")
+                           (if (> (sl-files-int (sl-files-of left "queue_full" 0)) 0)
+                             (str-concat " Your queue is full: " (str (sl-files-of left "queue_full" 0)) " more weren't queued.") "")
+                           (if (> (sl-files-int (sl-files-of left "over_cap" 0)) 0)
+                             (str-concat " " (str (sl-files-of left "over_cap" 0)) " more weren't queued: 2000 a folder at most.") "")
+                           (if (> (sl-files-int (sl-files-of left "too_deep" 0)) 0)
+                             (str-concat " " (str (sl-files-of left "too_deep" 0)) " too deep in folders were left out.") "")
+                           (if (> (sl-files-int (sl-files-of left "bad" 0)) 0)
+                             (str-concat " " (str (sl-files-of left "bad" 0)) " couldn't be queued.") "")))
+    #t)
 
   ;; ── Transfers ──
 
@@ -1277,6 +1485,10 @@ functions: |
     (set view (= (state-get "ui.view") "Files"))
     (set tab (sl-files-text (state-get "files.tab")))
     (set down (= (state-get "files.can_download") "1"))
+    (if (and down (!= (sl-files-text (state-get "files.browse_ask")) ""))  ; hub.ari's Browse files
+      (begin (set ask (state-get "files.browse_ask")) (state-set "files.browse_ask" "") (sl-files-browse ask)) #f)
+    (if (and down view (= tab "Browse") (= (state-get "files.br.state") "fetching"))
+      (sl-files-br-watch now) #f)
     (if (and down (= (state-get "files.prefs_loaded") "1") (!= (state-get "files.settings_loaded") "1")
              (> now (sl-files-num (state-get "files.next_settings"))))
       (sl-files-settings-load) #f)
@@ -1323,11 +1535,14 @@ units:
         id: "{id}_tabs"
         bind: files.tab
         visible_when: (= (state-get "files.can_download") "1")
-        options: (if (= (state-get "files.can_download") "1") (list "Search" "Transfers" "Finished" "Share") (list "Search"))
+        options: (if (= (state-get "files.can_download") "1") (list "Search" "Browse" "Transfers" "Finished" "Share") (list "Search"))
         on: (sl-files-tab-shown)
       - include: sl_files_search
         args: { id: "{id}" }
         visible_when: (and (= (state-get "files.can_search") "1") (or (!= (state-get "files.can_download") "1") (= (state-get "files.tab") "Search")))
+      - include: sl_files_browse
+        args: { id: "{id}" }
+        visible_when: (and (= (state-get "files.can_download") "1") (= (state-get "files.tab") "Browse"))
       - include: sl_files_transfers
         args: { id: "{id}" }
         visible_when: (and (= (state-get "files.can_download") "1") (= (state-get "files.tab") "Transfers"))
@@ -1494,6 +1709,9 @@ units:
         on: (sl-files-download-selected)
       - menu_item: Search for other copies
         on: (sl-files-alternates (get-attr event "key"))
+      - menu_item: Browse this user's files
+        visible_when: (= (state-get "files.can_download") "1")
+        on: (sl-files-browse-res (get-attr event "key"))
       - separator
       - menu_item: Copy magnet link
         visible_when: (has? "clipboard-set")
@@ -1899,6 +2117,134 @@ units:
             visible_when: (and (has? "image.url") (!= (state-get "files.fin.detail.picture") ""))
 
   # Share: the TX.WTF tags whose files other people may find and download here.
+  sl_files_browse:
+    args: { id: files }
+    type: group
+    id: "{id}_browse"
+    children:
+      - text: ""
+        runs: ["Pick someone who shares, in the hub's Users tab or a search result, and browse their files here. Or browse your own share."]
+        size: 608
+        visible_when: (= (state-get "files.br.state") "")
+      - button: Browse my share
+        visible_when: (= (state-get "files.br.state") "")
+        on: (sl-files-browse "")
+      - type: group
+        id: "{id}_browse_where"
+        visible_when: (!= (state-get "files.br.state") "")
+        layout: { kind: horizontal }
+        children:
+          - { text: "", bind: files.br.where }
+          - button: Up
+            enabled_when: (and (!= (state-get "files.br.path") "[]") (= (state-get "files.br.find") ""))
+            on: (sl-files-br-up)
+          - button: Refresh
+            on: (sl-files-br-load #t)
+      - text: ""
+        runs: (state-get "files.br.status")
+        size: 608
+        visible_when: (!= (state-get "files.br.status") "")
+      - text: ""
+        runs: (state-get "files.error")
+        size: 608
+        visible_when: (!= (state-get "files.error") "")
+      - text: ""
+        runs: (state-get "files.note")
+        size: 608
+        visible_when: (!= (state-get "files.note") "")
+      - type: group
+        id: "{id}_browse_find"
+        visible_when: (= (state-get "files.br.state") "ready")
+        layout: { kind: grid, col_widths: [424, 72, 72] }
+        children:
+          - message_input: "Find in this list"
+            bind: edit.files.br_find
+            hint: "words in a file's name or folders"
+            multiline: false
+            on: (sl-files-br-find (get-attr event "text"))
+          - button: Find
+            on: (sl-files-br-find (state-get "edit.files.br_find"))
+          - button: Clear
+            enabled_when: (!= (state-get "files.br.find") "")
+            on: (sl-files-br-find "")
+      - type: group
+        id: "{id}_browse_actions"
+        visible_when: (and (= (state-get "files.br.state") "ready") (!= (state-get "files.br.user") ""))
+        layout: { kind: horizontal }
+        children:
+          - button: Download
+            enabled_when: (!= (state-get "files.br.sel") "")
+            on: (sl-files-br-download)
+          - button: Download folder
+            enabled_when: (and (= (state-get "files.br.find") "") (or (!= (state-get "files.br.path") "[]") (!= (state-get "files.br.sel") "")))
+            on: (sl-files-br-download-folder)
+      - text: ""
+        runs: (state-get "files.br.more")
+        size: 608
+        visible_when: (!= (state-get "files.br.more") "")
+      - include: paged_table
+        visible_when: (and (not (has? "term")) (= (state-get "files.br.state") "ready"))
+        args: { table: files.br }
+        slots:
+          table:
+            include: sl_files_browse_table
+            args: { id: "{id}" }
+      - type: group
+        visible_when: (and (has? "term") (= (state-get "files.br.state") "ready") (!= (state-get "files.br.total") "0"))
+        children:
+          - type: group
+            layout: { kind: horizontal }
+            children:
+              - button: "<"
+                enabled_when: (> (int (state-get "files.br.offset")) 0)
+                on: (table-turn "files.br" -1)
+              - text: ""
+                bind: '(string.join (list (str (+ (int (state-get "files.br.offset")) 1)) "-" (str (+ (int (state-get "files.br.offset")) (int (state-get "files.br.count")))) " of " (state-get "files.br.total")) "")'
+              - button: ">"
+                enabled_when: (< (+ (int (state-get "files.br.offset")) (int (state-get "files.br.count"))) (int (state-get "files.br.total")))
+                on: (table-turn "files.br" 1)
+          - include: sl_files_browse_table
+            args: { id: "{id}" }
+
+  sl_files_browse_table:
+    args: { id: files }
+    type: table
+    id: "{id}_browse_table"
+    bind: files.br.sort
+    on: (table-resort "files.br")
+    rows: (state-get "files.br.count")
+    select: multi
+    selection: files.br.sel
+    row_key: files.br.rows.{i}.key
+    on_activate: (sl-files-br-open (get-attr event "key"))
+    context_menu:
+      - menu_item: Open
+        on: (sl-files-br-open (get-attr event "key"))
+      - menu_item: Download
+        visible_when: (!= (state-get "files.br.user") "")
+        on: (sl-files-br-download)
+      - menu_item: Download folder
+        visible_when: (and (!= (state-get "files.br.user") "") (= (state-get "files.br.find") ""))
+        on: (sl-files-br-download-folder)
+    columns:
+      - { label: name, width: 424, sort: name }
+      - { label: size, width: 80, sort: size }
+      - { label: what, width: 104, sort: info_text }
+      - { label: folder, width: 240, sort: folder_text }
+    cells:
+      - text: ""
+        runs: (state-get "files.br.rows.{i}.name_text")
+        max_lines: 1
+      - text: ""
+        runs: (state-get "files.br.rows.{i}.size_text")
+        max_lines: 1
+      - text: ""
+        runs: (state-get "files.br.rows.{i}.info_text")
+        max_lines: 1
+      - text: ""
+        runs: (state-get "files.br.rows.{i}.folder_text")
+        max_lines: 1
+
   sl_files_share:
     args: { id: files }
     type: group
@@ -1946,6 +2292,9 @@ units:
       - button: Share my downloads
         visible_when: (not (string.contains (state-get "edit.files.share") "sublevels:downloads"))
         on: (sl-files-share-downloads)
+      - button: Browse my share
+        visible_when: (!= (state-get "files.share.count") "0")
+        on: (sl-files-browse "")
 
   sl_files_share_table:
     args: { id: files }

@@ -1,7 +1,7 @@
 # The hub app's Files tab: a redesign (FU1 to FU5)
 
 Status: FU1 BUILT (2026-12-11; §3.1 says where it differs from this plan), agreed by Joe on
-2026-12-11. FU2a BUILT (cy-pca/sublevels#200); FU2b BUILT (2026-12-12); FU2c BUILT (2026-12-13); FU3a BUILT (2026-12-14), FU3b next; FU4 and FU5 PROPOSED. Q1 is decided
+2026-12-11. FU2a BUILT (cy-pca/sublevels#200); FU2b BUILT (2026-12-12); FU2c BUILT (2026-12-13); FU3 BUILT (2026-12-14); FU4 and FU5 PROPOSED. Q1 is decided
 (§4). Joe, 2026-12-10: "the NMDC file download and share UI
 needs a lot of work, it's basically unusable right now". This plan comes from a survey of
 cy-pca/sublevels main at ea3029c, with renders of the current view at 80x24, 120x40 and in the
@@ -172,9 +172,20 @@ Rules for all of them:
        destination lies under the folder asked for. At most 2000 files a call, the queue's 200
        on top.
      - The fetch's state is pushed to the account's own `sublevels.files.<key>.browse`.
-   - **FU3b, the client (next):** the Browse page (path with Up, folders, files, Download,
-     Download folder, Find in this list, Refresh), opened from the search results, the Users row
-     menu (users who share) and "Browse my share".
+   - **FU3b, the client (built, 2026-12-14):** the Browse tab, between Search and Transfers
+     (components/sublevels/files.ari, `sl-files-browse`).
+     - **The page:** the path with Up and Refresh; a status line ("Getting alice's file list…
+       2.0 KiB", then "alice: 4 files, 355 B (as of 2 minutes ago)", or the hub's reason); Find
+       in this list; and the folder's subfolders, then its files, in a paged table.
+     - **Actions:** opening a folder goes in; opening a file downloads it; a found file opens its
+       folder. Download takes the picked files, 8 a tick, as Search's do. Download folder takes
+       the picked folder, else the one shown, through `add_folder`, and says what was left out.
+     - **Opened from** the search results' "Browse this user's files" (the first who has it),
+       the Users tab's "Browse files" (row menu and picked pane, for a user whose share isn't
+       0), and "Browse my share" (Share, and the empty Browse tab).
+     - **While the hub fetches a list:** the tick reads its state where `files.list` says the hub
+       pushes it (`push`, the account's own subtree), and asks again once it is ready or failed
+       (every 5 s even so); with no `push` (a relay that doesn't scope reads), every second.
 4. **FU4: the share manager in depth** (hub and TX.WTF).
    - Hashing progress (done, total, current file), per-root counts, an uploads view.
    - A TX.WTF route listing a user's file tags (not filed yet; there is none today).
