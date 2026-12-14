@@ -56,11 +56,12 @@ permissions:
 
 env:
   # TX.WTF for the steps that run against it: the release recipes/sublevels asks for
-  # (txwtf-full >=0.7.2,<0.8.0), with the backend it was released for: txwtf-full 0.7.2 accepts any
-  # txwtf-cp312 0.7, so name 0.7.2's (#80's settings reads) too. cvcpkg install takes an exact
-  # version; ==0.7.2 matches any +cvc.N.
+  # (txwtf-full >=0.7.2,<0.8.0), with the backend it asks for (txwtf-cp312 >=0.7.3,<0.8.0):
+  # txwtf-full 0.7.2 accepts any txwtf-cp312 0.7, so name 0.7.3's too (cy-pca/txwtf#87, site-info's
+  # file URLs; #88, the DM list's own unread state). cvcpkg install takes an exact version; ==0.7.3
+  # matches any +cvc.N.
   TXWTF_FULL: "0.7.2"
-  TXWTF_BACKEND: "0.7.2"
+  TXWTF_BACKEND: "0.7.3"
   # nicotina, whose components the app and the page run: a fixed commit, not its main, so a
   # sublevels build can't break when nicotina moves on. b866d35 is cy-pca/nicotina#89's merge on
   # its main: its session's guest-account (the site's own guest by the device's key, its

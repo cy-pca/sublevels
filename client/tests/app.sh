@@ -520,7 +520,11 @@ else fail "NMDC guests' private messages in TX.WTF (DM3b)"; cat "$work/dm3b.log"
 # DM3b: what came while away. dmone writes to hubadmin, who isn't on the hub; hubadmin logs in again.
 # A TX.WTF that lists the caller's own unread_count (0.7.3, cy-pca/txwtf#88): a bot PM with dmone's
 # count at login, and +dms replays them as $To: from dmone and marks the conversation read. One
-# without it (0.7.2): no count, and +dms says it needs a newer TX.WTF.
+# without it (0.7.2): no count, and +dms says it needs a newer TX.WTF. From 0.7.3 on, which the
+# recipe asks for, the counts must be there: the 0.7.2 answer is then a failure.
+txwtf_counts=$("$py" -c 'import sys; from importlib.metadata import version
+v = tuple(int(x) for x in version("txwtf").split("+")[0].split(".")[:3]); print(int(v >= (0, 7, 3)))' \
+  2>/dev/null || echo 0)
 (cd "$server" && HUB_PW="$pw" TXWTF="$txwtf" "$py" - "$ns" "$work/hub.log" <<'EOF' >"$work/dm3b-away.log" 2>&1) || true
 import asyncio, json, os, sys, urllib.request
 sys.path.insert(0, "tools")
@@ -596,11 +600,12 @@ if grep -q "^fields True unread [0-9]" "$work/dm3b-away.log"; then
      && grep -q "^after 0$" "$work/dm3b-away.log"; then
     pass "a login is told what came while it was away, and +dms replays it and marks it read (DM3b)"
   else fail "what came while away, and +dms (DM3b)"; cat "$work/dm3b-away.log"; grep -i "txwtf dms" "$work/hub.log" | tail -5; fi
-elif grep -q "^fields False" "$work/dm3b-away.log" \
+elif [[ "$txwtf_counts" != 1 ]] && grep -q "^fields False" "$work/dm3b-away.log" \
      && ! grep -q "While you were away" "$work/dm3b-away.log" \
      && grep -q '^got \$To: hubadmin From: sublevels \$<sublevels> +dms needs a newer TX.WTF on ' "$work/dm3b-away.log"; then
   pass "on a TX.WTF without unread counts: none at login, and +dms says it needs a newer one (DM3b)"
-else fail "what came while away, and +dms (DM3b)"; cat "$work/dm3b-away.log"; grep -i "txwtf dms" "$work/hub.log" | tail -5; fi
+else fail "what came while away, and +dms (DM3b$([[ "$txwtf_counts" == 1 ]] && echo ": TX.WTF 0.7.3 or later lists unread_count"))"
+  cat "$work/dm3b-away.log"; grep -i "txwtf dms" "$work/hub.log" | tail -5; fi
 # DM3c item 5: an app guest's TX.WTF conversations (tests/app_guest_dms.ari). A hub guest names
 # itself; Messages' first look signs in a TX.WTF guest of its own by the device's key (a key of this
 # run's own); it links to it, staying a guest of the hub's under its own name; dmone writes to it,

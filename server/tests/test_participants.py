@@ -247,6 +247,19 @@ def test_a_relay_client_may_keep_or_take_a_name_the_participant_list_has():
         "guest-1a2b", "")
 
 
+def test_a_guests_own_entry_listed_as_a_conference_client_is_still_its_own():
+    # The app asks for its name (sublevels.nick) before its hello, so its own entry may be listed
+    # by the relay's other signs (a conference client's state, cyprty) first: by the caller's own
+    # registry record (ctx.client's client_id), the name is its own, not someone else's.
+    w = World(HubConfig())
+    w.hub.set_participants([Participant("guest-54fb", "ari_1", "cyprty", "", "c1", "guest-54fb")])
+    guest = {"id": "guest:ws:ipv4:127.0.0.1:5000"}
+    assert w.hub.native_name(guest, "guest-54fb", {"client_id": "c1"}) == ("guest-54fb", "")
+    other = {"id": "guest:ws:ipv4:127.0.0.1:5001"}
+    for record in ({"client_id": "c2"}, {"client_id": ""}, None):  # someone else's: still taken
+        assert "taken by a user online" in w.hub.native_name(other, "guest-54fb", record)[1]
+
+
 # -- names (P2 §3, D18 step 2) ---------------------------------------------------------------------
 
 def reserved_hub(*names):

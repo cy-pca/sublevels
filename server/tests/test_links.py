@@ -168,6 +168,20 @@ def test_over_room_call_a_guest_is_refused_then_linked_then_signed_out(server, h
         service.links = old
 
 
+def test_a_txwtf_guests_link_leaves_its_rows_account_alone():
+    """DM3c: a connection linked to a TX.WTF guest stays a guest's row (keyed by its client id),
+    not an account's: the people log keys a row with an account as that account's person. An
+    account's link still stamps it."""
+    lk, now, s, log = links()
+    lk.admit({"id": GUEST, "name": "guest"}, "grpc", "127.0.0.1:40001")
+    run(lk.link(lk.begin(GUEST), "tok-guest", "203.0.113.5"))
+    (row,) = lk.open_rows()
+    assert row["account"] is None
+    run(lk.link(lk.begin(GUEST), "tok-joe", "203.0.113.5"))
+    (row,) = lk.open_rows()
+    assert row["account"] == "joe"
+
+
 def test_linked_to_its_txwtf_guest_a_guest_stays_a_guest_under_its_own_name(server, harness):
     """DM3c: an app guest linked to a TX.WTF guest of its own: its DMs are that guest's (whoami's
     account), and everything else stays a guest's: the name it chose, no roles, no files, no
