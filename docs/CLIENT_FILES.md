@@ -1,7 +1,7 @@
 # The hub app's Files tab: a redesign (FU1 to FU5)
 
 Status: FU1 BUILT (2026-12-11; §3.1 says where it differs from this plan), agreed by Joe on
-2026-12-11. FU2a BUILT (cy-pca/sublevels#200); FU2b BUILT (2026-12-12); FU2c BUILT (2026-12-13); FU3 BUILT (2026-12-14); FU4 and FU5 PROPOSED. Q1 is decided
+2026-12-11. FU2a BUILT (cy-pca/sublevels#200); FU2b BUILT (2026-12-12); FU2c BUILT (2026-12-13); FU3 BUILT (2026-12-14); FU4a and FU4b BUILT (2026-12-14); FU4's TX.WTF parts and FU5 PROPOSED. Q1 is decided
 (§4). Joe, 2026-12-10: "the NMDC file download and share UI
 needs a lot of work, it's basically unusable right now". This plan comes from a survey of
 cy-pca/sublevels main at ea3029c, with renders of the current view at 80x24, 120x40 and in the
@@ -194,10 +194,22 @@ Rules for all of them:
      downloading what (by the nick alone), the last 20 finished, the slots and how many wait.
      Both are pushed to the account's own subtree where reads are scoped. Share hashing runs on
      a pool of its own (SHARING). The TX.WTF route for tags is cy-pca/txwtf#95.
-   - **FU4b, the client (next):** the Share table's counts and state, a tag picker, Refresh, and
-     Uploads in Transfers.
-   - Hashing progress (done, total, current file), per-root counts, an uploads view.
-   - A TX.WTF route listing a user's file tags (not filed yet; there is none today).
+   - **FU4b, the client (built, 2026-12-14):**
+     - **Share:** each root's files, size, what was left out ("3 left out") and its state
+       ("ready", "indexing 412 of 2,000", "waiting"). While the hub builds, the status line is
+       "Getting your share ready: 412 of 2,000 (the current file)". A picked root's line says
+       what was left out of it, and why.
+     - **The build's state:** where `files.share` names `push`, the tick reads it from the
+       account's own subtree and asks for the share once, when it is ready. Otherwise it asks
+       every 5 s (15 s with a push).
+     - **Refresh:** says the hub's refusal in its words (one build at a time, once a minute).
+     - **Your tags:** a table of your own file tags with their counts, asked for once each time
+       Share opens. Picking one fills Tag; a tag can still be typed. A hub that can't list them
+       says so ("type one").
+     - **Transfers, Uploads:** "Uploads: 1 of 3 slots in use, 2 waiting", then who (the nick
+       alone), the file, how much is done, the speed, and "uploading", "done" or "broke off".
+       It is read every 5 s on Transfers, or where `files.uploads` names `push`, when the pushed
+       view moves (and every 15 s even so). With nothing to upload from there is no line.
    - Then cy-pca/txwtf#43 (folders) replaces tags, #44 (streaming, Range) lifts the size caps and
      the whole-file-in-memory store, and #45 (content hashes) stops duplicate downloads.
 5. **FU5: peers.**
@@ -243,7 +255,7 @@ tvision, and in arigl's 900x620 window. Where it differs from §2:
   device's roots again after such a gap; FU2a removed that. The hub keeps the account's roots
   (by TX.WTF user id) and shares them again itself whenever the account's client opens its proxy,
   and only while the client is there (FILES §2.3). The client reads the share every 5 s on the
-  Share tab, and once on first opening Files.
+  Share tab (15 s where the hub pushes its build's state, FU4b), and once on first opening Files.
 - **Steps.** An `on:` action may take 5000 steps, and a call of a document's function about 30.
   Rebuilding 500 results took about 460 000. So actions only ask the hub or TX.WTF and mark what
   changed, and the app's `on_tick` rebuilds: a results poll whose answer is unchanged (by its

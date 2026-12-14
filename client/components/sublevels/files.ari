@@ -401,6 +401,11 @@ functions: |
     (table-init "files.res" page)
     (table-init "files.fin" page)
     (table-init "files.br" page)
+    (table-init "files.up" page)
+    (table-init "files.share_tags" page)
+    (for k (list "files.share.push" "files.share.building" "files.share.ready_at" "files.share_tags_note" "files.share_tags_loaded"
+                 "files.up.push" "files.up.seen_at" "files.up_status" "files.share.sel" "files.share_detail")
+      (state-set k ""))
     (for k (list "files.br.user" "files.br.state" "files.br.status" "files.br.where" "files.br.find"
                  "files.br.more" "files.br.sel" "edit.files.br_find" "files.browse_ask" "files.br.push")
       (state-set k ""))
@@ -424,8 +429,8 @@ functions: |
   (defun sl-files-tab-shown ()
     (set v (sl-files-text (state-get "files.tab")))
     (if (= v "Finished") (begin (state-set "files.fin_stale" "1") (state-set "files.fresh_done" "0")) #f)
-    (if (= v "Share") (state-set "files.next_share" "0") #f)
-    (if (= v "Transfers") (state-set "files.next_load" "0") #f)
+    (if (= v "Share") (begin (state-set "files.next_share" "0") (state-set "files.share_tags_loaded" "")) #f)
+    (if (= v "Transfers") (begin (state-set "files.next_load" "0") (state-set "files.next_up" "0")) #f)
     #t)
 
   ;; ── Search ──
@@ -1406,19 +1411,55 @@ functions: |
                       (if (= k "unreadable") (str-concat (sl-files-count n "file") " that couldn't be read")
                         (str-concat (sl-files-count n "file") " (" k ")")))))
     (if (= (length parts) 0) "" (str-concat "Left out: " (string.join parts "; ") ".")))
+  ; FU4a's per-root state: "indexing 412 of 2,000" (the build's progress), "waiting" or "ready"
+  (defun sl-files-share-state (x prog)
+    (set st (sl-files-text (sl-files-of x "state" "")))
+    (if (= st "indexing")
+      (if (is-null prog) "indexing"
+        (str-concat "indexing " (sl-files-thou (sl-files-of prog "done" 0)) " of " (sl-files-thou (sl-files-of prog "total" 0))))
+      (if (= st "waiting") "waiting" (if (= st "ready") "ready" ""))))
+  ; A count with its thousands marked: 2000 as "2,000"
+  (defun sl-files-thou (n)
+    (set ds (str (sl-files-int n)))
+    (set out "")
+    (while (> (length ds) 3)
+      (set out (str-concat "," (string.substring ds (- (length ds) 3)) out))
+      (set ds (string.substring ds 0 (- (length ds) 3))))
+    (str-concat ds out))
+  (defun sl-files-share-left (m)
+    (set n 0)
+    (for k (collections.dict-keys m) (set n (+ n (sl-files-int (get-attr m k)))))
+    (if (= n 0) "" (str-concat (str n) " left out")))
+  ; While the share is built: "Getting your share ready: 412 of 2,000 (Music/…/02 Song.flac)"
+  (defun sl-files-share-building (done total current)
+    (str-concat "Getting your share ready: " (sl-files-thou done) " of " (sl-files-thou total)
+                (if (= (sl-files-text current) "") "" (str-concat " (" (sl-files-tail (sl-files-text current) 40) ")"))))
   (defun sl-files-share-show (r)
     (if (not (get-attr r "ok")) (return (state-set "files.share_error" (sl-files-words (get-attr r "error")))))
+    (set prog (sl-files-of r "progress" nil))
     (set rows (list))
-    (for x (get-attr r "roots") (append rows (dict "tag" (get-attr x "tag") "name" (get-attr x "name"))))
+    (for x (get-attr r "roots")
+      (set has (not (is-null (sl-files-of x "files" nil))))  ; an older hub gives only tag and name
+      (append rows (dict "tag" (get-attr x "tag") "name" (get-attr x "name")
+                         "files_text" (if has (sl-files-thou (sl-files-of x "files" 0)) "")
+                         "size_text" (if has (sl-files-size (sl-files-of x "size" 0)) "")
+                         "left_text" (sl-files-share-left (sl-files-of x "skipped" (dict)))
+                         "left_why" (sl-files-skipped (sl-files-of x "skipped" (dict)))
+                         "state_text" (sl-files-share-state x prog))))
+    (state-set "files.share.push" (sl-files-text (sl-files-of r "push" "")))
+    (state-set "files.share.building" (if (sl-files-of r "building" #f) "1" ""))
     (state-set "files.share.all" (json-encode rows))
     (state-set "files.share.index" (json-encode (sl-files-index rows "tag")))
     (state-set-tree "files.share.rows" rows)
     (state-set "files.share.count" (length rows))
     (state-set "files.share_status"
       (if (= (length rows) 0) "nothing is shared"
-        (if (get-attr r "building") "getting your files ready to share…"
+        (if (get-attr r "building")
+          (if (is-null prog) "Getting your share ready…"
+            (sl-files-share-building (sl-files-of prog "done" 0) (sl-files-of prog "total" 0) (sl-files-of prog "current" "")))
           (str-concat (sl-files-count (get-attr r "files") "file") ", "
                       (sl-files-size (get-attr r "size")) ", open to everyone on this hub"))))
+    (sl-files-share-detail (state-get "files.share.sel"))
     (state-set "files.share_skipped" (sl-files-skipped (get-attr r "skipped")))
     #t)
   ; Share ROOTS ([{tag, name}]): the hub keeps them with the account (FU2).
@@ -1461,15 +1502,115 @@ functions: |
                            (lambda (r) (if (= (get-attr r "tag") tag) (dict "tag" tag "name" name) r)))))
   (defun sl-files-share-picked (tag)
     (set x (sl-files-row "files.share" tag))
+    (sl-files-share-detail tag)
     (if (is-null x) #f
       (begin (state-set "edit.files.share_tag" (get-attr x "tag"))
              (state-set "edit.files.share_name" (get-attr x "name")) #t)))
+  ; The picked root's line: what was left out of it, and why ("Music: left out 3 files whose …")
+  (defun sl-files-share-detail (tag)
+    (set x (if (= (sl-files-text tag) "") nil (sl-files-row "files.share" tag)))
+    (set why (if (is-null x) "" (sl-files-text (sl-files-of x "left_why" ""))))
+    (state-set "files.share_detail"
+               (if (= why "") "" (str-concat (get-attr x "name") ": " (string.replace why "Left out: " "left out "))))
+    #t)
   (defun sl-files-share-downloads ()
     (if (not (sl-files-ask "Share every file you download here with everyone on this hub? They can find and download all of them."
                            "Share")) (return #f))
     (set roots (collections.filter (sl-files-share-roots) (lambda (r) (!= (get-attr r "tag") "sublevels:downloads"))))
     (append roots (dict "tag" "sublevels:downloads" "name" "Downloads"))
     (sl-files-share-send roots))
+  ; FU4a: build the share again now (one build at a time, once a minute: the hub says when not)
+  (defun sl-files-share-refresh ()
+    (set r (try (sl-files-call "sublevels.files.share" (list "refresh"))
+             (catch (e) (dict "ok" #f "error" (sl-files-text (get-attr e "message"))))))
+    (if (not (get-attr r "ok")) (return (state-set "files.share_error" (sl-files-words (get-attr r "error")))))
+    (state-set "files.share_error" "")
+    (sl-files-share-show r))
+  ; FU4a: the account's own file tags, for Add (the most files first); a hub that can't list them
+  ; says so, and a tag is typed
+  (defun sl-files-share-tags-load ()
+    (state-set "files.share_tags_loaded" "1")
+    (set r (try (sl-files-call "sublevels.files.share" (list "tags"))
+             (catch (e) (dict "ok" #f "error" (sl-files-text (get-attr e "message"))))))
+    (if (not (get-attr r "ok"))
+      (begin (state-set "files.share_tags_note" (sl-files-words (get-attr r "error")))
+             (sl-files-hold "files.share_tags" (list) "tag")
+             (return #f)) #f)
+    (set rows (list))
+    (for x (sl-files-of r "tags" (list))
+      (append rows (dict "tag" (get-attr x "tag") "files_text" (sl-files-count (sl-files-int (get-attr x "files")) "file")
+                         "size_text" (sl-files-size (get-attr x "size")))))
+    (sl-files-hold "files.share_tags" rows "tag")
+    (state-set "files.share_tags_note" (if (= (length rows) 0) "None of your files has a tag yet: type one." ""))
+    #t)
+  (defun sl-files-share-tag-picked (tag)
+    (if (!= (sl-files-text tag) "") (state-set "edit.files.share_tag" tag) #f)
+    #t)
+  ; While the share is built (the tick): its state where the hub pushes it (files.share's push),
+  ; the status line from it, and the share asked for again once it's ready
+  (defun sl-files-share-watch ()
+    (set push (sl-files-text (state-get "files.share.push")))
+    (set st (sl-files-text (state-get (str-concat push ".state"))))
+    ; ready: asked for once per push (a ready left from the last build is read once, not each tick)
+    (set at (sl-files-text (state-get (str-concat push ".at"))))
+    (if (and (= st "ready") (!= at (sl-files-text (state-get "files.share.ready_at"))))
+      (begin (state-set "files.share.ready_at" at) (return (sl-files-share-load))) #f)
+    (if (= st "indexing")
+      (state-set "files.share_status"
+                 (sl-files-share-building (sl-files-int (state-get (str-concat push ".done")))
+                                          (sl-files-int (state-get (str-concat push ".total")))
+                                          (state-get (str-concat push ".current")))) #f)
+    #t)
+
+  ;; ── Uploads (FU4a's sublevels.files.uploads) ──
+
+  ; Who downloads what from your share now, and the last few: into files.up, and its line
+  (defun sl-files-up-show (r)
+    (if (not (sl-files-of r "ok" #t)) (return #f))
+    (set slots (sl-files-of r "slots" (dict)))
+    (set waiting (sl-files-int (sl-files-of r "waiting" 0)))
+    (set active (sl-files-of r "active" (list)))
+    (set recent (sl-files-of r "recent" (list)))
+    (set rows (list))
+    (set i 0)
+    (for u active
+      (append rows (dict "key" (str-concat "a" (str i)) "nick" (get-attr u "nick")
+                         "path_text" (sl-files-mid (sl-files-text (get-attr u "path")) 48)
+                         "done_text" (str-concat (sl-files-size (get-attr u "sent")) " of " (sl-files-size (get-attr u "size")))
+                         "rate_text" (str-concat (sl-files-size (get-attr u "rate")) "/s")
+                         "state_text" "uploading"))
+      (set i (+ i 1)))
+    (for u recent
+      (append rows (dict "key" (str-concat "r" (str i)) "nick" (get-attr u "nick")
+                         "path_text" (sl-files-mid (sl-files-text (get-attr u "path")) 48)
+                         "done_text" (sl-files-size (get-attr u "sent"))
+                         "rate_text" ""
+                         "state_text" (if (= (get-attr u "outcome") "done") "done" "broke off")))
+      (set i (+ i 1)))
+    (sl-files-hold "files.up" rows "key")
+    (state-set "files.up_status"
+               (str-concat "Uploads: " (str (sl-files-int (sl-files-of slots "used" 0))) " of "
+                           (str (sl-files-int (sl-files-of slots "total" 0))) " slots in use"
+                           (if (> waiting 0) (str-concat ", " (str waiting) " waiting") "")
+                           (if (= (length rows) 0) ". Nobody is downloading from you now." "")))
+    #t)
+  (defun sl-files-up-load ()
+    (set r (try (sl-files-call "sublevels.files.uploads" (list)) (catch (e) #f)))
+    (if (not r) (return #f))
+    ; nothing to upload from (no share, or not on the hub's DC side now): no line
+    (if (not (sl-files-of r "ok" #f))
+      (begin (state-set "files.up_status" "") (state-set "files.up.push" "") (sl-files-hold "files.up" (list) "key")
+             (return #f)) #f)
+    (state-set "files.up.push" (sl-files-text (sl-files-of r "push" "")))
+    (sl-files-up-show r))
+  ; Where the hub pushes them (files.uploads' push): read again when the pushed view moves
+  (defun sl-files-up-watch ()
+    (set push (sl-files-text (state-get "files.up.push")))
+    (set at (sl-files-text (state-get (str-concat push ".at"))))
+    (if (or (= at "") (= at (sl-files-text (state-get "files.up.seen_at")))) (return #f))
+    (state-set "files.up.seen_at" at)
+    (sl-files-up-show (sl-files-json (state-get (str-concat push ".json")) (dict)))
+    #t)
 
   ;; ── The app's on_tick ──
 
@@ -1477,7 +1618,9 @@ functions: |
   ; something is downloading, else every 15 s, while Files is open, and every 5 s while busy when
   ; it isn't (the main window's line, and the note when one finishes); the account's settings
   ; once (every 10 s until the hub answers); what it shares on first opening Files, and every 5 s
-  ; on Share; Finished on opening it, after a download finishes, and every 60 s while it's open.
+  ; on Share (15 s where the hub pushes its build's state, read each tick while it builds), your
+  ; tags once each time Share opens; uploads every 5 s on Transfers (15 s where pushed, read when
+  ; the push moves); Finished on opening it, after a download finishes, and every 60 s while it's open.
   (defun sl-files-tick ()
     (set now (time-now))
     (if (!= (sl-files-text (state-get "files.jobs")) "") (sl-files-work) #f)
@@ -1492,9 +1635,21 @@ functions: |
     (if (and down (= (state-get "files.prefs_loaded") "1") (!= (state-get "files.settings_loaded") "1")
              (> now (sl-files-num (state-get "files.next_settings"))))
       (sl-files-settings-load) #f)
+    (if (and down view (= tab "Share") (= (state-get "files.share.building") "1")
+             (!= (sl-files-text (state-get "files.share.push")) ""))
+      (sl-files-share-watch) #f)
     (if (and down view (or (= tab "Share") (= (sl-files-text (state-get "files.share_status")) ""))
              (> now (sl-files-num (state-get "files.next_share"))))
-      (begin (sl-files-share-load) (state-set "files.next_share" (str (+ now 5.0)))) #f)
+      (begin (sl-files-share-load)
+             (state-set "files.next_share" (str (+ now (if (= (sl-files-text (state-get "files.share.push")) "") 5.0 15.0))))) #f)
+    (if (and down view (= tab "Share") (!= (state-get "files.share_tags_loaded") "1"))
+      (sl-files-share-tags-load) #f)
+    (if (and down view (= tab "Transfers"))
+      (begin
+        (if (!= (sl-files-text (state-get "files.up.push")) "") (sl-files-up-watch) #f)
+        (if (> now (sl-files-num (state-get "files.next_up")))
+          (begin (sl-files-up-load)
+                 (state-set "files.next_up" (str (+ now (if (= (sl-files-text (state-get "files.up.push")) "") 5.0 15.0))))) #f)) #f)
     (if (and view (!= (sl-files-text (state-get "files.search_id")) ""))
       (if (< now (sl-files-num (state-get "files.search_until")))
         (if (> now (sl-files-num (state-get "files.next_poll")))
@@ -1851,6 +2006,13 @@ units:
           - include: sl_files_tx_table
             args: { id: "{id}" }
           - include: sl_files_tx_detail
+      - text: ""
+        runs: (state-get "files.up_status")
+        size: 608
+        visible_when: (!= (state-get "files.up_status") "")
+      - include: sl_files_up_table
+        args: { id: "{id}" }
+        visible_when: (and (!= (state-get "files.up.count") "0") (not (is-null (state-get "files.up.count"))))
 
   sl_files_tx_table:
     args: { id: files }
@@ -2253,7 +2415,13 @@ units:
       - text: ""
         runs: ["Files you share here can be found and downloaded by anyone on this hub. Nothing is shared until you add it."]
         size: 608
-      - { text: "Your share", bind: files.share_status }
+      - text: "Your share"
+        bind: files.share_status
+        visible_when: (!= (state-get "files.share.building") "1")
+      - text: ""
+        runs: (state-get "files.share_status")
+        size: 608
+        visible_when: (= (state-get "files.share.building") "1")
       - text: ""
         runs: (state-get "files.share_skipped")
         size: 608
@@ -2265,6 +2433,10 @@ units:
       - include: sl_files_share_table
         args: { id: "{id}" }
         visible_when: (!= (state-get "files.share.count") "0")
+      - text: ""
+        runs: (state-get "files.share_detail")
+        size: 608
+        visible_when: (!= (state-get "files.share_detail") "")
       - type: group
         id: "{id}_share_row"
         layout: { kind: grid, col_widths: [200, 208, 56, 80, 80] }
@@ -2289,6 +2461,16 @@ units:
           - button: Remove
             enabled_when: (!= (state-get "files.share.sel") "")
             on: (sl-files-share-remove)
+      - text: ""
+        runs: (state-get "files.share_tags_note")
+        size: 608
+        visible_when: (!= (state-get "files.share_tags_note") "")
+      - include: sl_files_share_tags_table
+        args: { id: "{id}" }
+        visible_when: (and (!= (state-get "files.share_tags.count") "0") (not (is-null (state-get "files.share_tags.count"))))
+      - button: Refresh
+        visible_when: (!= (state-get "files.share.count") "0")
+        on: (sl-files-share-refresh)
       - button: Share my downloads
         visible_when: (not (string.contains (state-get "edit.files.share") "sublevels:downloads"))
         on: (sl-files-share-downloads)
@@ -2312,11 +2494,84 @@ units:
         on: (sl-files-share-remove)
     columns:
       - { label: name in your share, width: 240 }
-      - { label: tag, width: 720 }
+      - { label: tag, width: 240 }
+      - { label: files, width: 72 }
+      - { label: size, width: 88 }
+      - { label: left out, width: 104 }
+      - { label: state, width: 176 }
     cells:
       - text: ""
         runs: (state-get "files.share.rows.{i}.name")
         max_lines: 1
       - text: ""
         runs: (state-get "files.share.rows.{i}.tag")
+        max_lines: 1
+      - text: ""
+        runs: (state-get "files.share.rows.{i}.files_text")
+        max_lines: 1
+      - text: ""
+        runs: (state-get "files.share.rows.{i}.size_text")
+        max_lines: 1
+      - text: ""
+        runs: (state-get "files.share.rows.{i}.left_text")
+        max_lines: 1
+      - text: ""
+        runs: (state-get "files.share.rows.{i}.state_text")
+        max_lines: 1
+
+  # FU4a's tags of yours, for Add: picking one fills the tag (a tag can still be typed)
+  sl_files_share_tags_table:
+    args: { id: files }
+    type: table
+    id: "{id}_share_tags"
+    rows: (state-get "files.share_tags.count")
+    select: single
+    selection: files.share_tags.sel
+    row_key: files.share_tags.rows.{i}.tag
+    on_select: (sl-files-share-tag-picked (get-attr event "key"))
+    columns:
+      - { label: your tags, width: 320 }
+      - { label: files, width: 96 }
+      - { label: size, width: 96 }
+    cells:
+      - text: ""
+        runs: (state-get "files.share_tags.rows.{i}.tag")
+        max_lines: 1
+      - text: ""
+        runs: (state-get "files.share_tags.rows.{i}.files_text")
+        max_lines: 1
+      - text: ""
+        runs: (state-get "files.share_tags.rows.{i}.size_text")
+        max_lines: 1
+
+  # FU4a's uploads: who downloads what from your share now, and the last few
+  sl_files_up_table:
+    args: { id: files }
+    type: table
+    id: "{id}_uploads"
+    rows: (state-get "files.up.count")
+    select: single
+    selection: files.up.sel
+    row_key: files.up.rows.{i}.key
+    columns:
+      - { label: who, width: 160 }
+      - { label: file, width: 400 }
+      - { label: done, width: 160 }
+      - { label: speed, width: 96 }
+      - { label: state, width: 96 }
+    cells:
+      - text: ""
+        runs: (state-get "files.up.rows.{i}.nick")
+        max_lines: 1
+      - text: ""
+        runs: (state-get "files.up.rows.{i}.path_text")
+        max_lines: 1
+      - text: ""
+        runs: (state-get "files.up.rows.{i}.done_text")
+        max_lines: 1
+      - text: ""
+        runs: (state-get "files.up.rows.{i}.rate_text")
+        max_lines: 1
+      - text: ""
+        runs: (state-get "files.up.rows.{i}.state_text")
         max_lines: 1
