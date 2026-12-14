@@ -11,8 +11,17 @@
 # is defined there (nm) when they are published for linux x86_64. Every pin matters: arisrvx and
 # pycvc-cp312 depend on libcvc with no version, and a libcvc republished under the same upstream
 # version has dropped symbols before (3.7.13+cvc.4 broke arisrvx 3.7.13+cvc.2). Move all three
-# together. ARIGL=1 adds arigl and ari (the same release) with cvcpkg's Xvfb and Mesa, for the room
-# bridge's end-to-end test and the client's tests.
+# together, and with TX.WTF: an embedded TX.WTF runs in the hub's own Python, and txwtf-cp312 pins
+# libcvc and pycvc-cp312 (0.7.2, and 0.7.3's recipe: ==4.0.14+cvc.2 and ==4.0.14+cvc.1), so cvcpkg
+# refuses it in a prefix of any other libcvc.
+#
+# ARIGL=1 adds the client's tools, ari and arigl, with cvcpkg's Xvfb and Mesa, for the room bridge's
+# end-to-end test and the client's tests, in a prefix of their own, ROOT/client: they reach the hub
+# only over the network, so they needn't share its libcvc. They're on CLIENT_LIBCVC, 4.0.17: the
+# room and chat verbs on a relay: document (transfix/libcvc#1805, #1807) that NMDC users' private
+# messages in the app need (DM2, docs/CLIENT_DMS.md), besides everything 4.0.14 has. ari and arigl
+# 4.0.17+cvc.1 import nothing libcvc and cvcgl 4.0.17+cvc.2 lack (nm, linux x86_64), so those are
+# pinned too.
 set -euo pipefail
 
 [[ $# -eq 1 ]] || { echo "usage: $0 ROOT" >&2; exit 2; }
@@ -23,8 +32,10 @@ deps=$root/deps
 LIBCVC=${LIBCVC:-4.0.14}
 LIBCVC_BUILD=${LIBCVC_BUILD:-cvc.2}
 ARISRVX_BUILD=${ARISRVX_BUILD:-cvc.1}
-extra=()
-[[ "${ARIGL:-}" == 1 ]] && extra=("arigl==$LIBCVC+$ARISRVX_BUILD" "ari==$LIBCVC+$ARISRVX_BUILD" xvfb mesa)
+CLIENT_LIBCVC=${CLIENT_LIBCVC:-4.0.17}
+CLIENT_LIBCVC_BUILD=${CLIENT_LIBCVC_BUILD:-cvc.2}
+CLIENT_CVCGL_BUILD=${CLIENT_CVCGL_BUILD:-cvc.2}
+CLIENT_BUILD=${CLIENT_BUILD:-cvc.1}
 
 cvcpkg install \
   "libcvc==$LIBCVC+$LIBCVC_BUILD" \
@@ -33,7 +44,6 @@ cvcpkg install \
   fastapi-cp312 uvicorn-cp312 sqlalchemy-cp312 maxminddb-cp312 httpx-cp312 pytest-cp312 \
   greenlet-cp312 sqlmodel-cp312 "alembic-cp312==1.20.0+cvc.1" aiosqlite-cp312 asyncpg-cp312 aiomysql-cp312 \
   cryptography-cp312 \
-  "${extra[@]}" \
   --prefix "$deps" --config release --link shared --no-fallback-to-source
 sed -n '/^- name: \(arisrvx\|pycvc-cp312\|libcvc\|libcvc-cuda\|python312\|fastapi-cp312\|uvicorn-cp312\)$/{p;n;p;}' \
   "$deps/share/libcvc-deps/lockfile.yaml"
@@ -66,3 +76,19 @@ bridge = hasattr(a.Host, "room_presence")
 print("pycvc.ariadne: room-call (S2)", yn[s2] + ", ServerHarness (S7)", yn[s7] +
       ", bridged users", yn[bridge] + ", connection engine (N2)", yn[eng])
 '
+
+# The client's tools (ARIGL=1, above): their own prefix, ROOT/client.
+if [[ "${ARIGL:-}" == 1 ]]; then
+  cvcpkg install \
+    "libcvc==$CLIENT_LIBCVC+$CLIENT_LIBCVC_BUILD" \
+    "cvcgl==$CLIENT_LIBCVC+$CLIENT_CVCGL_BUILD" \
+    "ari==$CLIENT_LIBCVC+$CLIENT_BUILD" \
+    "arigl==$CLIENT_LIBCVC+$CLIENT_BUILD" \
+    xvfb mesa \
+    --prefix "$root/client" --config release --link shared --no-fallback-to-source
+  sed -n '/^- name: \(ari\|arigl\|cvcgl\|libcvc\)$/{p;n;p;}' "$root/client/share/libcvc-deps/lockfile.yaml"
+  if ldd "$root/client/bin/ari" "$root/client/bin/arigl" | grep 'not found'; then
+    echo "::error::ari or arigl cannot find a shared library" >&2
+    exit 1
+  fi
+fi

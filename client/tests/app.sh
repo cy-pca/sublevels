@@ -32,6 +32,7 @@ keep() {
   [[ -n "${APP_OUT:-}" ]] || return 0
   mkdir -p "$APP_OUT"
   cp "$work"/*.log "$work"/*.txt "$APP_OUT"/ 2>/dev/null || true
+  if [[ -d "$work/nmdc_dms" ]]; then mkdir -p "$APP_OUT/nmdc_dms" && cp "$work"/nmdc_dms/*.log "$APP_OUT/nmdc_dms"/ 2>/dev/null || true; fi
   [[ -f "$work/txwtf/txwtf.sqlite3" ]] || return 0
   "$py" - "$work/txwtf/txwtf.sqlite3" >"$APP_OUT/txwtf-refused.txt" 2>&1 <<'EOF' || true
 import sqlite3, sys
@@ -347,12 +348,16 @@ else fail "a guest's link to its account"; cat "$work/linked.txt"; grep "links:"
 # both ways (tests/nmdc_dms.py: a hub of its own, an NMDC client, messages_nmdc.ari in this ari).
 # They need the room and chat verbs on a relay: document (transfix/libcvc#1807). An ari without
 # them (before libcvc 4.0.17) runs the app with dm_nmdc.ari's optional requirements unmet: DM2 is
-# off, and Messages says so.
+# off, and Messages says so. REQUIRE_DM2 (CI, whose client ari is 4.0.17): that is a failure.
 if grep -q "optional requirement room-join" "$work/out-ftxui.txt"; then
   if has "$work/messages-ftxui.txt" "NMDC users' private messages need a newer libcvc"; then
     pass "NMDC users' private messages (DM2) are off on an ari with no room and chat verbs on a relay, and Messages says so"
   else fail "DM2 off: Messages' line"; cat "$work/messages-ftxui.txt"; fi
-  echo "app: SKIP NMDC users' private messages end to end (DM2): this ari has no room and chat verbs on a relay (transfix/libcvc#1807)"
+  if [[ -n "${REQUIRE_DM2:-}" ]]; then
+    fail "NMDC users' private messages end to end (DM2): REQUIRE_DM2, and this ari has no room and chat verbs on a relay"
+  else
+    echo "app: SKIP NMDC users' private messages end to end (DM2): this ari has no room and chat verbs on a relay (transfix/libcvc#1807)"
+  fi
 elif "$py" -I -B "$here/nmdc_dms.py" "$prefix" "$ari" "$work/nmdc_dms" >"$work/nmdc_dms.txt" 2>&1; then
   pass "NMDC users' private messages: a room DM to the app, listed and opened with Message, the reply a \$To: back (DM2)"
 else fail "NMDC users' private messages (DM2)"; cat "$work/nmdc_dms.txt"; fi

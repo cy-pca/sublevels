@@ -650,9 +650,9 @@ jobs:
   bridge-e2e:
     # The room bridge through libcvc's real host code (server/interop/bridge_e2e.py): `sublevels
     # serve` (arisrvx 4.0.14, the bridged-users API) with an NMDC client "zed", and an Ariadne client
-    # (arigl 4.0.14 in conference mode running server/interop/bridge_client.ari, under cvcpkg's Xvfb
-    # and Mesa) in the same room: the room lists zed, chat goes both ways, and a direct message
-    # gets its reply.
+    # (arigl 4.0.17, from the client's own prefix, in conference mode running
+    # server/interop/bridge_client.ari, under cvcpkg's Xvfb and Mesa) in the same room: the room
+    # lists zed, chat goes both ways, and a direct message gets its reply.
     name: bridge-e2e (${{ matrix.transport }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -663,18 +663,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-cvcpkg
-      - name: Install arisrvx, pycvc and arigl 4.0.14, Xvfb and Mesa (cvcpkg)
+      - name: Install arisrvx and pycvc 4.0.14, and arigl 4.0.17 with Xvfb and Mesa (cvcpkg)
         run: ARIGL=1 bash server/ci/install.sh ~/sublevels-ci
       - name: Xvfb
         run: |
-          ~/sublevels-ci/deps/bin/Xvfb :99 -screen 0 1280x1024x24 > "$RUNNER_TEMP/xvfb.log" 2>&1 &
+          ~/sublevels-ci/client/bin/Xvfb :99 -screen 0 1280x1024x24 > "$RUNNER_TEMP/xvfb.log" 2>&1 &
           for _ in $(seq 1 50); do [ -e /tmp/.X11-unix/X99 ] && break; sleep 0.2; done
           [ -e /tmp/.X11-unix/X99 ] || { cat "$RUNNER_TEMP/xvfb.log"; exit 1; }
           printf '%s\n' DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe >> "$GITHUB_ENV"
       - name: The room bridge, end to end
         run: |
           ~/sublevels-ci/deps/bin/python3.12 server/interop/bridge_e2e.py \
-            --prefix ~/sublevels-ci/deps --transport ${{ matrix.transport }} --out "$RUNNER_TEMP/bridge"
+            --prefix ~/sublevels-ci/deps --client-prefix ~/sublevels-ci/client \
+            --transport ${{ matrix.transport }} --out "$RUNNER_TEMP/bridge"
       - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -697,18 +698,21 @@ jobs:
     timeout-minutes: 30
     env:
       # arigl-web for the web page; 4.0.13 (libcvc#1715) runs the shell page's hub app, and 4.0.14 the
-      # shell's SH19 menus (web_smoke walks its Windows menu, grouped per application), and 4.0.16
-      # (libcvc#1812) the policy's media-relay line, which build.sh writes (SH18b §8.3). The rest
-      # of the job is on 4.0.14 still, its shell.ari too: 4.0.16's arigl-web runs it.
-      ARIGL_WEB: "4.0.16+cvc.1"
+      # shell's SH19 menus (web_smoke walks its Windows menu, grouped per application), 4.0.16
+      # (libcvc#1812) the policy's media-relay line, which build.sh writes (SH18b §8.3), and 4.0.17
+      # the room and chat verbs on a relay: document (libcvc#1805, #1807) that NMDC users' private
+      # messages in the app need (DM2). ari, arigl and the page's shell.ari are 4.0.17's too, from
+      # the client's own prefix (~/sublevels-ci/client, server/ci/install.sh); the hub, with TX.WTF
+      # embedded, stays on 4.0.14 until a TX.WTF pins a newer libcvc.
+      ARIGL_WEB: "4.0.17+cvc.1"
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-cvcpkg
-      - name: Install arisrvx, pycvc, ari and arigl, Xvfb and Mesa (cvcpkg)
+      - name: Install arisrvx and pycvc, and the client's ari and arigl with Xvfb and Mesa (cvcpkg)
         run: ARIGL=1 bash server/ci/install.sh ~/sublevels-ci
       - name: Xvfb
         run: |
-          ~/sublevels-ci/deps/bin/Xvfb :99 -screen 0 1280x1024x24 > "$RUNNER_TEMP/xvfb.log" 2>&1 &
+          ~/sublevels-ci/client/bin/Xvfb :99 -screen 0 1280x1024x24 > "$RUNNER_TEMP/xvfb.log" 2>&1 &
           for _ in $(seq 1 50); do [ -e /tmp/.X11-unix/X99 ] && break; sleep 0.2; done
           [ -e /tmp/.X11-unix/X99 ] || { cat "$RUNNER_TEMP/xvfb.log"; exit 1; }
           printf '%s\n' DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe >> "$GITHUB_ENV"
@@ -716,7 +720,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/client"
           CLIENT_OUT="$RUNNER_TEMP/client" ARISRVX=~/sublevels-ci/deps/bin/arisrvx \
-            bash client/tests/run.sh ~/sublevels-ci/deps
+            ARI=~/sublevels-ci/client/bin/ari bash client/tests/run.sh ~/sublevels-ci/deps
       - uses: actions/checkout@v4
         with:
           repository: cy-pca/nicotina  # its components, until nicotina-components ships (N5)
@@ -727,8 +731,10 @@ jobs:
           cvcpkg install "txwtf-full==$TXWTF_FULL" "txwtf-cp312==$TXWTF_BACKEND" --prefix ~/sublevels-ci/deps --config release --link shared \
             --no-fallback-to-source
           # APP_OUT: app.sh's logs and TX.WTF's refused requests, uploaded with the snapshots
+          # ARI: the client's 4.0.17 (DM2's end-to-end test runs, not skipped); REQUIRE_DM2: a skip
+          # is a failure
           APP_OUT="$RUNNER_TEMP/client/app" ARISRVX=~/sublevels-ci/deps/bin/arisrvx REQUIRE_SHELL=1 \
-            bash client/tests/app.sh ~/sublevels-ci/deps nicotina
+            ARI=~/sublevels-ci/client/bin/ari REQUIRE_DM2=1 bash client/tests/app.sh ~/sublevels-ci/deps nicotina
       - name: The app as a web page (client/web/build.sh)
         run: |
           cvcpkg install "arigl-web==$ARIGL_WEB" --platform wasm --prefix "$RUNNER_TEMP/web-prefix" \
@@ -736,7 +742,7 @@ jobs:
           bash client/web/build.sh "$RUNNER_TEMP/client/web" --nicotina nicotina/share/nicotina \
             --arigl-web "$RUNNER_TEMP/web-prefix/share/arigl-web" \
             --origin https://thistledown.sublevels.net --room thistledown \
-            --shell-doc ~/sublevels-ci/deps/share/libcvc/ariadne/components/shell.ari
+            --shell-doc ~/sublevels-ci/client/share/libcvc/ariadne/components/shell.ari
           cd "$RUNNER_TEMP/client/web"
           python3 - "$RUNNER_TEMP/web-prefix/share/arigl-web" <<'PY'
           import filecmp, json, os, re, sys
@@ -783,7 +789,7 @@ jobs:
           web="$RUNNER_TEMP/web-prefix/share/arigl-web" t="$RUNNER_TEMP/media-relay-cases"
           fail() { echo "media-relay: FAIL $*"; exit 1; }
           b() { bash client/web/build.sh "$t/$1" --nicotina nicotina/share/nicotina --origin https://hub.example \
-                  --shell-doc ~/sublevels-ci/deps/share/libcvc/ariadne/components/shell.ari "${@:2}"; }
+                  --shell-doc ~/sublevels-ci/client/share/libcvc/ariadne/components/shell.ari "${@:2}"; }
           # another base URL: its origin allowed, and the sign-in bound to it there too
           b elsewhere --arigl-web "$web" --media-relay https://media.example:8443/m/ >/dev/null
           for line in "allow https://media.example:8443" "credential txwtf.hub.example https://media.example:8443" \
@@ -813,13 +819,14 @@ jobs:
           WEB_SMOKE_OUT="$RUNNER_TEMP/client/web-smoke" "$RUNNER_TEMP/smoke-venv/bin/python" \
             client/tests/web_smoke.py ~/sublevels-ci/deps nicotina/share/nicotina \
             "$RUNNER_TEMP/web-prefix/share/arigl-web" \
-            ~/sublevels-ci/deps/share/libcvc/ariadne/components/shell.ari
+            ~/sublevels-ci/client/share/libcvc/ariadne/components/shell.ari
       - name: The sublevels-client package
         run: |
-          cvcpkg build sublevels-client --local --platform any --prefix ~/sublevels-ci/deps
-          ~/sublevels-ci/deps/bin/ari validate --component-path ~/sublevels-ci/deps/share/sublevels-client \
-            ~/sublevels-ci/deps/share/sublevels-client/admin.ari
-          ~/sublevels-ci/deps/bin/sublevels-client help
+          # into the client's prefix: it depends on ari and arigl 4.0.17
+          cvcpkg build sublevels-client --local --platform any --prefix ~/sublevels-ci/client
+          ~/sublevels-ci/client/bin/ari validate --component-path ~/sublevels-ci/client/share/sublevels-client \
+            ~/sublevels-ci/client/share/sublevels-client/admin.ari
+          ~/sublevels-ci/client/bin/sublevels-client help
       - name: Keep the snapshots
         if: always()
         uses: actions/upload-artifact@v4

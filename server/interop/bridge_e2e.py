@@ -10,10 +10,12 @@ interop/bridge_client.ari) joins the relay's room. Between them:
   4. a direct message from the room reaches zed as a private message from Alice, and zed's reply
      reaches the participant's conversation with zed.
 
-    python interop/bridge_e2e.py --prefix PREFIX [--out DIR]
+    python interop/bridge_e2e.py --prefix PREFIX [--client-prefix CLIENT] [--out DIR]
 
-PREFIX holds sublevels' runtime from cvcpkg (arisrvx, pycvc-cp312, fastapi, uvicorn) and arigl; a
-display is needed for arigl (DISPLAY, e.g. cvcpkg's Xvfb with Mesa, as nicotina's CI does).
+PREFIX holds sublevels' runtime from cvcpkg (arisrvx, pycvc-cp312, fastapi, uvicorn), and CLIENT
+arigl (PREFIX's when not given; server/ci/install.sh puts it in a prefix of its own, which may be on
+a newer libcvc than the hub's). A display is needed for arigl (DISPLAY, e.g. cvcpkg's Xvfb with
+Mesa, as nicotina's CI does).
 """
 
 from __future__ import annotations
@@ -69,7 +71,7 @@ async def zed(port: int, log: list, done: asyncio.Event) -> None:
     await c.close()
 
 
-async def run(prefix: str, out: str, transport: str) -> int:
+async def run(prefix: str, client_prefix: str, out: str, transport: str) -> int:
     os.makedirs(out, exist_ok=True)
     state, media, ws, http, nmdc = free_ports(5)
     env = dict(os.environ, SUBLEVELS_NMDC_TRANSPORT=transport)
@@ -100,7 +102,7 @@ async def run(prefix: str, out: str, transport: str) -> int:
         cenv = dict(os.environ, CVC_ARIADNE_RELAY=f"grpc://127.0.0.1:{state}",
                     CVC_ARIADNE_ROOM=ROOM, CVC_ARIADNE_NAME="Alice")
         client = await asyncio.create_subprocess_exec(
-            os.path.join(prefix, "bin", "arigl"), "snapshot", "--frames", "3000", "--png",
+            os.path.join(client_prefix, "bin", "arigl"), "snapshot", "--frames", "3000", "--png",
             os.path.join(out, "bridge_client.png"), os.path.join(HERE, "bridge_client.ari"),
             env=cenv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
         text = (await asyncio.wait_for(client.communicate(), 300))[0].decode(errors="replace")
@@ -128,7 +130,10 @@ async def run(prefix: str, out: str, transport: str) -> int:
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--prefix", required=True)
+    p.add_argument("--client-prefix", help="where arigl is (default: --prefix)")
     p.add_argument("--out", default="bridge-e2e-out")
     p.add_argument("--transport", default="asyncio", choices=("asyncio", "engine"))
     a = p.parse_args()
-    sys.exit(asyncio.run(run(os.path.abspath(a.prefix), os.path.abspath(a.out), a.transport)))
+    prefix = os.path.abspath(a.prefix)
+    client_prefix = os.path.abspath(a.client_prefix) if a.client_prefix else prefix
+    sys.exit(asyncio.run(run(prefix, client_prefix, os.path.abspath(a.out), a.transport)))
