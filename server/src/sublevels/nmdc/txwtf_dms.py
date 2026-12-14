@@ -650,6 +650,18 @@ class TxwtfDms:
         that post, its id not kept yet): the next look reads them again. Nothing is sent until all
         of them are in hand."""
         base = self.accounts.base
+        if conv.get("is_encrypted") and self.is_guest(s):
+            # TX.WTF refuses its guests every /e2ee route (GUEST_ROUTES), so a guest's look can't
+            # read who wrote: it names the other one, once a conversation, and the conversation
+            # counts as read (not read again at every look)
+            who, _ = await self._peer(c, h, s, g, conv)
+            if not self._current(s):
+                return None
+            key = f"e2ee-in:{cid}"
+            first = key not in self.said.get(s.key, set())
+            self._once(s, key, f"{who}'s messages to you{self._on()} are end-to-end encrypted, "
+                               "which a guest can't read.")
+            return (1 if first else 0), mark
         if conv.get("is_encrypted"):
             r = await c.get(f"{base}/e2ee/dm/conversations/{cid}/messages", headers=h,
                             params={"limit": "1"})
