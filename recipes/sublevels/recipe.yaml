@@ -56,9 +56,11 @@ depends:
     # pins are the ones sublevels uses.
     - name: txwtf-full
       version: ">=0.7.2,<0.8.0"
-    # The backend with cy-pca/txwtf#79/#80 (lc2a, reads that don't write): txwtf-full alone admits 0.7.1.
+    # The backend with cy-pca/txwtf#79/#80 (lc2a, reads that don't write), #87 (site-info's logo file
+    # URLs, which the hub's copied logo needs) and #88 (the DM list's own unread_count, DM3b's counts and
+    # +dms): txwtf-full alone admits 0.7.1.
     - name: txwtf-cp312
-      version: ">=0.7.2,<0.8.0"
+      version: ">=0.7.3,<0.8.0"
   host_tools: []
 
 build:
