@@ -1,0 +1,27 @@
+name: apt-install
+description: >-
+  apt-get install PACKAGES from Ubuntu's own archive, retried. First it drops the runner image's
+  Microsoft package source (packages.microsoft.com), which none of our jobs install from, so that
+  source's outage (a 403, "no longer signed") can't fail a job's apt-get update.
+inputs:
+  packages:
+    description: the packages to install, space-separated
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        # The image's packages-microsoft-prod adds it as microsoft-prod.list or a .sources file:
+        # drop whichever file under sources.list.d points there, by what it holds, not its name.
+        for f in /etc/apt/sources.list.d/*; do
+          if [ -f "$f" ] && grep -qs "packages\.microsoft\.com" "$f"; then
+            echo "apt-install: dropping $f (packages.microsoft.com)"
+            sudo rm -f "$f"
+          fi
+        done
+        sudo apt-get -o Acquire::Retries=5 update -qq
+        # shellcheck disable=SC2086 # PACKAGES is a space-separated list
+        sudo apt-get -o Acquire::Retries=5 install -y -qq $PACKAGES
