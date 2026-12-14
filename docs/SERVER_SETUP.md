@@ -288,7 +288,7 @@ owns it.
      process environment). The password is never logged, nor in the repository.
    - The hub logs "NMDC guests are TX.WTF guests of their own for each session" at start, and a
      warning if the account can't log in. Without it, guests' private messages stay NMDC's.
-   - §7b has these settings, the cap on guest sessions (`SUBLEVELS_TXWTF_GUESTS_MAX`), and why
+   - §7c has these settings, the cap on guest sessions (`SUBLEVELS_TXWTF_GUESTS_MAX`), and why
      the password goes over `https://` or to loopback only.
 
 ## 7. The hub's settings and unit
@@ -415,7 +415,7 @@ seek. It is not an open proxy (server/src/sublevels/media.py has the whole list)
   know and the page doesn't start, so with one build.sh writes no line and warns; the page then
   shows no picture or video from a site without CORS.
 
-### 7b. NMDC guests in TX.WTF (DM3b, docs/CLIENT_DMS.md §2)
+### 7c. NMDC guests in TX.WTF (DM3b, docs/CLIENT_DMS.md §2)
 
 With a service account (§6 step 6), each NMDC guest is a TX.WTF guest of its own for its session.
 These are read at start only.
@@ -576,12 +576,49 @@ Migrations run at start.
 
 ### What changes on upgrade
 
+- **0.3.15: back up first.** No migrations: the hub's database stays at 0009, and TX.WTF 0.7.3 adds none.
+- **0.3.15: TX.WTF 0.7.3** (txwtf-full 0.7.2 with txwtf-cp312 0.7.3). Install `txwtf-full==0.7.2` and
+  `txwtf-cp312==0.7.3` with the new version (§3).
+  - `/social/site-info` gives `logo_file_url` (cy-pca/txwtf#87), so nicotina's sign-in shows the hub's logo copy
+    (below).
+  - The DM list gives each conversation's own `unread_count` and `last_read_at` (cy-pca/txwtf#88); `+dms` reads them.
+  - The hub's prefix stays on libcvc 4.0.14+cvc.2, with arisrvx and pycvc-cp312 4.0.14+cvc.1: TX.WTF 0.7.3 pins those
+    builds.
+- **0.3.15: the app and the page on libcvc 4.0.17** (#218). NMDC users' private messages show in the app's Messages
+  (DM2).
+  - sublevels-client needs ari and arigl 4.0.17 or later.
+  - Build the page with arigl-web 4.0.17+cvc.1 and `--shell-doc` from a libcvc 4.0.17 prefix of its own (§8). Keep that
+    prefix apart from the hub's, which stays on 4.0.14.
+- **0.3.15: NMDC private messages through TX.WTF** (DM3a, DM3b: #207, #210, #213, #217, #219).
+  - **TX.WTF logins:** for a user logged in with a TX.WTF password, private messages with other accounts are their
+    TX.WTF conversations, so TX.WTF's blocks and DM settings hold, and a refusal comes back as a bot line.
+    - Each login's calls carry its own address (`X-Forwarded-For`), so TX.WTF counts each against its own limit.
+      TX.WTF must trust the hub as its proxy; loopback is trusted by default.
+    - `+dms` lists what came while the user was away (TX.WTF 0.7.3).
+  - **NMDC guests:** with a service account holding `GuestLoginAsHub` (§6 step 6, §7c), each NMDC guest becomes a TX.WTF
+    guest of its own for the session. Without the account, guests' private messages stay NMDC's.
+    - New: `SUBLEVELS_TXWTF_HUB_ACCOUNT`, `SUBLEVELS_TXWTF_HUB_PASSWORD_FILE` (or `_PASSWORD`) and
+      `SUBLEVELS_TXWTF_GUESTS_MAX` (default 200).
+    - All three are read at start, from the unit's env file. They aren't in `admin.<h>.settings` and can't be changed
+      while the hub runs.
+    - To check after the upgrade: the hub logs "NMDC guests are TX.WTF guests of their own for each session", or a
+      warning if the account can't log in.
+- **0.3.15: searches, and what the published tree shows** (FU2c, #209, #211, #212).
+  - A search's results arrive as they come in (`results_since`). With an authenticate hook (TX.WTF, or hub accounts),
+    they're pushed to the searching account's own subtree, which only that account reads (`read_scope`). Without one,
+    the client polls as before.
+  - A relay guest (not signed in) reads the NMDC guest view: the server, the hub list and the hub's subtree, without
+    users' TX.WTF ids. On a hub for registered users only (`allow_guests` off) it reads only the hub's name, topic,
+    documents, NMDCS address, user count and series.
+  - Users' TX.WTF ids move out of the user rows into `users.rows_accounts`, which only signed-in principals read. A
+    row's `country` follows `country_prefix`, as it does on NMDC.
+  - `sublevels.server.txwtf.url` is published as `""` for a loopback TX.WTF, such as an embedded one.
 - **0.3.15: the hub's logo and icon from its own origin** (§5b, #215).
   - A `hub_logo_url` or `hub_icon_url` on another site is copied into TX.WTF's storage once, and
     becomes TX.WTF's uploaded logo file. `site_logo` stays the URL.
   - This changes 0.3.14's rule: a URL used to clear the uploaded file. There's nothing to set.
   - nicotina's sign-in shows the copy only with a TX.WTF whose `/social/site-info` gives
-    `logo_file_url`, which 0.7.2's doesn't (cy-pca/txwtf#87).
+    `logo_file_url`: 0.7.3's does (cy-pca/txwtf#87), 0.7.2's didn't.
   - To check after the upgrade: the hub logs `txwtf: the hub's logo copied from <host>`; with such
     a TX.WTF, `/social/site-info`'s `logo_file_url` is an `/uploads/` path, which answers 200 without
     a sign-in.
