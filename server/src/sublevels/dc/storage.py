@@ -46,6 +46,7 @@ DEFAULT_STORAGE_LIMIT = 2 * 1024 * 1024 * 1024  # TX.WTF's own default (User.sto
 DISK_MARGIN = 64 << 20  # free space kept on the hub's disk beyond a partial file
 _reserved = [0]  # bytes the partial files under way may still take (one loop: no lock)
 _BAD_NAME = re.compile(r"[/\\\x00-\x1f\x7f]")
+FOLDER_DEPTH = 32  # a virtual folder's parts at most (and 512 characters)
 
 
 class Corrupt(Exception):
@@ -78,10 +79,12 @@ def clean_name(name: str) -> str:
 
 
 def clean_folder(folder: str) -> str:
-    """A virtual folder: ``/``-separated, absolute, without empty, ``.`` or ``..`` parts."""
+    """A virtual folder: ``/``-separated, absolute, without empty, ``.`` or ``..`` parts, at most
+    512 characters and FOLDER_DEPTH parts."""
     folder = str(folder or DEFAULT_FOLDER).strip()
     parts = [p for p in folder.split("/") if p]
-    if any(p in (".", "..") or _BAD_NAME.search(p) for p in parts) or len(folder) > 512:
+    if any(p in (".", "..") or _BAD_NAME.search(p) for p in parts) or len(folder) > 512 \
+            or len(parts) > FOLDER_DEPTH:
         raise StorageError(f"{folder!r} isn't a folder")
     return "/" + "/".join(parts)
 

@@ -2,8 +2,9 @@
 # over a real relay: client/tests/run.sh runs it as hub accounts and as a guest against a real hub,
 # whose relay scopes reads. It prints one line, after FILES-SCOPE, of what this connection's mirror
 # holds: the nodes under sublevels.files before and after its own search (--set fs.search=1), its
-# own subtree's search id (without a search, at --set fs.own=KEY), and what it read at another
-# account's (--set fs.other=KEY). run.sh asserts on it.
+# own subtree's search id (without a search, at --set fs.own=KEY), the state of its own share's
+# list (FU3a, pushed beside the search: ``browse``), and what it read at another account's
+# (--set fs.other=KEY). run.sh asserts on it.
 meta: { name: sublevels files scope, min_libcvc: 4.0.14 }
 requires: [room-call, json-parse]
 relay: { room: standup, subscribe: [sublevels] }
@@ -27,6 +28,7 @@ tests:
     (set path "")
     (set id "")
     (set own "")
+    (set browse "")
     (if (= (state-get "fs.search") "1")
       (begin
         (set r (try (room-call "sublevels.files.search" "scope probe" "any" 0 #f "")
@@ -39,7 +41,15 @@ tests:
             (while (and (!= path "") (!= (fs-text (state-get (str-concat path ".id"))) id) (< n 100))
               (sleep 0.1)
               (set n (+ n 1)))
-            (set own (fs-text (state-get (str-concat path ".id")))))
+            (set own (fs-text (state-get (str-concat path ".id"))))
+            ; FU3a: its own share's list asked for, whose state is pushed beside the search
+            (set bpath (str-concat (string.join (slice (string.split path ".") 0 3) ".") ".browse"))
+            (try (room-call "sublevels.files.list" "" (list) 0 500 #f) (catch (e) #f))
+            (set n 0)
+            (while (and (= (fs-text (state-get (str-concat bpath ".state"))) "") (< n 100))
+              (sleep 0.1)
+              (set n (+ n 1)))
+            (set browse (fs-text (state-get (str-concat bpath ".state")))))
           (set own (str-concat "error: " (fs-text (get-attr r "error"))))))
       ; no search: its own subtree (--set fs.own=KEY), from the bootstrap
       (set own (fs-text (state-get (str-concat "sublevels.files." (fs-text (state-get "fs.own")) ".search.id")))))
@@ -47,4 +57,5 @@ tests:
                       (str-concat (fs-text (state-get (str-concat "sublevels.files." (state-get "fs.other") ".search.id")))
                                   "/" (string.join (state-children (str-concat "sublevels.files." (state-get "fs.other"))) ","))))
     (print (str-concat "FILES-SCOPE " (json-encode (dict "before" before "after" (fs-files) "path" path
-                                                         "id" id "own" own "other" seen_other))))
+                                                         "id" id "own" own "other" seen_other
+                                                         "browse" browse))))

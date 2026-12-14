@@ -41,7 +41,8 @@ ACCOUNTS = ("sublevels.accounts", "sublevels.account_add", "sublevels.account_re
 # NMDC users' files through the caller's DC proxy (D20, P5 §6.5): search, its results, and the
 # download queue into the caller's TX.WTF storage. Signed-in accounts only (Q4).
 FILES = ("sublevels.files.search", "sublevels.files.results", "sublevels.files.queue",
-         "sublevels.files.share", "sublevels.files.settings")
+         "sublevels.files.share", "sublevels.files.settings", "sublevels.files.list",
+         "sublevels.files.list_find")
 # Who has been here, and from where (D13), for ops as well as admins (Joe, 2026-11-30).
 PEOPLE = ("sublevels.people", "sublevels.person", "sublevels.geo", "sublevels.console_people",
           "sublevels.console_person", "sublevels.console_geo", "sublevels.series",
@@ -151,7 +152,8 @@ def register(service: Service) -> list[str]:
         guest under the name it chose (a minimal C2)."""
         if service.hub is None:
             return {"ok": False, "error": "no hub"}
-        return service.hub.say_native(await acting(service, ctx), str(text), str(name or ""))
+        return service.hub.say_native(await acting(service, ctx), str(text), str(name or ""),
+                                      getattr(ctx, "client", None))
 
     @export(name=NICK, clients=True, timeout=5)
     @with_link
@@ -160,7 +162,8 @@ def register(service: Service) -> list[str]:
         principal. The client then asks the relay for the same name (server.set)."""
         if service.hub is None:
             return {"ok": False, "error": "no hub"}
-        got, why = service.hub.native_name(await acting(service, ctx), str(name or ""))
+        got, why = service.hub.native_name(await acting(service, ctx), str(name or ""),
+                                           getattr(ctx, "client", None))
         return {"ok": False, "error": why} if why else {"ok": True, "name": got}
 
     @export(name=HELLO, clients=True, timeout=5)
@@ -434,6 +437,8 @@ def register(service: Service) -> list[str]:
         """The caller's downloads into its TX.WTF storage: list, add {tth, size, name, sources,
         folder}, remove <id>, retry <id>."""
         from .dc import files
+        if str(op or "") == "add_folder":  # a folder of a browsed list, expanded in a thread
+            return await files.add_folder(service.hub, await acting(service, ctx), arg)
         return files.queue(service.hub, await acting(service, ctx), str(op or "list"), arg)
 
     @export(name=FILES[3], clients=True, timeout=10)
@@ -451,6 +456,24 @@ def register(service: Service) -> list[str]:
         {downloads_folder}. ``kept`` says whether the account has any yet."""
         from .dc import files
         return files.settings(service.hub, await acting(service, ctx), str(op or "get"), value)
+
+    @export(name=FILES[5], clients=True, timeout=10)
+    @with_link
+    async def files_list(ctx, user="", path=None, offset=0, limit=500, refresh=False):
+        """One folder of USER's file list ("" for the caller's own share), fetched by the
+        caller's DC proxy if need be: its state (fetching, ready or failed), subfolders and
+        files, paged (FU3a)."""
+        from .dc import files
+        return files.browse(service.hub, await acting(service, ctx), user, path, offset, limit,
+                            refresh)
+
+    @export(name=FILES[6], clients=True, timeout=10)
+    @with_link
+    async def files_list_find(ctx, user="", query="", offset=0, limit=500):
+        """The files in USER's list whose path holds every term of QUERY, paged (FU3a)."""
+        from .dc import files
+        return await files.browse_find(service.hub, await acting(service, ctx), user, query,
+                                       offset, limit)
 
     @op("sublevels.register_lists")
     async def register_lists(ctx):

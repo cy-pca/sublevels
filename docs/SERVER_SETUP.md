@@ -182,9 +182,9 @@ the prefix. The hub sets `TXWTF_WEB_DIR=<prefix>/share/txwtf-spa/web`; to serve 
     logo on the hub's own host, a relative one, or none still clears the file setting, so the URL
     or TX.WTF's default shows. Either way, a file set from TX.WTF's admin page gives way to the
     hub's at the next pass.
-  - **It needs a TX.WTF whose site-info gives file URLs.** TX.WTF 0.7.2's `/social/site-info`
-    gives no `*_file_url` at all (cy-pca/txwtf#87). With 0.7.2, the copy is made and served, but
-    nicotina's sign-in still finds no logo.
+  - **It needs TX.WTF 0.7.3 or later** (txwtf-cp312 0.7.3, which the recipe asks for). TX.WTF
+    0.7.2's `/social/site-info` gives no `*_file_url` at all (fixed by cy-pca/txwtf#87). With 0.7.2,
+    the copy is made and served, but nicotina's sign-in still finds no logo.
 - **How:** in process, through TX.WTF's own settings functions (`txwtf.core.set_site_title`,
   `set_site_description`, `set_site_logo`, `set_site_logo_small`, and the two `*_file_id`
   setters), run as TX.WTF's system principal (a session from `txwtf.core.db.get_session(engine,
@@ -342,6 +342,7 @@ for them. Guests never get one.
 | `SUBLEVELS_DC_PROXY_RATE` | `0` | bytes a second each account downloads; `0` is no cap |
 | `SUBLEVELS_DC_PROXY_HASH_THREADS` | `0` | threads in each of the two hashing pools (resume checks, stored files' TTH checks); `0` is half the CPUs, 2 to 8 |
 | `SUBLEVELS_DC_PROXY_PARTIALS_MAX` | `68719476736` (64 GiB) | bytes every account's unfinished downloads may hold on the hub's disk together (FILES §2.5); a download that would pass it waits; `0` is no cap |
+| `SUBLEVELS_DC_PROXY_LIST_ENTRIES` | `300000` | entries (files and folders) every account's browsed file lists may hold in memory together (FU3a, about 200 bytes each, so about 60 MB); past it the least recently used list goes; one list larger than it can't be browsed on this hub. Read at start. Each fetch under way takes up to 64 MiB of list, plus its parse (up to this many entries), on top of the lists kept: one fetch at a time an account |
 
 - **Ports.** Port 412 needs the same privilege as 411. Open it for **TCP and UDP**: without UDP
   the proxy's searches find only what comes back through the hub.
@@ -578,10 +579,11 @@ Migrations run at start.
 
 - **0.3.15: back up first.** No migrations: the hub's database stays at 0009, and TX.WTF 0.7.3 adds none.
 - **0.3.15: TX.WTF 0.7.3** (txwtf-full 0.7.2 with txwtf-cp312 0.7.3). Install `txwtf-full==0.7.2` and
-  `txwtf-cp312==0.7.3` with the new version (§3).
+  `txwtf-cp312==0.7.3` with the new version (§3). The recipe now asks for txwtf-cp312 0.7.3 or later.
   - `/social/site-info` gives `logo_file_url` (cy-pca/txwtf#87), so nicotina's sign-in shows the hub's logo copy
     (below).
-  - The DM list gives each conversation's own `unread_count` and `last_read_at` (cy-pca/txwtf#88); `+dms` reads them.
+  - The DM list gives each conversation's own `unread_count` and `last_read_at` (cy-pca/txwtf#88); `+dms` and DM3b's
+    counts at login read them.
   - A settings reload that a database reset overtakes no longer brings back the wiped values (cy-pca/txwtf#90).
   - The hub's prefix stays on libcvc 4.0.14+cvc.2, with arisrvx and pycvc-cp312 4.0.14+cvc.1: TX.WTF 0.7.3 pins those
     builds.
@@ -619,11 +621,10 @@ Migrations run at start.
   - A `hub_logo_url` or `hub_icon_url` on another site is copied into TX.WTF's storage once, and
     becomes TX.WTF's uploaded logo file. `site_logo` stays the URL.
   - This changes 0.3.14's rule: a URL used to clear the uploaded file. There's nothing to set.
-  - nicotina's sign-in shows the copy only with a TX.WTF whose `/social/site-info` gives
-    `logo_file_url`: 0.7.3's does (cy-pca/txwtf#87), 0.7.2's didn't.
-  - To check after the upgrade: the hub logs `txwtf: the hub's logo copied from <host>`; with such
-    a TX.WTF, `/social/site-info`'s `logo_file_url` is an `/uploads/` path, which answers 200 without
-    a sign-in.
+  - nicotina's sign-in shows the copy only with TX.WTF 0.7.3 or later, whose `/social/site-info`
+    gives `logo_file_url`; 0.7.2's doesn't (cy-pca/txwtf#87).
+  - To check after the upgrade: the hub logs `txwtf: the hub's logo copied from <host>`, and
+    `/social/site-info`'s `logo_file_url` is an `/uploads/` path, which answers 200 without a sign-in.
 - **0.3.14: back up first.** Two migrations run at start:
   - 0008 adds `dc_queue` and `dc_accounts`: each account's downloads and DC settings, keyed by TX.WTF user id (FU2a,
     #200);

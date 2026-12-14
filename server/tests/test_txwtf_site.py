@@ -111,8 +111,8 @@ async def file_url(db, file_id):
 
 
 async def shown(base, db):
-    """GET /social/site-info, each ``*_file_url`` as TX.WTF resolves it. TX.WTF 0.7.2's own
-    site-info gives none (test_site_info_gives_the_copy_as_logo_file_url)."""
+    """GET /social/site-info, each ``*_file_url`` as TX.WTF resolves it from the file record, so
+    the copy is checked apart from site-info itself (test_site_info_gives_the_copy_as_logo_file_url)."""
     info = site_info(base)
     for f in ("logo", "logo_small"):
         info[f"{f}_file_url"] = await file_url(db, info[f"{f}_file_id"])
@@ -243,20 +243,9 @@ def test_a_logo_elsewhere_is_copied_and_served_from_the_hubs_origin_signed_out(t
     asyncio.run(go())
 
 
-def _txwtf_version() -> tuple:
-    from importlib.metadata import PackageNotFoundError, version
-
-    try:
-        return tuple(int(x) for x in version("txwtf").split("+")[0].split(".")[:3])
-    except (PackageNotFoundError, ValueError):
-        return ()
-
-
-@pytest.mark.xfail(_txwtf_version() and _txwtf_version() <= (0, 7, 2), strict=True,
-                   reason="TX.WTF 0.7.2's /social/site-info gives no *_file_url: its get_site_info "
-                          "has no select in scope (cy-pca/txwtf#87)")
 def test_site_info_gives_the_copy_as_logo_file_url(txwtf):
-    """What nicotina's sign-in reads: site-info's own logo_file_url, the hub's copy."""
+    """What nicotina's sign-in reads: site-info's own logo_file_url, the hub's copy (TX.WTF 0.7.3
+    on: 0.7.2's gives none, cy-pca/txwtf#87)."""
     base, db = txwtf
     h = hub(hub_logo_url="http://pics.example/logo.png")
 
