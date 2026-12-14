@@ -151,7 +151,8 @@ def register(service: Service) -> list[str]:
         guest under the name it chose (a minimal C2)."""
         if service.hub is None:
             return {"ok": False, "error": "no hub"}
-        return service.hub.say_native(await acting(service, ctx), str(text), str(name or ""))
+        return service.hub.say_native(await acting(service, ctx), str(text), str(name or ""),
+                                      getattr(ctx, "client", None))
 
     @export(name=NICK, clients=True, timeout=5)
     @with_link
@@ -160,7 +161,8 @@ def register(service: Service) -> list[str]:
         principal. The client then asks the relay for the same name (server.set)."""
         if service.hub is None:
             return {"ok": False, "error": "no hub"}
-        got, why = service.hub.native_name(await acting(service, ctx), str(name or ""))
+        got, why = service.hub.native_name(await acting(service, ctx), str(name or ""),
+                                           getattr(ctx, "client", None))
         return {"ok": False, "error": why} if why else {"ok": True, "name": got}
 
     @export(name=HELLO, clients=True, timeout=5)
