@@ -582,6 +582,7 @@ Migrations run at start.
   - `/social/site-info` gives `logo_file_url` (cy-pca/txwtf#87), so nicotina's sign-in shows the hub's logo copy
     (below).
   - The DM list gives each conversation's own `unread_count` and `last_read_at` (cy-pca/txwtf#88); `+dms` reads them.
+  - A settings reload that a database reset overtakes no longer brings back the wiped values (cy-pca/txwtf#90).
   - The hub's prefix stays on libcvc 4.0.14+cvc.2, with arisrvx and pycvc-cp312 4.0.14+cvc.1: TX.WTF 0.7.3 pins those
     builds.
 - **0.3.15: the app and the page on libcvc 4.0.17** (#218). NMDC users' private messages show in the app's Messages
@@ -610,8 +611,9 @@ Migrations run at start.
   - A relay guest (not signed in) reads the NMDC guest view: the server, the hub list and the hub's subtree, without
     users' TX.WTF ids. On a hub for registered users only (`allow_guests` off) it reads only the hub's name, topic,
     documents, NMDCS address, user count and series.
-  - Users' TX.WTF ids move out of the user rows into `users.rows_accounts`, which only signed-in principals read. A
-    row's `country` follows `country_prefix`, as it does on NMDC.
+  - Users' TX.WTF ids move out of the user rows into `users.rows_accounts`, which only signed-in principals read, and
+    which is written only where the relay scopes reads (otherwise the ids aren't published). A row's `country` follows
+    `country_prefix`, as it does on NMDC.
   - `sublevels.server.txwtf.url` is published as `""` for a loopback TX.WTF, such as an embedded one.
 - **0.3.15: the hub's logo and icon from its own origin** (§5b, #215).
   - A `hub_logo_url` or `hub_icon_url` on another site is copied into TX.WTF's storage once, and
