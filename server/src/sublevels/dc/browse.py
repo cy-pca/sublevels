@@ -124,6 +124,7 @@ class Browser:
         self.rate = Window(*FETCHES)
         self.pushed = False  # its state was written to the account's subtree
         self.finding = False  # a find_async is under way (one at a time)
+        self.adding = False  # an add_folder's walk is under way (one at a time)
 
     @property
     def manager(self):

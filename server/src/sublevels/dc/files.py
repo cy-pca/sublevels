@@ -289,9 +289,9 @@ async def browse_find(hub, principal, user: str = "", query: str = "", offset: i
 async def add_folder(hub, principal, arg=None) -> dict:
     """``queue add_folder {user, path, folder}``: every file under PATH in USER's list, each with
     USER as its source, into FOLDER/<PATH's own name>/<the folders below it>. Every name from the
-    list is cleaned as a single file's is (browse.folder_items, in a thread, off the hub's loop);
-    at most browse.FOLDER_FILES new files a call (those queued already skipped and counted), the
-    queue's own limits and the quota on top."""
+    list is cleaned as a single file's is (browse.folder_items, in a thread, off the hub's loop,
+    one at a time an account); at most browse.FOLDER_FILES new files a call (those queued already
+    skipped and counted), the queue's own limits and the quota on top."""
     from . import browse as B
     p, why = _proxy(hub, principal)
     if p is None:
@@ -311,12 +311,17 @@ async def add_folder(hub, principal, arg=None) -> dict:
         return {"ok": False, "error": "no such folder in that list"}
     q = p.queue
     known = frozenset(it.tth for it in q.items.values() if it.state not in ("done", "failed"))
+    if p.browser.adding:  # one walk at a time an account: the hub's threads are everyone's
+        return {"ok": False, "error": "still adding a folder: try again in a moment"}
+    p.browser.adding = True
     try:
         items, already, deep, seen = await asyncio.to_thread(
             B.folder_items, d, names[-1] if names else k.user,
             str(a.get("folder") or "/Downloads"), B.FOLDER_FILES, known)
     except StorageError as e:
         return {"ok": False, "error": str(e)}
+    finally:
+        p.browser.adding = False
     queued = 0
     total = k.sums.get(id(d), (0, 0, 0))[0]  # the files under PATH, from the list's sums
     left = {"over_cap": max(0, total - seen), "too_deep": deep, "queue_full": 0, "bad": 0}

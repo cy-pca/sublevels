@@ -436,3 +436,36 @@ def test_a_folder_walk_stops_at_the_cap_and_skips_whats_queued():
     assert [f.name for _, f, _ in items] == ["f0010.flac", "f0011.flac", "f0012.flac"]
     assert already == 10 and seen == 13
 
+
+def test_one_folder_added_at_a_time_an_account():
+    """add_folder's walk runs in a thread, and the hub's threads are every account's: a second
+    while one is under way is refused, in plain words."""
+    w, m = world()
+    m.store = object()
+    big = D("", D("Big", *[Fi(f"f{i}.flac", i) for i in range(50)]))
+    p, _ = m.open(JOE)
+    p.queue.pump = lambda: None
+    p.browser.lists["mallory"] = kept(big)
+    gate = __import__("threading").Event()
+    real = B.folder_items
+
+    def slow(*a, **kw):
+        gate.wait(5)
+        return real(*a, **kw)
+
+    async def go():
+        B_folder_items, B.folder_items = B.folder_items, slow
+        try:
+            first = asyncio.ensure_future(F.add_folder(w.hub, JOE, {"user": "mallory", "path": ["Big"]}))
+            await asyncio.sleep(0.05)  # the first is in its thread
+            second = await F.add_folder(w.hub, JOE, {"user": "mallory", "path": ["Big"]})
+            gate.set()
+            return await first, second
+        finally:
+            B.folder_items = B_folder_items
+    first, second = run(go())
+    assert first["ok"] and first["queued"] == 50
+    assert second == {"ok": False, "error": "still adding a folder: try again in a moment"}
+    assert not p.browser.adding  # the flag goes with the call
+    assert run(F.add_folder(w.hub, JOE, {"user": "mallory", "path": ["Big"]}))["already"] == 50
+
