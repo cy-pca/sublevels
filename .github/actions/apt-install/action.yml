@@ -2,7 +2,9 @@ name: apt-install
 description: >-
   apt-get install PACKAGES from Ubuntu's own archive, retried. First it drops the runner image's
   Microsoft package source (packages.microsoft.com), which none of our jobs install from, so that
-  source's outage (a 403, "no longer signed") can't fail a job's apt-get update.
+  source's outage (a 403, "no longer signed") can't fail a job's apt-get update. Each apt-get
+  waits at most 2 minutes for the dpkg lock (a runner's unattended upgrade can hold it) and runs
+  at most 5 minutes, so a stalled mirror or lock fails the step and says so, not the job's time.
 inputs:
   packages:
     description: the packages to install, space-separated
@@ -22,6 +24,16 @@ runs:
             sudo rm -f "$f"
           fi
         done
-        sudo apt-get -o Acquire::Retries=5 update -qq
+        # apt-get COMMAND ARGS, stopped after 5 minutes (killed 30 s later if it hangs on), saying
+        # which command stalled
+        apt_get() {
+          rc=0
+          sudo timeout --kill-after=30 300 apt-get -o Acquire::Retries=5 -o DPkg::Lock::Timeout=120 "$@" || rc=$?
+          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+            echo "::error::apt-install: apt-get $1 took over 5 minutes and was stopped (a stalled mirror, or the dpkg lock held)"
+          fi
+          return "$rc"
+        }
+        apt_get update -qq
         # shellcheck disable=SC2086 # PACKAGES is a space-separated list
-        sudo apt-get -o Acquire::Retries=5 install -y -qq $PACKAGES
+        apt_get install -y -qq $PACKAGES
