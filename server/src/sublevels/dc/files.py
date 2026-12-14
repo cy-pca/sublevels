@@ -191,6 +191,10 @@ def queue(hub, principal, op: str = "list", arg=None) -> dict:
                        a.get("sources") or [], a.get("folder") or "/Downloads")
             q.pump()
             return {"ok": True, "item": it.view(q.clock()), "items": q.list()}
+        if op == "add_folder":
+            if not available(hub, principal)["download"]:
+                return {"ok": False, "error": available(hub, principal)["why"]}
+            return _add_folder(p, arg if isinstance(arg, dict) else {})
         if op == "remove":
             if not q.remove(int(arg)):
                 return {"ok": False, "error": "no such download"}
@@ -214,3 +218,112 @@ def queue(hub, principal, op: str = "list", arg=None) -> dict:
     except (StorageError, TypeError, ValueError) as e:
         return {"ok": False, "error": str(e)}
     return {"ok": True, "items": q.list()}
+
+
+# -- browsing (FU3a, browse.py) ---------------------------------------------------------------------
+
+def _listed(p, user, refresh=False):
+    """USER's list as P's account holds it, fetched if need be: (Kept, None) or (None, an answer
+    saying why not)."""
+    k = p.browser.get(str(user or ""), bool(refresh))
+    if isinstance(k, str):
+        return None, {"ok": False, "error": k}
+    return k, None
+
+
+def browse(hub, principal, user: str = "", path=None, offset: int = 0, limit: int = 500,
+           refresh: bool = False) -> dict:
+    """One folder of USER's file list ("" for the caller's own share): its subfolders (with the
+    files, bytes and folders below each), then its files, from OFFSET, at most LIMIT (1000).
+    ``state`` is fetching (``bytes`` so far), ready (its ``age`` in seconds) or failed
+    (``error``); the first call starts the fetch and answers at once. PATH is the folder's names,
+    a list (or ``/``-separated)."""
+    from . import browse as B
+    p, why = _proxy(hub, principal)
+    if p is None:
+        return {"ok": False, "error": why}
+    k, refused = _listed(p, user, refresh)
+    if k is None:
+        return refused
+    names = B.names_of(path)
+    out = {"ok": True, **k.view(p.manager.clock()), "path": names}
+    if k.state != "ready":
+        return {**out, "dirs": [], "files": [], "total": 0, "more": False}
+    d = k.find(names)
+    if d is None:
+        return {"ok": False, "error": "no such folder in that list", "path": names}
+    try:
+        return {**out, **B.page(k, d, int(offset or 0), int(limit or B.PAGE))}
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "offset and limit are numbers"}
+
+
+def browse_find(hub, principal, user: str = "", query: str = "", offset: int = 0,
+                limit: int = 500) -> dict:
+    """The files in USER's list whose path holds every term of QUERY, each with its folder's
+    names (``path``), from OFFSET, at most LIMIT. The list must be in (``files.list`` first)."""
+    from . import browse as B
+    p, why = _proxy(hub, principal)
+    if p is None:
+        return {"ok": False, "error": why}
+    k, refused = _listed(p, user)
+    if k is None:
+        return refused
+    out = {"ok": True, **k.view(p.manager.clock())}
+    if k.state != "ready":
+        return {**out, "files": [], "total": 0, "more": False}
+    try:
+        return {**out, **B.find(k, str(query or ""), int(offset or 0), int(limit or B.PAGE))}
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "offset and limit are numbers"}
+
+
+def _add_folder(p, a: dict) -> dict:
+    """``queue add_folder {user, path, folder}``: every file under PATH in USER's list, each with
+    USER as its source, into FOLDER/<PATH's own name>/<the folders below it>. Every name from the
+    list is cleaned as a single file's is (browse.folder_items); at most browse.FOLDER_FILES files
+    a call, the queue's own limits and the quota on top."""
+    from . import browse as B
+    user = str(a.get("user") or "").strip()
+    if not user:
+        return {"ok": False, "error": "whose folder?"}
+    k = p.browser.lists.get(user.casefold())
+    if k is None or k.state != "ready":
+        return {"ok": False, "error": f"get {user}'s list first"}
+    names = B.names_of(a.get("path"))
+    d = k.find(names)
+    if d is None:
+        return {"ok": False, "error": "no such folder in that list"}
+    try:
+        items, deep = B.folder_items(d, names[-1] if names else k.user,
+                                     str(a.get("folder") or "/Downloads"))
+    except StorageError as e:
+        return {"ok": False, "error": str(e)}
+    q = p.queue
+    queued = already = 0
+    left = {"over_cap": 0, "too_deep": deep, "queue_full": 0, "bad": 0}
+    known = {it.tth for it in q.items.values() if it.state not in ("done", "failed")}
+    for i, (folder, f, name) in enumerate(items):
+        if queued >= B.FOLDER_FILES:
+            left["over_cap"] = len(items) - i
+            break
+        try:
+            q.add(f.tth, f.size, name, [k.user], folder)
+        except StorageError:
+            left["bad"] += 1
+            continue
+        except ValueError as e:
+            if "at most" in str(e):  # the queue is full: none of the rest fits either
+                left["queue_full"] = len(items) - i
+                break
+            left["bad"] += 1
+            continue
+        if f.tth in known:
+            already += 1
+        else:
+            known.add(f.tth)
+            queued += 1
+    q.pump()
+    return {"ok": True, "queued": queued, "already": already,
+            "left_out": {k_: v for k_, v in left.items() if v}, "items": q.list()}
+

@@ -1,7 +1,7 @@
 # The hub app's Files tab: a redesign (FU1 to FU5)
 
 Status: FU1 BUILT (2026-12-11; §3.1 says where it differs from this plan), agreed by Joe on
-2026-12-11. FU2a BUILT (cy-pca/sublevels#200); FU2b BUILT (2026-12-12); FU2c BUILT (2026-12-13), FU3 to FU5 PROPOSED. Q1 is decided
+2026-12-11. FU2a BUILT (cy-pca/sublevels#200); FU2b BUILT (2026-12-12); FU2c BUILT (2026-12-13); FU3a BUILT (2026-12-14), FU3b next; FU4 and FU5 PROPOSED. Q1 is decided
 (§4). Joe, 2026-12-10: "the NMDC file download and share UI
 needs a lot of work, it's basically unusable right now". This plan comes from a survey of
 cy-pca/sublevels main at ea3029c, with renders of the current view at 80x24, 120x40 and in the
@@ -152,10 +152,25 @@ Rules for all of them:
        - **The client:** while the subtree holds its search (another device's search there, or
          `full`, and it polls), it reads the new batches every 0.25 s with no call, merged as the
          poll's rows are, and its cursor follows them, so the poll can take over at any point.
-3. **FU3: browsing** (hub and client).
-   - `sublevels.files.list {user, base}`, paged under the 1 MiB room-call cap. The pieces exist:
-     the list fetch, `filelist.parse` and `ShareIndex.listing`.
-   - The tree view, folder results, downloading a folder, and browsing your own share.
+3. **FU3: browsing** (hub and client). Designed and approved (2026-12-13).
+   - **FU3a, the hub (built, 2026-12-14):** `sublevels.files.list` and `files.list_find`, and the
+     queue's `add_folder` (P5's call table; server/src/sublevels/dc/browse.py).
+     - Whose list: an NMDC user's is fetched by the caller's own proxy (full lists only);
+       another account's proxy's, and the caller's own ("Browse my share"), are read from their
+       index, with no network.
+     - Lists are the account's own, never another's copy: at most 2, each until 10 minutes
+       unused, every account's together at most `dc_proxy_list_entries` (300,000, start-only).
+       One list larger than that fails, "too large to browse on this hub", and evicts nothing.
+     - Fetching: one at a time, at most 10 a minute, 64 MiB compressed, 60 s to connect and
+       120 s to send. A failure is said plainly and held 30 s.
+     - Downloading a folder takes its destinations from names the remote user controls: each is
+       cleaned as a single file's name is, names that clean alike are told apart, and every
+       destination lies under the folder asked for. At most 2000 files a call, the queue's 200
+       on top.
+     - The fetch's state is pushed to the account's own `sublevels.files.<key>.browse`.
+   - **FU3b, the client (next):** the Browse page (path with Up, folders, files, Download,
+     Download folder, Find in this list, Refresh), opened from the search results, the Users row
+     menu (users who share) and "Browse my share".
 4. **FU4: the share manager in depth** (hub and TX.WTF).
    - Hashing progress (done, total, current file), per-root counts, an uploads view.
    - A TX.WTF route listing a user's file tags (not filed yet; there is none today).
