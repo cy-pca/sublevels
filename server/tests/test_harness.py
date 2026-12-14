@@ -118,3 +118,22 @@ def test_the_public_user_count_series(harness, server):
     admin = harness.client({"id": "joe", "name": "Joe", "roles": ["admin"]})
     r = admin.call("sublevels.analytics", "sessions.active", "10s", "0")
     assert r["ok"] and r["kind"] == "gauge" and len(r["points"]) >= 2
+
+
+def test_a_guest_takes_its_own_relay_name_before_its_hello(harness, server):
+    """sublevels.nick passes the caller's registry record (ctx.client) on: the app's own entry,
+    listed as a conference client before its hello, isn't someone else's name."""
+    from sublevels.participants import Participant
+    from sublevels.rpc import NICK
+
+    hub = server.hub
+    mine = harness.connect(pid="harness-77")  # its record's client_id: charness77
+    other = harness.connect(pid="harness-78")
+    hub.set_participants([Participant("guest-54fb", "ari_77", "cyprty", "", "charness77",
+                                      "guest-54fb")])
+    try:
+        assert other.call(NICK, "guest-54fb")["error"].endswith("(taken by a user online)")
+        assert mine.call(NICK, "guest-54fb") == {"ok": True, "name": "guest-54fb"}
+    finally:
+        hub.set_participants([])
+
