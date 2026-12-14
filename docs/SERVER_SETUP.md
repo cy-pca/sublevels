@@ -617,6 +617,16 @@ Migrations run at start.
     which is written only where the relay scopes reads (otherwise the ids aren't published). A row's `country` follows
     `country_prefix`, as it does on NMDC.
   - `sublevels.server.txwtf.url` is published as `""` for a loopback TX.WTF, such as an embedded one.
+- **0.3.15: browsing a user's files, the hub side** (FU3a, #221).
+  - The hub answers `sublevels.files.list` and `files.list_find`, and the queue's `add_folder` downloads a folder.
+    The app's Browse page comes later (FU3b), so nothing in the app changes yet.
+  - An NMDC user's list is fetched by the caller's own proxy; another account's share, and the caller's own, are read
+    from their index.
+  - New: `SUBLEVELS_DC_PROXY_LIST_ENTRIES` (default 300,000), read at start (§7a). It caps every account's browsed
+    lists together, about 60 MB at the default, plus up to 64 MiB for each fetch under way. It isn't in
+    `admin.<h>.settings`.
+- **0.3.15: an app guest keeps its own relay name** (#222). A guest whose relay entry the hub had listed as a
+  conference client could be refused its own name, "taken by a user online". Nothing to set.
 - **0.3.15: the hub's logo and icon from its own origin** (§5b, #215).
   - A `hub_logo_url` or `hub_icon_url` on another site is copied into TX.WTF's storage once, and
     becomes TX.WTF's uploaded logo file. `site_logo` stays the URL.
