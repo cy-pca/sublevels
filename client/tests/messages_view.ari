@@ -151,6 +151,29 @@ tests:
     (assert (= (state-get "view.t.picked.account") "5"))
     (sl-hub-pick "t" "t.rows" "c")
     (assert (= (state-get "view.t.picked.account") ""))
+  a_txwtf_guest_is_named_by_its_hub_row: |
+    ; a TX.WTF guest's username (guest-ab12), and the nick the hub lists it by: an NMDC guest's on
+    ; an NMDC row (DM3b), an app guest's on its client's row (DM3c)
+    (state-set-tree "t.hrows" (list (dict "nick" "zed" "via" "nmdc") (dict "nick" "amy" "client" "sublevels")))
+    (state-set-tree "t.hrows_accounts" (dict "0" "41" "1" "42"))
+    (assert (= (get-attr (sl-dm-hub-nick-in "t.hrows" "41") "nick") "zed"))
+    (assert (= (get-attr (sl-dm-hub-nick-in "t.hrows" "41") "where") "NMDC"))
+    (assert (= (get-attr (sl-dm-hub-nick-in "t.hrows" "42") "nick") "amy"))
+    (assert (= (get-attr (sl-dm-hub-nick-in "t.hrows" "42") "where") "sublevels"))
+    (assert (= (get-attr (sl-dm-hub-nick-in "t.hrows" "43") "nick") ""))
+  a_guests_calls_carry_its_own_credential: |
+    ; DM3c: the site's own guest's credential (sessions.<key>.auth) while it's in, else the account's
+    (state-set "t.s.cred" "txwtf.example")
+    (state-set "t.s.auth" "")
+    (assert (= (sl-dm-auth "t.s") "txwtf.example"))
+    (state-set "t.s.auth" "txwtf-guest.example")
+    (assert (= (sl-dm-auth "t.s") "txwtf-guest.example"))
+    (state-set "t.s.state" "guest-in")
+    (assert (and (sl-dm-in? "t.s") (sl-dm-guest? "t.s")))
+    (state-set "t.s.state" "in")
+    (assert (and (sl-dm-in? "t.s") (not (sl-dm-guest? "t.s"))))
+    (state-set "t.s.state" "out")
+    (assert (not (sl-dm-in? "t.s")))
   ids_and_times: |
     (assert (= (sl-dm-id "900") "900"))
     (assert (= (sl-dm-id 42) "42"))

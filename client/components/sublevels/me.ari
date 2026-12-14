@@ -14,10 +14,13 @@
 #   (sl-me-unlink)        sign-out: a guest again
 #   (sl-me-on-event)      react to nicotina's sign-in event (sessions.site.event, COMPONENTS.md
 #                         §3.11), once per event.seq: signed_in and switched link (switched
-#                         unlinks the old account first), signed_out and expired unlink, restored
-#                         links only when the hub holds no link for this connection; returns the
-#                         kind it acted on, or ""
-#   (sl-me-link-step)     carry out a pending link (me.want_link), retried every 10 s; #t once linked
+#                         unlinks the old account first), and so does guest_in (the site's own
+#                         guest, §3.13: DM3c); signed_out and expired unlink, restored links only
+#                         when the hub holds no link for this connection; returns the kind it
+#                         acted on, or ""
+#   (sl-me-link-step)     carry out a pending link (me.want_link), retried every 10 s; #t once linked.
+#                         It links with the credential the session's calls carry (sessions.site.auth,
+#                         a TX.WTF guest's, else sessions.site.cred)
 #   (sl-me-key)           the last argument a linked connection's calls carry, (dict "__link"
 #                         <secret>), or #f: the secret the link answered with (me.link_secret),
 #                         which only this app holds (a principal used again by another
@@ -99,7 +102,7 @@ functions: |
     (state-set "me.event_seq" seq)
     (set kind (sl-me-text (state-get "sessions.site.event.kind")))
     (if (= kind "switched") (sl-me-unlink) #f)
-    (if (or (= kind "signed_in") (= kind "switched")) (state-set "me.want_link" "1") #f)
+    (if (or (= kind "signed_in") (= kind "switched") (= kind "guest_in")) (state-set "me.want_link" "1") #f)
     (if (or (= kind "signed_out") (= kind "expired"))
       (begin (state-set "me.want_link" "") (sl-me-unlink) (state-set "me.name" "")) #f)
     (if (= kind "restored")
@@ -112,7 +115,10 @@ functions: |
             (< (time-now) (float (if (= (sl-me-text (state-get "me.next_link")) "") "0" (state-get "me.next_link")))))
       (return #f))
     (state-set "me.next_link" (str (+ (time-now) 10.0)))
-    (if (not (sl-me-link (state-get "sessions.site.site") (state-get "sessions.site.cred"))) (return #f))
+    (set auth (sl-me-text (state-get "sessions.site.auth")))
+    (if (not (sl-me-link (state-get "sessions.site.site")
+                         (if (= auth "") (state-get "sessions.site.cred") auth)))
+      (return #f))
     (state-set "me.want_link" "")
     (state-set "me.linked" "1")
     (state-set "me.link_count" (str (+ 1 (int (if (= (sl-me-text (state-get "me.link_count")) "") "0" (state-get "me.link_count"))))))
