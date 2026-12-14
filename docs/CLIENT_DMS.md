@@ -509,6 +509,26 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
        - `test_links.py`: over room-call, a guest linked to its TX.WTF guest keeps its name, has
          no roles, Files or staff functions, and a rename while linked keeps the guest's rules;
        - `test_participants.py`: its row's account.
+     - **The app's side as built** (`messages.ari`, `me.ari`):
+       - **The first look.** Messages shown, the session out or a plain guest's, and a host that
+         signs a guest's challenge (`(has? "device-sign-challenge")`, libcvc 4.0.17): its first
+         look asks the session for `guest-account`, once a run. Message opens Messages too.
+       - **The guest's calls.** Messages calls with the session's `auth` (the guest's
+         credential, else `cred`), and reads `guest-in` as in.
+       - **The link.** `me.ari` links on `guest_in`, as on `signed_in`, with that credential.
+       - **What it says.** While a guest, Messages says so ("your direct messages stay with this
+         device"), or says why there's none (`guest_error`).
+       - **Encrypted conversations.** A guest gets "a guest can't read it" for one, since TX.WTF's
+         guests have no `/e2ee`.
+       - **The label.** A TX.WTF guest is named by the hub's row with its account: " · NMDC: zed"
+         for an NMDC guest's (DM3b), " · sublevels: amy" for an app guest's.
+       - **Tested:**
+         - `messages_view.ari`: the label's where and nick, and the guest's credential and
+           states;
+         - app.sh (`app_guest_dms.ari`): a hub guest names itself, and Messages' first look signs
+           in its TX.WTF guest. It links, staying a guest of the hub's under its own name with
+           the guest's TX.WTF id. dmone writes to it, Messages lists and opens it, and its answer
+           reaches dmone.
 4. **DM4: later.**
    - Group DMs reaching NMDC as chatroom bots (CALLS.md §6).
    - Browser E2EE (libcvc IDBFS) and multi-device sealing (nicotina N8).
