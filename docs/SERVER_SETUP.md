@@ -182,9 +182,9 @@ the prefix. The hub sets `TXWTF_WEB_DIR=<prefix>/share/txwtf-spa/web`; to serve 
     logo on the hub's own host, a relative one, or none still clears the file setting, so the URL
     or TX.WTF's default shows. Either way, a file set from TX.WTF's admin page gives way to the
     hub's at the next pass.
-  - **It needs a TX.WTF whose site-info gives file URLs.** TX.WTF 0.7.2's `/social/site-info`
-    gives no `*_file_url` at all (cy-pca/txwtf#87). With 0.7.2, the copy is made and served, but
-    nicotina's sign-in still finds no logo.
+  - **It needs TX.WTF 0.7.3 or later** (txwtf-cp312 0.7.3, which the recipe asks for). TX.WTF
+    0.7.2's `/social/site-info` gives no `*_file_url` at all (fixed by cy-pca/txwtf#87). With 0.7.2,
+    the copy is made and served, but nicotina's sign-in still finds no logo.
 - **How:** in process, through TX.WTF's own settings functions (`txwtf.core.set_site_title`,
   `set_site_description`, `set_site_logo`, `set_site_logo_small`, and the two `*_file_id`
   setters), run as TX.WTF's system principal (a session from `txwtf.core.db.get_session(engine,
@@ -580,11 +580,16 @@ Migrations run at start.
   - A `hub_logo_url` or `hub_icon_url` on another site is copied into TX.WTF's storage once, and
     becomes TX.WTF's uploaded logo file. `site_logo` stays the URL.
   - This changes 0.3.14's rule: a URL used to clear the uploaded file. There's nothing to set.
-  - nicotina's sign-in shows the copy only with a TX.WTF whose `/social/site-info` gives
-    `logo_file_url`, which 0.7.2's doesn't (cy-pca/txwtf#87).
-  - To check after the upgrade: the hub logs `txwtf: the hub's logo copied from <host>`; with such
-    a TX.WTF, `/social/site-info`'s `logo_file_url` is an `/uploads/` path, which answers 200 without
-    a sign-in.
+  - nicotina's sign-in shows the copy only with TX.WTF 0.7.3 or later, whose `/social/site-info`
+    gives `logo_file_url`; 0.7.2's doesn't (cy-pca/txwtf#87).
+  - To check after the upgrade: the hub logs `txwtf: the hub's logo copied from <host>`, and
+    `/social/site-info`'s `logo_file_url` is an `/uploads/` path, which answers 200 without a sign-in.
+- **0.3.15: TX.WTF 0.7.3** (txwtf-full 0.7.2 with txwtf-cp312 0.7.3). Install `txwtf-full==0.7.2`
+  and `txwtf-cp312==0.7.3` with the new version (§3). The recipe now asks for txwtf-cp312 0.7.3 or
+  later.
+  - 0.7.3 has no migrations of its own. It carries cy-pca/txwtf#87 (site-info's file URLs, above),
+    #88 (the DM list's own `unread_count` and `last_read_at`: DM3b's counts at login and `+dms`) and
+    #90 (a settings read that a database reset overtakes takes nothing).
 - **0.3.14: back up first.** Two migrations run at start:
   - 0008 adds `dc_queue` and `dc_accounts`: each account's downloads and DC settings, keyed by TX.WTF user id (FU2a,
     #200);
