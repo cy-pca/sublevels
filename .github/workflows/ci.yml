@@ -62,11 +62,11 @@ env:
   TXWTF_FULL: "0.7.2"
   TXWTF_BACKEND: "0.7.2"
   # nicotina, whose components the app and the page run: a fixed commit, not its main, so a
-  # sublevels build can't break when nicotina moves on. 4727ccb is cy-pca/nicotina#89's head: its
-  # session's guest-account (the site's own guest by the device's key, its COMPONENTS.md 3.13),
-  # which the app's guests sign in with (DM3c), on main 51a2a93 (nicotina#83's libcvc 4.0.14 menus
-  # and on). Move it to #89's merge once it merges, and with the libcvc pins.
-  NICOTINA_REF: 4727ccba4fd81a0ed65146caaa19ca39f70a9669
+  # sublevels build can't break when nicotina moves on. b866d35 is cy-pca/nicotina#89's merge on
+  # its main: its session's guest-account (the site's own guest by the device's key, its
+  # COMPONENTS.md 3.13), which the app's guests sign in with (DM3c), and nicotina#83's libcvc
+  # 4.0.14 menus before it. Move it with the libcvc pins.
+  NICOTINA_REF: b866d35658ac9276573a3894b0288fd5094454de
 
 jobs:
   unit:
