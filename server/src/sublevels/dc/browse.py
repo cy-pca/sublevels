@@ -93,13 +93,17 @@ def names_of(path) -> list[str]:
     return [x for x in str(path or "").split("/") if x]
 
 
-def _sums(root: FL.Directory) -> dict:
-    """Each folder's files, bytes and folders below it, once (iteratively: a deep list is fine)."""
+def _prepare(root: FL.Directory) -> dict:
+    """Every folder's subfolders and files sorted by name, in place, and each folder's files, bytes
+    and folders below it: done once, in the parse's thread, so a page only slices (iteratively: a
+    deep list is fine). Returns the sums, by id(Directory)."""
     out: dict = {}
     stack = [(root, False)]
     while stack:
         d, done = stack.pop()
         if not done:
+            d.dirs.sort(key=lambda x: x.name.casefold())
+            d.files.sort(key=lambda x: x.name.casefold())
             stack.append((d, True))
             stack.extend((x, False) for x in d.dirs)
             continue
@@ -119,6 +123,7 @@ class Browser:
         self.lists: OrderedDict[str, Kept] = OrderedDict()  # casefolded nick -> its list
         self.rate = Window(*FETCHES)
         self.pushed = False  # its state was written to the account's subtree
+        self.finding = False  # a find_async is under way (one at a time)
 
     @property
     def manager(self):
@@ -185,11 +190,11 @@ class Browser:
     async def _fetch(self, k: Kept, own: bool) -> None:
         c = self.manager.hub.counters
         try:
-            root, entries = await self._load(k, own)
+            root, entries, sums = await self._load(k, own)
             if entries > self.manager.hub.config.dc_proxy_list_entries:
                 raise Failed(TOO_LARGE, "too_large")
             self.manager.make_list_room(entries, self)
-            k.root, k.entries, k.sums = root, entries, _sums(root)
+            k.root, k.entries, k.sums = root, entries, sums
             k.state, k.error = "ready", ""
             c.add("proxy_lists")
         except Failed as e:
@@ -205,8 +210,9 @@ class Browser:
         k.at = self._clock()
         self._push(k)
 
-    async def _load(self, k: Kept, own: bool) -> tuple[FL.Directory, int]:
-        """The list's tree and its entry count; Failed in plain words."""
+    async def _load(self, k: Kept, own: bool) -> tuple[FL.Directory, int, dict]:
+        """The list's tree (sorted), its entry count and its sums (_prepare); Failed in plain
+        words."""
         cap = self.manager.hub.config.dc_proxy_list_entries
         m = self.manager
         if own or m.get(k.user) is not None:  # a proxy's share: its index, no network
@@ -259,14 +265,25 @@ class Browser:
         return await self._parse(bytes(buf), True, cap)
 
     async def _parse(self, data: bytes, compressed: bool, cap: int):
+        """The list parsed, sorted and summed (_prepare), all in a thread, off the hub's loop:
+        (root, entries, sums)."""
+        def work():
+            listing = FL.parse(data, compressed=compressed, max_entries=cap + 1)
+            return listing.root, listing.entries, _prepare(listing.root)
         try:
-            listing = await asyncio.to_thread(FL.parse, data, compressed=compressed,
-                                              max_entries=cap + 1)
+            return await asyncio.to_thread(work)
         except FL.ListError as e:
             if "entries" in str(e) or "bytes of XML" in str(e):  # filelist's own limits
                 raise Failed(TOO_LARGE, "too_large") from None
             raise Failed(f"a malformed list ({e})", "malformed") from None
-        return listing.root, listing.entries
+
+    def push_path(self) -> str:
+        """Where its lists' state is pushed (``sublevels.files.<key>.browse``), or "" when the
+        relay doesn't scope reads and nothing is pushed."""
+        hub = self.manager.hub
+        if not getattr(hub, "read_scoped", False) or hub.tree is None:
+            return ""
+        return f"{self.p.files_path}.browse"
 
     def _push(self, k: Kept) -> None:
         """Its state to the account's own subtree, where the relay scopes reads (scope.py)."""
@@ -284,9 +301,9 @@ class Browser:
 # -- answering a list -------------------------------------------------------------------------------
 
 def page(k: Kept, d: FL.Directory, offset: int, limit: int) -> dict:
-    """Folder D's subfolders, then its files, each by name, from OFFSET, at most LIMIT."""
-    dirs = sorted(d.dirs, key=lambda x: x.name.casefold())
-    files = sorted(d.files, key=lambda x: x.name.casefold())
+    """Folder D's subfolders, then its files, each by name (sorted once, by _prepare), from
+    OFFSET, at most LIMIT: a slice, whatever the folder's size."""
+    dirs, files = d.dirs, d.files
     total = len(dirs) + len(files)
     offset, limit = max(0, int(offset)), max(1, min(PAGE_MAX, int(limit or PAGE)))
     out_dirs, out_files = [], []
@@ -302,9 +319,22 @@ def page(k: Kept, d: FL.Directory, offset: int, limit: int) -> dict:
             "more": offset + limit < total}
 
 
+async def find_async(b: "Browser", k: Kept, query: str, offset: int, limit: int) -> dict | str:
+    """find() in a thread, off the hub's loop (a list of 300,000 entries is read whole), one at a
+    time an account: its answer, or why not, a line for the user."""
+    if b.finding:
+        return "still finding in a list: try again in a moment"
+    b.finding = True
+    try:
+        return await asyncio.to_thread(find, k, query, offset, limit)
+    finally:
+        b.finding = False
+
+
 def find(k: Kept, query: str, offset: int, limit: int) -> dict:
     """The list's files whose path holds every term of QUERY, case-insensitively, with their
-    folder's names (``path``): for finding and for going there, never a destination as it is."""
+    folder's names (``path``): for finding and for going there, never a destination as it is. At
+    most FIND_MAX matches (``capped``). It reads the tree only: find_async runs it in a thread."""
     terms = [t for t in str(query or "").casefold().split() if t]
     if not terms:
         return {"files": [], "total": 0, "more": False}
@@ -355,29 +385,39 @@ def _unique(name: str, used: set, is_file: bool) -> str:
         n += 1
 
 
-def folder_items(d: FL.Directory, top: str, base: str):
-    """(folder, file) for every file under D, the folder its destination: BASE (clean_folder's),
-    then TOP and the folders below D, each component cleaned and told apart; and the files left
-    out as too deep or too long. Every destination lies under BASE."""
+def folder_items(d: FL.Directory, top: str, base: str, limit: int = FOLDER_FILES,
+                 known: frozenset = frozenset()):
+    """(folder, file, name) for the files under D, the folder their destination: BASE
+    (clean_folder's), then TOP and the folders below D, each component cleaned and told apart.
+    At most LIMIT, those whose TTH is in KNOWN (queued already) skipped and counted; it stops
+    there. Returns (items, already, deep: left out as too deep or too long, seen: files gone
+    through). Every destination lies under BASE. It reads the tree only (a ready list is never
+    changed), so it runs in a thread (files.add_folder)."""
     base = clean_folder(base)
-    out, deep = [], 0
+    out, deep, already, seen = [], 0, 0, 0
     stack = [(d, [clean_part(top)])]
-    while stack:
+    while stack and len(out) < limit:
         cur, parts = stack.pop()
         folder = base.rstrip("/") + "/" + "/".join(parts)
         try:
             folder = clean_folder(folder)  # 512 characters, FOLDER_DEPTH parts
         except StorageError:
-            deep += _sums_count(cur)
+            n = _sums_count(cur)
+            deep, seen = deep + n, seen + n
             continue
         used: set = set()
-        subs = []
-        for x in sorted(cur.dirs, key=lambda x: x.name.casefold()):
-            subs.append((x, parts + [_unique(clean_part(x.name), used, False)]))
-        for f in sorted(cur.files, key=lambda x: x.name.casefold()):
-            out.append((folder, f, _unique(clean_part(f.name), used, True)))
+        subs = [(x, parts + [_unique(clean_part(x.name), used, False)]) for x in cur.dirs]
+        for f in cur.files:
+            name = _unique(clean_part(f.name), used, True)  # told apart, queued or not
+            if len(out) >= limit:
+                break
+            seen += 1
+            if f.tth in known:
+                already += 1
+            else:
+                out.append((folder, f, name))
         stack.extend(reversed(subs))
-    return out, deep
+    return out, already, deep, seen
 
 
 def _sums_count(d: FL.Directory) -> int:

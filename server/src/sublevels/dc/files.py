@@ -22,6 +22,8 @@ Only signed-in TX.WTF accounts on a hub with the DC proxy and the embedded TX.WT
 
 from __future__ import annotations
 
+import asyncio
+
 from .storage import StorageError, txwtf_user
 
 
@@ -191,10 +193,8 @@ def queue(hub, principal, op: str = "list", arg=None) -> dict:
                        a.get("sources") or [], a.get("folder") or "/Downloads")
             q.pump()
             return {"ok": True, "item": it.view(q.clock()), "items": q.list()}
-        if op == "add_folder":
-            if not available(hub, principal)["download"]:
-                return {"ok": False, "error": available(hub, principal)["why"]}
-            return _add_folder(p, arg if isinstance(arg, dict) else {})
+        if op == "add_folder":  # rpc.py awaits add_folder for this op
+            return {"ok": False, "error": "add_folder runs through add_folder()"}
         if op == "remove":
             if not q.remove(int(arg)):
                 return {"ok": False, "error": "no such download"}
@@ -247,6 +247,9 @@ def browse(hub, principal, user: str = "", path=None, offset: int = 0, limit: in
         return refused
     names = B.names_of(path)
     out = {"ok": True, **k.view(p.manager.clock()), "path": names}
+    push = p.browser.push_path()  # its state pushed there (scope.py): the client reads it
+    if push:
+        out["push"] = push
     if k.state != "ready":
         return {**out, "dirs": [], "files": [], "total": 0, "more": False}
     d = k.find(names)
@@ -258,10 +261,11 @@ def browse(hub, principal, user: str = "", path=None, offset: int = 0, limit: in
         return {"ok": False, "error": "offset and limit are numbers"}
 
 
-def browse_find(hub, principal, user: str = "", query: str = "", offset: int = 0,
-                limit: int = 500) -> dict:
+async def browse_find(hub, principal, user: str = "", query: str = "", offset: int = 0,
+                      limit: int = 500) -> dict:
     """The files in USER's list whose path holds every term of QUERY, each with its folder's
-    names (``path``), from OFFSET, at most LIMIT. The list must be in (``files.list`` first)."""
+    names (``path``), from OFFSET, at most LIMIT, at most 5000 matches. The list must be in
+    (``files.list`` first). It reads the list in a thread, one find at a time an account."""
     from . import browse as B
     p, why = _proxy(hub, principal)
     if p is None:
@@ -273,17 +277,28 @@ def browse_find(hub, principal, user: str = "", query: str = "", offset: int = 0
     if k.state != "ready":
         return {**out, "files": [], "total": 0, "more": False}
     try:
-        return {**out, **B.find(k, str(query or ""), int(offset or 0), int(limit or B.PAGE))}
+        offset, limit = int(offset or 0), int(limit or B.PAGE)
     except (TypeError, ValueError):
         return {"ok": False, "error": "offset and limit are numbers"}
+    got = await B.find_async(p.browser, k, str(query or ""), offset, limit)
+    if isinstance(got, str):
+        return {"ok": False, "error": got}
+    return {**out, **got}
 
 
-def _add_folder(p, a: dict) -> dict:
+async def add_folder(hub, principal, arg=None) -> dict:
     """``queue add_folder {user, path, folder}``: every file under PATH in USER's list, each with
     USER as its source, into FOLDER/<PATH's own name>/<the folders below it>. Every name from the
-    list is cleaned as a single file's is (browse.folder_items); at most browse.FOLDER_FILES files
-    a call, the queue's own limits and the quota on top."""
+    list is cleaned as a single file's is (browse.folder_items, in a thread, off the hub's loop);
+    at most browse.FOLDER_FILES new files a call (those queued already skipped and counted), the
+    queue's own limits and the quota on top."""
     from . import browse as B
+    p, why = _proxy(hub, principal)
+    if p is None:
+        return {"ok": False, "error": why}
+    if not available(hub, principal)["download"]:
+        return {"ok": False, "error": available(hub, principal)["why"]}
+    a = arg if isinstance(arg, dict) else {}
     user = str(a.get("user") or "").strip()
     if not user:
         return {"ok": False, "error": "whose folder?"}
@@ -294,19 +309,19 @@ def _add_folder(p, a: dict) -> dict:
     d = k.find(names)
     if d is None:
         return {"ok": False, "error": "no such folder in that list"}
+    q = p.queue
+    known = frozenset(it.tth for it in q.items.values() if it.state not in ("done", "failed"))
     try:
-        items, deep = B.folder_items(d, names[-1] if names else k.user,
-                                     str(a.get("folder") or "/Downloads"))
+        items, already, deep, seen = await asyncio.to_thread(
+            B.folder_items, d, names[-1] if names else k.user,
+            str(a.get("folder") or "/Downloads"), B.FOLDER_FILES, known)
     except StorageError as e:
         return {"ok": False, "error": str(e)}
-    q = p.queue
-    queued = already = 0
-    left = {"over_cap": 0, "too_deep": deep, "queue_full": 0, "bad": 0}
-    known = {it.tth for it in q.items.values() if it.state not in ("done", "failed")}
+    queued = 0
+    total = k.sums.get(id(d), (0, 0, 0))[0]  # the files under PATH, from the list's sums
+    left = {"over_cap": max(0, total - seen), "too_deep": deep, "queue_full": 0, "bad": 0}
+    known = set(known)
     for i, (folder, f, name) in enumerate(items):
-        if queued >= B.FOLDER_FILES:
-            left["over_cap"] = len(items) - i
-            break
         try:
             q.add(f.tth, f.size, name, [k.user], folder)
         except StorageError:

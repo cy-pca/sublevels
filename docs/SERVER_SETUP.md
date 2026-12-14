@@ -342,7 +342,7 @@ for them. Guests never get one.
 | `SUBLEVELS_DC_PROXY_RATE` | `0` | bytes a second each account downloads; `0` is no cap |
 | `SUBLEVELS_DC_PROXY_HASH_THREADS` | `0` | threads in each of the two hashing pools (resume checks, stored files' TTH checks); `0` is half the CPUs, 2 to 8 |
 | `SUBLEVELS_DC_PROXY_PARTIALS_MAX` | `68719476736` (64 GiB) | bytes every account's unfinished downloads may hold on the hub's disk together (FILES §2.5); a download that would pass it waits; `0` is no cap |
-| `SUBLEVELS_DC_PROXY_LIST_ENTRIES` | `300000` | entries (files and folders) every account's browsed file lists may hold in memory together (FU3a, about 200 bytes each, so about 60 MB); past it the least recently used list goes; one list larger than it can't be browsed on this hub. Read at start |
+| `SUBLEVELS_DC_PROXY_LIST_ENTRIES` | `300000` | entries (files and folders) every account's browsed file lists may hold in memory together (FU3a, about 200 bytes each, so about 60 MB); past it the least recently used list goes; one list larger than it can't be browsed on this hub. Read at start. Each fetch under way takes up to 64 MiB of list, plus its parse (up to this many entries), on top of the lists kept: one fetch at a time an account |
 
 - **Ports.** Port 412 needs the same privilege as 411. Open it for **TCP and UDP**: without UDP
   the proxy's searches find only what comes back through the hub.
