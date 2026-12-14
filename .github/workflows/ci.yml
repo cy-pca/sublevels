@@ -84,9 +84,9 @@ jobs:
         with:
           python-version: '3.12'
       - name: librhash (the Tiger Tree Hash, P12; cvcpkg's rhash once it's published)
-        run: |
-          sudo apt-get -o Acquire::Retries=5 update -qq
-          sudo apt-get -o Acquire::Retries=5 install -y -qq librhash0
+        uses: ./.github/actions/apt-install
+        with:
+          packages: librhash0
       - name: Install fastapi, uvicorn, the database stack, maxminddb, httpx and pytest (PyPI)
         run: |
           python -m pip install --quiet fastapi uvicorn "sqlalchemy[asyncio]" sqlmodel "alembic>=1.20" \
@@ -111,9 +111,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-cvcpkg
       - name: librhash (the Tiger Tree Hash, P12; cvcpkg's rhash once it's published)
-        run: |
-          sudo apt-get -o Acquire::Retries=5 update -qq
-          sudo apt-get -o Acquire::Retries=5 install -y -qq librhash0
+        uses: ./.github/actions/apt-install
+        with:
+          packages: librhash0
       - name: Install arisrvx, pycvc and the ASGI stack (cvcpkg)
         run: bash server/ci/install.sh ~/sublevels-ci
       - name: pytest (cvcpkg's python3.12, pycvc beside it)
@@ -249,10 +249,11 @@ jobs:
           bash server/ci/install.sh ~/sublevels-ci
           echo "PY=$HOME/sublevels-ci/deps/bin/python3.12" >> "$GITHUB_ENV"
       - name: Install ncdc and tmux (apt)
-        run: |
-          sudo apt-get -o Acquire::Retries=5 update -qq
-          sudo apt-get -o Acquire::Retries=5 install -y -qq ncdc tmux
-          ncdc --version | head -1
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ncdc tmux
+      - name: ncdc's version
+        run: ncdc --version | head -1
       - name: ncdc interop
         run: ${PY:-python} server/interop/ncdc_interop.py --out "$RUNNER_TEMP/interop"
       - name: How ncdc shows a kick, a ban and a redirect (P6)
@@ -299,9 +300,9 @@ jobs:
           bash server/ci/install.sh ~/sublevels-ci
           echo "PY=$HOME/sublevels-ci/deps/bin/python3.12" >> "$GITHUB_ENV"
       - name: Install ncdc and tmux (apt)
-        run: |
-          sudo apt-get -o Acquire::Retries=5 update -qq
-          sudo apt-get -o Acquire::Retries=5 install -y -qq ncdc tmux
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ncdc tmux
       - name: Download AirDC++ 2.14.0 (portable, checked)
         run: |
           mkdir -p "$RUNNER_TEMP/airdcpp"
@@ -430,9 +431,9 @@ jobs:
           bash server/ci/install.sh ~/sublevels-ci
           echo "PY=$HOME/sublevels-ci/deps/bin/python3.12" >> "$GITHUB_ENV"
       - name: Install ncdc and tmux (apt)
-        run: |
-          sudo apt-get -o Acquire::Retries=5 update -qq
-          sudo apt-get -o Acquire::Retries=5 install -y -qq ncdc tmux
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ncdc tmux
       - name: Download AirDC++ 2.14.0 (portable, checked)
         run: |
           mkdir -p "$RUNNER_TEMP/airdcpp"
@@ -512,9 +513,9 @@ jobs:
           bash server/ci/install.sh ~/sublevels-ci
           echo "PY=$HOME/sublevels-ci/deps/bin/python3.12" >> "$GITHUB_ENV"
       - name: Install ncdc and tmux (apt)
-        run: |
-          sudo apt-get -o Acquire::Retries=5 update -qq
-          sudo apt-get -o Acquire::Retries=5 install -y -qq ncdc tmux
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ncdc tmux
       - uses: actions/download-artifact@v4
         with:
           name: airdcpp-webclient-prefix
@@ -575,9 +576,9 @@ jobs:
           python-version: '3.12'
       - uses: ./.github/actions/setup-cvcpkg
       - name: ncdc, tmux and librhash (apt)
-        run: |
-          sudo apt-get -o Acquire::Retries=5 update -qq
-          sudo apt-get -o Acquire::Retries=5 install -y -qq ncdc tmux librhash0
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ncdc tmux librhash0
       - uses: actions/download-artifact@v4
         with:
           name: airdcpp-webclient-prefix
