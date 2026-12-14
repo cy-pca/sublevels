@@ -352,6 +352,7 @@ async def build(files, user_id: int, roots: list[Root], *, db=None,
     idx = ShareIndex()
     got = await files.tagged(user_id, [r.tag for r in roots])
     cache = await _cached(db, user_id)
+    fresh: dict[int, tuple[str, bytes]] = {}  # file id -> (tth, leaves) hashed in this build
     entries: list[Entry] = []
     taken: dict[str, set[str]] = {}  # directory (casefolded) -> names in it (casefolded)
     for root in roots:
@@ -362,7 +363,9 @@ async def build(files, user_id: int, roots: list[Root], *, db=None,
                 continue
             c = cache.get(f["file_id"])
             leaves = None
-            if c is not None and c[0] == f["sha256"] and c[1] == f["size"] and f["sha256"] \
+            if f["file_id"] in fresh:  # tagged into another root too: hashed once a build
+                tth, leaves = fresh[f["file_id"]]
+            elif c is not None and c[0] == f["sha256"] and c[1] == f["size"] and f["sha256"] \
                     and c[3]:
                 tth = c[2]
             else:
@@ -376,6 +379,7 @@ async def build(files, user_id: int, roots: list[Root], *, db=None,
                 tth = T.base32(tree.root)
                 leaves = b"".join(tree.leaves)
                 idx.hashed += 1
+                fresh[f["file_id"]] = (tth, leaves)
                 _remember(db, user_id, f, tth, leaves, clock)
             parent = "/".join(comps[:-1]).casefold()
             names = taken.setdefault(parent, set())

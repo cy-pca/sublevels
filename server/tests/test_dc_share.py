@@ -85,6 +85,44 @@ def test_roots_names_and_tths(tmp_path, database):
     asyncio.run(asyncio.wait_for(go(), 120))
 
 
+def test_a_file_in_two_roots_is_hashed_once(tmp_path, database):
+    """A file tagged into two roots is listed under both, but hashed once a build: the TTH just
+    computed is the build's too, with or without the hub's database."""
+    async def go():
+        store, engine = await _txwtf(tmp_path, limit=1 << 30, max_file=1 << 30)
+        files = ST.SharedFiles(store)
+        a = random.Random(7).randbytes(100 * 1024)
+        await _add(store, tmp_path, "both.flac", a, ["music", "best"])
+        roots = [SH.Root.parse({"tag": "music", "name": "Music"}),
+                 SH.Root.parse({"tag": "best", "name": "Best"})]
+        hashed = []
+        real = SH._hash
+
+        async def counting(fs, f):
+            hashed.append(f["file_id"])
+            return await real(fs, f)
+        SH._hash = counting
+        try:
+            # with no database: nothing cached, and the leaves kept in each entry
+            idx = await SH.build(files, 5, roots, db=None)
+            assert sorted(e.path for e in idx.entries) == ["Best/both.flac", "Music/both.flac"]
+            assert {e.tth for e in idx.entries} == {T.base32(T.tth(a))}
+            assert len(hashed) == 1 and idx.hashed == 1, hashed
+            assert all(e.leaves for e in idx.entries)
+            # with the hub's database: hashed once, and the next build takes it from the cache
+            hashed.clear()
+            idx = await SH.build(files, 5, roots, db=database)
+            assert len(idx.entries) == 2 and len(hashed) == 1 and idx.hashed == 1, hashed
+            await database.flush()
+            hashed.clear()
+            assert (await SH.build(files, 5, roots, db=database)).hashed == 0 and not hashed
+        finally:
+            SH._hash = real
+        await engine.dispose()
+
+    asyncio.run(asyncio.wait_for(go(), 120))
+
+
 def test_an_unreadable_file_is_left_out(tmp_path):
     async def go():
         store, engine = await _txwtf(tmp_path)
