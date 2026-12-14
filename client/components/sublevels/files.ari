@@ -837,7 +837,7 @@ functions: |
     (state-set "files.br.status"
                (if (= n 0) (str-concat "Nothing in " (if (sl-files-br-own) "your share" (str-concat user "'s list")) " matches " (sl-files-quote q) ".")
                  (str-concat (sl-files-count n "file") " match " (sl-files-quote q)
-                             (if (sl-files-of r "capped" #f) " (the first 5000 looked through)" "")
+                             (if (sl-files-of r "capped" #f) " (the first 5000 matches)" "")
                              ": open one to go to its folder.")))
     #t)
   ; The picked files downloaded (8 a tick, as Search's), the picked folders whole
