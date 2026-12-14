@@ -435,6 +435,8 @@ def register(service: Service) -> list[str]:
         """The caller's downloads into its TX.WTF storage: list, add {tth, size, name, sources,
         folder}, remove <id>, retry <id>."""
         from .dc import files
+        if str(op or "") == "add_folder":  # a folder of a browsed list, expanded in a thread
+            return await files.add_folder(service.hub, await acting(service, ctx), arg)
         return files.queue(service.hub, await acting(service, ctx), str(op or "list"), arg)
 
     @export(name=FILES[3], clients=True, timeout=10)
@@ -468,8 +470,8 @@ def register(service: Service) -> list[str]:
     async def files_list_find(ctx, user="", query="", offset=0, limit=500):
         """The files in USER's list whose path holds every term of QUERY, paged (FU3a)."""
         from .dc import files
-        return files.browse_find(service.hub, await acting(service, ctx), user, query, offset,
-                                 limit)
+        return await files.browse_find(service.hub, await acting(service, ctx), user, query,
+                                       offset, limit)
 
     @op("sublevels.register_lists")
     async def register_lists(ctx):

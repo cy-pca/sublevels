@@ -158,6 +158,10 @@ Rules for all of them:
      - Whose list: an NMDC user's is fetched by the caller's own proxy (full lists only);
        another account's proxy's, and the caller's own ("Browse my share"), are read from their
        index, with no network.
+     - Off the hub's loop: the list is parsed, its folders sorted and totals counted once, in a
+       thread, so a page is a slice. Find in this list runs in a thread, one at a time an
+       account, and stops at 5000 matches. Downloading a folder goes through it in a thread too,
+       stopping at 2000 new files.
      - Lists are the account's own, never another's copy: at most 2, each until 10 minutes
        unused, every account's together at most `dc_proxy_list_entries` (300,000, start-only).
        One list larger than that fails, "too large to browse on this hub", and evicts nothing.

@@ -101,6 +101,7 @@ def test_an_nmdc_users_list_one_folder_at_a_time():
     async def go():
         r = F.browse(w.hub, JOE, "alice")
         assert r["ok"] and r["state"] == "fetching" and r["dirs"] == []  # answered at once
+        assert "push" not in r  # the relay doesn't scope reads here: nothing is pushed
         r = await ready(w, JOE, "alice")
         assert r["state"] == "ready" and r["files"] == [{"name": "readme.txt", "size": 5,
                                                          "tth": tth(4)}]
@@ -111,7 +112,7 @@ def test_an_nmdc_users_list_one_folder_at_a_time():
         r = F.browse(w.hub, JOE, "alice", "/Music/", offset=1, limit=1)
         assert [f["name"] for f in r["files"]] == ["single song.mp3"] and not r["more"]
         assert not F.browse(w.hub, JOE, "alice", ["Nope"])["ok"]
-        f = F.browse_find(w.hub, JOE, "alice", "song")
+        f = await F.browse_find(w.hub, JOE, "alice", "song")
         assert sorted((x["path"], x["name"]) for x in f["files"]) == [
             (["Music"], "single song.mp3"), (["Music", "Album"], "02 Song.flac")]
         assert m.calls == [("joe", "alice")]  # fetched once, then kept
@@ -237,7 +238,7 @@ def test_ten_fetches_a_minute_and_one_at_a_time():
 
 def kept(tree: FL.Directory, user="mallory") -> B.Kept:
     k = B.Kept(user, state="ready", root=tree)
-    k.sums = B._sums(tree)
+    k.sums = B._prepare(tree)
     return k
 
 
@@ -279,8 +280,8 @@ def test_a_folder_from_a_hostile_list_lands_under_the_folder_asked_for():
     p, _ = m.open(JOE)
     p.queue.pump = lambda: None
     p.browser.lists["mallory"] = kept(tree)
-    r = F.queue(w.hub, JOE, "add_folder", {"user": "mallory", "path": ["Hostile"],
-                                            "folder": "/Downloads"})
+    r = run(F.add_folder(w.hub, JOE, {"user": "mallory", "path": ["Hostile"],
+                                            "folder": "/Downloads"}))
     assert r["ok"], r
     items = list(p.queue.items.values())
     places = [(it.folder, it.name) for it in items]
@@ -308,16 +309,17 @@ def test_a_folder_is_capped_and_the_queue_limits_still_apply():
     p, _ = m.open(JOE)
     p.queue.pump = lambda: None
     p.browser.lists["mallory"] = kept(big)
-    r = F.queue(w.hub, JOE, "add_folder", {"user": "mallory", "path": ["Big"]})
-    assert r["queued"] == 200 and r["left_out"] == {"queue_full": 1805}  # the queue's own limit
+    r = run(F.add_folder(w.hub, JOE, {"user": "mallory", "path": ["Big"]}))
+    # the queue's own limit (200) first; past add_folder's 2000, the rest wasn't gone through
+    assert r["queued"] == 200 and r["left_out"] == {"queue_full": 1800, "over_cap": 5}
     p.queue.items.clear()
     p.queue.max_items = 10_000
-    r = F.queue(w.hub, JOE, "add_folder", {"user": "mallory", "path": ["Big"]})
+    r = run(F.add_folder(w.hub, JOE, {"user": "mallory", "path": ["Big"]}))
     assert r["queued"] == B.FOLDER_FILES and r["left_out"] == {"over_cap": 5}
-    r = F.queue(w.hub, JOE, "add_folder", {"user": "mallory", "path": ["Big"]})
+    r = run(F.add_folder(w.hub, JOE, {"user": "mallory", "path": ["Big"]}))
     # again: the 5 left over the cap go in, the 2000 queued already aren't queued twice
     assert (r["queued"], r["already"], r["left_out"]) == (5, B.FOLDER_FILES, {})
-    assert not F.queue(w.hub, JOE, "add_folder", {"user": "nobody", "path": []})["ok"]
+    assert not run(F.add_folder(w.hub, JOE, {"user": "nobody", "path": []}))["ok"]
 
 
 class Tree:
@@ -344,16 +346,17 @@ def test_one_account_never_reads_anothers_lists_or_state():
     w.login("alice", share=1 << 30)
 
     async def go():
-        assert (await ready(w, JOE, "alice"))["state"] == "ready"
-        assert (await ready(w, ANN, "alice"))["state"] == "ready"
+        r = await ready(w, JOE, "alice")
+        assert r["state"] == "ready" and r["push"] == "sublevels.files.u42.browse"  # read it there
+        assert (await ready(w, ANN, "alice"))["push"] == "sublevels.files.u7.browse"
         assert calls == ["joe", "ann"]  # each account its own fetch, never another's copy
         assert tree.values["sublevels.files.u42.browse"]["state"] == "ready"
         assert tree.values["sublevels.files.u7.browse"]["user"] == "alice"
-        assert F.browse_find(w.hub, ANN, "nobody", "x")["state"] == "fetching"
+        assert (await F.browse_find(w.hub, ANN, "nobody", "x"))["state"] == "fetching"
         # a folder from a list the account hasn't got: refused, even if another account has it
         m.proxies["ann"].browser.lists.clear()
         m.store = object()
-        assert not F.queue(w.hub, ANN, "add_folder", {"user": "alice", "path": []})["ok"]
+        assert not (await F.add_folder(w.hub, ANN, {"user": "alice", "path": []}))["ok"]
     run(go())
     m.drop(m.proxies["joe"], "its client is gone")
     assert tree.values["sublevels.files.u42"] == {}  # its state goes with it
@@ -362,3 +365,74 @@ def test_one_account_never_reads_anothers_lists_or_state():
 def test_a_deep_or_long_folder_asked_for_is_refused():
     with pytest.raises(Exception):
         B.folder_items(D("x", Fi("a", 1)), "x", "/" + "/".join(["d"] * 40))
+
+
+def big_kept(n=300_000):
+    """A list of N files in one folder, as a fetch leaves it (sorted and summed)."""
+    files = [FL.File(f"track {i:06d}.flac", 10, tth(i % 97)) for i in range(n)]
+    files.reverse()  # out of order, as a peer may send them
+    root = D("", D("All", *files))
+    k = B.Kept("mallory", state="ready", root=root, entries=n + 1)
+    k.sums = B._prepare(root)
+    return k
+
+
+def test_a_300000_file_list_leaves_the_hubs_loop_free(monkeypatch):
+    """The hub's loop serves every account's NMDC sessions and calls: a page of a 300,000-file
+    folder is a slice (sorted once, at the fetch), and Find in the whole list runs in a thread,
+    one at a time an account, while the loop goes on."""
+    import time
+    k = big_kept()
+    d = k.find(["All"])
+    assert d.files[0].name == "track 000000.flac"  # sorted, once, by _prepare
+    t = time.perf_counter()
+    r = B.page(k, d, 150_000, 1000)
+    assert time.perf_counter() - t < 0.05 and len(r["files"]) == 1000 and r["more"]
+    assert r["files"][0]["name"] == "track 150000.flac"
+    used = []
+    real = asyncio.to_thread
+    monkeypatch.setattr(B.asyncio, "to_thread", lambda fn, *a, **kw: (used.append(fn), real(fn, *a, **kw))[1])
+
+    class Fake:
+        finding = False
+
+    async def go():
+        b = Fake()
+        ticks = 0
+        stop = False
+
+        async def ticker():
+            nonlocal ticks
+            while not stop:
+                ticks += 1
+                await asyncio.sleep(0)
+        t = asyncio.ensure_future(ticker())
+        refused = None
+
+        async def second():
+            nonlocal refused
+            await asyncio.sleep(0)
+            refused = await B.find_async(b, k, "nothing matches this", 0, 10)
+        s2 = asyncio.ensure_future(second())
+        got = await B.find_async(b, k, "nothing matches this", 0, 10)
+        await s2
+        stop = True
+        await t
+        return got, ticks, refused
+    got, ticks, refused = run(go())
+    assert got["files"] == [] and got["total"] == 0
+    assert used == [B.find] and ticks > 5  # in a thread: the loop ticked on meanwhile
+    assert refused == "still finding in a list: try again in a moment"  # one at a time
+
+
+def test_a_folder_walk_stops_at_the_cap_and_skips_whats_queued():
+    files = [Fi(f"f{i:04d}.flac", i) for i in range(2005)]
+    d = D("Big", *files)
+    B._prepare(d)
+    items, already, deep, seen = B.folder_items(d, "Big", "/Downloads", B.FOLDER_FILES)
+    assert len(items) == B.FOLDER_FILES and seen == B.FOLDER_FILES  # the rest never built
+    known = frozenset(tth(i) for i in range(10))
+    items, already, deep, seen = B.folder_items(d, "Big", "/Downloads", 3, known)
+    assert [f.name for _, f, _ in items] == ["f0010.flac", "f0011.flac", "f0012.flac"]
+    assert already == 10 and seen == 13
+
