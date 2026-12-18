@@ -27,7 +27,9 @@ name: ci
 #   soak    6000 synthetic clients against the hub; memory, CPU, fan-out latency and the ceiling
 #           (broadcasts per second to 6000) in the summary.
 #   client  the sublevels client (client/): the admin console's tests in ari (FTXUI, tvision) and
-#           arigl, against fixtures and a real hub, and the sublevels-client package.
+#           arigl, against fixtures and a real hub, and the sublevels-client package. Its hosts
+#           record the documents' coverage (CVC_ARI_COVERAGE).
+#   ari-coverage  that coverage reported by libcvc's reusable workflow, report-only.
 #   bridge-e2e  the room bridge through arisrvx's real host code: an Ariadne client (arigl) and an
 #           NMDC client meet in the conference room and chat both ways.
 #
@@ -653,7 +655,7 @@ jobs:
   bridge-e2e:
     # The room bridge through libcvc's real host code (server/interop/bridge_e2e.py): `sublevels
     # serve` (arisrvx 4.0.14, the bridged-users API) with an NMDC client "zed", and an Ariadne client
-    # (arigl 4.0.17, from the client's own prefix, in conference mode running
+    # (arigl 4.0.19, from the client's own prefix, in conference mode running
     # server/interop/bridge_client.ari, under cvcpkg's Xvfb and Mesa) in the same room: the room
     # lists zed, chat goes both ways, and a direct message gets its reply.
     name: bridge-e2e (${{ matrix.transport }})
@@ -666,7 +668,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-cvcpkg
-      - name: Install arisrvx and pycvc 4.0.14, and arigl 4.0.17 with Xvfb and Mesa (cvcpkg)
+      - name: Install arisrvx and pycvc 4.0.14, and arigl 4.0.19 with Xvfb and Mesa (cvcpkg)
         run: ARIGL=1 bash server/ci/install.sh ~/sublevels-ci
       - name: Xvfb
         run: |
@@ -704,10 +706,11 @@ jobs:
       # shell's SH19 menus (web_smoke walks its Windows menu, grouped per application), 4.0.16
       # (libcvc#1812) the policy's media-relay line, which build.sh writes (SH18b §8.3), and 4.0.17
       # the room and chat verbs on a relay: document (libcvc#1805, #1807) that NMDC users' private
-      # messages in the app need (DM2). ari, arigl and the page's shell.ari are 4.0.17's too, from
-      # the client's own prefix (~/sublevels-ci/client, server/ci/install.sh); the hub, with TX.WTF
-      # embedded, stays on 4.0.14 until a TX.WTF pins a newer libcvc.
-      ARIGL_WEB: "4.0.17+cvc.1"
+      # messages in the app need (DM2). 4.0.19 is the release of ari, arigl and the page's shell.ari
+      # too, from the client's own prefix (~/sublevels-ci/client, server/ci/install.sh), whose ari
+      # and arigl write the documents' coverage (CVC_ARI_COVERAGE, the ari-coverage job); the hub,
+      # with TX.WTF embedded, stays on 4.0.14 until a TX.WTF pins a newer libcvc.
+      ARIGL_WEB: "4.0.19+cvc.1"
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-cvcpkg
@@ -719,9 +722,13 @@ jobs:
           for _ in $(seq 1 50); do [ -e /tmp/.X11-unix/X99 ] && break; sleep 0.2; done
           [ -e /tmp/.X11-unix/X99 ] || { cat "$RUNNER_TEMP/xvfb.log"; exit 1; }
           printf '%s\n' DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe >> "$GITHUB_ENV"
+      # CVC_ARI_COVERAGE, here and for the app: every client host (ari, arigl 4.0.19) writes the
+      # documents' coverage there, which the ari-coverage job reports. The 4.0.14 hub writes none.
       - name: The client's tests
+        env:
+          CVC_ARI_COVERAGE: ${{ runner.temp }}/aricov
         run: |
-          mkdir -p "$RUNNER_TEMP/client"
+          mkdir -p "$RUNNER_TEMP/client" "$CVC_ARI_COVERAGE"
           CLIENT_OUT="$RUNNER_TEMP/client" ARISRVX=~/sublevels-ci/deps/bin/arisrvx \
             ARI=~/sublevels-ci/client/bin/ari bash client/tests/run.sh ~/sublevels-ci/deps
       - uses: actions/checkout@v4
@@ -730,11 +737,13 @@ jobs:
           ref: ${{ env.NICOTINA_REF }}
           path: nicotina
       - name: The app (app.ari) with nicotina, and against a hub with TX.WTF embedded
+        env:
+          CVC_ARI_COVERAGE: ${{ runner.temp }}/aricov
         run: |
           cvcpkg install "txwtf-full==$TXWTF_FULL" "txwtf-cp312==$TXWTF_BACKEND" --prefix ~/sublevels-ci/deps --config release --link shared \
             --no-fallback-to-source
           # APP_OUT: app.sh's logs and TX.WTF's refused requests, uploaded with the snapshots
-          # ARI: the client's 4.0.17 (DM2's end-to-end test runs, not skipped); REQUIRE_DM2: a skip
+          # ARI: the client's 4.0.19 (DM2's end-to-end test runs, not skipped); REQUIRE_DM2: a skip
           # is a failure
           APP_OUT="$RUNNER_TEMP/client/app" ARISRVX=~/sublevels-ci/deps/bin/arisrvx REQUIRE_SHELL=1 \
             ARI=~/sublevels-ci/client/bin/ari REQUIRE_DM2=1 bash client/tests/app.sh ~/sublevels-ci/deps nicotina
@@ -825,7 +834,7 @@ jobs:
             ~/sublevels-ci/client/share/libcvc/ariadne/components/shell.ari
       - name: The sublevels-client package
         run: |
-          # into the client's prefix: it depends on ari and arigl 4.0.17
+          # into the client's prefix: it depends on ari and arigl 4.0.17 or newer
           cvcpkg build sublevels-client --local --platform any --prefix ~/sublevels-ci/client
           ~/sublevels-ci/client/bin/ari validate --component-path ~/sublevels-ci/client/share/sublevels-client \
             ~/sublevels-ci/client/share/sublevels-client/admin.ari
@@ -837,3 +846,25 @@ jobs:
           name: client
           path: ${{ runner.temp }}/client
           retention-days: 14
+      # The shards hold document paths and counts only.
+      - name: Upload the Ariadne coverage shards
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ari-coverage-shards
+          path: ${{ runner.temp }}/aricov
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The client documents' coverage over the client job (libcvc's reusable workflow,
+  # transfix/libcvc ACV-9): the report, its pages (artifact ari-coverage-html), the job summary
+  # and Codecov flag ariadne-dsl. Report-only (no `min:`) for now.
+  ari-coverage:
+    needs: client
+    if: ${{ !cancelled() }}
+    uses: transfix/libcvc/.github/workflows/ari-coverage.yml@ci/acv9-ari-coverage-workflow
+    with:
+      code-base: ci/ari_coverage/code_base.txt
+      title: sublevels document coverage
+      libcvc-ref: ci/acv9-ari-coverage-workflow
+    secrets: inherit

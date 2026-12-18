@@ -17,11 +17,12 @@
 #
 # ARIGL=1 adds the client's tools, ari and arigl, with cvcpkg's Xvfb and Mesa, for the room bridge's
 # end-to-end test and the client's tests, in a prefix of their own, ROOT/client: they reach the hub
-# only over the network, so they needn't share its libcvc. They're on CLIENT_LIBCVC, 4.0.17: the
-# room and chat verbs on a relay: document (transfix/libcvc#1805, #1807) that NMDC users' private
-# messages in the app need (DM2, docs/CLIENT_DMS.md), besides everything 4.0.14 has. ari and arigl
-# 4.0.17+cvc.1 import nothing libcvc and cvcgl 4.0.17+cvc.2 lack (nm, linux x86_64), so those are
-# pinned too.
+# only over the network, so they needn't share its libcvc. They're on CLIENT_LIBCVC, 4.0.19: 4.0.17
+# brought the room and chat verbs on a relay: document (transfix/libcvc#1805, #1807) that NMDC
+# users' private messages in the app need (DM2, docs/CLIENT_DMS.md), besides everything 4.0.14 has,
+# and 4.0.19 the documents' coverage (CVC_ARI_COVERAGE, the client job's ari-coverage report).
+# libcvc, cvcgl, ari and arigl are all 4.0.19+cvc.1 on cvcpkg.org; that ari and arigl import nothing
+# that libcvc and cvcgl lack is not checked with nm yet (4.0.17's were), only by the client's tests.
 set -euo pipefail
 
 [[ $# -eq 1 ]] || { echo "usage: $0 ROOT" >&2; exit 2; }
@@ -32,9 +33,9 @@ deps=$root/deps
 LIBCVC=${LIBCVC:-4.0.14}
 LIBCVC_BUILD=${LIBCVC_BUILD:-cvc.2}
 ARISRVX_BUILD=${ARISRVX_BUILD:-cvc.1}
-CLIENT_LIBCVC=${CLIENT_LIBCVC:-4.0.17}
-CLIENT_LIBCVC_BUILD=${CLIENT_LIBCVC_BUILD:-cvc.2}
-CLIENT_CVCGL_BUILD=${CLIENT_CVCGL_BUILD:-cvc.2}
+CLIENT_LIBCVC=${CLIENT_LIBCVC:-4.0.19}
+CLIENT_LIBCVC_BUILD=${CLIENT_LIBCVC_BUILD:-cvc.1}
+CLIENT_CVCGL_BUILD=${CLIENT_CVCGL_BUILD:-cvc.1}
 CLIENT_BUILD=${CLIENT_BUILD:-cvc.1}
 
 cvcpkg install \
