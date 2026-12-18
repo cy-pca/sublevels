@@ -60,6 +60,18 @@ class TooOld(PeerError):
     """The peer lacks ``ADCGet`` or ``TTHF`` (§3.5): dropped as a source."""
 
 
+# Between sublevels clients the bytes go client to client over the relay (FILES §2.5, Q6; Joe,
+# 2026-12-18: "Keep client to client"), which needs both apps, TX.WTF Range and a libcvc stream
+# into storage (FU5), none built yet. So another account's DC proxy is never a download source.
+ACCOUNT_SOURCE = "downloads from another sublevels account need both apps; not yet supported"
+OWN_SOURCE = "that's your own share"
+
+
+class AccountSource(PeerError):
+    """The source is a sublevels account's DC proxy, not an NMDC user (``ACCOUNT_SOURCE``):
+    dropped as a source, not tried again."""
+
+
 class NotAvailable(Exception):
     """``$Error File Not Available`` (or ``… no more exists``): this item only; the connection
     stays usable."""

@@ -280,3 +280,54 @@ def test_a_proxy_whose_nick_an_nmdc_user_holds_never_answers():
     assert sent == []
     assert not [x for x in ca.take() if x.startswith("$SR joe ")]
     assert q.results_of(sid) == []
+
+
+def test_another_accounts_proxy_is_no_download_source_yet(tmp_path):
+    """Between sublevels clients the bytes go client to client (FILES §2.5, Q6; FU5), which isn't
+    built: the hub refuses another account's proxy as a source in plain words, when a download
+    is added, when a folder is added from that account's list, and when an earlier one connects."""
+    from sublevels.dc import download as D
+    from sublevels.dc import peer as P
+    from sublevels.dc import queue as Q
+    w, m = world()
+    m.store = object()  # downloads are possible (its storage isn't touched here)
+    alice, _ = w.login("alice", ip="10.0.0.1")
+    w.login("olive", ip="10.0.0.3")  # online over NMDC first: an olive proxy stays unlisted
+    joe, _ = m.open(JOE)
+    pat, _ = m.open({"id": "txwtf:8", "account": "8", "name": "pat"})
+    m.open({"id": "txwtf:9", "account": "9", "name": "olive"})
+    joe.queue.pump = lambda: None
+    assert m.account_source(joe, "pat") == P.ACCOUNT_SOURCE
+    assert m.account_source(joe, "PAT") == P.ACCOUNT_SOURCE  # the nick folds
+    assert m.account_source(joe, "joe") == P.OWN_SOURCE
+    assert m.account_source(joe, "alice") is None  # an NMDC user
+    assert m.account_source(joe, "olive") is None  # the NMDC user holding the nick, as listed
+    assert m.account_source(joe, "nobody") is None  # no one: "isn't online", as before
+    # added alone: refused in those words; beside an NMDC user: left out
+    r = F.queue(w.hub, JOE, "add", {"tth": A, "size": 10, "name": "x", "sources": ["pat"]})
+    assert r == {"ok": False, "error": P.ACCOUNT_SOURCE}
+    r = F.queue(w.hub, JOE, "add", {"tth": B, "size": 10, "name": "y", "sources": ["joe"]})
+    assert r == {"ok": False, "error": P.OWN_SOURCE}
+    r = F.queue(w.hub, JOE, "add", {"tth": A, "size": 10, "name": "x",
+                                    "sources": ["pat", "alice"]})
+    assert r["ok"] and r["item"]["sources"] == ["alice"]
+    with pytest.raises(ValueError, match="need both apps"):  # queued already: still refused
+        joe.queue.add(A, 10, "x", ["pat"])
+    assert joe.queue.add(A, 10, "x", ["pat", "bob"]).sources == ["alice", "bob"]  # pat left out
+    # a folder from that account's list (browsed from its index): refused before the walk
+    r = asyncio.run(F.add_folder(w.hub, JOE, {"user": "pat", "path": ["Music"]}))
+    assert r == {"ok": False, "error": P.ACCOUNT_SOURCE}
+    assert len(joe.queue.items) == 1
+    # one queued before (kept from an earlier run): its attempt drops the source, not retried
+
+    async def go():
+        with pytest.raises(P.AccountSource, match="need both apps"):
+            await m.connect_source(joe, "pat")
+        with pytest.raises(P.PeerError, match="isn't online"):
+            await m.connect_source(joe, "nobody")
+        out = await D.download(bytes(24), 10, str(tmp_path / "part"), [X.Source(joe, "pat")])
+        return out
+    out = asyncio.run(go())
+    assert not out.complete and out.failed == {"pat": "account"}
+    assert "account" not in Q.RETRY and "account" not in D.Outcome.RETRY
+    assert pat.queue is not joe.queue

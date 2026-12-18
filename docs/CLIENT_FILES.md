@@ -215,6 +215,11 @@ Rules for all of them:
 5. **FU5: peers.**
    - F3 (sublevels to sublevels over relay streams): the hub's `files.offer` and stream admission.
      libcvc 4.0.16 has the streams and their encryption.
+   - **Until F3's client-to-client path exists** (Joe, 2026-12-18: "Keep client to client"; it
+     needs TX.WTF Range, cy-pca/txwtf#44, and a libcvc stream into storage, transfix/libcvc#1947),
+     downloads from another sublevels account aren't supported. Search and Browse still show
+     that account's files, and the hub refuses it as a source in plain words: "downloads from
+     another sublevels account need both apps; not yet supported" (P5 §6.5).
    - F4 (local folders) waits for libcvc X5, X7 and U6; F5 (direct transfers) for N4 and N5.
 
 FU1 needs nothing from anyone else and fixes most of what makes the tab unusable, so it goes

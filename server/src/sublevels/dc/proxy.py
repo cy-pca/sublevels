@@ -1138,11 +1138,26 @@ class ProxyManager:
                 raise P.PeerError("too many connection requests a minute")
             await asyncio.sleep(1.0)
 
+    def account_source(self, p: Proxy, nick: str) -> str | None:
+        """Why NICK can't be one of P's download sources because it is a sublevels account's DC
+        proxy, not an NMDC user (peer.ACCOUNT_SOURCE; P's own: peer.OWN_SOURCE), or None. An NMDC
+        user online under the nick is that user, as in the lists."""
+        if self.hub.users.get(self._nick_key(nick)) is not None:
+            return None
+        q = self.get(nick)
+        if q is None:
+            return None
+        return P.OWN_SOURCE if q is p else P.ACCOUNT_SOURCE
+
     async def connect_source(self, p: Proxy, nick: str) -> P.Peer:
         """Ask the NMDC user NICK, through the hub, to connect in to P; the handshaken
-        connection, once it does (P8 §2.1-2.2)."""
+        connection, once it does (P8 §2.1-2.2). A sublevels account's proxy is no source
+        (P.AccountSource, :meth:`account_source`)."""
         u = self.hub.users.get(self._nick_key(nick))
         if u is None:
+            why = self.account_source(p, nick)
+            if why is not None:
+                raise P.AccountSource(why)
             raise P.PeerError(f"{nick} isn't online")
         nick = u.nick
         flag = u.info.flag if u.info is not None else 0

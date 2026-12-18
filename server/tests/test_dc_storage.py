@@ -135,15 +135,16 @@ def test_room_is_checked_first(tmp_path):
 class _Proxy:
     """A proxy whose download writes the file it was given (or fails)."""
 
-    def __init__(self, data, complete=True):
+    def __init__(self, data, complete=True, failed=None):
         self.data, self.complete, self.paths = data, complete, []
+        self.failed = failed if failed is not None else {} if complete else {"x": "bad_data"}
 
     async def download(self, root, size, path, sources, progress=None, live=None):
         from sublevels.dc.download import Outcome
         self.paths.append(path)
         with open(path, "wb") as f:
             f.write(self.data)
-        return Outcome(self.complete, len(self.data), {} if self.complete else {"x": "bad_data"})
+        return Outcome(self.complete, len(self.data), dict(self.failed))
 
 
 def test_fetch_into_txwtf(tmp_path):
@@ -161,6 +162,13 @@ def test_fetch_into_txwtf(tmp_path):
                                         size=3000, name="g.bin", sources=["x"], partial_dir=part)
         # not delivered: its partial file stays for the next attempt (FU2b)
         assert not out["ok"] and out["failed"] == {"x": "bad_data"}
+        assert out["error"] == "no source delivered the file"
+        # every source another sublevels account's: said so (FU5 isn't built)
+        from sublevels.dc.peer import ACCOUNT_SOURCE
+        out2 = await ST.fetch_into_txwtf(_Proxy(data, complete=False, failed={"pat": "account"}),
+                                         store, 5, tth=tth, size=3000, name="g.bin",
+                                         sources=["pat"], partial_dir=part)
+        assert out2 == {"ok": False, "error": ACCOUNT_SOURCE, "failed": {"pat": "account"}}
         assert os.listdir(part) == [f"5-{tth}.part"]
         ST.discard_partial(part, 5, tth)
         assert os.listdir(part) == []

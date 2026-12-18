@@ -453,7 +453,12 @@ async def fetch_into_txwtf(proxy, store: TxwtfStore, user_id: int, *, tth: str, 
     try:
         out = await proxy.download(root, size, part, sources, progress=progress, live=live)
         if not out.complete:
-            return {"ok": False, "error": "no source delivered the file", "failed": out.failed}
+            from .peer import ACCOUNT_SOURCE
+            # every source another sublevels account's (a download queued before the hub refused
+            # them): say so, as files.queue add does
+            whose = set(out.failed.values())
+            error = ACCOUNT_SOURCE if whose == {"account"} else "no source delivered the file"
+            return {"ok": False, "error": error, "failed": out.failed}
         live.stage = "storing"
         try:
             info = await store.put(user_id, part, name, folder=folder, tth=tth, sources=sources)

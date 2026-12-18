@@ -293,6 +293,14 @@ class Queue:
             raise ValueError("no source to download from")
         if any(len(n) > NICK_MAX for n in srcs):
             raise ValueError(f"a source's nick is at most {NICK_MAX} characters")
+        # another sublevels account's proxy is no source (peer.ACCOUNT_SOURCE): left out, and with
+        # nothing else to download from the add is refused in those words
+        check = getattr(getattr(self.proxy, "manager", None), "account_source", None)
+        if check is not None:
+            whys = [check(self.proxy, n) for n in srcs]
+            if all(whys):
+                raise ValueError(whys[0])
+            srcs = [n for n, w in zip(srcs, whys) if not w]
         kept = self._kept()
         if kept is not None and not kept.ok:
             raise ValueError("the hub can't read its kept downloads right now: try again shortly")

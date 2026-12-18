@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from . import tth as T
-from .peer import MaxedOut, NotAvailable, Peer, TooOld
+from .peer import AccountSource, MaxedOut, NotAvailable, Peer, TooOld
 
 log = logging.getLogger("sublevels.dc")
 
@@ -103,7 +103,8 @@ class BlockFailed(Exception):
 class Outcome:
     """How a download went. ``failed`` maps each source that failed to why: ``maxedout`` and
     ``connect`` are retried later (:class:`Backoff`); ``not_available``, ``bad_data``,
-    ``too_old`` and ``bad_tree`` drop it for this file."""
+    ``too_old``, ``bad_tree`` and ``account`` (another sublevels account, peer.ACCOUNT_SOURCE)
+    drop it for this file."""
 
     complete: bool
     bytes: int = 0
@@ -137,6 +138,8 @@ def _why(e: BaseException) -> str:
         return "not_available"
     if isinstance(e, TooOld):
         return "too_old"
+    if isinstance(e, AccountSource):
+        return "account"
     if isinstance(e, BlockFailed):
         return "bad_data"
     if isinstance(e, ValueError):
@@ -279,7 +282,7 @@ async def _open(src: Source, out: Outcome) -> Peer | None:
         out.peers[src.nick] = {"tls": peer.tls, "keyprint": peer.keyprint,
                                "supports": sorted(peer.supports), "key_ok": peer.key_ok}
         return peer
-    except (MaxedOut, TooOld) as e:
+    except (MaxedOut, TooOld, AccountSource) as e:
         out.failed[src.nick] = _why(e)
     except Exception:  # noqa: BLE001 - no connection, or no handshake: retried later
         out.failed[src.nick] = "connect"
