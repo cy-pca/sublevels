@@ -857,8 +857,9 @@ jobs:
           retention-days: 7
 
   # The client documents' coverage over the client job (libcvc's reusable workflow,
-  # transfix/libcvc ACV-9): the report, its pages (artifact ari-coverage-html), the job summary
-  # and Codecov flag ariadne-dsl. Report-only (no `min:`) for now.
+  # transfix/libcvc ACV-9): the per-file text report (ari-coverage.txt, in the log), the lcov and
+  # genhtml's pages (artifact ari-coverage-html) and the job summary. Report-only (no `min:`) for
+  # now.
   ari-coverage:
     needs: client
     if: ${{ !cancelled() }}
@@ -867,4 +868,3 @@ jobs:
       code-base: ci/ari_coverage/code_base.txt
       title: sublevels document coverage
       libcvc-ref: ci/acv9-ari-coverage-workflow
-    secrets: inherit
