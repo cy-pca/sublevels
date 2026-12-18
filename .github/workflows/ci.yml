@@ -864,8 +864,8 @@ jobs:
   ari-coverage:
     needs: client
     if: ${{ !cancelled() }}
-    uses: transfix/libcvc/.github/workflows/ari-coverage.yml@ci/acv9-ari-coverage-workflow
+    uses: transfix/libcvc/.github/workflows/ari-coverage.yml@master
     with:
       code-base: ci/ari_coverage/code_base.txt
       title: sublevels document coverage
-      libcvc-ref: ci/acv9-ari-coverage-workflow
+      libcvc-ref: master
