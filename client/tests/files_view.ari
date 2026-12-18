@@ -520,6 +520,13 @@ tests:
     (assert (is-null (sl-files-row "files.tx" "7")) "a finished one is in Finished, not here")
     (assert (= (state-get "files.tx.total") "39") (state-get "files.tx.total"))
     (assert (= (get-attr (sl-files-row "files.tx" "3") "sources") "frank (no free slot), grace (couldn't connect)"))
+    ; another sublevels account as a source (the hub refuses it until FU5's client-to-client path)
+    (assert (= (sl-files-why-source "account") "another sublevels account: not yet supported"))
+    (assert (= (sl-files-fail-why (dict "error" "downloads from another sublevels account need both apps; not yet supported"
+                                        "failed" (dict "pat" "account")))
+               "Downloads from another sublevels account need both apps; not yet supported")
+            (sl-files-fail-why (dict "error" "downloads from another sublevels account need both apps; not yet supported"
+                                     "failed" (dict "pat" "account"))))
     (set one (sl-files-row "files.tx" "1"))
     (assert (string.starts-with (get-attr one "speed_text") "1.2 MiB/s") (get-attr one "speed_text"))
     (assert (!= (get-attr one "left_text") "") "a time left")

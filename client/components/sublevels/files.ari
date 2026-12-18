@@ -902,7 +902,7 @@ functions: |
     (sl-files-of (dict "maxedout" "no free slot" "connect" "couldn't connect"
                        "protocol" "the connection broke" "not_available" "doesn't have it any more"
                        "bad_data" "sent data that didn't match" "too_old" "has a client too old to send it"
-                       "bad_tree" "sent a bad file hash")
+                       "bad_tree" "sent a bad file hash" "account" "another sublevels account: not yet supported")
                  (sl-files-text w) (sl-files-words w)))
   ; Why a download waits, as its status starts (it fits the status column at 80 columns)
   ; Why download X waits: its sources' last failures, or else what the hub said (the room it waits

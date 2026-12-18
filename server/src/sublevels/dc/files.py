@@ -364,6 +364,9 @@ async def add_folder(hub, principal, arg=None) -> dict:
     user = str(a.get("user") or "").strip()
     if not user:
         return {"ok": False, "error": "whose folder?"}
+    refused = p.manager.account_source(p, user)  # another account's list: browsed, not fetched
+    if refused is not None:
+        return {"ok": False, "error": refused}
     k = p.browser.lists.get(user.casefold())
     if k is None or k.state != "ready":
         return {"ok": False, "error": f"get {user}'s list first"}
