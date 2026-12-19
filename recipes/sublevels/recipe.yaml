@@ -21,7 +21,9 @@ recipe:
 #
 # Published to cvcpkg.org under the cy-pca organisation by .github/workflows/publish-sublevels.yml,
 # started by hand on main: bump upstream_version (cvc_revision for a packaging-only change), merge,
-# run it. arisrvx and pycvc 4.0.0 are the first with room-call and the S7 harness the server uses.
+# run it. arisrvx and pycvc 4.0.0 are the first with room-call and the S7 harness the server uses;
+# 4.0.17 the first whose relay carries byte streams, which the hub's stream_admit refuses
+# (sublevels.streams) until FU5, and the one TX.WTF 0.7.4 pins.
 source:
   # This repository: recipes/sublevels/../.. is its root.
   type: vendored
@@ -33,9 +35,9 @@ depends:
   build: []
   runtime:
     - name: arisrvx
-      version: ">=4.0.2"
+      version: ">=4.0.17"
     - name: pycvc-cp312
-      version: ">=4.0.2"
+      version: ">=4.0.17"
     - name: fastapi-cp312
     - name: uvicorn-cp312
     - name: sqlalchemy-cp312  # the database (D17): SQLAlchemy's async engine,
@@ -51,16 +53,18 @@ depends:
     - name: python312
     # TX.WTF, embedded by default: the backend (txwtf-cp312) and its web app (txwtf-spa, which
     # txwtf_service.web_env points TXWTF_WEB_DIR at), cy-pca/txwtf docs/roadmap/SPA_SPLIT.md.
-    # 0.7.2 and later, with txwtf-cp312 0.7.2: the backend serves the web app only from txwtf-spa
-    # (cy-pca/txwtf#54), and its settings reads no longer write (cy-pca/txwtf#80, #82). Its libcvc
-    # pins are the ones sublevels uses.
+    # 0.7.4 and later, with txwtf-cp312 and txwtf-spa 0.7.4: the backend serves the web app only
+    # from txwtf-spa (cy-pca/txwtf#54), its settings reads no longer write (cy-pca/txwtf#80, #82),
+    # and its libcvc pins, 4.0.17's, are the ones sublevels uses.
     - name: txwtf-full
-      version: ">=0.7.2,<0.8.0"
+      version: ">=0.7.4,<0.8.0"
     # The backend with cy-pca/txwtf#79/#80 (lc2a, reads that don't write), #87 (site-info's logo file
-    # URLs, which the hub's copied logo needs) and #88 (the DM list's own unread_count, DM3b's counts and
-    # +dms): txwtf-full alone admits 0.7.1.
+    # URLs, which the hub's copied logo needs), #88 (the DM list's own unread_count, DM3b's counts and
+    # +dms), #94 and #96 (DM3c: no encryption across a bridge, none for guests) and #93 (libcvc
+    # 4.0.17, the hub's). txwtf-full 0.7.4 asks for it too; it's named here so the backend's floor is
+    # the hub's own, whatever txwtf-full admits.
     - name: txwtf-cp312
-      version: ">=0.7.3,<0.8.0"
+      version: ">=0.7.4,<0.8.0"
   host_tools: []
 
 build:

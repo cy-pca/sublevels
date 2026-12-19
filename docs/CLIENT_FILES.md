@@ -215,6 +215,10 @@ Rules for all of them:
 5. **FU5: peers.**
    - F3 (sublevels to sublevels over relay streams): the hub's `files.offer` and stream admission.
      libcvc 4.0.16 has the streams and their encryption.
+   - **Until `files.offer` exists, the hub refuses every relay stream** ("streams are off on this
+     hub"; server/src/sublevels/streams.py, 0.3.16). On libcvc 4.0.17, with no `@host.stream_admit`,
+     arisrvx would admit any two participants' streams, guests' included. FU5b's offer check
+     replaces that hook's refusal.
    - **Until F3's client-to-client path exists** (Joe, 2026-12-18: "Keep client to client"; it
      needs TX.WTF Range, cy-pca/txwtf#44, and a libcvc stream into storage, transfix/libcvc#1947),
      downloads from another sublevels account aren't supported. Search and Browse still show

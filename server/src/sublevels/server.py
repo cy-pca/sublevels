@@ -103,6 +103,11 @@ def build(host: Any = None, config: HubConfig | None = None) -> Server:
     else:
         log.warning("this host has no bridged-users API (arisrvx and pycvc before 4.0.2): NMDC "
                     "users are not put in the conference room")
+    from . import streams
+
+    # The relay's byte streams (libcvc 4.0.17): refused, every one, until FU5 (streams.py). A host
+    # without the hooks is warned of there, since its relay would admit them all.
+    service.streams = streams.install(host, hub.counters)
     from .hublist.service import Hublist, HublistConfig
 
     hcfg = HublistConfig.from_env(data_dir=hub.config.data_dir)

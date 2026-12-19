@@ -49,17 +49,18 @@ The keyprint (`SHA256/…`, shown at the hub API's `/stats`) changes at every re
 ## 3. Install
 
 ```sh
-/opt/cvcpkg-cli/bin/cvcpkg install sublevels==X txwtf-full==Y \
-    libcvc==4.0.14+cvc.2 arisrvx==4.0.14+cvc.1 pycvc-cp312==4.0.14+cvc.1 \
+/opt/cvcpkg-cli/bin/cvcpkg install sublevels==X txwtf-full==Y txwtf-cp312==Z \
+    libcvc==4.0.17+cvc.2 arisrvx==4.0.17+cvc.1 pycvc-cp312==4.0.17+cvc.1 \
     --prefix /opt/sublevels --config release --link shared --no-fallback-to-source
 ```
 
 - **TX.WTF and its web app.** `txwtf-full` is the backend (`txwtf-cp312`) and its web app
   (`txwtf-spa`), from cy-pca/txwtf-spa. The hub points TX.WTF at the web app
   (`TXWTF_WEB_DIR=<prefix>/share/txwtf-spa/web`) unless the unit sets it.
-- **Pin libcvc, arisrvx and pycvc together.** `sublevels` asks for `arisrvx >=4.0.2` with no libcvc
+- **Pin libcvc, arisrvx and pycvc together.** `sublevels` asks for `arisrvx >=4.0.17` with no libcvc
   version, and an unpinned resolve can pick `libcvc-cuda`. Use the three pins `server/ci/install.sh`
-  uses.
+  uses, which are the ones TX.WTF's backend (`txwtf-cp312`, Z) pins, and cvcpkg 2.5.18 or later,
+  which keeps exact pins.
 - **Never install into a running prefix.** cvcpkg replaces shared libraries in place, and the
   running hub crashes (it segfaulted in libgrpc on thistledown). Stop the unit first.
 - **After every upgrade, delete the package's `__pycache__`** (`find /opt/sublevels/lib/python3.12/site-packages/sublevels -name __pycache__ -prune -exec rm -rf {} +`).
