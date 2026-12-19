@@ -578,6 +578,46 @@ Migrations run at start.
 
 ### What changes on upgrade
 
+- **0.3.16: back up first.** TX.WTF 0.7.4 migrates its own database at the upgrade: `lc2b` -> `dm3c4a` adds
+  `conversation.bridged_at`, null for every existing conversation (cy-pca/txwtf#94). The hub's database stays at
+  0009.
+- **0.3.16: TX.WTF 0.7.4, and the hub's prefix on libcvc 4.0.17** (#234). Install `txwtf-full==0.7.4`,
+  `txwtf-spa==0.7.4` and `txwtf-cp312==0.7.4` with libcvc 4.0.17+cvc.2, arisrvx and pycvc-cp312 4.0.17+cvc.1 and the
+  new version (§3), using cvcpkg 2.5.18 or later.
+  - The recipe asks for txwtf-full and txwtf-cp312 0.7.4 or later, and arisrvx and pycvc-cp312 4.0.17 or later.
+    TX.WTF 0.7.4 pins those three libcvc builds exactly (cy-pca/txwtf#93).
+  - TX.WTF 0.7.4 changes three things:
+    - a conversation that reaches a Direct Connect hub can't be encrypted (#94); one with a hub guest in it counts;
+    - an encrypted conversation takes no plaintext, and guests' conversations stay unencrypted (#96, with
+      txwtf-spa's half);
+    - a settings restore that takes revisions back is served at the next reconcile (#92), and `--restore-db` replaces
+      the database in one transaction or changes nothing (#97).
+  - The hub and the page are both on 4.0.17 now. The page's `--shell-doc` (§8) can come from the hub's own prefix.
+- **0.3.16: relay byte streams are refused** (#234).
+  - libcvc 4.0.17's relay carries byte streams between participants. arisrvx admits every one unless the program
+    decides, which would let any two participants, guests included, stream through the hub.
+  - The hub refuses each stream with "streams are off on this hub", until FU5 gives it streams of its own
+    (CLIENT_FILES FU5).
+  - Counted: `refusals{reason=streams_off}`, and for any stream that ends without being refused, `relay_streams` and
+    `bytes.relay{mode=stream}`.
+  - Nothing to set. A pycvc without the hooks (before 4.0.17) makes the hub log "this host has no stream hooks".
+- **0.3.16: the app's guests message as TX.WTF guests** (DM3c item 5: #223, #225, cy-pca/nicotina#89).
+  - The app signs a hub guest in as a TX.WTF guest of its own, by its device's key, when it first opens Messages.
+  - The relay connection is linked to that guest, which keeps the name it chose. So its private messages are TX.WTF
+    conversations, never encrypted (#96).
+  - A TX.WTF guest has no Files and no staff functions. Nothing to set on the hub.
+- **0.3.16: the Files tab's Browse page and share manager** (FU3b #224; FU4a #229 and FU4b #230; #228, #233).
+  - **Browse:** a user's files, opened from search results, the Users row menu, or "Browse my share". It's built on
+    0.3.15's hub side (FU3a).
+  - **The share manager:** build progress, each root's counts and state, Refresh, the account's own file tags with
+    counts, and the uploads under way.
+    - The tags are read from the TX.WTF database the hub stores files in (§7a, the embedded TX.WTF). Elsewhere the
+      tab says "your tags aren't listed on this hub: type one".
+  - **Hashing:** share builds hash on a pool of their own. `SUBLEVELS_DC_PROXY_HASH_THREADS` now sizes three pools,
+    not two, so the hub hashes on up to three times that many threads in all (24 at most with `0`; §7a).
+  - A file tagged into two roots is hashed once a build (#228).
+  - Another sublevels account isn't a download source yet. The hub refuses it in plain words (#233): "downloads from
+    another sublevels account need both apps; not yet supported".
 - **0.3.15: back up first.** No migrations: the hub's database stays at 0009, and TX.WTF 0.7.3 adds none.
 - **0.3.15: TX.WTF 0.7.3** (txwtf-full 0.7.2 with txwtf-cp312 0.7.3). Install `txwtf-full==0.7.2` and
   `txwtf-cp312==0.7.3` with the new version (§3). The recipe now asks for txwtf-cp312 0.7.3 or later.
