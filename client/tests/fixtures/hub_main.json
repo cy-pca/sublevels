@@ -95,10 +95,10 @@
     "share": "0 B",
     "share_exact": "0",
     "slots": "0",
-    "software": "sublevels 0.3.15",
-    "tag": "<sublevels V:0.3.15,M:A,H:0/0/1,S:0>",
+    "software": "sublevels 0.3.16",
+    "tag": "<sublevels V:0.3.16,M:A,H:0/0/1,S:0>",
     "tls": "",
-    "version": "0.3.15"
+    "version": "0.3.16"
    },
    {
     "client": "test",
