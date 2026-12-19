@@ -42,8 +42,11 @@ def test_every_stream_is_refused_and_counted():
     assert counters.refusals["streams_off"] == 2
 
 
-def test_a_host_without_streams_is_left_alone():
-    assert streams.install(object(), Counters()) is None  # pycvc before 4.0.17
+def test_a_host_without_stream_hooks_is_warned_of(caplog):
+    with caplog.at_level("WARNING", logger="sublevels.streams"):
+        assert streams.install(object(), Counters()) is None  # pycvc before 4.0.17
+    assert "this host has no stream hooks (pycvc before 4.0.17): if its relay carries byte " \
+           "streams, it admits them all" in caplog.text
 
 
 def test_closed_streams_are_counted_with_their_bytes():
@@ -53,9 +56,10 @@ def test_closed_streams_are_counted_with_their_bytes():
     s = streams.install(Host(), w.hub.counters)
     w.hub.analytics.tick()
     s.admit({"id": "harness-1", "roles": []}, "harness-1", "harness-2", "")
-    s.closed("rs:1", "harness-1", "harness-2", 0, "refused")
+    s.closed("rs:1", "harness-1", "harness-2", 0, "refused")  # counted as the refusal only
+    assert w.hub.counters.totals["relay_streams"] == 0
     s.closed("rs:2", "harness-3", "harness-4", 4096, "done")  # none is admitted yet; FU5b's will be
-    assert w.hub.counters.totals["relay_streams"] == 2
+    assert w.hub.counters.totals["relay_streams"] == 1
     w.wall[0] += 10
     w.clock.advance(10)
     v = w.hub.analytics.tick()

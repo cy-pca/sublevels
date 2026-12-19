@@ -34,16 +34,20 @@ class Streams:
         return {"allow": False, "reason": REASON}
 
     def closed(self, stream_id: str, from_pid: str, to_pid: str, nbytes: int, code: str) -> None:
-        """A stream the relay carried has ended: counted, with the bytes it passed on."""
-        self.counters.add("relay_streams")
+        """A stream has ended: counted, with the bytes the relay passed on, unless :meth:`admit`
+        refused it (its close is ``refused``, counted there as a refusal already)."""
+        if code != "refused":
+            self.counters.add("relay_streams")
         if nbytes > 0:
             self.counters.add("bytes_relay.stream", nbytes)
 
 
 def install(host, counters) -> Streams | None:
-    """Register the hooks on ``host``, before it serves. None on a pycvc before 4.0.17, whose relay
-    carries no streams."""
+    """Register the hooks on ``host``, before it serves. None, said loudly, on a pycvc before
+    4.0.17: its relay has no streams, but one that did would admit them all without the hook."""
     if not (hasattr(host, "stream_admit") and hasattr(host, "stream_closed")):
+        log.warning("this host has no stream hooks (pycvc before 4.0.17): if its relay carries "
+                    "byte streams, it admits them all")
         return None
     streams = Streams(counters)
     host.stream_admit(streams.admit)
