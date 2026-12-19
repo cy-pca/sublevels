@@ -59,6 +59,7 @@ class Service:
         self.links = None  # links.Links: guest connections linked to accounts, with identity
         # media.MediaRelay: other sites' pictures and videos for the browser page (/media/)
         self.media = None
+        self.streams = None  # streams.Streams: the relay's byte streams, refused until FU5
         from .guest_settings import GuestSettings
 
         self.guest_settings = GuestSettings()  # given the hub's database when it has one

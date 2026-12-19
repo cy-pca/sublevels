@@ -96,9 +96,11 @@ COUNTERS = {  # series name -> the hub counters it sums (totals, or "refusal.<re
     "search.passive": ("search_passive",),
     "logouts": ("logouts",),
     "myinfo.out": ("myinfo_out",),
-    # the DC proxy (D20, FILES §2.3): bytes it downloaded for its clients, and its transfers
-    "bytes.relay": ("bytes_relay.proxy",),
+    # the DC proxy (D20, FILES §2.3): bytes it downloaded for its clients, and its transfers; and
+    # the relay's byte streams (streams.py), all refused until FU5
+    "bytes.relay": ("bytes_relay.proxy", "bytes_relay.stream"),
     "bytes.relay{mode=proxy}": ("bytes_relay.proxy",),
+    "bytes.relay{mode=stream}": ("bytes_relay.stream",),
     "transfers{mode=proxy}": ("proxy_transfers",),
     "transfers_failed{mode=proxy}": ("proxy_transfers_failed",),
 }
