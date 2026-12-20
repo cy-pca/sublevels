@@ -19,6 +19,12 @@
 # their rows come from it (dms.nrows, dms.nunread, dms.nrev), and an "n:<pid>" conversation, its
 # messages sent and Message on an NMDC user's row are handed to it (dms.ncmd).
 #
+# Plain NMDC hubs' private messages (the vanilla adapter's, sublevels.client.hubs.<h>.pms, in memory
+# only: a plain hub has no TX.WTF to keep them; docs/CLIENT_MULTIHUB.md §4) are in the same list,
+# each titled with its hub as a badge ("alice · Verli Example"), as "p:<hub>:<key>" conversations:
+# their lines are the adapter's, and what is written goes to it as its pm command
+# (sublevels.client.cmds). They need no sign-in.
+#
 # Units:
 #   sl_messages_view   the conversations (a table: unread mark, who, last message) and the thread
 #                      shown beside them, with its box to write in (args id, session: S)
@@ -28,8 +34,8 @@
 #                          new (the thread again when it's the one open; with TELL, a
 #                          notification for one while the tab isn't shown: not in the shell,
 #                          whose nicotina app notifies the same DMs), then one command off dms.cmd
-#   dms.cmd, dms.arg       what a widget asks for: open (dms.arg a conversation id, or "n:<pid>"
-#                          for an NMDC user's), send (dms.send its text), refresh, with (dms.arg a
+#   dms.cmd, dms.arg       what a widget asks for: open (dms.arg a conversation id, "n:<pid>"
+#                          for an NMDC user's, or "p:<hub>:<key>" for a plain hub's), send (dms.send its text), refresh, with (dms.arg a
 #                          TX.WTF user id: the 1:1 with them, made if need be; hub.ari's
 #                          Message), nwith (dms.arg an NMDC user's nick), back. Signed out, the
 #                          NMDC ones only.
@@ -234,6 +240,9 @@ functions: |
       (set rows (append rows (dict "id" (sl-dm-sget (str-concat r ".id")) "mark" (sl-dm-sget (str-concat r ".mark"))
                                    "title" (sl-dm-sget (str-concat r ".title")) "at" (sl-dm-sget (str-concat r ".at"))))))
     (set unread (+ unread (try (int (sl-dm-sget "dms.nunread")) (catch (e) 0))))
+    (set p (sl-dm-plain-rows))
+    (for x (get-attr p "rows") (set rows (append rows x)))
+    (set unread (+ unread (get-attr p "unread")))
     (state-set-tree "dms.rows" rows)
     (state-set "dms.head"
       (if (= (length rows) 0) "No conversations yet: Message someone from the hub's Users tab."
@@ -242,12 +251,83 @@ functions: |
     (state-set "dms.count" (if (> unread 0) (str unread) ""))
     #t)
 
+  ; Plain NMDC hubs with private messages (the vanilla adapter's hubs.<h>.pms)
+  (defun sl-dm-plain-hubs ()
+    (collections.filter (state-child-names "sublevels.client.hubs")
+      (lambda (h) (not (is-null (state-get (str-concat "sublevels.client.hubs." h ".pms.rows")))))))
+  (defun sl-dm-hub-name (h)
+    (set b (str-concat "sublevels.client.hubs." h))
+    (if (= (sl-dm-sget (str-concat b ".name")) "") (sl-dm-sget (str-concat b ".address")) (sl-dm-sget (str-concat b ".name"))))
+  ; Their rows for the list ({rows unread}): "p:<hub>:<key>", "<nick> · <hub>", the last line's time
+  (defun sl-dm-plain-rows ()
+    (set rows (list))
+    (set unread 0)
+    (for h (sl-dm-plain-hubs)
+      (set b (str-concat "sublevels.client.hubs." h ".pms."))
+      (set badge (sl-dm-hub-name h))
+      (for i (range 0 (try (int (sl-dm-sget (str-concat b "rows"))) (catch (e) 0)))
+        (set r (str-concat b "rows." (str i) "."))
+        (set key (sl-dm-sget (str-concat r "key")))
+        (set u (> (try (int (sl-dm-sget (str-concat r "unread"))) (catch (e) 0)) 0))
+        (if u (set unread (+ unread 1)) #f)
+        (set lines (string.split (sl-dm-sget (str-concat b "c." key ".lines")) "\n"))
+        (set last (nth lines (- (length lines) 1)))
+        (set rows (append rows (dict "id" (str-concat "p:" h ":" key) "mark" (if u "●" " ")
+                                     "title" (str-concat (sl-dm-sget (str-concat r "nick")) " · " badge)
+                                     "at" (if (string.starts-with last "[") (string.substring last 1 5) ""))))))
+    (dict "rows" rows "unread" unread))
+  ; What changes the list: each plain hub's conversations (their rows' rev) and name
+  (defun sl-dm-plain-sig ()
+    (string.join (collections.map (sl-dm-plain-hubs)
+                   (lambda (h) (str-concat h "=" (sl-dm-sget (str-concat "sublevels.client.hubs." h ".pms.rows.rev"))
+                                           "/" (sl-dm-hub-name h)))) ","))
+  ; The adapter's command VERB for hub H (sublevels.client.cmds, as hubs.ari's sl-hubs-cmd writes it)
+  (defun sl-dm-plain-cmd (verb h a b)
+    (set n (try (int (sl-dm-sget "sublevels.client.cmds")) (catch (e) 0)))
+    (state-set-tree (str-concat "sublevels.client.cmds." (str n)) (dict "verb" verb "hub" h "arg" a "arg2" b))
+    (state-set "sublevels.client.cmds" (str (+ n 1)))
+    #t)
+  ; A plain hub's conversation ID ("p:<hub>:<key>"), shown; its unread mark cleared by the adapter
+  (defun sl-dm-open-plain (id)
+    (set parts (string.split id ":"))
+    (if (< (length parts) 3) (return #f))
+    (set h (nth parts 1))
+    (set c (str-concat "sublevels.client.hubs." h ".pms.c." (nth parts 2)))
+    (set nick (sl-dm-sget (str-concat c ".nick")))
+    (if (= nick "") (return (state-set "dms.error" "That conversation has gone with its hub.")))
+    (state-set "dms.error" "")
+    (state-set-tree "dms.conv"
+      (dict "id" id "kind" "plain" "hub" h "peer" nick "group" "" "encrypted" "" "username" nick
+            "title" (str-concat nick " · " (sl-dm-hub-name h)) "can_send" "" "note" "" "asked" ""
+            "sub" (str-concat "On " (sl-dm-hub-name h) ", a plain NMDC hub: kept in this client only while it runs.")))
+    (sl-dm-plain-sync #t)
+    #t)
+  ; The plain hub's conversation shown: its lines, whether the hub takes a message now, and its
+  ; unread mark cleared while it's shown (asked of the adapter once a message)
+  (defun sl-dm-plain-sync (shown)
+    (if (!= (sl-dm-sget "dms.conv.kind") "plain") (return #f))
+    (set h (sl-dm-sget "dms.conv.hub"))
+    (set c (str-concat "sublevels.client.hubs." h ".pms.c." (nth (string.split (sl-dm-sget "dms.conv.id") ":") 2)))
+    (set lines (sl-dm-sget (str-concat c ".lines")))
+    (set txt (if (= lines "") "No messages yet." lines))
+    (if (!= txt (sl-dm-sget "dms.thread")) (state-set "dms.thread" txt) #f)
+    (set can (if (= (sl-dm-sget (str-concat "sublevels.client.hubs." h ".state")) "online") "1" ""))
+    (if (!= can (sl-dm-sget "dms.conv.can_send"))
+      (begin (state-set "dms.conv.can_send" can)
+             (state-set "dms.conv.note" (if (= can "1") "" "Not connected to that hub now."))) #f)
+    (if (and shown (> (try (int (sl-dm-sget (str-concat c ".unread"))) (catch (e) 0)) 0)
+             (!= (sl-dm-sget "dms.conv.asked") (sl-dm-sget (str-concat c ".last"))))
+      (begin (state-set "dms.conv.asked" (sl-dm-sget (str-concat c ".last")))
+             (sl-dm-plain-cmd "pm_open" h (sl-dm-sget "dms.conv.peer") "")) #f)
+    #t)
+
   ; Conversation ID, shown: its person or group, its messages oldest first, and the box to write in.
   ; An encrypted one goes to dm_e2ee.ari, which fills dms.thread itself.
   (defun sl-dm-open (S id)
     (if (string.starts-with (sl-dm-text id) "n:")  ; an NMDC user's: dm_nmdc.ari's
       (return (begin (state-set "dms.narg" (string.substring id 2 (string.length id)))
                      (state-set "dms.ncmd" "open"))))
+    (if (string.starts-with (sl-dm-text id) "p:") (return (sl-dm-open-plain id)))  ; a plain hub's
     (set id (sl-dm-id id))
     (if (= id "") (return #f))
     (if (= (sl-dm-sget (str-concat "dms.convs." id ".known")) "") (sl-dm-learn S) #f)
@@ -330,6 +410,13 @@ functions: |
     (if (or (= id "") (= txt "")) (return #f))
     (if (= (sl-dm-sget "dms.conv.kind") "nmdc")
       (return (begin (state-set "dms.ntext" txt) (state-set "dms.ncmd" "send"))))
+    ; a plain hub's: the adapter sends it, and its own line comes back into the thread
+    (if (= (sl-dm-sget "dms.conv.kind") "plain")
+      (return (begin (if (!= (sl-dm-sget "dms.conv.can_send") "1")
+                       (state-set "dms.error" "Couldn't send it: not connected to that hub now.")
+                       (begin (sl-dm-plain-cmd "pm" (sl-dm-sget "dms.conv.hub") (sl-dm-sget "dms.conv.peer") txt)
+                              (state-set "dms.draft" "")))
+                     #t)))
     (if (and (= (sl-dm-sget "dms.conv.encrypted") "1") (sl-dm-guest? S))
       (return (state-set "dms.error" "Couldn't send it: a guest can't write in an encrypted conversation. Sign in to.")))
     (if (= (sl-dm-sget "dms.conv.encrypted") "1")
@@ -408,11 +495,12 @@ functions: |
              (if (!= (sl-dm-sget "dms.conv.id") "") (sl-dm-open S (sl-dm-sget "dms.conv.id")) #f))
       #f)
     #t)
-  ; A command that is the NMDC conversations', which go on signed out.
+  ; A command that is the NMDC conversations' (an NMDC user's, or a plain hub's), which go on
+  ; signed out.
   (defun sl-dm-nmdc-cmd? (cmd)
     (or (= cmd "nwith") (= cmd "back")
-        (and (= cmd "open") (string.starts-with (sl-dm-sget "dms.arg") "n:"))
-        (and (= cmd "send") (= (sl-dm-sget "dms.conv.kind") "nmdc"))))
+        (and (= cmd "open") (or (string.starts-with (sl-dm-sget "dms.arg") "n:") (string.starts-with (sl-dm-sget "dms.arg") "p:")))
+        (and (= cmd "send") (or (= (sl-dm-sget "dms.conv.kind") "nmdc") (= (sl-dm-sget "dms.conv.kind") "plain")))))
   ; Signed out: nothing of the account's is kept (the NMDC conversations aren't its).
   (defun sl-dm-reset ()
     (if (= (sl-dm-sget "dms.in") "") (return #f))
@@ -421,7 +509,7 @@ functions: |
     (state-set "dms.news_seq" "")
     (if (not (sl-dm-nmdc-cmd? (sl-dm-sget "dms.cmd")))
       (begin (state-set "dms.cmd" "") (state-set "dms.arg" "") (state-set "dms.send" "")) #f)
-    (if (!= (sl-dm-sget "dms.conv.kind") "nmdc")
+    (if (not (or (= (sl-dm-sget "dms.conv.kind") "nmdc") (= (sl-dm-sget "dms.conv.kind") "plain")))
       (begin (state-set "dms.thread" "") (state-set "dms.draft" "") (state-set-tree "dms.conv" (dict "id" "")))
       #f)
     (state-set "dms.error" "")
@@ -465,9 +553,10 @@ functions: |
     (set sig (string.join (list (if in "in" "out") (sl-dm-sget (str-concat S ".me.id"))
                                 (sl-dm-sget (str-concat S ".gen")) (sl-dm-sget (str-concat S ".dm.n"))
                                 (sl-dm-sget (str-concat S ".news.next")) (sl-dm-sget (str-concat S ".dm.unread"))
-                                (sl-dm-sget "dms.rev") (sl-dm-sget "dms.nrev")) "|"))
+                                (sl-dm-sget "dms.rev") (sl-dm-sget "dms.nrev") (sl-dm-plain-sig)) "|"))
     (if (!= sig (sl-dm-sget "dms.sig"))
       (begin (state-set "dms.sig" sig) (sl-dm-list S in)) #f)
+    (sl-dm-plain-sync shown)
     (set cmd (sl-dm-sget "dms.cmd"))
     (if (!= cmd "")
       (begin

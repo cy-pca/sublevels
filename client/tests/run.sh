@@ -248,6 +248,8 @@ dm_checks=(
   "no TX.WTF session: no Message|ada|--view Hub --pick carol --out 1|User: carol|![ Message ]"
   "no TX.WTF session: no TX.WTF conversations|ada|--out 1|Sign in to 127.0.0.1 for your direct messages there.|NMDC users' private messages are here either way.|No conversations yet|!grace|!TX.WTF"
   "Message: the 1:1 made and shown|ada|--view Hub --pick carol --message 1|5 conversations|carol (Carol Shaw)|No messages yet.|Message:"
+  "a plain NMDC hub's private messages, its hub as a badge|ivy|--plain 1|1 conversation, 1 unread|● zed · Plain Hub|08:03"
+  "a plain NMDC hub's conversation opened|ivy|--plain 1 --open p:ph:zed|zed · Plain Hub|On Plain Hub, a plain NMDC hub: kept in this client only while it runs.|[08:03] zed: are you there?|Message:"
   "a user who refuses DMs|ada|--with 7|Couldn't start the conversation: This user doesn't take direct messages (HTTP 403)"
 )
 for backend in ftxui tvision; do
