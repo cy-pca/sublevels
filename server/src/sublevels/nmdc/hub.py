@@ -63,6 +63,8 @@ _PINGER_DROPS = frozenset({"$To:", "$Search", "$SR", "$ConnectToMe", "$RevConnec
 # row's `client` keeps the tag's own name). DC++ writes "<++ V:…>"; add others as captures show them.
 CLIENT_NAMES = {"++": "DC++"}
 BOT_TAG = f"<sublevels V:{__version__},M:A,H:0/0/1,S:0>"  # the bot's client tag (P3 §4, #118)
+# An app's hub counts, normal/registered/op (sublevels.hello; docs/CLIENT_MULTIHUB.md §8)
+HUB_COUNTS = re.compile(r"[0-9]{1,3}/[0-9]{1,3}/[0-9]{1,3}")
 RECENT = 4096  # connections' rows kept in memory (Hub.recent)
 CHAT_KEEP = 100  # main-chat lines published for native clients (Hub.chat_log)
 CLIENT_ACCOUNT_TTL = 120.0  # seconds a relay client's account is kept unheard (Hub.note_client)
@@ -335,6 +337,12 @@ class Hub:
         # for each $ConnectToMe between NMDC users; an address it returns replaces the request's.
         self.ctm_hook = None
         self.declared: dict[str, tuple[str, str]] = {}
+        # The hub counts a relay client's app declared with sublevels.hello (normal/registered/op,
+        # docs/CLIENT_MULTIHUB.md §8), by nick key, for its tag's H:; and when each one's $MyINFO
+        # last went out for a change of them, and the timer for one held back (P2 §5's window)
+        self.declared_hubs: dict[str, str] = {}
+        self._hubs_sent: dict[str, float] = {}
+        self._hubs_timers: dict[str, Any] = {}
         self._impostors: set[tuple[str, str]] = set()  # logged: (client id, folded name)
         if hasattr(self.accounts, "on_change"):
             self.accounts.on_change = self.refresh_roles
@@ -2400,11 +2408,17 @@ class Hub:
 
     # -- everyone on the relay, in the NMDC user list (D18, participants.py) ------------------------
 
-    @staticmethod
-    def _participant_tag(p: Participant) -> str:
+    def _participant_hubs(self, p: Participant) -> str:
+        """The H: of a relay client's tag: the hub counts its app declared (sublevels.hello), else
+        1/0/0, this hub alone. A DC proxy is the hub's own entry, and stays 1/0/0."""
+        if p.proxy:
+            return "1/0/0"
+        return self.declared_hubs.get(nick_key(p.name), "1/0/0")
+
+    def _participant_tag(self, p: Participant) -> str:
         if p.proxy:  # a DC proxy (P5 §6.1): active, with its slots
             return f"<{p.label} V:{p.version or '0'},M:A,H:1/0/0,S:{p.slots}>"
-        return f"<{p.label} V:{p.version or '0'},M:P,H:1/0/0,S:0>"
+        return f"<{p.label} V:{p.version or '0'},M:P,H:{self._participant_hubs(p)},S:0>"
 
     def _participant_info(self, p: Participant) -> str:
         """A relay client's $MyINFO, written by the hub (P2 §5): the label as its description's
@@ -2464,12 +2478,17 @@ class Hub:
         if changed:
             self._dirty()
 
-    def declare(self, principal: dict, label: str, version: str = "") -> dict:
+    def declare(self, principal: dict, label: str, version: str = "", hubs: str = "") -> dict:
         """sublevels.hello: which client a relay connection is (P2 §5), for its label. Kept by the
         caller's own name, as the hub knows it from its principal: an account's username, or the
         name a guest took with sublevels.nick (the app takes its relay name so at once). Never a
         name or a registry entry the caller gives: libcvc 4.0.11 can't say which entry is the
-        caller's (transfix/libcvc#1657). A label is informational: nothing is granted by it."""
+        caller's (transfix/libcvc#1657). A label is informational: nothing is granted by it.
+
+        ``hubs`` is the app's hub counts, ``normal/registered/op`` (docs/CLIENT_MULTIHUB.md §8),
+        for its tag's H: in place of 1/0/0; "" or a malformed value leaves the last ones. Like a
+        label it is informational, and like a $MyINFO update it goes out at most once every
+        myinfo_interval (P2 §5)."""
         label = declared_label(label)
         if not label:
             return {"ok": False, "error": "a label is one of sublevels, nicotina, cyprty, ariadne"}
@@ -2484,11 +2503,45 @@ class Hub:
         self.declared[key] = (label, clean_version(version))
         k = nick_key(nick_safe(who))
         p = self.participants.get(k)
+        counted = False  # new hub counts, kept before any $MyINFO below is written
+        if (HUB_COUNTS.fullmatch(hubs or "") and sum(int(n) for n in hubs.split("/")) >= 1
+                and self.declared_hubs.get(k) != hubs):
+            if k not in self.declared_hubs and len(self.declared_hubs) >= 4096:
+                self.declared_hubs.pop(next(iter(self.declared_hubs)))
+            self.declared_hubs[k] = hubs
+            counted = True
         if p is not None and (p.label, p.version) != self.declared[key]:
             from dataclasses import replace
             self.set_participants([q if q is not p else replace(
                 p, label=label, version=self.declared[key][1]) for q in self.participants.values()])
-        return {"ok": True, "label": label, "name": who}
+        elif counted:
+            self._hubs_changed(k)
+        out = {"ok": True, "label": label, "name": who}
+        if k in self.declared_hubs:
+            out["hubs"] = self.declared_hubs[k]
+        return out
+
+    def _hubs_changed(self, k: str) -> None:
+        """Relay client ``k``'s hub counts changed: its $MyINFO again, now, or once the update
+        window since the last one has passed."""
+        p = self.participants.get(k)
+        if p is None or k in self._hubs_timers:
+            return
+        wait = self._hubs_sent.get(k, float("-inf")) + self.limits.myinfo_interval - self.clock()
+        if wait > 0:
+            def later():
+                self._hubs_timers.pop(k, None)
+                self._hubs_changed(k)
+            self._hubs_timers[k] = self.call_later(wait, later)
+            return
+        data = self._enc(self._participant_info(p))
+        if data != self.participant_bytes.get(k):
+            self.participant_bytes[k] = data
+            self.counters.add("myinfo_out", self.group_send(ALL, data))
+            self._hubs_sent[k] = self.clock()
+            if len(self._hubs_sent) > 4096:
+                self._hubs_sent.pop(next(iter(self._hubs_sent)))
+            self._dirty()
 
     def note_client(self, client, principal: dict) -> None:
         """Which TX.WTF account a relay connection's calls act as, for its user row's ``account``
@@ -2713,8 +2766,8 @@ class Hub:
         for p in sorted(self.participants.values(), key=lambda p: p.name.casefold()):
             rows.append({"nick": p.name, "share": "0 B", "description": f"[{p.label}]",
                          "mode": "P", "country": "", "tls": "", "op": "",
-                         **tagged(p.label, p.version, "0", "1/0/0", self._participant_tag(p),
-                                  "Ariadne"),
+                         **tagged(p.label, p.version, "0", self._participant_hubs(p),
+                                  self._participant_tag(p), "Ariadne"),
                          **account(p.account or self.relay_account(p))})
         # A relay row's account lapses CLIENT_ACCOUNT_TTL after its last whoami: publish again
         # then, so it doesn't linger in the tree.

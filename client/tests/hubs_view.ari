@@ -1,0 +1,111 @@
+# Many hubs at once (components/sublevels/hubs.ari, docs/CLIENT_MULTIHUB.md §4) over
+# client/tests/fixtures/multihub.json: three plain NMDC hubs online (Verlihub, registered; PtokaX
+# over TLS, op; a second sublevels hub reached over NMDC) and one disconnected, written where the
+# vanilla adapter puts them (sublevels.client.hubs.<h>), with the relay's hub (fixtures/
+# hub_main.json) beside them when --relay 1. For `ari snapshot` in FTXUI and tvision
+# (client/tests/run.sh):
+#   --view hubs   the Hubs view: Quick connect, the hubs' table and the counts
+#   --view hub --hub KEY   that hub's view as the app shows it: its kind line and sl_hub_view
+# and `ari test` for the logic.
+meta: { name: sublevels hubs view test, min_libcvc: 4.0.12 }
+requires: [json-parse, state-set-tree]
+import: [cvc://components/sublevels/hub.ari, cvc://components/sublevels/hubs.ari]
+args:
+  view: { type: string, default: hubs, help: "hubs, or hub (with --hub)" }
+  hub: { type: string, default: "", help: "the hub shown with --view hub, by its key" }
+  relay: { type: string, default: "", help: "1: the relay's hub too, joined, as a guest" }
+data:
+  hubs: { uri: fixtures/multihub.json, as: text }
+  main: { uri: fixtures/hub_main.json, as: text }
+init: |
+  (sl-hubs-init)
+on_tick: |
+  (if (and (is-null (state-get "test.loaded")) (= (data-status "hubs") "ready") (= (data-status "main") "ready"))
+    (begin
+      (state-set "test.loaded" "1")
+      (state-set-tree "sublevels.client.hubs" (get-attr (json-parse (state-get "data.hubs.text")) "hubs"))
+      (if (= (state-get "args.relay") "1")
+        (begin (state-set-tree "sublevels.hubs.main" (json-parse (state-get "data.main.text")))
+               (state-set "relay.status" "joined")) #f)
+      (state-set "ui.hub" (state-get "args.hub"))) #f)
+  (if (= (state-get "test.loaded") "1") (sl-hubs-tick) #f)
+windows:
+  - window: Hubs
+    id: hubs
+    size: [1700, 600]
+    children:
+      - include: sl_hubs_status
+      - type: group
+        visible_when: (= (state-get "args.view") "hubs")
+        children:
+          - include: sl_hubs_view
+            args: { id: hubs }
+      - type: group
+        repeat: { children: sublevels.client.hubs }
+        visible_when: (and (= (state-get "args.view") "hub") (= (state-get "ui.hub") "{key}"))
+        children:
+          - include: sl_hub_kind
+            args: { hub: "{key}", id: "kind_{key}" }
+          - include: sl_hub_view
+            args: { hub: "{key}", id: "n_{key}", root: "sublevels.client.hubs.{key}" }
+tests:
+  addresses: |
+    (defun addr (x) (get-attr (sl-hub-address x) "address"))
+    (defun err (x) (get-attr (sl-hub-address x) "error"))
+    (assert (= (addr "dchub://Hub.Example.net") "dchub://hub.example.net:411") (addr "dchub://Hub.Example.net"))
+    (assert (= (addr "hub.example.net:4111") "dchub://hub.example.net:4111"))
+    (assert (= (addr "nmdc://hub.example.net") "nmdc://hub.example.net:411"))
+    (assert (= (addr "nmdcs://hub.example.net:411?kp=SHA256/ABC") "nmdcs://hub.example.net:411/?kp=SHA256/ABC")
+            (addr "nmdcs://hub.example.net:411?kp=SHA256/ABC"))
+    (assert (= (addr "dchub://[2001:db8::1]") "dchub://[2001:db8::1]:411") (addr "dchub://[2001:db8::1]"))
+    (assert (= (addr "dchub://[2001:db8::1]:412") "dchub://[2001:db8::1]:412"))
+    (assert (= (addr "https://thistledown.sublevels.net/app") "https://thistledown.sublevels.net"))
+    (assert (string.starts-with (err "adcs://hub.example.net:411") "ADC hubs aren't supported"))
+    (assert (string.starts-with (err "ftp://hub.example.net") "That isn't a hub's address"))
+    (assert (= (err "") "Type a hub's address."))
+    (assert (= (err "a hub") "A hub's address has no spaces."))
+  counts: |
+    (sl-hubs-init)
+    (state-set-tree "sublevels.client.hubs"
+      (dict "a" (dict "state" "online" "my_class" "normal") "b" (dict "state" "online" "my_class" "registered")
+            "c" (dict "state" "online" "my_class" "op") "d" (dict "state" "disconnected" "my_class" "op")
+            "e" (dict "state" "connecting" "my_class" "")))
+    (set c (sl-hubs-counts))
+    (assert (= (list (get-attr c "normal") (get-attr c "registered") (get-attr c "op")) (list 1 1 1)) (json-encode c))
+    ; the relay's hub counts once joined: a guest as normal, roles op as op
+    (state-set "relay.status" "joined")
+    (assert (= (get-attr (sl-hubs-counts) "normal") 2))
+    (state-set "me.roles" "op")
+    (assert (= (get-attr (sl-hubs-counts) "op") 2))
+    (state-set "me.roles" "")
+    (state-set "sessions.site.state" "in")
+    (assert (= (get-attr (sl-hubs-counts) "registered") 2))
+  kinds: |
+    (state-set-tree "sublevels.client.hubs"
+      (dict "v" (dict "name" "Verli" "software" "Verlihub 1.7.0.0")
+            "s" (dict "name" "Two" "sublevels" (dict "version" "0.3.17" "txwtf" "https://two.example"))
+            "n" (dict "name" "Bare" "sublevels" (dict "version" "0.3.17"))))
+    (assert (= (sl-hubs-kind "v") "Verli is an NMDC hub (Verlihub 1.7.0.0) with no TX.WTF site: Messages from accounts, calls and TX.WTF storage are off there.") (sl-hubs-kind "v"))
+    (assert (= (sl-hubs-kind "s") "Two is a sublevels hub, on NMDC here: room DMs, Files through the hub and Hub admin need its relay, which comes later.") (sl-hubs-kind "s"))
+    (assert (string.starts-with (sl-hubs-kind "n") "Bare is a sublevels hub with no TX.WTF site"))
+  commands: |
+    (sl-hubs-init)
+    (state-set-tree "sublevels.client.hubs" (dict "dchub___up_example_411" (dict "state" "online" "address" "dchub://up.example:411")))
+    ; an open hub opens; a new one is a connect command; an ADC one is refused
+    (sl-hubs-connect "up.example")
+    (assert (= (state-get "ui.hub") "dchub___up_example_411"))
+    (assert (string.starts-with (state-get "view.hubs.note") "Already connected"))
+    (sl-hubs-connect "adc://x.example")
+    (assert (string.starts-with (state-get "view.hubs.note") "ADC hubs"))
+    (sl-hubs-connect "new.example:4111")
+    (assert (= (state-get "sublevels.client.cmds.0.verb") "connect"))
+    (assert (= (state-get "sublevels.client.cmds.0.hub") "dchub___new_example_4111"))
+    (assert (= (state-get "sublevels.client.cmds.0.arg") "dchub://new.example:4111"))
+    ; the hub view's chat on a plain hub goes to the adapter, and only while it is online
+    (sl-hub-say "dchub___up_example_411" "hello")
+    (assert (= (state-get "sublevels.client.cmds.1.verb") "say"))
+    (assert (= (state-get "sublevels.client.cmds.1.arg") "hello"))
+    (state-set "sublevels.client.hubs.dchub___up_example_411.state" "disconnected")
+    (sl-hub-say "dchub___up_example_411" "again")
+    (assert (= (state-get "view.dchub___up_example_411.say_error") "Not connected to this hub."))
+    (assert (= (int (state-get "sublevels.client.cmds")) 2))

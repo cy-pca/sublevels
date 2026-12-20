@@ -152,6 +152,11 @@ class HubConfig:
     # Let a public list be at a loopback, private or link-local address (hublist/public.py). For
     # a deploy that lists its own LAN's hubs only; never settable while the hub runs.
     public_lists_allow_private: bool = False
+    # Where clients reach this hub's relay from outside, for /.well-known/sublevels (api.py): its
+    # public URLs, grpc(s)://host:port or ws(s)://host/path (on thistledown
+    # "grpcs://HOST:7700,wss://HOST/relay-ws"). Empty: the calls' relay URL when calls are on
+    # (txwtf_calls.py), else none, and a client takes the hub for a plain NMDC hub.
+    relay_public: tuple[str, ...] = ()
     hublist_interval: float = 900.0  # seconds between pushes to each target
     hublist_jitter: float = 120.0  # up to this much random delay on each
     pinger_time: float = 60.0  # a pinger is closed this long after it logs in (P9 §2)
@@ -322,6 +327,13 @@ class HubConfig:
             v = tuple(t.strip() for t in env["SUBLEVELS_PUBLIC_LISTS"].split(",") if t.strip())
             parse_sources(v)  # ValueError: refused at start
             kw["public_lists"] = v
+        if env.get("SUBLEVELS_RELAY_PUBLIC"):
+            v = tuple(t.strip() for t in env["SUBLEVELS_RELAY_PUBLIC"].split(",") if t.strip())
+            for url in v:
+                if not url.startswith(("grpc://", "grpcs://", "ws://", "wss://")):
+                    raise ValueError(f"SUBLEVELS_RELAY_PUBLIC: {url!r} is not a grpc(s):// or "
+                                     "ws(s):// URL")
+            kw["relay_public"] = v
         if env.get("SUBLEVELS_HUBLISTS"):
             v = env["SUBLEVELS_HUBLISTS"].strip()
             kw["hublists"] = () if v == "off" else tuple(t.strip() for t in v.split(",")

@@ -120,7 +120,8 @@ Two adapters fill it:
   room-call functions, and relay-mode transfers (D6, X8/X9). Under libcvc this needs nothing new
   except X8/X9.
 - **Vanilla NMDC hubs (M4):** the client side of the protocol over libcvc's net engine on the
-  client (X1-X7: N4's client sockets, then N5's document verbs), from `spec/nmdc/` P1-P8.
+  client (X1-X7: N4's client sockets, then N5's document verbs), from `spec/nmdc/` P1-P8 and P13.
+  The design, with many hubs at once: [CLIENT_MULTIHUB.md](CLIENT_MULTIHUB.md).
 
 The views never know which adapter a hub uses. That keeps the UI testable with a fake adapter that
 writes the tree from fixtures, and it is how the `ari snapshot` tests run without a network.

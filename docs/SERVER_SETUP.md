@@ -320,6 +320,9 @@ Follow [DEPLOY.md](DEPLOY.md) §2, §3 and §5: `sublevels unit` writes the temp
   restart;
 - `SUBLEVELS_HUBLISTS`, the push targets (§9), and `SUBLEVELS_HUBLIST_NAME`, `SUBLEVELS_HUBLIST_URL`
   for its own list;
+- `SUBLEVELS_PUBLIC_LISTS`, the public lists the hub fetches and serves to clients (§9), and
+  `SUBLEVELS_RELAY_PUBLIC`, the relay's public URLs for clients that find the hub by its NMDC
+  address (§8's `/.well-known/sublevels`): `grpcs://HOST:7700,wss://HOST/relay-ws`;
 - `SUBLEVELS_ADMIN_TOKEN_FILE`.
 
 `systemctl enable --now sublevels@<hub>`. The data directory is `/var/lib/sublevels/<hub>`.
@@ -477,6 +480,8 @@ ProxyPass        /media/ http://127.0.0.1:8411/media/
 ProxyPassReverse /media/ http://127.0.0.1:8411/media/
 ProxyPass        /relay-ws ws://127.0.0.1:7702/ upgrade=websocket
 ProxyPassReverse /relay-ws ws://127.0.0.1:7702/
+ProxyPass        /hublists http://127.0.0.1:8411/hublists
+ProxyPass        /.well-known/sublevels http://127.0.0.1:8411/.well-known/sublevels
 ProxyPass        / http://127.0.0.1:8086/ upgrade=websocket
 ProxyPassReverse / http://127.0.0.1:8086/
 ```
@@ -492,6 +497,11 @@ ProxyPassReverse / http://127.0.0.1:8086/
     out of `mod_deflate` and `mod_cache` if the site turns them on: it streams, and passes `Range`;
   - `/relay-ws` goes to the relay, and passes `Sec-WebSocket-Protocol` through, which carries the
     sign-in token, and a call link's call token (§7d);
+  - `/hublists` and `/.well-known/sublevels` go to the hub's HTTP API: public, read-only JSON for
+    clients elsewhere (docs/CLIENT_MULTIHUB.md §3, §5.1). The first is the public lists of §9 by
+    name; the second says where the hub's relay and TX.WTF are. Both must come before the last
+    rule, and `/.well-known/sublevels` before any `/.well-known/` rule sending the rest to TX.WTF.
+    Without them a native client takes the hub for a plain NMDC hub, and reads no lists from it;
   - everything else goes to TX.WTF.
 - **`ProxyPass` matches whole path segments.** `ProxyPass /arigl !` doesn't cover `/arigl.wasm`, so
   prefixes like that need `ProxyPassMatch`.
@@ -533,6 +543,17 @@ ProxyPassReverse / http://127.0.0.1:8086/
 - **DCNF's list** takes a GitHub issue ("Submit a Hub"), and also merges te-home and dchublist.org.
 - **In hublist mode**, the site's own list lists the hub itself, at `dchub://` and at `nmdcs://` with
   the keyprint.
+- **Public lists for clients** (`SUBLEVELS_PUBLIC_LISTS`, `name=url` entries, comma-separated): the
+  hub fetches these itself, every 15 minutes at most, and serves them by name to the app (Public
+  hubs) and to native clients (`GET /hublists`, §8). A client never names a URL. Each of these
+  answered with a list in the expected format when fetched on 2026-12-19:
+
+  ```sh
+  SUBLEVELS_PUBLIC_LISTS=te-home=https://www.te-home.net/?do=hublist&get=hublist.xml.bz2,dcnf=https://dcnf.github.io/Hublist/hublist.xml.bz2,dchublist=https://dchublist.org/hublist.xml.bz2,dchublist-ru=https://dchublist.ru/hublist.xml.bz2,pwiam=https://hublist.pwiam.com/hublist.xml.bz2
+  ```
+
+  dchublist.org's `www.` host has a self-signed certificate (the bare name doesn't), and
+  dchublist.biz's list answered 403. In hublist mode the hub's own list is added by itself.
 
 ## 10. Mail for TX.WTF
 
@@ -611,6 +632,12 @@ Migrations run at start.
 
 ### What changes on upgrade
 
+- **Next release: two vhost lines for clients elsewhere** (§8). `/hublists` and
+  `/.well-known/sublevels` go to the hub's HTTP API: the public lists by name, and where the hub's
+  relay and TX.WTF are. Add them, after a backup of the vhost, then `configtest` and a graceful
+  reload; the hub needs no restart for them. Set `SUBLEVELS_RELAY_PUBLIC` (§7) so the discovery
+  document names the relay; without it, it names the calls' relay URL when calls are on.
+  Without the lines nothing breaks: native clients reach the hub as a plain NMDC hub.
 - **0.3.16: back up first.** TX.WTF 0.7.4 migrates its own database at the upgrade: `lc2b` -> `dm3c4a` adds
   `conversation.bridged_at`, null for every existing conversation (cy-pca/txwtf#94). The hub's database stays at
   0009.
