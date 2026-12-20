@@ -16,7 +16,7 @@ examples. [DEPLOY.md](DEPLOY.md) is the reference for the unit and the hub's set
 | `https://HOST/` | The sublevels app (arigl-web), with TX.WTF sign-in |
 | `https://HOST/app` | TX.WTF's own pages: sign-up, sign-in, admin |
 | `https://HOST/hublist.xml.bz2` | The hub list, in hublist mode |
-| `wss://HOST/relay-ws` | The relay's WebSocket for the browser app |
+| `wss://HOST/relay-ws` | The relay's WebSocket for the browser app, and the call links (§7d) |
 | `https://HOST/media/` | The media relay: other sites' pictures and videos for the browser app, for signed-in users (§7b) |
 
 Behind Apache, on loopback only: the relay (7700-7702), the hub's HTTP API (8411), TX.WTF (8086)
@@ -428,6 +428,35 @@ These are read at start only.
 | `SUBLEVELS_TXWTF_HUB_PASSWORD_FILE` | none | a file only the hub can read, the password its first line (or `SUBLEVELS_TXWTF_HUB_PASSWORD`). It's sent over `https://`, or plain `http://` to loopback only (an embedded TX.WTF): to another `http://` TX.WTF the account doesn't log in, and the hub says so once |
 | `SUBLEVELS_TXWTF_GUESTS_MAX` | `200` | TX.WTF guest sessions at once. Each is a TX.WTF session, an event socket and its looks, on TX.WTF's per-address budgets. Past it a new guest stays NMDC's (logged once each time it's first reached), and a freed slot goes to the next guest who logs in |
 
+### 7d. Calls (D21 C4, docs/CALLS.md)
+
+The hub's relay is the embedded TX.WTF's call relay. TX.WTF rings and mints each member's call
+token; the relay admits a link that brings one into the call's room (`call-<id>`). It's on by
+default and needs nothing more than §5 and §8 already give:
+
+- **The URL.** The call links go to `wss://HOST/relay-ws`, the route §8 gives the browser app, so
+  no new Apache route is needed. bin/sublevels takes it from `TXWTF_LOCAL_DOMAIN` (§5). Give
+  `--calls-url URL` (`SUBLEVELS_CALLS_URL`) when the relay is reached another way. It's also the
+  tokens' audience, and the hub sets TX.WTF's `calls.relay_url` to it at start.
+- **The issuer.** The tokens' issuer is TX.WTF's, `https://` and its local domain, so set
+  `TXWTF_LOCAL_DOMAIN`, or give `--calls-issuer URL`. If TX.WTF's differs (its
+  `federation.local_domain` setting wins over the variable), the hub turns calls off and logs
+  `calls: off: TX.WTF's issuer is ...` with the flag to give.
+- **The keys.** The hub writes TX.WTF's call key set to `<data-dir>/call-keys.json` at start and
+  checks it every 30 s, and the relay reads the file again on the hub's SIGHUP. A rotation needs no
+  restart. Run it as the hub's user with the hub's TX.WTF environment:
+  `txwtf rotate-call-key --grace-hours 48 --prune`. The new key is published at once and signs an
+  hour later.
+- **Guests.** With `--no-guests` the hub also turns TX.WTF's `calls.allow_anonymous` off at
+  start. Otherwise it's TX.WTF's admin's, on by default.
+- **Off.** `--no-calls` gives the relay no call flags and clears `calls.relay_url`, so TX.WTF's
+  calls are off. They're off as well when TX.WTF is elsewhere or off, or with no data directory.
+- **The journal says** `calls: on, at wss://HOST/relay-ws`, then the relay's
+  `[arisrv] calls: SIGHUP: N key(s) from .../call-keys.json`. `/healthz` gives `"calls": "on"`.
+
+Who may call whom is TX.WTF's: its `/admin/calls/settings` for the site, and each user's
+`/calls/policy` (the app's Calls tab).
+
 ## 8. Apache and the browser app
 
 In the HTTPS vhost, in this order (the first match wins):
@@ -461,7 +490,7 @@ ProxyPassReverse / http://127.0.0.1:8086/
   - `/media/` goes to the hub's HTTP API too, the media relay (§7b): only that prefix. Leave it
     out of `mod_deflate` and `mod_cache` if the site turns them on: it streams, and passes `Range`;
   - `/relay-ws` goes to the relay, and passes `Sec-WebSocket-Protocol` through, which carries the
-    sign-in token;
+    sign-in token, and a call link's call token (§7d);
   - everything else goes to TX.WTF.
 - **`ProxyPass` matches whole path segments.** `ProxyPass /arigl !` doesn't cover `/arigl.wasm`, so
   prefixes like that need `ProxyPassMatch`.
@@ -539,6 +568,9 @@ trusting it.
   (from the hub, not TX.WTF's 404), and `GET /media/fetch/x.y` answers 410.
   `https://HOST/app.policy` has the line `media-relay https://HOST/media/ txwtf.HOST`.
 - TX.WTF's `/user/` refuses a bogus token (401). That's the call the relay's hook makes.
+- Calls (§7d): `https://HOST/calls/config` gives `"enabled": true` and
+  `"relay_url": "wss://HOST/relay-ws"`, and `https://HOST/calls/keys` lists the keys in
+  `<data-dir>/call-keys.json`.
 - The operator's account is admin (§6), and nothing else exists that you didn't create.
 
 ## Running commands against a live hub (planned)
