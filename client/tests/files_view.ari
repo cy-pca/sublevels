@@ -1125,7 +1125,7 @@ tests:
     (assert (= (state-get "files.found_users") "3") (state-get "files.found_users"))
     (sl-files-res-detail (fv-tth 2))
     (assert (= (state-get "files.res.detail.elsewhere") "yan (Plain Hub)"))
-    (assert (= (sl-files-job-one "add" only) "it is only on plain NMDC hubs, which this client can't download from yet"))
+    (assert (= (sl-files-job-one "add" only) "it is only on other hubs, which this client can't download from yet"))
   plain_hubs_alone_when_the_proxy_cant: |
     ; the hub's proxy down: the plain hub (plain_hubs_join_the_results') is searched alone, with a
     ; search id of its own

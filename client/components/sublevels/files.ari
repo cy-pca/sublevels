@@ -326,7 +326,7 @@ functions: |
     (if (or (= op "pause") (= op "resume") (= op "move") (string.starts-with op "prio_"))
       (return (sl-files-job-queue op x)) #f)
     (if (and (= op "add") (= (sl-files-text (get-attr x "who")) "") (!= (sl-files-text (sl-files-of x "elsewhere" "")) ""))
-      (return "it is only on plain NMDC hubs, which this client can't download from yet") #f)
+      (return "it is only on other hubs, which this client can't download from yet") #f)
     (if (= op "add")
       (let ((r (try (sl-files-call "sublevels.files.queue"
                       (list "add" (dict "tth" (get-attr x "tth") "size" (get-attr x "size") "name" (get-attr x "name")
