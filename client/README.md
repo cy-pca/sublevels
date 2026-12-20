@@ -21,6 +21,7 @@ for testing, admin and general chat, signed in with the hub's TX.WTF.
 | `components/sublevels/tables.ari` | the console's tables, over `type: table`; U1 replaces only this file |
 | `components/sublevels/admin.ari` | the admin view: `sl_admin` (a window) and `sl_admin_view` (a group) |
 | `share/sublevels-client/admin.ari` | the admin console as an app |
+| `components/sublevels/hubs.ari` | many hubs at once (docs/CLIENT_MULTIHUB.md §4): the Hubs view (Quick connect, the hubs as a table), the hub counts the tag sends as `H:`, each plain NMDC hub's kind line, and the hub view's actions on a plain hub, as commands for the vanilla adapter (`sublevels.client.cmds`) |
 | `components/sublevels/me.ari` | who this client is in the hub's chat: a guest's name, and renaming |
 | `components/sublevels/files.ari` | Files (CLIENT_FILES FU1): sub-tabs Search, Transfers, Finished and Share over other people's files, downloaded into TX.WTF storage through the hub's DC proxy (`sublevels.files.*`), the finished ones read from TX.WTF |
 | `share/sublevels-client/app.ari` | the sublevels app: the hub view for guests and accounts, nicotina's sign-in, the admin console (a window of its own) for ops and admins |
@@ -165,9 +166,13 @@ none, as a site's is.
 - **Roles.** The admin API's token is an admin's, so the console shows its edits. An op's view (P6
   §6's room-call functions, once sublevels has the authenticate hook, S5) shows the server's
   settings read-only.
-- **One hub per app.** The app holds one hub, under the key `hub`. A unit's args are text
-  substituted at load, so the window can't take a key made at run time. The shell (C2) mounts one
-  view per hub.
+- **Hubs.** The admin console holds one hub, under the key `hub`. The app holds the relay's hub
+  (`sublevels.hubs.main`) and any number of plain NMDC hubs (`sublevels.client.hubs.<h>`,
+  docs/CLIENT_MULTIHUB.md). A unit's args are text substituted at load, so a plain hub's view is
+  one instance of a `repeat: {children: sublevels.client.hubs}` group (libcvc 4.0.12+), whose
+  `{key}` fills the view's root and keys; the Hub tab shows the one picked (`ui.hub`, from the
+  Hubs view's Open). A tab bar over computed `options:` and `values:` marks its selection by the
+  label, not the value (libcvc 4.0.21), so the picking is the Hubs view's, not a tab bar's.
 
 ## Tests
 

@@ -31,8 +31,9 @@ fail() { echo "client: FAIL $*"; fails=$((fails + 1)); }
 # (a key store: messages_view.ari loads Messages' encrypted conversations, whose e2ee-* verbs are
 # optional, and a host without them warns)
 if "$ari" test --net --e2ee-store "$work/e2ee-test" --component-path "$client" "$here/core.ari" \
-     "$here/admin_actions.ari" "$here/files_view.ari" "$here/messages_view.ari" >"$work/test.log" 2>&1; then
-  pass "ari test (core, admin actions, files, messages)"
+     "$here/admin_actions.ari" "$here/files_view.ari" "$here/messages_view.ari" "$here/hubs_view.ari" \
+     >"$work/test.log" 2>&1; then
+  pass "ari test (core, admin actions, files, messages, hubs)"
 else
   fail "ari test"; cat "$work/test.log"
 fi
@@ -106,6 +107,29 @@ for backend in ftxui tvision; do
   if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
   if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: Public hubs"
   else fail "$backend: Public hubs: missing ${missing[*]}"; cat "$out"; fi
+done
+
+# Many hubs at once (docs/CLIENT_MULTIHUB.md §4): the Hubs view with the relay's hub beside the
+# plain ones, and two plain hubs' views with their kind lines. VIEW|ARGS|what it must show|...
+hubs_checks=(
+  "hubs|--view hubs --relay 1|Hubs: 4 (2 normal, 1 registered, 1 op)|Quick connect|[ Connect ]|Example Hub|(this hub's relay)|Gone Example|[ Reconnect ]|disconnected|NMDC: Verlihub 1.7.0.0|registered|nmdcs://ptoka.example.org:411|op|sublevels, over NMDC|https://thistle2.example"
+  "verli|--view hub --hub dchub___verli_example_net_411|Verli Example is an NMDC hub (Verlihub 1.7.0.0) with no TX.WTF site: Messages from accounts, calls and TX.WTF storage are off there.|Hub: Verli Example|Topic: a Verlihub|alice: hello everyone|@mod"
+  "thistle2|--view hub --hub dchub___thistle2_example_411|Thistle Two is a sublevels hub, on NMDC here: room DMs, Files through the hub and Hub admin need its relay, which comes later.|Hub: Thistle Two"
+)
+for backend in ftxui tvision; do
+  for c in "${hubs_checks[@]}"; do
+    IFS='|' read -r name args want <<<"$c"
+    out=$work/hubs-$backend-$name.txt
+    # shellcheck disable=SC2086 # ARGS are words
+    "$ari" snapshot --backend "$backend" --component-path "$client" --frames 8 --width 220 \
+      --height 30 "$here/hubs_view.ari" $args >"$out" 2>&1
+    missing=()
+    IFS='|' read -ra wants <<<"$want"
+    for w in "${wants[@]}"; do grep -qF -- "$w" "$out" || missing+=("$w"); done
+    if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
+    if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: hubs, $name"
+    else fail "$backend: hubs, $name: missing ${missing[*]}"; cat "$out"; fi
+  done
 done
 
 # Files (CLIENT_FILES FU1): each sub-tab in the app's main window under app.ari's own header, at
@@ -271,6 +295,18 @@ if [[ -x "$arigl" && -n "${DISPLAY:-}" ]]; then
       [[ -n "${CLIENT_OUT:-}" ]] && cp "$work/files-$view.png" "$CLIENT_OUT/files-$view-arigl.png"
     else
       fail "arigl snapshot (Files, $view)"; cat "$work/files-arigl-$view.log"
+    fi
+  done
+  # many hubs: the Hubs view, and a plain hub's view with its kind line
+  for view in hubs verli; do
+    args=(--view hubs --relay 1); [[ $view == verli ]] && args=(--view hub --hub dchub___verli_example_net_411)
+    if "$arigl" snapshot --component-path "$client" --frames 12 --png "$work/hubs-$view.png" \
+         "$here/hubs_view.ari" "${args[@]}" >"$work/hubs-arigl-$view.log" 2>&1 \
+       && [[ -s "$work/hubs-$view.png" ]] && ! grep -q "warning" "$work/hubs-arigl-$view.log"; then
+      pass "arigl snapshot (hubs, $view)"
+      [[ -n "${CLIENT_OUT:-}" ]] && cp "$work/hubs-$view.png" "$CLIENT_OUT/hubs-$view-arigl.png"
+    else
+      fail "arigl snapshot (hubs, $view)"; cat "$work/hubs-arigl-$view.log"
     fi
   done
 else
