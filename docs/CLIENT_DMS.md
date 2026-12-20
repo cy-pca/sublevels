@@ -309,8 +309,8 @@ ea3029c, nicotina 36f14df, cy-pca/txwtf 311755c and transfix/libcvc 327c15a.
      (`server/src/sublevels/nmdc/txwtf_dms.py`). TX.WTF 0.7.2 notifies each recipient of a new DM
      (`notify_direct_message`) on `notifications.user.<id>`, which a user, and a guest, may
      subscribe to. Authenticated sockets are limited per user (20), not per address.
-     - **The socket:** each TX.WTF login holds one, `/ws/events?channels=notifications.user.<id>`.
-       It's authenticated with a single-use `POST /ws/ticket` per connect, so the session token is
+     - **The socket:** each TX.WTF login holds one, `/ws/events?channels=notifications.user.<id>`,
+       with `events.user.<id>` too since C4's NMDC PR, for calls (CALLS.md §9). It's authenticated with a single-use `POST /ws/ticket` per connect, so the session token is
        never in a URL. A `direct_message` notification is a look at once.
      - **Before the commit:** TX.WTF sends the notification before it commits the message. So a
        look that finds the conversation hasn't moved yet is made again after 0.5 s and 2 s.

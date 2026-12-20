@@ -140,7 +140,7 @@ Status: DECIDED in outline (2026-12-09). Joe's decisions are in §1 and §8, and
   - group DMs (§4);
   - conference rooms' chat (§7);
   - the general conference's chat.
-- **The NMDC side of calls:** NMDC users can't place or join calls. They can see "in a call" in the user's `$MyINFO` description (Q5).
+- **The NMDC side of calls:** NMDC users can't place or join calls. A TX.WTF login on NMDC is told of a call to them by a bot PM, with where to answer it, and an NMDC guest's calls are declined (§9, C4's 3). In C4 they don't see "in a call" (Q5).
 - **ADC** (M5) has no channels either, so the same bots apply.
 
 ## 7. The general conference and conference rooms (C-D8, C-D9)
@@ -167,7 +167,7 @@ Status: DECIDED in outline (2026-12-09). Joe's decisions are in §1 and §8, and
   - Whether that offer is made at all is an admin setting, `guests.offer_merge_on_signin`, on by default.
   - If the offer is off or declined, the guest stays separate and expires after 30 days idle.
 - **Q4, decided: up to 8 members per call at first.** Larger calls need simulcast or an encrypted-SFU design later.
-- **Q5, still proposed:** NMDC users don't see "in a call", because it's presence the user didn't choose to broadcast to NMDC.
+- **Q5, decided for C4 (2026-12-18): no "in a call" on NMDC.** It's presence the user didn't choose to broadcast to NMDC.
 
 ## 9. Phases
 
@@ -181,8 +181,8 @@ Status: DECIDED in outline (2026-12-09). Joe's decisions are in §1 and §8, and
 
 C1 and C2 can run in parallel once C0 is agreed. C3 and C4 need both.
 
-**C4 status (2026-12-20).** Four PRs, from the C3/C4 design note's §3, in this order; 1 is merged
-(cy-pca/sublevels#236), 2 is in review, 3 and 4 aren't built yet:
+**C4 status (2026-12-20).** Four PRs, from the C3/C4 design note's §3, in this order; 1 and 2 are
+merged (cy-pca/sublevels#236, #243), 3 is in review, 4 isn't built yet:
 
 1. **The relay as the call relay.**
    - bin/sublevels gives arisrvx `--call-keys <data-dir>/call-keys.json --call-issuer
@@ -202,5 +202,21 @@ C1 and C2 can run in parallel once C0 is agreed. C3 and C4 need both.
      note's option (a)). A plain relay guest still reads none.
    - Message takes `guest-in` too.
    - The client's libcvc is 4.0.21 for the call components.
-3. NMDC: a bot PM for a TX.WTF login's call, and the hub declining for an NMDC guest at once.
+3. **NMDC** (`server/src/sublevels/nmdc/txwtf_dms.py`). NMDC has no media, so no call is taken
+   there.
+   - Each login's event socket (DM3b) holds `events.user.<id>` beside `notifications.user.<id>`:
+     TX.WTF rings each member of a call on their own `events.user.<id>`.
+   - A TX.WTF login's `call.ringing` is a bot PM: "<name> is calling you (video). Answer in the
+     sublevels app or on HOST: https://HOST/app/messages/<conversation>". It never declines,
+     since the account may answer on another device. `call.answered_elsewhere` for a decline on
+     another device, or `call.ended`, then says "The call from <name> ended." when no device
+     answered, and nothing when one did.
+   - An NMDC guest's TX.WTF guest is that NMDC session's alone, so no app can answer for it. The
+     hub declines its call at once (`POST /calls/{id}/decline` with the guest's session), so the
+     caller isn't left ringing, and PMs "<name> tried to call you. Calls need the app; sign in
+     there to take them."
+   - The caller is named as a DM's sender is: their nick on the hub, else their username (the
+     call's brief has it from TX.WTF 0.7.5, and 0.7.4's conversation participants otherwise),
+     else the brief's display name, else "Someone". A `$To:` to that name reaches them.
+   - A ring that came while the socket was down isn't seen.
 4. The app pauses the conference's audio during a call.
