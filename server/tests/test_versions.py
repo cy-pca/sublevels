@@ -25,3 +25,10 @@ def test_the_package_wheel_and_recipe_agree():
                    r'^\s*upstream_version:\s*"([^"]+)"')
     assert __version__ == wheel == recipe, (
         f"sublevels/__init__.py {__version__}, pyproject.toml {wheel}, recipe {recipe}")
+
+
+def test_the_client_tags_itself_with_the_same():
+    """The vanilla adapter's $MyINFO tag (V:) names the release too (spec/nmdc/P13 §3)."""
+    client = field(os.path.join(ROOT, "client", "components", "sublevels", "nmdc.ari"),
+                   r'^\s*\(defun sl-nmdc-version \(\) "([^"]+)"\)')
+    assert client == __version__, f"nmdc.ari {client}, sublevels/__init__.py {__version__}"
