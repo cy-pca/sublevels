@@ -9,7 +9,9 @@ the hub sets the embedded TX.WTF's calls to its relay and keeps its call keys in
   WebSocket upgrade, one for another audience is refused, a rotated key reaches the relay with no
   restart, --no-guests turns calls.allow_anonymous off, and --no-calls clears calls.relay_url;
 - the NMDC side (§9, C4's 3): a real call rings an NMDC login, told by the bot, and an NMDC
-  guest, declined for at once.
+  guest, declined for at once;
+- an app user's country reaching TX.WTF's call rules through the proxy, by the hub's own
+  --geoip-db (C4's 4).
 
 CI runs the TX.WTF ones in the step that installs TX.WTF, with SUBLEVELS_REQUIRE_TXWTF set."""
 
@@ -692,3 +694,40 @@ def test_a_call_rings_an_nmdc_login_as_a_bot_pm_and_an_nmdc_guests_is_declined(d
 
     asyncio.run(go())
     assert password not in hub.text()
+
+
+def test_an_app_users_country_reaches_txwtfs_call_rules_through_the_proxy(deployed, tmp_path):
+    """C-D7's country rules for a caller who reaches the hub's TX.WTF as an app user does: through
+    Apache, which appends the client's address to X-Forwarded-For (SERVER_SETUP §8), from
+    loopback, which TX.WTF trusts. TX.WTF places the address by the hub's own --geoip-db, which
+    the hub hands it (txwtf_service.geo_env): without it, every caller would be ZZ."""
+    import httpx
+
+    sys.path.insert(0, HERE)
+    import mmdb_writer
+
+    db = tmp_path / "city.mmdb"
+    mmdb_writer.write(str(db), {"81.2.69.0/24": mmdb_writer.city("GB", "London"),
+                                "2.16.0.0/16": mmdb_writer.city("DE", "Berlin")})
+    hub = deployed("--geoip-db", str(db))
+    hub.wait_for("calls: on, at ws://127.0.0.1:")
+    assert f"TX.WTF: its GeoIP database is the hub's, {db}" in hub.text()
+    password = f"Aa1#{secrets.token_urlsafe(9)}"  # this run's only
+    grace, grace_token = account(hub.base, "grace", password)
+    _, ada_token = account(hub.base, "ada", password)
+    # grace takes no calls from Germany
+    r = httpx.put(f"{hub.base}/calls/policy", json={"countries_mode": "deny", "countries": ["DE"]},
+                  headers={"Authorization": f"Bearer {grace_token}"}, timeout=30)
+    assert r.status_code == 200, r.text
+    auth = {"Authorization": f"Bearer {ada_token}"}
+    conv = httpx.post(f"{hub.base}/social/dm/conversations", params={"other_user_id": grace},
+                      headers=auth, timeout=30).json()["id"]
+
+    def call(addr):
+        return httpx.post(f"{hub.base}/calls", json={"conversation_id": conv},
+                          headers={**auth, "X-Forwarded-For": addr}, timeout=30)
+
+    r = call("2.16.4.4")  # ada in Berlin, as Apache forwards her
+    assert r.status_code == 403, r.text  # refused, and never told why
+    r = call("81.2.69.7")  # ... and in London: it rings
+    assert r.status_code == 200, r.text

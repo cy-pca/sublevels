@@ -308,6 +308,11 @@ Follow [DEPLOY.md](DEPLOY.md) §2, §3 and §5: `sublevels unit` writes the temp
   - `SUBLEVELS_HUB_NAME`, `SUBLEVELS_HUB_DESCRIPTION`;
   - `SUBLEVELS_HUB_OWNER` (a contact address: it's the list entry's Email);
   - `SUBLEVELS_HUB_COUNTRY` (when there's no GeoIP database);
+- the GeoIP database, `--geoip-db FILE` (`SUBLEVELS_GEOIP_DB`): a GeoLite2 City file from your
+  own MaxMind account (ROADMAP D11). The embedded TX.WTF uses the same file
+  (`GEOIP_DATABASE_PATH`, unless that's set) for its users' country rules on calls. It places
+  an app user by the address Apache adds to `X-Forwarded-For` (§8). Without a database, TX.WTF
+  takes every caller's country for unknown (`ZZ`);
 - the addresses: `SUBLEVELS_PUBLIC_ADDRESS=HOST:411`, `SUBLEVELS_NMDCS_ADDRESS=nmdcs://HOST:411`;
 - the hub's texts: `SUBLEVELS_MOTD_FILE`, `SUBLEVELS_RULES_FILE`;
 - passwords (P2 §4): a TX.WTF account's password is taken over TLS only, always; on plain NMDC

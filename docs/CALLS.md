@@ -150,6 +150,18 @@ Status: DECIDED in outline (2026-12-09). Joe's decisions are in §1 and §8, and
   - **Joining** mounts the conference components on the client's relay link (§5.2).
   - **Its chat** is the hub's main chat, already bridged to NMDC.
   - **Encryption:** relay-routed like main chat, not end-to-end encrypted (Q1).
+  - **During a private call:** when the app mounts the room's conference (C5), a live call pauses
+    the conference's playback and mic and restores them when it ends, and the call window says
+    "Room audio is paused". Every relay link's voices mix to one output (libcvc ARIADNE.md
+    §9.8.11), so without the pause the room would play over the call. C4 left it to C5, since
+    the app mounts no conference yet. For it, C5 must expose to the app that mounts it:
+    - **mic mute:** a way to mute the conference's mic and unmute it again, and to read whether
+      the user had muted it, so the end of a call doesn't unmute a mic the user muted;
+    - **room playback:** a way to silence every member's voice in the room and restore them, the
+      same way;
+    - **a line on the call window:** libcvc 4.0.21's `call_window` has no line an app can set (its
+      status line is `call-step`'s own). That's a small libcvc ask for when C5 starts, like
+      `call_incoming`'s `ID.warn`.
 - **Conference rooms and holons (later):**
   - any number of rooms on a relay (RM1), each with a name, a topic, owners and ops (IRC-style +o), bans, invite-only, and an optional key;
   - presence and a preview before joining;
@@ -176,13 +188,13 @@ Status: DECIDED in outline (2026-12-09). Joe's decisions are in §1 and §8, and
 3. **C2, libcvc:** call rooms and token admission; conference media per relay connection (#1655 and the media half); encrypted media frames; the call components.
 4. **C3, nicotina:** Call in DMs and group DMs; the incoming-call dialog and call window; anonymous browsing; call settings and blocks.
 5. **C4, sublevels:** the hub's relay as the call relay; NMDC PMs bridged to TX.WTF DMs; hub guests as TX.WTF guests; Call in the user list; chatroom bots for group DMs.
-6. **C5, the general conference:** the preview and joining from the app and nicotina (cyprty's components mounted, IDENTITY I4).
+6. **C5, the general conference:** the preview and joining from the app and nicotina (cyprty's components mounted, IDENTITY I4). A live call pauses the conference's playback and mic, restores them when it ends, and the call window says "Room audio is paused" (§7, "During a private call").
 7. **C6, conference rooms and holons:** RM1 rooms, IRC-style administration, chatroom bots, the scene viewer.
 
 C1 and C2 can run in parallel once C0 is agreed. C3 and C4 need both.
 
-**C4 status (2026-12-20).** Four PRs, from the C3/C4 design note's §3, in this order; 1 and 2 are
-merged (cy-pca/sublevels#236, #243), 3 is in review, 4 isn't built yet:
+**C4 status (2026-12-20).** Four PRs, from the C3/C4 design note's §3, in this order; 1 to 3 are
+merged (cy-pca/sublevels#236, #243, #244), 4 is in review:
 
 1. **The relay as the call relay.**
    - bin/sublevels gives arisrvx `--call-keys <data-dir>/call-keys.json --call-issuer
@@ -219,4 +231,20 @@ merged (cy-pca/sublevels#236, #243), 3 is in review, 4 isn't built yet:
      call's brief has it from TX.WTF 0.7.5, and 0.7.4's conversation participants otherwise),
      else the brief's display name, else "Someone". A `$To:` to that name reaches them.
    - A ring that came while the socket was down isn't seen.
-4. The app pauses the conference's audio during a call.
+4. **The caller's country for C-D7's rules** (`server/src/sublevels/txwtf_service.py`).
+   - TX.WTF's users may refuse calls by the caller's country (`/calls/policy`'s
+     `countries_mode` and `countries`). TX.WTF places a caller with its own GeoIP reader, which
+     reads `GEOIP_DATABASE_PATH`, else a few fixed paths. The hub never gave it its own
+     `--geoip-db`, so every caller was `ZZ`, unknown, to those rules.
+   - The hub now sets `GEOIP_DATABASE_PATH` for an embedded TX.WTF from `--geoip-db`
+     (`SUBLEVELS_GEOIP_DB`), unless it's set already.
+   - The address it places:
+     - **An app user** reaches TX.WTF through Apache (SERVER_SETUP §8), which appends the
+       client's address to `X-Forwarded-For`. TX.WTF takes the right-most address that isn't a
+       trusted proxy, and trusts loopback and private addresses.
+     - **An NMDC login or guest** is the hub's to forward. Every TX.WTF request the hub makes
+       for one carries its own address in `X-Forwarded-For`: its login, its re-checks, its
+       DMs, its event socket, a guest's sign-in and a declined call. NMDC users never place
+       calls, so calls' country rules never see them as callers.
+   - The conference's pause during a call moved to C5 (§7, "During a private call"): the app
+     mounts no conference yet.
