@@ -32,7 +32,7 @@ fail() { echo "client: FAIL $*"; fails=$((fails + 1)); }
 # optional, and a host without them warns)
 if "$ari" test --net --e2ee-store "$work/e2ee-test" --component-path "$client" "$here/core.ari" \
      "$here/admin_actions.ari" "$here/files_view.ari" "$here/messages_view.ari" "$here/hubs_view.ari" \
-     "$here/app_hello_counts.ari" >"$work/test.log" 2>&1; then
+     "$here/app_hello_counts.ari" "$here/me_signin.ari" >"$work/test.log" 2>&1; then
   pass "ari test (core, admin actions, files, messages, hubs, the hello's hub counts)"
 else
   fail "ari test"; cat "$work/test.log"
@@ -158,6 +158,23 @@ for backend in ftxui tvision; do
     if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
     if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: hubs, $name"
     else fail "$backend: hubs, $name: missing ${missing[*]}"; cat "$out"; fi
+  done
+done
+# A name the hub refuses for want of a sign-in (me.ari's sl_me_name_line), at 80x24: the hub's words
+# with Sign in under them; no Sign in for any other refusal, nor in the shell (nicotina's app signs
+# in there).
+signin_why="The nick HubAdmin belongs to a registered account. Choose another nick, or sign in on the sublevels app."
+for backend in ftxui tvision; do
+  for c in "offer|--signin 1|1" "other||0" "shell|--signin 1 --shell 1|0"; do
+    IFS='|' read -r name args want <<<"$c"
+    out=$work/signin-$backend-$name.txt
+    # shellcheck disable=SC2086 # ARGS are words
+    "$ari" snapshot --net --backend "$backend" --component-path "$client" --frames 4 --width 80 \
+      --height 24 "$here/me_signin.ari" --error "$signin_why" $args >"$out" 2>&1
+    if grep -qF "The nick HubAdmin belongs to a registered account" "$out" \
+       && [[ $(grep -cF "[ Sign in ]" "$out") == "$want" ]] && ! grep -q "warning" "$out"; then
+      pass "$backend: a refused name, $name"
+    else fail "$backend: a refused name, $name"; cat "$out"; fi
   done
 done
 

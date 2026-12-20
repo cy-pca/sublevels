@@ -314,7 +314,7 @@ windows:
           - button: Hub admin
             visible_when: (= (state-get "me.admin") "1")
             on: (sl-app-admin-open)
-      - { text: "", bind: me.name_error, visible_when: (!= (state-get "me.name_error") "") }
+      - include: sl_me_name_line     # why a name was refused, with Sign in when that would give it
       - { text: "", bind: me.link_error, visible_when: (!= (state-get "me.link_error") "") }
       - { text: "Your roles on the hub", bind: me.roles, visible_when: (!= (state-get "me.roles") "") }
       - include: sl_files_summary    # "Files: 2 downloading, 38 % · 1 finished", outside the tabs

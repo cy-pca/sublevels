@@ -6,7 +6,12 @@
 #
 #   (sl-me-name)          ask the relay for this client's name and claim it at the hub: me.name;
 #                         with the settings the hub keeps for this client id (a nick it chose)
-#   (sl-me-rename NAME)   take NAME: me.name, or why not in me.name_error
+#   (sl-me-rename NAME)   take NAME: me.name, or why not in me.name_error, with me.name_signin
+#                         "1" when the hub says signing in would let this client have it
+#   (sl-me-asks-signin TEXT)  whether the hub's refusal of a name asks for a sign-in: the name is
+#                         a hub account's ("registered: sign in to use it") or a TX.WTF account's
+#                         (reserved.py's "belongs to a registered account"), or the hub is for
+#                         registered users only ("sign in to chat")
 #   (sl-me-hello)         say this is the sublevels app, for its label in NMDC (D18), that it
 #                         reads room DMs once Messages has joined the room (DM2), and its hub
 #                         counts for its tag's H: (docs/CLIENT_MULTIHUB.md §8)
@@ -30,6 +35,10 @@
 #                         connection has no link without it)
 #   (sl-me-text V)        V as text ("" for nil; bytes, an HTTP reply's body, decoded)
 #
+# Units:
+#   sl_me_name_line       why the hub refused a name, and Sign in (the app's sign-in window,
+#                         ui.signin_open) when signing in would give it (Joe, 2026-12-20)
+#
 # Two interims, until libcvc can (1) re-authenticate a joined relay connection once a credential
 # holds a token, and (2) keep a document's settings across runs: the link, and the guest settings
 # the hub keeps per client id (sublevels.guest_settings).
@@ -48,6 +57,13 @@ functions: |
   (defun sl-me-key ()
     (if (= (sl-me-text (state-get "me.link_secret")) "") #f
       (dict "__link" (state-get "me.link_secret"))))
+  ; The hub's words for a name it refuses say when signing in would give it (hub.py's native_name,
+  ; reserved.py's refusal), so the app offers Sign in beside them.
+  (defun sl-me-asks-signin (text) (string.contains (string.lower (sl-me-text text)) "sign in"))
+  (defun sl-me-refused (text)
+    (state-set "me.name_error" text)
+    (state-set "me.name_signin" (if (sl-me-asks-signin text) "1" ""))
+    #f)
   ; The name this client chats as: the relay's for it (guest-<hex>, or its last), held at the hub.
   (defun sl-me-name ()
     (set me (try (room-call "server.whoami") (catch (e) #f)))
@@ -57,7 +73,7 @@ functions: |
     (set r (try (if (sl-me-key) (room-call "sublevels.nick" want (sl-me-key)) (room-call "sublevels.nick" want))
              (catch (e) #f)))
     (if (and r (get-attr r "ok")) (state-set "me.name" (get-attr r "name"))
-      (state-set "me.name_error" (if r (sl-me-text (get-attr r "error")) "the hub did not answer")))
+      (sl-me-refused (if r (sl-me-text (get-attr r "error")) "the hub did not answer")))
     ; What the hub kept for this client id: its chosen nick, when the relay no longer has it.
     (set kept (try (room-call "sublevels.guest_settings" (state-get "me.client_id")) (catch (e) #f)))
     (set nick (if (and kept (get-attr kept "ok"))
@@ -130,6 +146,10 @@ functions: |
     (set kind (sl-me-text (state-get "sessions.site.event.kind")))
     (if (= kind "switched") (sl-me-unlink) #f)
     (if (or (= kind "signed_in") (= kind "switched") (= kind "guest_in")) (state-set "me.want_link" "1") #f)
+    ; an account signed in: a name refused for want of a sign-in is moot, since the link gives the
+    ; account's own
+    (if (and (or (= kind "signed_in") (= kind "switched")) (= (sl-me-text (state-get "me.name_signin")) "1"))
+      (begin (state-set "me.name_error" "") (state-set "me.name_signin" "")) #f)
     (if (or (= kind "signed_out") (= kind "expired"))
       (begin (state-set "me.want_link" "") (sl-me-unlink) (state-set "me.name" "")) #f)
     (if (= kind "restored")
@@ -160,19 +180,18 @@ functions: |
   ; which refuses a name another active client has). A refusal there takes the old name back.
   (defun sl-me-rename (name)
     (state-set "me.name_error" "")
+    (state-set "me.name_signin" "")
     (if (= name "") (return #f))
     (set old (sl-me-text (state-get "me.name")))
     (set r (try (room-call "sublevels.nick" name)
              (catch (e) (dict "ok" #f "error" (sl-me-text (get-attr e "message"))))))
-    (if (not (get-attr r "ok"))
-      (begin (state-set "me.name_error" (sl-me-text (get-attr r "error"))) (return #f)))
+    (if (not (get-attr r "ok")) (return (sl-me-refused (sl-me-text (get-attr r "error")))))
     (set why (try (begin (room-call "server.set" (dict "username" (get-attr r "name"))) "")
                (catch (e) (sl-me-text (get-attr e "message")))))
     (if (!= why "")
       (begin
         (if (!= old "") (try (room-call "sublevels.nick" old) (catch (e) #f)) #f)
-        (state-set "me.name_error" (str-concat name ": " why))
-        (return #f)))
+        (return (sl-me-refused (str-concat name ": " why)))))
     (state-set "me.name" (get-attr r "name"))
     (state-set "edit.name" "")
     (sl-me-hello)
@@ -182,3 +201,18 @@ functions: |
            (catch (e) #f))
       #f)
     #t)
+
+units:
+  # Why the hub refused a name, and Sign in when signing in would give it: the header's own Sign in
+  # window (app.ari's ui.signin_open, nicotina's sign-in). Not in the shell, where nicotina's app
+  # signs in, as the header's button isn't.
+  sl_me_name_line:
+    type: group
+    id: me_name_line
+    visible_when: (!= (state-get "me.name_error") "")
+    children:
+      - { text: "", bind: me.name_error }
+      - button: Sign in
+        tooltip: Sign in to TX.WTF; an account chats under its own name
+        visible_when: (and (= (state-get "me.name_signin") "1") (!= (state-get "cfg.shell") "1") (!= (state-get "sessions.site.state") "in"))
+        on: (state-set "ui.signin_open" "1")
