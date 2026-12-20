@@ -79,17 +79,14 @@ windows:
   - window: sublevels
     id: main
     children:
-      - type: tabs
-        id: views
-        bind: ui.view
+      - include: sl_nav_bar
+      - type: group
+        visible_when: (= (state-get "ui.view") "Hub")
         children:
-          - type: group
-            tab: Hub
-            children:
-              - include: sl_hub_view
-                args: { hub: "main", id: hub, root: sublevels.hubs.main }
-          - type: group
-            tab: Messages
-            children:
-              - include: sl_messages_view
-                args: { id: messages, session: sessions.site }
+          - include: sl_hub_view
+            args: { hub: "main", id: hub, root: sublevels.hubs.main }
+      - type: group
+        visible_when: (= (state-get "ui.view") "Messages")
+        children:
+          - include: sl_messages_view
+            args: { id: messages, session: sessions.site }

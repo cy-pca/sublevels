@@ -199,6 +199,16 @@ Actions: `add_root`, `remove_root r`, `rename_root r name`, `refresh`.
 Actions: `fetch_lists`, `connect_listed i`, `favorite_listed i`, `favorite_save i`,
 `favorite_remove i`.
 
+### The app's views (as built: `nav.ari`, `app.ari`)
+
+| Path | Holds |
+|---|---|
+| `ui.view` | the view shown: `Hub`, `Hubs`, `Public hubs`, `Files` or `Messages`. The view bar, the Views menu and the start-view rule set it |
+| `ui.hub` | the hub the Hub view shows: `""` for the relay's, else a plain hub's key |
+| `view.<hub>.tab` | a hub view's own: `Chat` (also when unset), `Users`, `Message of the day` or `Rules` |
+| `ui.icons` | `"1"` where the window draws emoji and isn't a terminal: the bars and some actions are emoji with their words as tooltips. Elsewhere they are words |
+| `ui.admin_want` | the bar's Hub admin, for the app to open its console (an op's or an admin's only) |
+
 The lists come from a sublevels hub (`GET /hublists`, `/hublists/<name>.json`: by name, never a
 URL), the page's own in a browser and a setting natively (thistledown by default), until the DSL
 reads `hublist.xml.bz2` itself (libcvc X3, X4).

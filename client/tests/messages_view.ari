@@ -124,20 +124,17 @@ windows:
         visible_when: (= (state-get "args.news") "1")
       - text: "Messages menu"
         bind: '(if (or (is-null (state-get "dms.count")) (= (state-get "dms.count") "")) "Messages" (string.join (list "Messages (" (state-get "dms.count") ")") ""))'
-      - type: tabs
-        id: views
-        bind: ui.view
+      - include: sl_nav_bar
+      - type: group
+        visible_when: (= (state-get "ui.view") "Hub")
         children:
-          - type: group
-            tab: Hub
-            children:
-              - include: sl_hub_view
-                args: { hub: "main", id: hub, root: sublevels.hubs.main }
-          - type: group
-            tab: Messages
-            children:
-              - include: sl_messages_view
-                args: { id: messages, session: sessions.site }
+          - include: sl_hub_view
+            args: { hub: "main", id: hub, root: sublevels.hubs.main }
+      - type: group
+        visible_when: (= (state-get "ui.view") "Messages")
+        children:
+          - include: sl_messages_view
+            args: { id: messages, session: sessions.site }
 tests:
   a_rows_account_beside_the_rows_or_in_an_older_hubs_row: |
     ; the hub's users.rows_accounts.<i>, read by signed-in connections only; an older hub's row

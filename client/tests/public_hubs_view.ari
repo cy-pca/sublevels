@@ -11,7 +11,7 @@
 #   --empty 1     a hub with no public lists
 meta: { name: sublevels public hubs view test, min_libcvc: 4.0.14 }
 requires: [json-parse, state-set-tree, room-call]
-import: [cvc://components/sublevels/hublists.ari]
+import: [cvc://components/sublevels/hublists.ari, cvc://components/sublevels/nav.ari]
 args:
   ready: { type: string, default: "", help: "1: the vanilla adapter's pump running" }
   nohub: { type: string, default: "", help: "1: on no sublevels hub (the public lists)" }
@@ -60,6 +60,7 @@ functions: |
 init: |
   (sl-hubs-init)
   (sl-lists-init)
+  (sl-nav-init)   ; emoji actions where the window draws them (arigl), as the app has
   (if (!= (state-get "args.nohub") "1") (state-set "relay.status" "joined") #f)
   (state-set "sublevels.hubs.main.name" "Example Hub")
   (if (= (state-get "args.ready") "1") (state-set "sublevels.client.nmdc_ready" "1") #f)

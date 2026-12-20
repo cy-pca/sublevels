@@ -568,7 +568,11 @@ units:
         layout: { kind: horizontal }
         children:
           - { input_text: "Quick connect (dchub://, nmdcs://, or host:port)", bind: view.hubs.address, autofocus: true }
+          - button: "🔌 Connect"
+            visible_when: (= (state-get "ui.icons") "1")
+            on: (sl-hubs-connect (state-get "view.hubs.address"))
           - button: Connect
+            visible_when: (!= (state-get "ui.icons") "1")
             on: (sl-hubs-connect (state-get "view.hubs.address"))
       # until this client can reach a plain NMDC hub: why, at the button (hubs.ari's interim)
       - text: ""
@@ -624,8 +628,12 @@ units:
               - button: Reconnect
                 visible_when: (and (= (state-get "view.hubs.d.plain") "1") (= (state-get "view.hubs.d.state") "disconnected"))
                 on: (sl-hubs-cmd "reconnect" (state-get "view.hubs.d.id") "" "")
+              - button: "⭐"
+                tooltip: Add to favorites
+                visible_when: (and (= (state-get "view.hubs.d.plain") "1") (= (state-get "ui.icons") "1"))
+                on: (sl-fav-add-hub (state-get "view.hubs.d.id"))
               - button: Add to favorites
-                visible_when: (= (state-get "view.hubs.d.plain") "1")
+                visible_when: (and (= (state-get "view.hubs.d.plain") "1") (!= (state-get "ui.icons") "1"))
                 on: (sl-fav-add-hub (state-get "view.hubs.d.id"))
       - include: sl_hubs_favorites
         args: { id: "{id}_fav" }

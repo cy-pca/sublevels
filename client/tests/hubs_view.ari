@@ -24,6 +24,7 @@ data:
   prompts: { uri: fixtures/hub_prompts.json, as: text }
 init: |
   (sl-hubs-init)
+  (sl-nav-init)   ; emoji buttons where the window draws them (arigl), as the app has
 on_tick: |
   (if (and (is-null (state-get "test.loaded")) (= (data-status "hubs") "ready") (= (data-status "main") "ready")
            (= (data-status "prompts") "ready"))

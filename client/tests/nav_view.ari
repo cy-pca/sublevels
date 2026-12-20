@@ -1,0 +1,60 @@
+# The view switcher (components/sublevels/nav.ari): the app's bar and a hub view's own, each a
+# button a view with the one shown pressed in. For `ari snapshot` in FTXUI and tvision, where they
+# are words, and arigl, where they are emoji (client/tests/run.sh):
+#   --view V       the view shown (Hub, Hubs, Public hubs, Files, Messages)
+#   --waiting N    hubs waiting for the user (Hubs' count); --unread N  unread conversations
+#   --admin 1      an op or an admin (Hub admin offered); --hubtab T  the hub view's tab
+# and `ari test` for what each button does.
+meta: { name: sublevels nav test, min_libcvc: 4.0.12 }
+import: [cvc://components/sublevels/nav.ari]
+args:
+  view: { type: string, default: Hub, help: "the view shown" }
+  waiting: { type: string, default: "", help: "the hubs waiting for the user (view.hubs.waiting)" }
+  unread: { type: string, default: "", help: "the unread conversations (dms.count)" }
+  admin: { type: string, default: "", help: "1: an op or an admin" }
+  hubtab: { type: string, default: "", help: "the hub view's tab (Chat when unset)" }
+init: |
+  (sl-nav-init)
+  (state-set "ui.view" (state-get "args.view"))
+  (state-set "view.hubs.waiting" (if (= (state-get "args.waiting") "") "0" (state-get "args.waiting")))
+  (state-set "dms.count" (state-get "args.unread"))
+  (state-set "me.admin" (state-get "args.admin"))
+  (if (!= (state-get "args.hubtab") "") (state-set "view.main.tab" (state-get "args.hubtab")) #f)
+windows:
+  - window: sublevels
+    id: main
+    size: [900, 300]
+    children:
+      - include: sl_nav_bar
+      - { text: "Showing", bind: ui.view }
+      - include: sl_nav_hub_tabs
+        args: { hub: main }
+      - text: "Hub tab"
+        bind: '(if (or (is-null (state-get "view.main.tab")) (= (state-get "view.main.tab") "")) "Chat" (state-get "view.main.tab"))'
+tests:
+  each_button_shows_its_view: |
+    (for v (sl-nav-views)
+      (sl-nav-go v)
+      (assert (= (state-get "ui.view") v) v)
+      ; one view shown: of the bar's views, only V's selected: holds
+      (assert (= (length (collections.filter (sl-nav-views) (lambda (w) (= (state-get "ui.view") w)))) 1) v))
+    (assert (= (sl-nav-views) (list "Hub" "Hubs" "Public hubs" "Files" "Messages")))
+  files_looks_again_as_it_is_shown: |
+    (state-set "files.next_load" "123")
+    (sl-nav-go "Files")
+    (assert (= (state-get "files.next_load") "0"))
+    (state-set "files.next_load" "123")
+    (sl-nav-go "Hub")
+    (assert (= (state-get "files.next_load") "123") "only Files")
+  hub_admin_asks_the_app: |
+    ; the console is a window of the app's own, which the app opens (app.ari's on_tick takes
+    ; ui.admin_want); the view shown stays
+    (state-set "ui.view" "Hubs")
+    (state-set "ui.admin_want" "")
+    (sl-nav-go "Hub admin")
+    (assert (= (list (state-get "ui.view") (state-get "ui.admin_want")) (list "Hubs" "1")))
+  icons_only_where_emoji_draw: |
+    ; emoji where the window draws them, never in a terminal (as nicotina's session.caps.icons)
+    (sl-nav-init)
+    (assert (= (state-get "ui.icons") (if (and (has? "text.emoji") (not (has? "term"))) "1" "")))
+    (if (has? "term") (assert (= (state-get "ui.icons") "") "a terminal gets words") #f)

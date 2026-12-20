@@ -4,9 +4,9 @@
 # the one shown drawn pressed in (selected:), the others raised.
 #
 # Where a window draws emoji (ui.icons: the host has text.emoji and isn't a terminal, as nicotina's
-# session.caps.icons) each button is an emoji the emoji font has and the UI font doesn't, so none
-# comes out as a plain glyph, with its word as a tooltip. Elsewhere it is the word. The meaning never
-# lives in a tooltip alone: a terminal or a keyboard shows none.
+# session.caps.icons) each button is an emoji, with its word as a tooltip: one the emoji font has
+# and the UI font doesn't, so none comes out as a plain glyph, and that stands out on the button
+# (🌍, not 🌐's blue on blue). In a terminal, which shows no tooltips, each button is its word.
 #
 # ui.view is the one state: this bar, the Views menu, the header's button and the start-view rule
 # (hubs.ari's sl-hubs-start-view) all set it, and the app's views are groups shown by it.
@@ -58,7 +58,7 @@ units:
             bind: view.hubs.waiting
             color: [0.95, 0.75, 0.3]
             visible_when: (not (or (is-null (state-get "view.hubs.waiting")) (= (state-get "view.hubs.waiting") "0")))
-          - button: "🌐"
+          - button: "🌍"
             tooltip: Public hubs
             selected: (= (state-get "ui.view") "Public hubs")
             on: (sl-nav-go "Public hubs")

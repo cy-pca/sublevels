@@ -32,8 +32,8 @@ fail() { echo "client: FAIL $*"; fails=$((fails + 1)); }
 # optional, and a host without them warns)
 if "$ari" test --net --e2ee-store "$work/e2ee-test" --component-path "$client" "$here/core.ari" \
      "$here/admin_actions.ari" "$here/files_view.ari" "$here/messages_view.ari" "$here/hubs_view.ari" \
-     "$here/public_hubs_view.ari" >"$work/test.log" 2>&1; then
-  pass "ari test (core, admin actions, files, messages, hubs, public hubs and favorites)"
+     "$here/public_hubs_view.ari" "$here/nav_view.ari" >"$work/test.log" 2>&1; then
+  pass "ari test (core, admin actions, files, messages, hubs, public hubs and favorites, the view bar)"
 else
   fail "ari test"; cat "$work/test.log"
 fi
@@ -209,6 +209,48 @@ for backend in ftxui tvision; do
   done
 done
 
+# The view bar (components/sublevels/nav.ari): a button a view, the one shown pressed in ("[>Hubs<]"
+# in both terminal backends) and the rest raised, at 80x24: each view shown in turn has exactly one
+# pressed, its own; the counts beside their buttons; a hub view's own buttons. In a terminal they are
+# words (the emoji are arigl's, below).
+for backend in ftxui tvision; do
+  for view in Hub Hubs "Public hubs" Files Messages; do
+    out=$work/nav-$backend-${view// /_}.txt
+    "$ari" snapshot --backend "$backend" --component-path "$client" --frames 6 --width 80 --height 24 \
+      "$here/nav_view.ari" --view "$view" >"$out" 2>&1
+    bar=$(grep -F "[ Files ]" "$out" || grep -F "[>Files<]" "$out" || true)
+    pressed=$(grep -o '\[>[^<]*<\]' <<<"$bar" | tr '\n' '|')
+    if [[ "$pressed" == "[>$view<]|" && "$bar" == *"Hub"*"Hubs"*"Public hubs"*"Files"*"Messages"* ]] \
+       && ! grep -q "warning" "$out"; then
+      pass "$backend: the view bar, $view pressed and only it"
+    else fail "$backend: the view bar, $view: pressed ${pressed:-none}"; cat "$out"; fi
+  done
+done
+nav_checks=(
+  "the counts|--view Hubs --waiting 2 --unread 3|[ Hub ][>Hubs<](2 waiting)[ Public hubs ][ Files ][ Messages ](3)|![ Hub admin ]"
+  "an op or an admin|--view Files --admin 1|[ Hub ][ Hubs ][ Public hubs ][>Files<][ Messages ][ Hub admin ]"
+  "a hub view's own, Chat when unset|--view Hub|[>Chat<][ Users ][ Message of the day ][ Rules ]|Hub tab: Chat"
+  "a hub view's own, Rules|--view Hub --hubtab Rules|[ Chat ][ Users ][ Message of the day ][>Rules<]"
+)
+for backend in ftxui tvision; do
+  for c in "${nav_checks[@]}"; do
+    IFS='|' read -r what args want <<<"$c"
+    out=$work/nav-$backend-$(printf '%s' "$what" | tr -c 'A-Za-z0-9' _).txt
+    # shellcheck disable=SC2086 # ARGS are words
+    "$ari" snapshot --backend "$backend" --component-path "$client" --frames 6 --width 80 --height 24 \
+      "$here/nav_view.ari" $args >"$out" 2>&1
+    missing=()
+    IFS='|' read -ra wants <<<"$want"
+    for w in "${wants[@]}"; do
+      if [[ "$w" == !* ]]; then grep -qF -- "${w#!}" "$out" && missing+=("(not) ${w#!}")
+      else grep -qF -- "$w" "$out" || missing+=("$w"); fi
+    done
+    if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
+    if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: the view bar, $what"
+    else fail "$backend: the view bar, $what: missing ${missing[*]}"; cat "$out"; fi
+  done
+done
+
 # Files (CLIENT_FILES FU1): each sub-tab in the app's main window under app.ari's own header, at
 # 80x24 (the 900x620 window, as the app opens it) and 140x44 (the window as wide as the terminal,
 # --wide 1), in both terminal backends, over 120 results with real-length names, 39 downloads and
@@ -381,6 +423,24 @@ if [[ -x "$arigl" && -n "${DISPLAY:-}" ]]; then
     pass "arigl snapshot (Public hubs, no list: no warning)"
   else
     fail "arigl snapshot (Public hubs, no list: no warning)"; cat "$work/public-empty-arigl.log"
+  fi
+  # the view bar as emoji, the one shown pressed in, with the counts; and Public hubs' actions
+  # (📋 Copy address, ⭐ Add to favorites, 🔌 Connect)
+  if "$arigl" snapshot --component-path "$client" --frames 12 --png "$work/nav.png" \
+       "$here/nav_view.ari" --view Hubs --waiting 2 --unread 3 --admin 1 >"$work/nav-arigl.log" 2>&1 \
+     && [[ -s "$work/nav.png" ]] && ! grep -q "warning" "$work/nav-arigl.log"; then
+    pass "arigl snapshot (the view bar, emoji)"
+    [[ -n "${CLIENT_OUT:-}" ]] && cp "$work/nav.png" "$CLIENT_OUT/nav-arigl.png"
+  else
+    fail "arigl snapshot (the view bar)"; cat "$work/nav-arigl.log"
+  fi
+  if "$arigl" snapshot --net --component-path "$client" --frames 12 --png "$work/public-ready.png" \
+       "$here/public_hubs_view.ari" --ready 1 >"$work/public-ready-arigl.log" 2>&1 \
+     && [[ -s "$work/public-ready.png" ]] && ! grep -q "warning" "$work/public-ready-arigl.log"; then
+    pass "arigl snapshot (Public hubs, a hub selected: its actions as emoji)"
+    [[ -n "${CLIENT_OUT:-}" ]] && cp "$work/public-ready.png" "$CLIENT_OUT/public-ready-arigl.png"
+  else
+    fail "arigl snapshot (Public hubs, a hub selected)"; cat "$work/public-ready-arigl.log"
   fi
   # many hubs: the Hubs view, and a plain hub's view with its kind line
   for view in hubs verli; do

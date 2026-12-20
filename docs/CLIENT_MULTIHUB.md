@@ -139,7 +139,11 @@ These are generic host features, each a transfix/libcvc issue.
 - **The Hubs tab** is the overview.
   - Every row shows its state and the hub's last line. A row is selected, and Enter or Open shows it.
   - With no hubs: "No other hubs yet", with Public hubs and Quick connect.
-  - A hub waiting for the user while another view is shown is named in the header, with Show, and counted in Views › Hubs ("Hubs (1 waiting)"). A tab's own title can't change.
+  - A hub waiting for the user while another view is shown is named in the header, with Show. It is counted beside Hubs in the view bar ("(1 waiting)") and in Views › Hubs ("Hubs (1 waiting)").
+- **The views are a bar of buttons** (`nav.ari`; Joe, 2026-12-20: "instead of radio buttons please lean on Icons with tooltips (like we did for nicotina buttons- showing them pressed when selected and raised when unselected)").
+  - The bar has Hub, Hubs, Public hubs, Files, Messages, and Hub admin for an op or an admin. The view shown is pressed in and the others are raised. A hub view's Chat, Users, Message of the day and Rules are the same kind of bar.
+  - **Where the window draws emoji** (`ui.icons`, as nicotina's `session.caps.icons`), each button is an emoji with its word as a tooltip: 🏠 Hub, 📡 Hubs, 🌍 Public hubs, 📁 Files, 📩 Messages, 🛠 Hub admin; 💬 Chat, 👥 Users, 📜 Message of the day, 📃 Rules. The list and hub actions are 📋 Copy address and ⭐ Add to favorites, and Connect keeps its word beside 🔌.
+  - **In a terminal** they are words: `[>Hub<][ Hubs ][ Public hubs ][ Files ][ Messages ]`. Hubs waiting for the user and unread messages are counted beside their buttons.
 - **Until the client can reach a plain hub,** Connect says why at the button, and Copy address leads.
   - Natively, the line comes off when the vanilla adapter's pump sets `sublevels.client.nmdc_ready`.
   - In a browser it stays (`cfg.page`, from the page's `sublevels_entry.json`).

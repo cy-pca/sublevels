@@ -303,16 +303,32 @@ units:
               - { text: "", bind: hublists.d.line }
               - text: "You're on this hub."
                 visible_when: (!= (state-get "hublists.d.here") "")
-              # Connect leads where this client can reach the hub; else Copy address, with why
+              # Connect leads where this client can reach the hub; else Copy address, with why. Where
+              # the window draws emoji (ui.icons, nav.ari) Copy address and Add to favorites are
+              # emoji with their words as tooltips, and Connect has its emoji beside its word.
               - type: group
                 layout: { kind: horizontal }
                 visible_when: (or (!= (state-get "hublists.d.here") "") (= (state-get "view.hubs.interim") ""))
                 children:
-                  - button: Connect
+                  - button: "🔌 Connect"
+                    visible_when: (= (state-get "ui.icons") "1")
                     on: (sl-lists-connect-sel)
-                  - button: Copy address
+                  - button: Connect
+                    visible_when: (!= (state-get "ui.icons") "1")
+                    on: (sl-lists-connect-sel)
+                  - button: "📋"
+                    tooltip: Copy address
+                    visible_when: (= (state-get "ui.icons") "1")
                     on: (sl-lists-copy-sel)
+                  - button: Copy address
+                    visible_when: (!= (state-get "ui.icons") "1")
+                    on: (sl-lists-copy-sel)
+                  - button: "⭐"
+                    tooltip: Add to favorites
+                    visible_when: (= (state-get "ui.icons") "1")
+                    on: (sl-lists-fav-sel)
                   - button: Add to favorites
+                    visible_when: (!= (state-get "ui.icons") "1")
                     on: (sl-lists-fav-sel)
               - type: group
                 visible_when: (and (= (state-get "hublists.d.here") "") (!= (state-get "view.hubs.interim") ""))
@@ -320,11 +336,25 @@ units:
                   - type: group
                     layout: { kind: horizontal }
                     children:
-                      - button: Copy address
+                      - button: "📋"
+                        tooltip: Copy address
+                        visible_when: (= (state-get "ui.icons") "1")
                         on: (sl-lists-copy-sel)
-                      - button: Connect
+                      - button: Copy address
+                        visible_when: (!= (state-get "ui.icons") "1")
+                        on: (sl-lists-copy-sel)
+                      - button: "🔌 Connect"
+                        visible_when: (= (state-get "ui.icons") "1")
                         on: (sl-lists-connect-sel)
+                      - button: Connect
+                        visible_when: (!= (state-get "ui.icons") "1")
+                        on: (sl-lists-connect-sel)
+                      - button: "⭐"
+                        tooltip: Add to favorites
+                        visible_when: (= (state-get "ui.icons") "1")
+                        on: (sl-lists-fav-sel)
                       - button: Add to favorites
+                        visible_when: (!= (state-get "ui.icons") "1")
                         on: (sl-lists-fav-sel)
                   - { text: "", bind: view.hubs.interim }
       - text: ""
