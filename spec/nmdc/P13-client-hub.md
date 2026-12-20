@@ -25,7 +25,7 @@ P1-P7 describe the same exchange from the sublevels hub's side. Where the hub's 
   - `adc://` and `adcs://` are not NMDC. The client refuses them with a line saying so.
 - **TLS** starts at once, before any NMDC byte (P7 §1).
   - **With a keyprint,** the certificate's SHA-256 (of its DER, base32 without padding) MUST equal it, or the client closes before reading anything, with "the hub's certificate isn't the one its address names".
-  - **Without one,** the client accepts the certificate the hub presents, since hub certificates are often self-signed. It records the keyprint with the hub (its favorite, `hubs.<h>.keyprint`), and on a later connect it warns when the keyprint changed.
+  - **Without one,** the client pins the keyprint a verified discovery document names for the hub (§10), when it has one. Otherwise it accepts the certificate the hub presents, since hub certificates are often self-signed. It records the keyprint with the hub (its favorite, `hubs.<h>.keyprint`), and on a later connect it warns when the keyprint changed.
 - **Framing** is P1 §1: a message is every byte up to and including the next `|`.
   - The client MUST buffer a partial message.
   - It closes the connection on a message longer than 64 KiB.
@@ -202,9 +202,18 @@ Every hub counts once, in one class, from its `$Hello` (§2 step 7) until the co
 
 ## 10. A sublevels hub
 
-- **`$Lock` with `Pk=sublevels <version>`** marks a sublevels hub. Before sending `$Supports` (§2 step 2), the client reads `https://<hub host>/.well-known/sublevels`, which the hub serves (docs/CLIENT_MULTIHUB.md §3). It names the hub's relay and its TX.WTF site.
+- **`$Lock` with `Pk=sublevels <version>`** marks a sublevels hub. Before sending `$Supports` (§2 step 2), the client reads `https://<hub host>/.well-known/sublevels`, which the hub serves (docs/CLIENT_MULTIHUB.md §3). It names the hub's relay and its TX.WTF site, and the hub's keyprint.
+- **The discovery fetch keeps the client's network rules,** since its host is whatever a hub list or a user named:
+  - https only, the host's certificate verified against the system's roots;
+  - the address rule of §8 and docs/CLIENT_MULTIHUB.md §2: a public address, or a private one only when it is named;
+  - no redirects followed;
+  - at most 16 KiB read;
+  - an answer within 5 s.
+  - Anything else, or an answer that isn't the document's JSON, is no answer: the hub is a plain NMDC hub to the client.
+- **The keyprint it names** pins the hub's `nmdcs://` connections that carry no `?kp=` (§1). It comes over verified https, so it is better than a certificate accepted as presented.
+- **What the client does with the answer:**
   - **A relay the client can join:** the client closes this connection without sending its nick, so the user is never listed twice, and reaches the hub over its relay.
-  - **Otherwise** (no relay named, the site not allowed by the policy, the discovery not answering within 5 s, or a second sublevels hub before libcvc's relay links): the login goes on as §2, and the hub is a plain NMDC hub to the client.
+  - **Otherwise** (no relay named, the site not allowed by the policy, no valid answer, or a second sublevels hub before libcvc's relay links): the login goes on as §2, and the hub is a plain NMDC hub to the client.
 - **What a sublevels hub does that others may not:**
   - it sends `$ForceMove` to `nmdcs://` for a TX.WTF account on a plain connection (P2 §4);
   - it lists app users and relay users as ordinary users, with tags like `<sublevels V:…,M:P,H:1/0/0,S:0>` (P2 §8);
@@ -235,4 +244,5 @@ Behaviour of hubs other than sublevels, settled by black-box runs (spec/README.m
 - what Verlihub and PtokaX send for a nick refused, a full hub, a ban, a minimum share and a missing tag, and in what order;
 - whether either sends `$Hello` or `$NickList` to a `NoHello`, `NoGetINFO` client;
 - how reference clients count the hub being logged in to in `H:`;
-- whether hubs accept `$Supports`, `$Key` and `$ValidateNick` in one write before their own `$Supports`.
+- whether hubs accept `$Supports`, `$Key` and `$ValidateNick` in one write before their own `$Supports`;
+- whether Verlihub and PtokaX accept §9's empty keepalive message `|` from a client.
