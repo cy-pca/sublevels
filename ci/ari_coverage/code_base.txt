@@ -9,8 +9,9 @@
 # Globs are relative to the repository root: `**` is any number of directories, `*` and `?`
 # match within a name. A file goes to the first area that matches it, unless an exclude does.
 #
-# Only the client job's hosts (ari and arigl 4.0.19) record coverage. The hub's arisrvx is
-# libcvc 4.0.14, which records none, so the server's documents are reported, not gated.
+# The client job's hosts record coverage: the client's ari and arigl, and the hub's arisrvx its
+# tests run against, all libcvc 4.0.21 (server/ci/install.sh). The server's documents are reported,
+# not gated: the client job reaches them only through the client's tests against the hub.
 
 # The client's components (the admin console, the app's panes and actions).
 gate    components  client/components/**/*.ari
@@ -18,7 +19,7 @@ gate    components  client/components/**/*.ari
 # The client's own documents: admin.ari and app.ari, as the sublevels-client package installs them.
 gate    client      client/share/**/*.ari
 
-# The hub's documents, run by arisrvx 4.0.14.
+# The hub's documents, run by arisrvx.
 report  server      server/share/**/*.ari
 
 # Test documents, interop clients, and the nicotina checkout the app tests mount.
