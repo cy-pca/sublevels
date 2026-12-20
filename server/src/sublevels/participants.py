@@ -19,6 +19,13 @@ Each one's label (P2 §5) is, in order:
 
 A label says which client someone uses. It proves nothing, and the hub trusts nothing by it.
 
+**Calls** (docs/CALLS.md §9 C4). A call link is a second relay connection from the same device,
+admitted by a TX.WTF call token (``call:<call>/<sub>``, in the room ``call-<id>``), and the
+registry marks it: its connection's ``call`` is the call's id once it has joined that room. It
+is never a participant: it neither lists, renames nor replaces a row, gives none its pid, and
+counts for no account (:func:`connections`). Before its join, a call link reads nothing and
+sends nothing (the relay holds it), and the registry has no ``call`` on it yet.
+
 **Names** (P2 §3, P3 §5). Each is listed under its relay username. libcvc 4.0.11 tells a program
 neither which registry entry a caller is (``ctx.client`` is later) nor who holds an entry, so the
 hub can't tie a principal to an entry: a linked connection keeps its relay name here (the hub's
@@ -134,7 +141,7 @@ def read(tree, room: str | None, declared: dict[str, tuple[str, str]]) -> list[P
             if r.get(f"{c}.active") != "1" or r.get(f"{c}.engine") == "1":
                 continue
             pid = r.get(f"{c}.pid")
-            if not pid or r.get(f"{c}.transport") not in TRANSPORTS:
+            if not pid or r.get(f"{c}.transport") not in TRANSPORTS or is_call(r, c):
                 continue
             label, version = declared.get(name.casefold(), ("", ""))
             if not label:
@@ -150,10 +157,15 @@ def read(tree, room: str | None, declared: dict[str, tuple[str, str]]) -> list[P
     return list(out.values())
 
 
+def is_call(r: _Reader, c: str) -> bool:
+    """Whether the registry's connection at C is a call link (it names its call)."""
+    return r.get(f"{c}.call") != ""
+
+
 def connections(tree, cid: str) -> tuple[list[str], bool]:
-    """Client id ``cid``'s open relay connections, by pid, as :func:`read` counts them, and whether
-    its device proved its key (the record's ``verified``). The hub's ``account`` on a relay row
-    needs exactly one, verified (Hub.note_client)."""
+    """Client id ``cid``'s open relay connections, by pid, as :func:`read` counts them (no call
+    link), and whether its device proved its key (the record's ``verified``). The hub's
+    ``account`` on a relay row needs exactly one, verified (Hub.note_client)."""
     r = _Reader(tree)
     base = f"{ROOT}.{cid}"
     if not cid or r.get(f"{base}.active") != "1":
@@ -163,7 +175,7 @@ def connections(tree, cid: str) -> tuple[list[str], bool]:
         c = f"{base}.connections.{n}"
         pid = r.get(f"{c}.pid")
         if (r.get(f"{c}.active") == "1" and r.get(f"{c}.engine") != "1" and pid
-                and r.get(f"{c}.transport") in TRANSPORTS):
+                and r.get(f"{c}.transport") in TRANSPORTS and not is_call(r, c)):
             pids.append(pid)
     return pids, r.get(f"{base}.verified") in ("1", "true")
 

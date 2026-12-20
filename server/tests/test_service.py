@@ -34,7 +34,8 @@ def test_health_reports_version_and_uptime():
     clock = Clock()
     s = Service(clock=clock)
     clock.t += 2.5
-    assert s.health() == {"status": "ok", "version": __version__, "uptime": 2.5, "txwtf": "off"}
+    assert s.health() == {"status": "ok", "version": __version__, "uptime": 2.5, "txwtf": "off",
+                          "calls": "off"}
 
 
 def test_uptime_never_negative():

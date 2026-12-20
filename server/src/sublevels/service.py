@@ -64,6 +64,7 @@ class Service:
 
         self.guest_settings = GuestSettings()  # given the hub's database when it has one
         self.txwtf = {"mode": "off", "url": ""}  # where TX.WTF is (sublevels.txwtf)
+        self.calls = None  # txwtf_calls.CallsPlan: whether the relay is TX.WTF's call relay
 
     @property
     def server_path(self) -> str:
@@ -89,7 +90,8 @@ class Service:
     def health(self) -> dict:
         """The answer to ``GET /healthz``."""
         return {"status": "ok", "version": self.version, "uptime": round(self.uptime(), 3),
-                "txwtf": self.txwtf["mode"]}
+                "txwtf": self.txwtf["mode"],
+                "calls": "on" if self.calls is not None and self.calls.on else "off"}
 
     def public_stats(self) -> dict:
         """What anyone may read: the live user count (D14), and the NMDCS address and keyprint."""

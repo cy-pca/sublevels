@@ -180,3 +180,18 @@ Status: DECIDED in outline (2026-12-09). Joe's decisions are in §1 and §8, and
 7. **C6, conference rooms and holons:** RM1 rooms, IRC-style administration, chatroom bots, the scene viewer.
 
 C1 and C2 can run in parallel once C0 is agreed. C3 and C4 need both.
+
+**C4 status (2026-12-19).** Four PRs, from the C3/C4 design note's §3, in this order; 2 to 4
+aren't built yet:
+
+1. **The relay as the call relay.**
+   - bin/sublevels gives arisrvx `--call-keys <data-dir>/call-keys.json --call-issuer
+     --call-audience wss://HOST/relay-ws`, with `--calls/--no-calls` (on by default).
+   - The hub writes the embedded TX.WTF's call key set into that file, tells the relay (SIGHUP),
+     and keeps it current through rotations.
+   - It sets TX.WTF's `calls.relay_url`, and `calls.allow_anonymous` off with `--no-guests`.
+   - Call links never become participants (SERVER_SETUP §7d).
+2. Call in the user list, with relay connections linked to a TX.WTF guest reading
+   `rows_accounts`.
+3. NMDC: a bot PM for a TX.WTF login's call, and the hub declining for an NMDC guest at once.
+4. The app pauses the conference's audio during a call.

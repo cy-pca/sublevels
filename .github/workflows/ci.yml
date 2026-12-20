@@ -119,14 +119,14 @@ jobs:
       - name: pytest (cvcpkg's python3.12, pycvc beside it)
         working-directory: server
         run: ~/sublevels-ci/deps/bin/python3.12 -m pytest -rs -p no:cacheprovider
-      - name: The authenticate hook, downloads into storage and the site's logos against TX.WTF itself (txwtf-full)
+      - name: The authenticate hook, downloads into storage, the site's logos and calls through the relay against TX.WTF itself (txwtf-full)
         working-directory: server
         run: |
           cvcpkg install "txwtf-full==$TXWTF_FULL" "txwtf-cp312==$TXWTF_BACKEND" --prefix ~/sublevels-ci/deps --config release --link shared \
             --no-fallback-to-source
           SUBLEVELS_REQUIRE_TXWTF=1 ~/sublevels-ci/deps/bin/python3.12 -m pytest -rs \
             -p no:cacheprovider tests/test_identity.py tests/test_dc_storage.py tests/test_dc_share.py \
-            tests/test_txwtf_site.py
+            tests/test_txwtf_site.py tests/test_calls.py
       - name: arisrvx smoke run, the default transport (auto picks arisrvx's own engine, host.net)
         run: bash server/ci/smoke.sh ~/sublevels-ci/deps/bin/arisrvx
       - name: arisrvx smoke run, plain NMDC on asyncio (the fallback setting)
