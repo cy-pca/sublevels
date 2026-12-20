@@ -33,6 +33,7 @@ args:
   news: { type: string, default: "", help: "1: a new message from grace in 900 comes" }
   with: { type: string, default: "", help: "ask for the 1:1 with this TX.WTF user id" }
   out: { type: string, default: "", help: "1: the session stays out (a guest)" }
+  plain: { type: string, default: "", help: "1: a plain NMDC hub online with a private message from zed (the vanilla adapter's): its conversation p:ph:zed" }
 data:
   hub: { uri: fixtures/hub_main.json, as: text }
 functions: |
@@ -76,6 +77,12 @@ on_tick: |
       (state-set "sessions.site.news.items" "[]")
       (state-set "sessions.site.gen" "1")
       (state-set "sessions.site.state" (if (= (state-get "args.out") "1") "out" "in"))
+      (if (= (state-get "args.plain") "1")
+        (state-set-tree "sublevels.client.hubs.ph"
+          (dict "name" "Plain Hub" "state" "online" "address" "dchub://plain.example.net:411"
+                "pms" (dict "rows" (list (dict "key" "zed" "nick" "zed" "unread" "1" "last" "100"))
+                            "c" (dict "zed" (dict "nick" "zed" "lines" "[08:01] zed: hello\n[08:03] zed: are you there?"
+                                                  "unread" "1" "last" "100"))))) #f)
       (state-set "ui.view" (state-get "args.view")))
     #f)
   (if (and (= (state-get "test.step") "1") (or (!= (sl-dm-sget "dms.sig") "") (= (state-get "args.out") "1")))
@@ -231,3 +238,45 @@ tests:
     (assert (= (sl-dm-when "2026-10-31T09:10:00") "2026-10-31 09:10"))
     (assert (= (sl-dm-when "") ""))
     (assert (= (length (sl-dm-lines (list) "grace" "2026-10-31T09:10:00" "one\ntwo")) 3))
+  plain_hubs_conversations: |
+    ; a plain NMDC hub's private messages (the vanilla adapter's, kept in memory) in the one list,
+    ; with the hub as a badge, signed in or not
+    (set k (string.substring (sha256-hex "zed") 0 16))
+    (state-set-tree "sublevels.client.hubs.ph"
+      (dict "name" "Plain Hub" "state" "online" "address" "dchub://plain.example.net:411"
+            "pms" (dict "rows" (list (dict "key" k "nick" "zed" "unread" "1" "last" "100"))
+                        "c" (dict k (dict "nick" "zed" "lines" "[08:01] zed: hello\n[08:03] zed: are you there?"
+                                          "unread" "1" "last" "100")))))
+    (state-set "sublevels.client.cmds" "0")
+    (sl-dm-list "sessions.site" #f)
+    (set n (int (state-get "dms.rows")))
+    (set i (- n 1))
+    (assert (= (list (state-get (str-concat "dms.rows." (str i) ".id")) (state-get (str-concat "dms.rows." (str i) ".title"))
+                     (state-get (str-concat "dms.rows." (str i) ".mark")) (state-get (str-concat "dms.rows." (str i) ".at")))
+               (list (str-concat "p:ph:" k) "zed · Plain Hub" "●" "08:03")))
+    (assert (string.contains (state-get "dms.head") "1 unread") (state-get "dms.head"))
+    ; opened: its lines, the hub named, and the adapter asked once to clear its unread mark
+    (state-set "dms.arg" (str-concat "p:ph:" k))
+    (assert (sl-dm-nmdc-cmd? "open") "signed out, it still opens")
+    (sl-dm-open "sessions.site" (str-concat "p:ph:" k))
+    (assert (= (list (state-get "dms.conv.kind") (state-get "dms.conv.title") (state-get "dms.conv.can_send"))
+               (list "plain" "zed · Plain Hub" "1")))
+    (assert (= (state-get "dms.thread") "[08:01] zed: hello\n[08:03] zed: are you there?"))
+    (assert (string.starts-with (state-get "dms.conv.sub") "On Plain Hub, a plain NMDC hub"))
+    (assert (= (list (state-get "sublevels.client.cmds.0.verb") (state-get "sublevels.client.cmds.0.arg")) (list "pm_open" "zed")))
+    (sl-dm-plain-sync #t)
+    (assert (= (state-get "sublevels.client.cmds") "1") "asked once a message")
+    ; written: the adapter's pm; offline, refused with a line
+    (sl-dm-send "sessions.site" "hi zed")
+    (assert (= (list (state-get "sublevels.client.cmds.1.verb") (state-get "sublevels.client.cmds.1.hub")
+                     (state-get "sublevels.client.cmds.1.arg") (state-get "sublevels.client.cmds.1.arg2"))
+               (list "pm" "ph" "zed" "hi zed")))
+    (state-set "sublevels.client.hubs.ph.state" "disconnected")
+    (sl-dm-plain-sync #f)
+    (assert (= (list (state-get "dms.conv.can_send") (state-get "dms.conv.note")) (list "" "Not connected to that hub now.")))
+    (sl-dm-send "sessions.site" "later")
+    (assert (= (state-get "dms.error") "Couldn't send it: not connected to that hub now."))
+    (assert (= (state-get "sublevels.client.cmds") "2"))
+    (state-delete "sublevels.client.hubs.ph")
+    (state-set-tree "dms.conv" (dict "id" ""))
+    (state-set "dms.error" "")
