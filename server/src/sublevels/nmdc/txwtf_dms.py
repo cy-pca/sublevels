@@ -30,8 +30,9 @@ it acts with it here as that user, through TX.WTF's own HTTP API:
   highest in a page of the most recent plain conversation, which TX.WTF lists first), and every
   conversation, one it didn't list (beyond the first 50) included, starts from it. What came
   while the user was away is in the app, and what comes after the login reaches them.
-- **When to look (DM3b).** Each login holds an event socket (``/ws/events``, its channel
-  ``notifications.user.<id>``, a single-use ``POST /ws/ticket`` per connect), where TX.WTF
+- **When to look (DM3b).** Each login holds an event socket (``/ws/events``, its channels
+  ``notifications.user.<id>`` and, for calls, ``events.user.<id>``, a single-use ``POST
+  /ws/ticket`` per connect), where TX.WTF
   notifies every new DM to its recipient. A DM's notification is a look now, and again after
   ``RETRY`` when its conversation hadn't moved: TX.WTF sends the notification before it commits
   the message. A login has one such pass at a time: notifications during one make one more pass
@@ -68,6 +69,17 @@ it acts with it here as that user, through TX.WTF's own HTTP API:
   refused (409): an online NMDC recipient still gets the ``$To:``, unkept, and the bot says so,
   once a conversation; a message that comes in one is only announced, "read it in the app".
 - **Group conversations** aren't bridged (DM4: chatroom bots).
+- **Calls (C4, CALLS.md §9's 3).** NMDC has no media, so no call is taken on NMDC. The
+  event socket holds the user's own ``events.user.<id>`` too, where TX.WTF rings each member of a
+  call. A login's ``call.ringing`` is a bot PM saying who calls and where to answer: the sublevels
+  app, or the conversation on the site's web app. It never declines, since the account may answer
+  on another device. ``call.answered_elsewhere`` (a decline on another device) or ``call.ended``
+  then says "The call from <name> ended" when no device of theirs answered, and nothing when one
+  did (an ``answered_elsewhere`` that accepted). An NMDC guest's TX.WTF guest is that NMDC
+  session's alone, so no app can answer for it: the hub declines at once (``POST
+  /calls/{id}/decline`` with the guest's session), so the caller isn't left ringing, and PMs that
+  calls need the app. The caller is named as a DM's sender is (``name_for``), and a ``$To:`` to
+  that name reaches them. A ring that came while the socket was down isn't seen.
 
 The hub's guests and its own accounts (no TX.WTF session) are as before: ``$To:`` between NMDC
 users, and room DMs to conference clients (and, with DM2, to app connections that read them). The
@@ -102,6 +114,8 @@ AWAY_LIST = 10  # conversations named in the login's "while you were away"
 READ_WAIT = 10.0  # +dms: a read refused with a 429 is tried once more, after at most this
 KEEP = 4096  # posted message ids kept, and names known
 SHOWN = 256  # names a login was shown in a From:, kept per login
+CALLS = 16  # calls a login was rung for, kept per login (what its bot said of each)
+CALL_EVENTS = ("call.ringing", "call.answered_elsewhere", "call.ended")  # those the bot says
 TIMEOUT = 5.0
 
 
@@ -177,6 +191,9 @@ class TxwtfDms:
         # session key -> nick key of a name shown in a From: -> the TX.WTF user id behind it
         self.shown: dict[str, OrderedDict[str, str]] = {}
         self.inflight: dict[str, int] = {}  # conversation id -> the hub's posts into it under way
+        # session key -> call id -> a call it was rung for (C4): its caller's name, whether a
+        # device of theirs answered, whether the bot is done with it, and its ring said (an Event)
+        self.calls: dict[str, OrderedDict[str, dict]] = {}
         self.failing: dict[int, int] = {}  # session id -> the status its looks last got, not a 200
         self.locks: dict[str, asyncio.Lock] = {}  # session key -> its posts, in order
         self.polling: set[int] = set()  # sessions (by id) with a look under way
@@ -229,9 +246,10 @@ class TxwtfDms:
             return p.account or self.hub.relay_account(p)
         return ""
 
-    def name_for(self, uid: str) -> str:
+    def name_for(self, uid: str, fallback: str | None = None) -> str:
         """The name a TX.WTF user's message comes from on NMDC: the nick the hub lists them by
-        (an NMDC login's, an NMDC guest's, a relay client's), else their TX.WTF username."""
+        (an NMDC login's, an NMDC guest's, a relay client's), else their TX.WTF username; with
+        no username known, ``fallback`` when one is given."""
         for u in self.hub.users.values():
             g = self.grant(u)
             if g is not None and g.user_id == uid:
@@ -239,6 +257,8 @@ class TxwtfDms:
         for p in self.hub.participants.values():
             if (p.account or self.hub.relay_account(p)) == uid:
                 return p.name
+        if fallback is not None and uid not in self.names:
+            return fallback
         return nick_safe(self.names.get(uid) or f"user{uid}")
 
     def _on_hub(self, k: str, uid: str):
@@ -425,7 +445,7 @@ class TxwtfDms:
 
     def closed(self, s) -> None:
         """``s`` left: nothing of its is kept, and its socket closes."""
-        for d in (self.seen, self.said, self.shown, self.locks, self.floor, self.marks):
+        for d in (self.seen, self.said, self.shown, self.locks, self.floor, self.marks, self.calls):
             d.pop(s.key, None)
         for d in (self.failing, self.looked_at, self.look_locks, self.waking):
             d.pop(s.id, None)
@@ -484,8 +504,9 @@ class TxwtfDms:
             if r.status_code != 200:
                 return (_retry_after(r) if r.status_code == 429 else 0.0), False
             ticket = str(_json(r).get("ticket") or "")
+            uid = quote(g.user_id, safe="")
             url = (base.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
-                   + f"/ws/events?channels=notifications.user.{quote(g.user_id, safe='')}"
+                   + f"/ws/events?channels=notifications.user.{uid},events.user.{uid}"
                    + f"&ticket={quote(ticket, safe='')}")
             xff = {k: v for k, v in h.items() if k == "X-Forwarded-For"}
             async with self.connect(url, additional_headers=xff, open_timeout=TIMEOUT,
@@ -526,12 +547,17 @@ class TxwtfDms:
             await self.sleep(at - now)
 
     def _event(self, s, g, raw) -> None:
-        """A message on ``s``'s socket: a new DM's notification is a look at its conversation."""
+        """A message on ``s``'s socket: a new DM's notification is a look at its conversation; a
+        call's event, its bot PMs (``_call_event``)."""
         try:
             m = json.loads(raw)
         except (TypeError, ValueError):
             return
         d = m.get("data") if isinstance(m, dict) else None
+        if isinstance(d, dict) and m.get("event_type") in CALL_EVENTS:
+            if m.get("channel") in (None, f"events.user.{g.user_id}"):
+                self._call_event(s, g, m["event_type"], d)
+            return
         if not isinstance(d, dict) or d.get("notification_type") != "direct_message":
             return
         if m.get("channel") not in (None, f"notifications.user.{g.user_id}"):
@@ -737,6 +763,110 @@ class TxwtfDms:
         if uid and self._current(s):
             self._keep(self.shown.setdefault(s.key, OrderedDict()), nick_key(who), uid,
                        limit=SHOWN)
+
+    # -- calls (C4) --------------------------------------------------------------------------------
+
+    def _call_event(self, s, g, kind: str, d: dict) -> None:
+        """A call's event on ``s``'s socket (the module's "Calls"): a ring is a bot PM, an NMDC
+        guest's call declined first; its end (declined on another device, or ended) one more,
+        when no device of theirs answered."""
+        cid = str(d.get("call") or "")
+        if not cid or not self._current(s):
+            return
+        mine = self.calls.setdefault(s.key, OrderedDict())
+        call = mine.get(cid)
+        if kind == "call.ringing":
+            frm = d.get("from") if isinstance(d.get("from"), dict) else {}
+            if call is not None or str(frm.get("id") or "") == g.user_id:
+                return  # rung for it already, or their own call
+            # a guest's call is done once declined: its own decline's answered_elsewhere, and
+            # the end, say nothing more
+            call = {"who": "", "answered": False, "done": self.is_guest(s),
+                    "rung": asyncio.Event()}
+            self._keep(mine, cid, call, limit=CALLS)
+            if not self._spawn(self._ring(s, g, cid, d, call)):
+                call["rung"].set()
+            return
+        if call is None or call["done"]:
+            return  # not rung for it here (the socket was down then), or said already
+        if kind == "call.answered_elsewhere" and d.get("state") == "accepted":
+            call["answered"] = True  # in the app or on the site: the call is there
+            return
+        call["done"] = True
+        if not call["answered"]:
+            self._spawn(self._call_over(s, call))
+
+    async def _ring(self, s, g, cid: str, d: dict, call: dict) -> None:
+        """A ring's bot PM, once the caller is named. An NMDC guest's call is declined first, at
+        once: no app can answer for it."""
+        try:
+            guest = self.is_guest(s)
+            if guest:
+                await self._decline(s, g, cid)
+            call["who"] = who = await self._caller(s, g, d)
+            if not self._current(s):
+                return
+            if guest:
+                self.hub.bot_pm(s, f"{who} tried to call you. Calls need the app; sign in there to "
+                                   "take them.")
+            else:
+                self.hub.bot_pm(s, self._ring_line(who, d))
+        finally:
+            call["rung"].set()
+
+    async def _call_over(self, s, call: dict) -> None:
+        """The end of a call no device of ``s``'s user answered, said after its ring."""
+        await call["rung"].wait()
+        if self._current(s) and call["who"]:
+            self.hub.bot_pm(s, f"The call from {call['who']} ended.")
+
+    def _ring_line(self, who: str, d: dict) -> str:
+        """A login's ring: who calls, and where to answer it, the app or the conversation in the
+        site's web app (TX.WTF's pages are at ``/app``: SERVER_SETUP's "What you end up
+        with")."""
+        kind = " (video)" if d.get("video") else ""
+        host = getattr(self.accounts, "host", "")
+        conv = str(d.get("conversation") or "")
+        where = f" or on {host}" if host else ""
+        link = f": https://{host}/app/messages/{quote(conv, safe='')}" if host and conv else "."
+        return f"{who} is calling you{kind}. Answer in the sublevels app{where}{link}"
+
+    async def _caller(self, s, g, d: dict) -> str:
+        """Who calls, named as a DM's sender is (``name_for``: the nick the hub lists them by,
+        else their username, from the brief from TX.WTF 0.7.5 on, else from the conversation's
+        participants) and shown, so a ``$To:`` to the name reaches them; else the brief's
+        display name; else "Someone"."""
+        frm = d.get("from") if isinstance(d.get("from"), dict) else {}
+        uid = str(frm.get("id") or "")
+        if not uid:
+            return "Someone"
+        if frm.get("username"):
+            self._keep(self.names, uid, str(frm["username"]))
+        who = self.name_for(uid, fallback="")
+        conv = str(d.get("conversation") or "")
+        if not who and conv:
+            try:
+                async with self._client() as c:
+                    await self._who(c, self._headers(s, g), conv, uid)
+            except Exception as e:  # noqa: BLE001 - TX.WTF away: the brief's name
+                log.info("txwtf dms: a caller's name wasn't read: %s", type(e).__name__)
+            who = self.name_for(uid, fallback="")
+        if who:
+            self._show(s, who, uid)
+            return who
+        return str(frm.get("name") or "").strip() or "Someone"
+
+    async def _decline(self, s, g, cid: str) -> None:
+        """NMDC guest ``s``'s call declined with its own session (``POST /calls/{id}/decline``),
+        so the caller hears it at once and isn't left ringing."""
+        try:
+            async with self._client() as c:
+                r = await c.post(f"{self.accounts.base}/calls/{quote(cid, safe='')}/decline",
+                                 headers=self._headers(s, g))
+            if r.status_code != 200:
+                log.info("txwtf dms: %s's call wasn't declined: %d", s.nick, r.status_code)
+        except Exception as e:  # noqa: BLE001 - TX.WTF away: it rings until its time is up
+            log.info("txwtf dms: %s's call wasn't declined: %s", s.nick, type(e).__name__)
 
     # -- what came while away, and +dms (DM3b) -----------------------------------------------------
 

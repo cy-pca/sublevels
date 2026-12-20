@@ -284,10 +284,10 @@ async def until(cond, what="it"):
     raise AssertionError(f"{what} didn't happen")
 
 
-def bridged(connect=None, **cfg):
-    """A hub on the stub with the bridge, its clock and sleep a Clock (``dms.fake_clock``); event
-    sockets through ``connect`` (a FakeConnect), none by default."""
-    stub = DmStub()
+def bridged(connect=None, stub=None, **cfg):
+    """A hub on the stub (a DmStub, by default) with the bridge, its clock and sleep a Clock
+    (``dms.fake_clock``); event sockets through ``connect`` (a FakeConnect), none by default."""
+    stub = stub or DmStub()
     w, acc, stub = hub(stub, **cfg)
     w.hub.reserved = acc.names
     clock = Clock()
@@ -308,7 +308,7 @@ def test_a_dm_comes_over_the_event_socket_with_no_poll():
         ct.take()
         ((url, kw),) = conn.calls
         assert url == (f"ws://127.0.0.1:8086/ws/events?channels=notifications.user."
-                       f"{stub.uid('tfx')}&ticket=wst_1")
+                       f"{stub.uid('tfx')},events.user.{stub.uid('tfx')}&ticket=wst_1")
         assert kw["additional_headers"] == {"X-Forwarded-For": "10.0.0.7"} and kw["proxy"] is None
         stub.write(conv, "dora", "over the socket", "2026-12-13T09:00:00")
         sock.push(note(stub.uid("tfx"), conv["id"]))

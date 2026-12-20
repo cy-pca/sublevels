@@ -7,7 +7,9 @@ the hub sets the embedded TX.WTF's calls to its relay and keeps its call keys in
 - the hub as it is deployed, bin/sublevels running arisrvx with TX.WTF embedded (when arisrvx is
   beside this Python too): a token TX.WTF mints for a real call is admitted at the relay's
   WebSocket upgrade, one for another audience is refused, a rotated key reaches the relay with no
-  restart, --no-guests turns calls.allow_anonymous off, and --no-calls clears calls.relay_url.
+  restart, --no-guests turns calls.allow_anonymous off, and --no-calls clears calls.relay_url;
+- the NMDC side (§9, C4's 3): a real call rings an NMDC login, told by the bot, and an NMDC
+  guest, declined for at once.
 
 CI runs the TX.WTF ones in the step that installs TX.WTF, with SUBLEVELS_REQUIRE_TXWTF set."""
 
@@ -364,9 +366,10 @@ def call_offer(token):
 
 
 class Hub:
-    """bin/sublevels serve, as deployed, on loopback ports, with TX.WTF embedded on SQLite."""
+    """bin/sublevels serve, as deployed, on loopback ports, with TX.WTF embedded on SQLite; ENV
+    added to its environment."""
 
-    def __init__(self, tmp_path, *args):
+    def __init__(self, tmp_path, *args, **env):
         self.tmp = tmp_path
         self.state, self.media, self.ws, self.nmdc, self.http, self.tx = free_ports(6)
         self.db = f"sqlite+aiosqlite:///{tmp_path / 'txwtf.sqlite3'}"
@@ -381,6 +384,7 @@ class Hub:
         for k in ("TXWTF_LOCAL_DOMAIN", "SUBLEVELS_CALLS", "SUBLEVELS_CALLS_URL",
                   "SUBLEVELS_CALLS_ISSUER", "SUBLEVELS_DB_URL"):
             self.env.pop(k, None)
+        self.env.update(env)
         (tmp_path / "storage").mkdir(exist_ok=True)
         if not (tmp_path / "txwtf.sqlite3").exists():
             subprocess.run([sys.executable, "-m", "txwtf", "init-db", "--skip-root-user"],
@@ -434,8 +438,8 @@ def deployed(tmp_path):
         pytest.skip(f"no arisrvx at {ARISRVX} (SUBLEVELS_TEST_ARISRVX)")
     hubs = []
 
-    def start(*args):
-        hub = Hub(tmp_path, *args)
+    def start(*args, **env):
+        hub = Hub(tmp_path, *args, **env)
         hubs.append(hub)
         return hub
 
@@ -575,3 +579,116 @@ def test_no_calls_leaves_txwtfs_calls_off(deployed, tmp_path):
     assert (config["enabled"], config["relay_url"]) == (False, None)
     assert hub.health()["calls"] == "off"
     assert "calls: on | " not in hub.text()  # the relay was given no call flags
+
+
+def self_signed(tmp_path):
+    """This run's own certificate and key for the hub's NMDCS, since TX.WTF passwords go over TLS
+    only."""
+    import shutil
+
+    if shutil.which("openssl") is None:
+        pytest.skip("no openssl for the NMDCS certificate")
+    cert, key = tmp_path / "hub.crt", tmp_path / "hub.key"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                    "-subj", "/CN=127.0.0.1", "-keyout", str(key), "-out", str(cert)],
+                   check=True, capture_output=True)
+    return str(cert), str(key)
+
+
+def test_a_call_rings_an_nmdc_login_as_a_bot_pm_and_an_nmdc_guests_is_declined(deployed, tmp_path):
+    import httpx
+
+    sys.path.insert(0, os.path.join(SERVER, "tools"))
+    from nmdc_client import Client
+
+    cert, key = self_signed(tmp_path)
+    (nmdcs,) = free_ports(1)
+    password = f"Aa1#{secrets.token_urlsafe(9)}"  # this run's only
+    pw = tmp_path / "hubsvc.pw"
+    pw.write_text(password + "\n")
+    pw.chmod(0o600)
+    hub = deployed(SUBLEVELS_NMDCS_LISTEN=f"127.0.0.1:{nmdcs}",
+                   SUBLEVELS_NMDCS_ADDRESS=f"nmdcs://127.0.0.1:{nmdcs}",
+                   SUBLEVELS_TLS_CERT=cert, SUBLEVELS_TLS_KEY=key,
+                   SUBLEVELS_PUBLIC_ADDRESS="127.0.0.1:411",
+                   SUBLEVELS_TXWTF_HUB_ACCOUNT="hubsvc", SUBLEVELS_TXWTF_HUB_PASSWORD_FILE=str(pw))
+    hub.wait_for("calls: on, at ws://127.0.0.1:")
+    account(hub.base, "hubsvc", password)  # TX.WTF's first account, its admin: signs guests in
+    grace, _ = account(hub.base, "grace", password)
+    _, ada_token = account(hub.base, "ada", password)
+    auth = {"Authorization": f"Bearer {ada_token}"}
+
+    async def waited(what):
+        for _ in range(240):
+            if what in hub.text():
+                return
+            await asyncio.sleep(0.25)
+        raise AssertionError(f"no {what!r} in the hub's log:\n{hub.text()[-3000:]}")
+
+    async def pm(c, nick, has):
+        return await c.read_until(lambda m: m.startswith(f"$To: {nick} From: sublevels ")
+                                  and has in m, 30)
+
+    async def go():
+        # grace, logged in over NMDCS with her TX.WTF password: ada's call rings her socket. The
+        # hub reads TX.WTF's usernames again about 2 s after an account is made, and until then
+        # it takes grace for a guest: in again, until it asks for her password.
+        for _ in range(20):
+            g = Client("grace")
+            await g.connect("127.0.0.1", nmdcs, tls=True)
+            await g.login(timeout=15, password=password)
+            if "$GetPass|" in g.received:
+                break
+            await g.close()
+            await asyncio.sleep(1)
+        assert "$GetPass|" in g.received, "grace's username isn't reserved yet"
+        await waited("txwtf dms: grace's event socket is up")
+        conv = httpx.post(f"{hub.base}/social/dm/conversations", params={"other_user_id": grace},
+                          headers=auth, timeout=30).json()["id"]
+        r = httpx.post(f"{hub.base}/calls", json={"conversation_id": conv, "video": True},
+                       headers=auth, timeout=30)
+        assert r.status_code == 200, r.text
+        cid = r.json()["id"]
+        m = await pm(g, "grace", "is calling you")
+        assert m == ("$To: grace From: sublevels $<sublevels> ada is calling you (video). Answer "
+                     f"in the sublevels app or on 127.0.0.1: https://127.0.0.1/app/messages/"
+                     f"{conv}|")
+        # it rings on: the hub never declines for a login (another device may answer)
+        assert httpx.get(f"{hub.base}/calls/{cid}", headers=auth, timeout=30).json()["state"] \
+            == "ringing"
+        # ada hangs up before anyone answers: its end
+        assert httpx.post(f"{hub.base}/calls/{cid}/leave", headers=auth,
+                          timeout=30).status_code == 200
+        await pm(g, "grace", "The call from ada ended.")
+        await g.close()
+        theirs = conv
+
+        # zed, an NMDC guest, a TX.WTF guest of its own: its call is declined at once
+        z = Client("zed")
+        await z.connect("127.0.0.1", hub.nmdc)
+        await z.login(timeout=15)
+        await waited("txwtf guests: zed is a TX.WTF guest")
+        await waited("txwtf dms: zed's event socket is up")
+        z.send("$To: ada From: zed $<zed> hello from a guest|")
+        conv = None
+        for _ in range(60):
+            for cv in httpx.get(f"{hub.base}/social/dm/conversations", headers=auth,
+                                timeout=30).json():
+                if cv["id"] != theirs:
+                    conv = cv["id"]
+            if conv is not None:
+                break
+            await asyncio.sleep(0.25)
+        assert conv is not None, "no conversation with zed's guest"
+        r2 = httpx.post(f"{hub.base}/calls", json={"conversation_id": conv}, headers=auth,
+                        timeout=30)
+        assert r2.status_code == 200, r2.text
+        m = await pm(z, "zed", "tried to call you")
+        assert m.endswith("ada tried to call you. Calls need the app; sign in there to take "
+                          "them.|")
+        view = httpx.get(f"{hub.base}/calls/{r2.json()['id']}", headers=auth, timeout=30).json()
+        assert view["state"] == "ended", view
+        await z.close()
+
+    asyncio.run(go())
+    assert password not in hub.text()
