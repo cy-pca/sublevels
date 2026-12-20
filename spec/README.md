@@ -63,6 +63,7 @@ errors; where this spec departs from it, the item says why.
 | P10 | [nmdc/P10-hublist-server.md](nmdc/P10-hublist-server.md): the hub list's side: registrations, the pinger, the XML list | Draft (M2b) |
 | P11 | [nmdc/P11-analytics.md](nmdc/P11-analytics.md): hub analytics for operators: the fork's set, and what sublevels provides | Draft (M2) |
 | P12 | [nmdc/P12-tth.md](nmdc/P12-tth.md): Tiger, THEX and the Tiger Tree Hash, from the public papers; implemented with librhash (docs/FILES.md, D20) | Draft (F0) |
+| P13 | [nmdc/P13-client-hub.md](nmdc/P13-client-hub.md): the hub protocol as a client: login, `$Key`, passwords, the tag and `H:`, the user list, chat, passive search, redirects, reconnecting, many hubs at once (docs/CLIENT_MULTIHUB.md) | Draft, in review |
 
 ## Client items
 
