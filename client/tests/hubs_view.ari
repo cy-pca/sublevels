@@ -16,18 +16,28 @@ args:
   relay: { type: string, default: "", help: "1: the relay's hub too, joined, as a guest" }
   prompts: { type: string, default: "", help: "1: two hubs more, one asking for a password and one redirecting (fixtures/hub_prompts.json)" }
   tab: { type: string, default: "", help: "the hub view's tab to show with --view hub (Chat by default)" }
+  none: { type: string, default: "", help: "1: no plain hubs at all (the Hubs tab's empty state)" }
+  start: { type: string, default: "", help: "the start-view rule's case: relay, addresses, favorites or nothing" }
 data:
   hubs: { uri: fixtures/multihub.json, as: text }
   main: { uri: fixtures/hub_main.json, as: text }
   prompts: { uri: fixtures/hub_prompts.json, as: text }
 init: |
   (sl-hubs-init)
+  (sl-nav-init)   ; emoji buttons where the window draws them (arigl), as the app has
 on_tick: |
   (if (and (is-null (state-get "test.loaded")) (= (data-status "hubs") "ready") (= (data-status "main") "ready")
            (= (data-status "prompts") "ready"))
     (begin
       (state-set "test.loaded" "1")
-      (state-set-tree "sublevels.client.hubs" (get-attr (json-parse (state-get "data.hubs.text")) "hubs"))
+      (if (!= (state-get "args.none") "1")
+        (state-set-tree "sublevels.client.hubs" (get-attr (json-parse (state-get "data.hubs.text")) "hubs")) #f)
+      (if (!= (state-get "args.start") "")
+        (begin
+          (set st (state-get "args.start"))
+          (set v (sl-hubs-start-view (= st "relay") (if (= st "addresses") (list "dchub://first.example.net" "nmdcs://second.example.org") (list))
+                                     (if (= st "favorites") 2 0)))
+          (state-set "test.start_line" (string.join (list "Starts on" (get-attr v "view") (if (= (get-attr v "hub") "") "" (str-concat "(" (get-attr v "hub") ")"))) " "))) #f)
       (if (= (state-get "args.prompts") "1")
         (begin (set more (get-attr (json-parse (state-get "data.prompts.text")) "hubs"))
                (for k (collections.dict-keys more)
@@ -44,6 +54,9 @@ windows:
     id: hubs
     size: [1700, 600]
     children:
+      - text: ""
+        bind: test.start_line
+        visible_when: (not (is-null (state-get "test.start_line")))
       - include: sl_hubs_status
       - type: group
         visible_when: (= (state-get "args.view") "hubs")
@@ -106,11 +119,12 @@ tests:
     (assert (string.starts-with (sl-hubs-kind "n") "Bare is a sublevels hub with no TX.WTF site"))
   commands: |
     (sl-hubs-init)
+    (state-set "sublevels.client.nmdc_ready" "1")
     (state-set-tree "sublevels.client.hubs" (dict "dchub___up_example_411" (dict "state" "online" "address" "dchub://up.example:411")))
     ; an open hub opens; a new one is a connect command; an ADC one is refused
     (sl-hubs-connect "up.example")
     (assert (= (state-get "ui.hub") "dchub___up_example_411"))
-    (assert (string.starts-with (state-get "view.hubs.note") "Already connected"))
+    (assert (string.ends-with (state-get "view.hubs.note") "is open already."))
     (sl-hubs-connect "adc://x.example")
     (assert (string.starts-with (state-get "view.hubs.note") "ADC hubs"))
     (sl-hubs-connect "new.example:4111")
@@ -200,3 +214,187 @@ tests:
     (sl-hubs-pm-to "h")
     (assert (= (list (state-get "view.h.pm.nick") (state-get "view.h.pm.to") (state-get "view.h.pm.error"))
                (list "carol" "" "")))
+  favorites_kept_never_a_password: |
+    (state-set "me.client_id" "")
+    (state-set "favorites.count" "0")
+    (state-set "favorites.kept" "")
+    ; an open hub added from the Hubs table, its address as Quick connect writes it, once
+    (state-set-tree "sublevels.client.hubs" (dict "v" (dict "state" "online" "address" "dchub://verli.example.net:411"
+                                                            "name" "Verli" "topic" "a Verlihub" "asks_password" "1")))
+    (sl-fav-add-hub "v")
+    (sl-fav-add-entry "again" "verli.example.net" "")
+    (assert (= (state-get "favorites.count") "1"))
+    (assert (string.ends-with (state-get "favorites.note") "is a favorite already."))
+    (assert (= (list (state-get "favorites.hubs.0.name") (state-get "favorites.hubs.0.address"))
+               (list "Verli" "dchub://verli.example.net:411")))
+    ; kept in the client's own copy; a hub asking for a password marks it, and nothing else of it
+    (sl-fav-asks)
+    (assert (= (state-get "favorites.hubs.0.asks_password") "1"))
+    (set kept (json-parse (state-get "favorites.kept")))
+    (assert (= (get-attr (nth kept 0) "asks_password") "1"))
+    (assert (not (string.contains (string.lower (state-get "favorites.kept")) "pass\":\"x")))
+    (assert (= (collections.sort (collections.dict-keys (nth kept 0)))
+               (list "address" "asks_password" "autoconnect" "description" "encoding" "name" "nick")) "no password field")
+    ; loaded again from the client's own copy
+    (state-delete "favorites.hubs")
+    (state-set "favorites.count" "0")
+    (sl-fav-load)
+    (assert (= (list (state-get "favorites.count") (state-get "favorites.hubs.0.name") (state-get "favorites.loaded"))
+               (list "1" "Verli" "1")))
+  favorites_edited_and_connected: |
+    ; (after favorites_kept_never_a_password: Verli, favorite 0)
+    (sl-rows "sublevels.client.cmds" (list))
+    (sl-fav-edit 0)
+    (assert (= (state-get "edit.fav.name") "Verli"))
+    (state-set "edit.fav.nick" "bad nick")
+    (sl-fav-edit-save)
+    (assert (= (state-get "edit.fav.error") "A nick has no spaces, $, |, < or >."))
+    (state-set "edit.fav.nick" "joe_v")
+    (state-set "edit.fav.encoding" "koi8-r")
+    (sl-fav-edit-save)
+    (assert (string.starts-with (state-get "edit.fav.error") "The code page is"))
+  favorites_edit_saved: |
+    ; (after favorites_edited_and_connected's checks: the editor still open on favorite 0)
+    (state-set "edit.fav.nick" "joe_v")
+    (state-set "edit.fav.encoding" "CP1251")
+    (state-set "edit.fav.autoconnect" "1")
+    (sl-fav-edit-save)
+    (assert (= (state-get "edit.fav.i") ""))
+    (assert (= (list (state-get "favorites.hubs.0.nick") (state-get "favorites.hubs.0.encoding") (state-get "favorites.hubs.0.autoconnect"))
+               (list "joe_v" "cp1251" "1")))
+  favorites_connected_as_kept: |
+    ; Connect: Quick connect's command, with the favorite's nick and code page
+    (state-set "sublevels.client.hubs.v.state" "disconnected")
+    (sl-fav-connect 0)
+    (assert (= (state-get "sublevels.client.cmds.0.verb") "connect"))
+    (set opts (json-parse (state-get "sublevels.client.cmds.0.arg2")))
+    (assert (= (list (get-attr opts "nick") (get-attr opts "encoding")) (list "joe_v" "cp1251")))
+  favorites_autoconnect_at_start: |
+    ; (after favorites_edit_saved: Verli marks Connect at start) and one more marked
+    (sl-rows "sublevels.client.cmds" (list))
+    (state-set-tree "sublevels.client.hubs" (dict))
+    (sl-fav-add-entry "Ptoka" "nmdcs://ptoka.example.org:411" "")
+    (sl-fav-edit 1)
+    (state-set "edit.fav.autoconnect" "1")
+    (sl-fav-edit-save)
+    (assert (= (state-get "favorites.hubs.1.autoconnect") "1"))
+    (sl-fav-add-entry "Quiet" "dchub://quiet.example.net" "")
+  favorites_autoconnect_one_a_second: |
+    ; (after favorites_autoconnect_at_start: Verli and Ptoka marked, Quiet not)
+    (state-set "favorites.auto" "")
+    (state-set "favorites.auto_next" "0")
+    (state-set "cfg.no_autoconnect" "1")
+    (sl-fav-autoconnect 100)
+    (assert (= (int (sl-num "sublevels.client.cmds" 0)) 0) "--no-autoconnect")
+    ; another run, without it: the start queue made again
+    (state-set "cfg.no_autoconnect" "")
+    (state-set "favorites.auto" "")
+  favorites_autoconnect_the_first: |
+    (sl-fav-autoconnect 100)
+    (sl-fav-autoconnect 100.5)
+    (assert (= (int (sl-num "sublevels.client.cmds" 0)) 1) "one a second")
+  favorites_autoconnect_each_once: |
+    ; (after favorites_autoconnect_one_a_second: Verli connected at 100, Ptoka next)
+    (sl-fav-autoconnect 101.2)
+    (sl-fav-autoconnect 103)
+    (assert (= (int (sl-num "sublevels.client.cmds" 0)) 2) "each once, and only those marked")
+    (assert (= (list (state-get "sublevels.client.cmds.0.arg") (state-get "sublevels.client.cmds.1.arg"))
+               (list "dchub://verli.example.net:411" "nmdcs://ptoka.example.org:411")))
+  the_start_view: |
+    ; the launch sublevels hub; the command line's first; favorites connecting at start; nothing
+    (defun sv (relay addresses autos) (sl-hubs-start-view relay addresses autos))
+    (assert (= (sv #t (list "dchub://x.example") 2) (dict "view" "Hub" "hub" "")))
+    (assert (= (sv #f (list "x.example:4111" "y.example") 2) (dict "view" "Hub" "hub" "dchub___x_example_4111")))
+    (assert (= (sv #f (list) 2) (dict "view" "Hubs" "hub" "")))
+    (assert (= (sv #f (list) 0) (dict "view" "Public hubs" "hub" "")))
+  connect_shows_the_hub_at_once: |
+    (sl-hubs-init)
+    (sl-rows "sublevels.client.cmds" (list))
+    (state-set-tree "sublevels.client.hubs" (dict))
+    ; the interim: no command; the line says why, at the button
+    (state-set "sublevels.client.nmdc_ready" "")
+    (state-set "ui.view" "Public hubs")
+    (sl-hubs-connect "new.example.net")
+    (assert (= (int (sl-num "sublevels.client.cmds" 0)) 0))
+    (assert (string.ends-with (state-get "view.hubs.note") "Use Copy address to open a hub in another DC client."))
+    (assert (= (state-get "ui.view") "Public hubs") "nothing to show")
+    (assert (string.starts-with (sl-hubs-interim) "This client can't connect to NMDC hubs until its libcvc update"))
+    ; a browser: always so (the gateway is later)
+    (state-set "cfg.page" "1")
+    (assert (= (sl-hubs-interim) "A browser can't connect to NMDC hubs.\nUse Copy address to open a hub in a DC client."))
+    (state-set "cfg.page" "")
+    ; the pump running: connected, and its view shown at once
+    (state-set "sublevels.client.nmdc_ready" "1")
+    (sl-hubs-connect "new.example.net")
+    (assert (= (list (state-get "sublevels.client.cmds.0.verb") (state-get "ui.view") (state-get "ui.hub"))
+               (list "connect" "Hub" "dchub___new_example_net_411")))
+  a_hubs_progress_and_its_refusal: |
+    (sl-rows "sublevels.client.cmds" (list))
+    (state-set "favorites.kept" "[]")
+    (sl-fav-load)
+    (state-set-tree "sublevels.client.hubs" (dict "n" (dict "address" "dchub://new.example.net:411" "state" "connecting")))
+    (state-set "sublevels.client.nmdc.n.nick" "joe")
+    (sl-hubs-progress "n")
+    (assert (= (state-get "view.n.state_line") "Connecting to dchub://new.example.net:411…"))
+    (state-set "sublevels.client.hubs.n.state" "login")
+    (sl-hubs-progress "n")
+    (assert (= (state-get "view.n.state_line") "Logging in as joe…"))
+    ; refused: the hub's words, and that it won't try again by itself
+    (state-set "sublevels.client.hubs.n.state" "disconnected")
+    (state-set "sublevels.client.hubs.n.last_status" "The hub refused the nick joe. It said: That nick is taken.")
+    (sl-hubs-progress "n")
+    (assert (= (list (state-get "view.n.state_line") (state-get "view.n.refusal") (state-get "view.n.fav"))
+               (list "" "The hub refused the nick joe. It said: That nick is taken.\nIt won't connect again by itself." "")))
+    ; lost, and trying again: said so by the hub's line already
+    (state-set "sublevels.client.hubs.n.last_status" "The hub closed the connection. Reconnecting in 11 s.")
+    (sl-hubs-progress "n")
+    (assert (= (state-get "view.n.refusal") "The hub closed the connection. Reconnecting in 11 s."))
+  change_nick_after_a_refusal: |
+    (sl-rows "sublevels.client.cmds" (list))
+    (state-set "view.n.nick" "bad nick")
+    (sl-hubs-renick "n")
+    (assert (= (state-get "view.n.nick_error") "A nick has no spaces, $, |, < or >."))
+    (state-set "view.n.nick" "joe2")
+    (sl-hubs-renick "n")
+    (assert (= (state-get "sublevels.client.cmds.0.verb") "connect"))
+    (assert (= (get-attr (json-parse (state-get "sublevels.client.cmds.0.arg2")) "nick") "joe2"))
+    ; a favorite's refusal offers its editor instead
+    (sl-fav-add-entry "New" "dchub://new.example.net:411" "")
+    (sl-hubs-progress "n")
+    (assert (= (state-get "view.n.fav") "0"))
+  a_hub_needing_you_while_you_look_elsewhere: |
+    (sl-hubs-init)
+    (state-set "relay.status" "")
+    (state-set-tree "sublevels.client.hubs" (dict "l" (dict "address" "dchub://locked.example.net:411" "name" "Locked" "state" "login" "asks_password" "1")))
+    (state-set "ui.view" "Hubs")
+    (state-set "view.hubs.next" "0")
+    (sl-hubs-tick)
+    (assert (= (list (state-get "view.hubs.waiting") (state-get "view.hubs.waiting_line") (state-get "view.hubs.waiting_key"))
+               (list "1" "Locked asks for your password" "l")))
+    (assert (= (state-get "view.hubs.rows.0.status") "! asks for your password"))
+    (assert (= (state-get "view.hubs.plain") "1"))
+  no_one_waits_once_shown: |
+    ; the document's own tick (on_tick) counts again with the hub shown
+    (state-set "ui.view" "Hub")
+    (state-set "ui.hub" "l")
+    (state-set "view.hubs.next" "0")
+    (set n 0)
+    (while (and (< n 40) (!= (state-get "view.hubs.waiting") "0")) (sleep 0.05) (set n (+ n 1)))
+    (assert (= (state-get "view.hubs.waiting") "0"))
+  the_hubs_empty_state_and_the_selection: |
+    (sl-hubs-init)
+    (state-set-tree "sublevels.client.hubs" (dict))
+    (state-set "view.hubs.next" "0")
+    (sl-hubs-tick)
+    (assert (= (state-get "view.hubs.plain") "0") "the empty state")
+    (state-set-tree "sublevels.client.hubs" (dict "g" (dict "address" "dchub://gone.example.com:411" "name" "Gone" "state" "disconnected"
+                                                            "last_status" "The hub didn't answer.")))
+    (state-set "view.hubs.next" "0")
+    (sl-hubs-tick)
+    (sl-hubs-select "g")
+    (sl-hubs-detail)
+    (assert (= (list (state-get "view.hubs.d.id") (state-get "view.hubs.d.plain") (state-get "view.hubs.d.state") (state-get "view.hubs.d.status"))
+               (list "g" "1" "disconnected" "The hub didn't answer.")))
+    (assert (string.starts-with (state-get "view.hubs.d.line") "Gone · dchub://gone.example.com:411"))
+    (sl-hubs-open-sel)
+    (assert (= (list (state-get "ui.view") (state-get "ui.hub")) (list "Hub" "g")))

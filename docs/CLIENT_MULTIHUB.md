@@ -89,7 +89,7 @@ These are generic host features, each a transfix/libcvc issue.
   - **As built:** a plain hub's private messages are in Messages' one list, each titled with its hub as a badge ("zed · Verli Example"), signed in or not (`messages.ari`'s `p:<hub>:<key>` conversations). They're also in a pane under that hub's view (`hubs.ari`'s `sl_hub_pms`), where its users' Message opens them.
   - A local log, off by default, is later.
 - **Files:** per hub. On a plain hub, search only until X2-X7.
-  - **As built so far:** Files' Search also sends its search to each plain hub online, and their files join its results by file hash, under "On plain NMDC hubs". A file only plain hubs have says it can't be downloaded yet.
+  - **As built so far:** Files' Search also sends its search to each plain hub online, and their files join its results by file hash, under "On other hubs". A file only plain hubs have says it can't be downloaded yet.
 - **The status bar:** "Hubs: 3 (2 normal, 1 registered, 0 op)", from `status.hubs_*`.
 
 ## 5. Hub lists, favorites and passwords
@@ -111,7 +111,51 @@ These are generic host features, each a transfix/libcvc issue.
 **Favorites:**
 - **Columns:** STATE.md's, plus how the hub was last reached.
 - **Actions:** add, edit, remove, and connect. Autoconnect runs at start.
-- **Where they're kept:** natively, with the app's settings; in the browser, per device as today.
+- **Where they're kept:** on this device only, in the client's own settings, natively and in the browser. Never at a hub: a user's favorites list the other hubs they use, and a copy at a sublevels hub would tell its operator every one.
+- **As built** (`hubs.ari`'s favorites, shown in the Hubs tab and in Public hubs):
+  - **Fields:** name, address, description, nick, code page, Connect at start, and "asks for a password", learnt when the hub last asked. Never the password.
+  - **Where:** they are the app's `saved:` `favorites.kept`: a file in the user's config directory natively, the page's storage in a browser. Nothing is written to a hub.
+    - An older client kept a copy with this device's guest settings at the relay's hub. It is read once, into `favorites.kept`, when there is none here yet, and never read again after that.
+    - The copy at the hub is left as it is; removing it would be a server change.
+  - **Adding:** + on a Public hubs row, or Favorite on an open hub in the Hubs table. Each address is a favorite once.
+  - **Editing:** Edit checks the address, the nick and the code page.
+  - **Connect:** a favorite's Connect gives the adapter its nick and code page.
+  - **At start:** the favorites marked Connect at start connect one a second, unless `cfg.no_autoconnect` is set.
+  - **Public hubs:** a row's Connect gives its link to the adapter. This hub's own row shows the hub instead.
+
+**Connecting from a list, as built** (Joe, 2026-12-20: "make sure that when the sublevels client runs on native, it is clear to the user how to connect to a hub from the hublist. Focus on UX principles"). The walkthrough that led to it is in the shared notes, client-hublist-ux.md.
+- **Public hubs, in order:**
+  - **On opening the tab:** the lists load, and the first is shown.
+  - **The source line:** "Lists from <the hub you're on>, fetched 12 min ago". On no sublevels hub, thistledown's public `/hublists`, and the line says so.
+  - **Picking a list:** from the lists' titles (their source's host).
+  - **The filter** matches name, description and address: "3 of 412 hubs".
+  - **The table** shows name, users and description, sorted by users with the most first, a page at a time, the first hub selected. Its line says "Select a hub and press Enter, or Connect, to join it".
+  - **Under the table:** the selected hub's details, and Connect, Copy address and Add to favorites.
+- **Connect** (Enter, a favorite's, or Quick connect) shows that hub's view at once, as DC clients open a hub window.
+  - The view says "Connecting to …", then "Logging in as …".
+  - A password ask and a redirect are there.
+  - After a refusal, it shows the hub's own words, whether it will try again, and Reconnect with Change nick, or Edit favorite.
+  - A hub already open is shown, not connected twice. This hub's own row shows the Hub tab.
+- **The Hubs tab** is the overview.
+  - Every row shows its state and the hub's last line. A row is selected, and Enter or Open shows it.
+  - With no hubs: "No other hubs yet", with Public hubs and Quick connect.
+  - A hub waiting for the user while another view is shown is named in the header, with Show. It is counted beside Hubs in the view bar ("(1 waiting)") and in Views › Hubs ("Hubs (1 waiting)").
+- **The views are a bar of buttons** (`nav.ari`; Joe, 2026-12-20: "instead of radio buttons please lean on Icons with tooltips (like we did for nicotina buttons- showing them pressed when selected and raised when unselected)").
+  - The bar has Hub, Hubs, Public hubs, Files, Messages, and Hub admin for an op or an admin. The view shown is pressed in and the others are raised. A hub view's Chat, Users, Message of the day and Rules are the same kind of bar.
+  - **Where the window draws emoji** (`ui.icons`, as nicotina's `session.caps.icons`), each button is an emoji with its word as a tooltip: 🏠 Hub, 📡 Hubs, 🌍 Public hubs, 📁 Files, 📩 Messages, 🛠 Hub admin; 💬 Chat, 👥 Users, 📜 Message of the day, 📃 Rules. The list and hub actions are 📋 Copy address and ⭐ Add to favorites, and Connect keeps its word beside 🔌.
+  - **In a terminal** they are words: `[>Hub<][ Hubs ][ Public hubs ][ Files ][ Messages ]`. Hubs waiting for the user and unread messages are counted beside their buttons.
+  - **The bar fits 80 columns** with every button and both counts. In words, Hub admin is "Admin" (its tooltip and the Views menu keep "Hub admin"). Ten or more hubs waiting show as "(12)", without "waiting", since the header's line names them.
+- **Until the client can reach a plain hub,** Connect says why at the button, and Copy address leads.
+  - Natively, the line comes off when the vanilla adapter's pump sets `sublevels.client.nmdc_ready`.
+  - In a browser it stays (`cfg.page`, from the page's `sublevels_entry.json`).
+- **The view a run starts on:**
+  - the launch sublevels hub's;
+  - else the command line's first hub (`cfg.hubs`);
+  - else Hubs, when favorites connect at start;
+  - else Public hubs.
+  - Connecting at start never moves the user after that. The command line's addresses connect first, then the favorites, each once, one a second.
+- **The launcher** still requires `--relay`. Bare addresses and a run with no sublevels hub are its next change (§7).
+  - On no sublevels hub, a request to the public lists waits, at most 5 s, in the program that asks.
 
 **Passwords are never stored.**
 - libcvc keeps only bearer tokens captured from HTTP replies, and its settings are plain text. So there is no safe place for a hub password.

@@ -326,7 +326,7 @@ functions: |
     (if (or (= op "pause") (= op "resume") (= op "move") (string.starts-with op "prio_"))
       (return (sl-files-job-queue op x)) #f)
     (if (and (= op "add") (= (sl-files-text (get-attr x "who")) "") (!= (sl-files-text (sl-files-of x "elsewhere" "")) ""))
-      (return "it is only on plain NMDC hubs, which this client can't download from yet") #f)
+      (return "it is only on other hubs, which this client can't download from yet") #f)
     (if (= op "add")
       (let ((r (try (sl-files-call "sublevels.files.queue"
                       (list "add" (dict "tth" (get-attr x "tth") "size" (get-attr x "size") "name" (get-attr x "name")
@@ -1983,9 +1983,11 @@ units:
           - { text: "Folder", bind: files.res.detail.folder }
           - { text: "Size", bind: files.res.detail.size }
           - { text: "Who has it", bind: files.res.detail.who }
-          - text: "On plain NMDC hubs"
+          # only with a value: sl-files-res-detail sets files.res.shown before this subtree, so a
+          # frame can draw the group with elsewhere not yet written (nil, which isn't "")
+          - text: "On other hubs"
             bind: files.res.detail.elsewhere
-            visible_when: (!= (state-get "files.res.detail.elsewhere") "")
+            visible_when: (and (not (is-null (state-get "files.res.detail.elsewhere"))) (!= (state-get "files.res.detail.elsewhere") ""))
           - { text: "File hash", bind: files.res.detail.hash }
           - type: group
             layout: { kind: horizontal }

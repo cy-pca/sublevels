@@ -777,7 +777,7 @@ jobs:
           assert [d["doc"] for d in demos] == ["app.ari", "nicotina/main.ari"]
           # nicotina's app titled by its site's host, never "TX.WTF" (CLIENT_UI CU-D7)
           assert [d["title"] for d in demos] == ["sublevels", "thistledown.sublevels.net"], demos
-          assert json.load(open("sublevels_entry.json")) == {"instance": "https://thistledown.sublevels.net", "shell": "1"}
+          assert json.load(open("sublevels_entry.json")) == {"instance": "https://thistledown.sublevels.net", "shell": "1", "page": "1"}
           assert json.load(open("nicotina/shell_entry.json")) == {"instance": "https://thistledown.sublevels.net"}
           for f in ("index.html", "arigl.wasm", "arigl-web.js", "app.policy"):
               assert os.path.isfile(f), f

@@ -41,7 +41,17 @@ tests:
     (assert (not (get-attr r "ok")) "no queue for a guest")
   public_lists_are_the_hubs_own: |
     ; This hub is configured with no public lists: none are listed, and a URL is no list's name.
+    ; The hub's own answer, never thistledown's public lists (those are for no sublevels hub at
+    ; all), so the relay is joined first. An action only asks; the tick (the app's on_tick, which
+    ; this document has none of) makes the answer into the lines.
+    (set n 0)
+    (while (and (< n 100) (!= (state-get "relay.status") "joined")) (sleep 0.05) (set n (+ n 1)))
+    (assert (= (state-get "relay.status") "joined") "joined the hub's relay")
     (assert (sl-lists-load))
+    (sl-lists-tick)
     (assert (= (state-get "hublists.sources_count") "0"))
+    (assert (string.contains (state-get "hublists.error") "(the hub you're on) has no public lists configured.")
+            (state-get "hublists.error"))
     (sl-lists-show "http://127.0.0.1:1/admin/console" "")
+    (sl-lists-tick)
     (assert (string.contains (state-get "hublists.error") "no list") (state-get "hublists.error"))

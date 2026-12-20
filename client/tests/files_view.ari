@@ -13,7 +13,7 @@
 #   (hub.example.org), which the header and Files name instead.
 meta: { name: sublevels files view test, min_libcvc: 4.0.14 }
 requires: [state-set-tree]
-import: [cvc://components/sublevels/files.ari]
+import: [cvc://components/sublevels/files.ari, cvc://components/sublevels/nav.ari]
 args:
   tab: { type: string, default: Search, help: "the sub-tab to show: Search, Browse, Transfers, Finished or Share" }
   who: { type: string, default: account, help: "account (a TX.WTF account), search (search only) or guest" }
@@ -290,6 +290,7 @@ functions: |
     (assert (< n 200) (list "waited on" k "for" v "and read" (state-get k))))
 init: |
   (sl-files-init)
+  (sl-nav-init)
   (state-set "ui.view" "Files")
   (state-set "relay.status" "joined")
   (state-set "sessions.site.state" (if (= (state-get "args.who") "guest") "out" "in"))
@@ -387,36 +388,22 @@ windows:
           - { input_text: "New name", bind: edit.name }
           - button: Change name
             on: (state-set "fv.clicked" "name")
-          - button: Public hubs
-            on: (state-set "ui.view" "Public hubs")
           - button: Sign in
             visible_when: (!= (state-get "sessions.site.state") "in")
             on: (state-set "fv.clicked" "sign in")
-          - button: Hub admin
-            visible_when: (= (state-get "me.admin") "1")
-            on: (state-set "fv.clicked" "admin")
       - { text: "", bind: me.name_error, visible_when: (!= (state-get "me.name_error") "") }
       - { text: "", bind: me.link_error, visible_when: (!= (state-get "me.link_error") "") }
       - { text: "Your roles on the hub", bind: me.roles, visible_when: (!= (state-get "me.roles") "") }
       - include: sl_files_summary
-      - type: tabs
-        id: views
-        bind: ui.view
+      - include: sl_nav_bar
+      - { text: "the hub", visible_when: (= (state-get "ui.view") "Hub") }
+      - { text: "public hubs", visible_when: (= (state-get "ui.view") "Public hubs") }
+      - type: group
+        visible_when: (= (state-get "ui.view") "Files")
         children:
-          - type: group
-            tab: Hub
-            children: [{ text: "the hub" }]
-          - type: group
-            tab: Public hubs
-            children: [{ text: "public hubs" }]
-          - type: group
-            tab: Files
-            children:
-              - include: sl_files_view
-                args: { id: files }
-          - type: group
-            tab: Messages
-            children: [{ text: "messages" }]
+          - include: sl_files_view
+            args: { id: files }
+      - { text: "messages", visible_when: (= (state-get "ui.view") "Messages") }
 tests:
   share_roots: |
     (set r (sl-files-roots "music, photos = My Photos ,, "))
@@ -1125,7 +1112,7 @@ tests:
     (assert (= (state-get "files.found_users") "3") (state-get "files.found_users"))
     (sl-files-res-detail (fv-tth 2))
     (assert (= (state-get "files.res.detail.elsewhere") "yan (Plain Hub)"))
-    (assert (= (sl-files-job-one "add" only) "it is only on plain NMDC hubs, which this client can't download from yet"))
+    (assert (= (sl-files-job-one "add" only) "it is only on other hubs, which this client can't download from yet"))
   plain_hubs_alone_when_the_proxy_cant: |
     ; the hub's proxy down: the plain hub (plain_hubs_join_the_results') is searched alone, with a
     ; search id of its own

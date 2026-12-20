@@ -191,11 +191,23 @@ Actions: `add_root`, `remove_root r`, `rename_root r name`, `refresh`.
 |---|---|
 | `hublists.sources` (rows: `url, name, state, fetched, count`) | the configured lists (P10 §4's XML) |
 | `hublists.hubs` (rows) | `name, description, users, address, country, shared, minshare, minslots, maxhubs, maxusers, reliability, rating, tls, kp, source` |
+| `hublists.res` (a paged table: `sort`, `offset`, `count`, `total`, `rows.<i>`, `all`), `hublists.sel`, `hublists.d.*`, `hublists.line`, `hublists.count_line`, `hublists.titles` | as built (`hublists.ari`): the shown list's hubs a page at a time, sorted by users (`users_n`), each row's `key` its link; the selected hub and its details; where the lists come from and when the list was fetched; "3 of 412 hubs"; the lists' titles for the pick |
 | `favorites.hubs` (rows) | `autoconnect, name, description, address, nick, asks_password, my_description, encoding, via, relay, txwtf` (`via`, `relay` and `txwtf`: how the hub was last reached, §3 of docs/CLIENT_MULTIHUB.md). A password is never kept, in state, settings or a log: libcvc has no host-held store for one, so a favorite that needs one asks at each connect (`asks_password`) |
+| `favorites.kept`, `favorites.count`, `favorites.note` | as built (`hubs.ari`): the favorites' JSON, which the app's `saved:` keeps (the rows are drawn from it), their number, and the last add's line. Each favorite: `name, address, description, nick, encoding, autoconnect, asks_password` |
 | `favorites.users` (rows) | `nick, hub, last_seen, description` |
 
 Actions: `fetch_lists`, `connect_listed i`, `favorite_listed i`, `favorite_save i`,
 `favorite_remove i`.
+
+### The app's views (as built: `nav.ari`, `app.ari`)
+
+| Path | Holds |
+|---|---|
+| `ui.view` | the view shown: `Hub`, `Hubs`, `Public hubs`, `Files` or `Messages`. The view bar, the Views menu and the start-view rule set it |
+| `ui.hub` | the hub the Hub view shows: `""` for the relay's, else a plain hub's key |
+| `view.<hub>.tab` | a hub view's own: `Chat` (also when unset), `Users`, `Message of the day` or `Rules` |
+| `ui.icons` | `"1"` where the window draws emoji and isn't a terminal: the bars and some actions are emoji with their words as tooltips. Elsewhere they are words |
+| `ui.admin_want` | the bar's Hub admin, for the app to open its console (an op's or an admin's only) |
 
 The lists come from a sublevels hub (`GET /hublists`, `/hublists/<name>.json`: by name, never a
 URL), the page's own in a browser and a setting natively (thistledown by default), until the DSL

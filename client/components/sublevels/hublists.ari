@@ -1,94 +1,240 @@
-# hublists.ari: Public hubs and favorite hubs (LAYOUT §9, STATE.md "Hub lists and favorites"), C5's
-# beginning. The lists are the ones the hub is configured with: the hub fetches them (a browser
-# can't fetch another site's list) and serves them by name (server/src/sublevels/hublist/public.py:
-# room-call sublevels.public_lists and sublevels.public_hubs). The client never names a URL.
+# hublists.ari: Public hubs (LAYOUT §9, STATE.md "Hub lists and favorites", docs/CLIENT_MULTIHUB.md
+# §5), C5. The lists are the ones a sublevels hub is configured with: the hub fetches them (a
+# browser can't fetch another site's list) and serves them by name. The client never names a URL.
+# Over the relay's hub (room-call sublevels.public_lists, sublevels.public_hubs); with no sublevels
+# hub, from thistledown's public /hublists (S2), which the line above the lists says.
 #
-# Connecting: the app reaches sublevels hubs over their relay only, so the one entry it can connect
-# to is this hub (`here`); for every other, the view gives the link a DC client opens (dchub://, or
-# nmdcs://...?kp=) and a copy action, until the vanilla adapter (C4).
-#
-# Favorites are this device's (favorites.hubs: name, address, description; never a password), kept
-# by the hub with the guest's settings per client id until libcvc keeps a document's settings
-# (transfix/libcvc#1654; components/sublevels/me.ari's client id).
+# The way to a hub (Joe, 2026-12-20: "make sure ... it is clear to the user how to connect to a
+# hub from the hublist"): the lists load as the tab opens and the first is shown; another is a
+# pick from their names; its hubs are a table sorted by users, most first, a page at a time, one
+# selected; Enter (or a double-click) on it, or its Connect, joins it, as hubs.ari's Quick
+# connect does, which shows the hub's view at once. The selected hub's details are under the
+# table, with Copy address and Add to favorites. This hub's own row shows the Hub tab instead.
+# Until this client can reach a plain NMDC hub (hubs.ari's interim line), Copy address leads.
 #
 # Units:
-#   sl_public_hubs     the lists, a filter, the hubs table, and the favorites (a group)
-#   sl_public_hubs_table  the hubs as a table (args rows, id)
+#   sl_public_hubs     the source line, the list's pick and filter, the hubs' table and the
+#                      selected hub's details, and the favorites (hubs.ari's)
 # Functions:
-#   (sl-lists-load)            hublists.sources from the hub
-#   (sl-lists-show NAME TEXT)  hublists.hubs: list NAME's hubs whose name, description or address
-#                              holds TEXT
-#   (sl-lists-copy I)          the link of row I onto the clipboard
-#   (sl-fav-add I) (sl-fav-remove I)  favorites.hubs, saved with the guest's settings
-#   (sl-fav-load)              favorites.hubs from the guest's settings (once me.client_id is known)
+#   (sl-lists-init)            the keys the view binds, before the first frame
+#   (sl-lists-load)            ask for the lists' names (the first list is then shown)
+#   (sl-lists-show NAME TEXT)  ask for list NAME's hubs whose name, description or address holds TEXT
+#   (sl-lists-tick)            from the app's on_tick: an answer made into the rows. A list may be
+#                              2000 hubs, more than an action's 5000 steps can make rows of, so an
+#                              action only asks (sl-lists-fetch), and the tick builds. A site's
+#                              https waits in the program that asks, at most 5 s: on no
+#                              sublevels hub only (a process of its own can't call this file's
+#                              functions).
+#   (sl-lists-pick TITLE)      the list picked by its title
+#   (sl-lists-select KEY)      the hub selected (its link): its details
+#   (sl-lists-connect-sel) (sl-lists-copy-sel) (sl-lists-fav-sel)  the selected hub's actions
+#   (sl-lists-ago ISO NOW)     "12 min ago"
+#   (sl-lists-relay NAME ARGS) (sl-lists-http PATH)  the two ways to the lists (a test's fakes)
 
-meta: { name: sublevels public hubs, min_libcvc: 4.0.11 }
+meta: { name: sublevels public hubs, min_libcvc: 4.0.14 }
 
-requires: [room-call]
+requires: [room-call, json-parse, state-set-tree, {name: http-get-async, optional: true},
+           {name: "net-allowed?", optional: true}]
+
+# Quick connect and the favorites; the hubs' table a page at a time
+import: [hubs.ari, cvc://components/paged_table.ari]
 
 functions: |
   (defun sl-lists-text (v) (if (is-null v) "" (if (is-string v) v (json-encode v))))
-  (defun sl-lists-load ()
-    (set r (try (room-call "sublevels.public_lists") (catch (e) #f)))
-    (if (not r) (return (state-set "hublists.error" "the hub did not answer")))
-    (state-set-tree "hublists.sources" (get-attr r "sources"))
-    (state-set "hublists.sources_count" (str (length (get-attr r "sources"))))
+  ; The site whose public lists a client on no sublevels hub reads (S2's /hublists)
+  (defun sl-lists-public-site () "https://thistledown.sublevels.net")
+  (defun sl-lists-init ()
+    (table-init "hublists.res" 12)
+    (state-set "hublists.res.sort" "-users_n")
+    (sl-rows "hublists.sources" (list))
+    (state-set "hublists.titles" "")
+    (state-set "hublists.current" "")
+    (state-set "hublists.line" "")
+    (state-set "hublists.count_line" "")
+    (state-set "hublists.error" "")
+    (state-set "hublists.note" "")
+    (state-set "hublists.sel" "")
+    (state-set "hublists.shown" "")
+    (state-set "edit.hublists.filter" "")
     #t)
-  (defun sl-lists-show (name text)
+  ; The two ways to the lists, each {ok …} or {ok #f error}: the relay's hub, or a site's public
+  ; /hublists over https (5 s at most)
+  (defun sl-lists-relay (name args)
+    (try (if (= (length args) 0) (room-call name) (room-call name (nth args 0) (nth args 1)))
+      (catch (e) (dict "ok" #f "error" (sl-lists-text (get-attr e "message"))))))
+  (defun sl-lists-http (path)
+    (set url (str-concat (sl-lists-public-site) path))
+    (if (not (has? "http-get-async")) (return (dict "ok" #f "error" "this host makes no https requests")))
+    (if (and (has? "net-allowed?") (not (net-allowed? url)))
+      (return (dict "ok" #f "error" (str-concat "this client may not reach " (sl-lists-public-site)))))
+    (set r (try (await (http-get-async url (dict "headers" (dict "Accept" "application/json"))) 5)
+             (catch (e) (dict "ok" #f "status" 0 "error" "no answer within 5 s"))))
+    (if (not (and (get-attr r "ok") (= (int (get-attr r "status")) 200)))
+      (return (dict "ok" #f "error" (str-concat "the site answered " (sl-lists-text (try (get-attr r "status") (catch (e) "nothing")))))))
+    (set d (try (json-parse (get-attr r "body")) (catch (e) nil)))
+    (if (is-null d) (return (dict "ok" #f "error" "the site's answer isn't the lists'")))
+    (set-attr d "ok" #t)
+    d)
+  ; Where the lists come from: the relay's hub once joined, else the public site
+  (defun sl-lists-on-hub? () (= (sl-lists-text (state-get "relay.status")) "joined"))
+  (defun sl-lists-from ()
+    (if (sl-lists-on-hub?)
+      (str-concat (sl-lists-or (state-get "sublevels.hubs.main.name") "this hub") " (the hub you're on)")
+      (string.replace (sl-lists-public-site) "https://" "")))
+  (defun sl-lists-or (v dflt) (if (= (sl-lists-text v) "") dflt (sl-lists-text v)))
+  ; A list's title: its source's host (a list has no title of its own), its name beside it when two share one
+  (defun sl-lists-host (url)
+    (set rest (nth (string.split (sl-lists-text url) "://") (if (string.contains (sl-lists-text url) "://") 1 0)))
+    (nth (string.split rest "/") 0))
+  ; Ask for KIND ("sources", or "hubs" of list NAME matching TEXT); the latest ask wins
+  (defun sl-lists-ask (kind name text)
+    (set seq (+ 1 (int (sl-num "hublists.seq" 0))))
+    (state-set "hublists.seq" (str seq))
+    (state-set-tree "hublists.req" (dict "kind" kind "name" (sl-lists-text name) "text" (sl-lists-text text) "seq" (str seq)))
+    (sl-lists-fetch seq))
+  ; The ask SEQ answered, kept as JSON for the tick (unless a later ask came meanwhile)
+  (defun sl-lists-fetch (seq)
+    (set kind (sl-lists-text (state-get "hublists.req.kind")))
+    (set name (sl-lists-text (state-get "hublists.req.name")))
+    (set text (sl-lists-text (state-get "hublists.req.text")))
+    (set r (if (= kind "sources")
+             (if (sl-lists-on-hub?) (sl-lists-relay "sublevels.public_lists" (list)) (sl-lists-http "/hublists"))
+             (if (sl-lists-on-hub?) (sl-lists-relay "sublevels.public_hubs" (list name text))
+               (sl-lists-http (str-concat "/hublists/" (url-encode name) ".json?q=" (url-encode text))))))
+    (if (!= (sl-lists-text (state-get "hublists.seq")) (str seq)) (return #f))
+    (state-set "hublists.ans" (try (json-encode r) (catch (e) "{}")))
+    (state-set "hublists.ans_kind" kind)
+    (state-set "hublists.ans_name" name)
+    (state-set "hublists.ans_text" text)
+    (state-set "hublists.ans_seq" (str seq))
+    #t)
+  (defun sl-lists-load () (state-set "hublists.error" "") (sl-lists-ask "sources" "" ""))
+  (defun sl-lists-show (name text) (sl-lists-ask "hubs" name text))
+  (defun sl-lists-tick ()
+    (set seq (sl-lists-text (state-get "hublists.ans_seq")))
+    (if (or (= seq "") (= seq (sl-lists-text (state-get "hublists.done_seq")))) (return #f))
+    (state-set "hublists.done_seq" seq)
+    (set r (try (json-parse (sl-lists-text (state-get "hublists.ans"))) (catch (e) nil)))
+    (if (= (state-get "hublists.ans_kind") "sources") (sl-lists-got-sources r)
+      (sl-lists-got-hubs r (state-get "hublists.ans_name") (state-get "hublists.ans_text"))))
+  (defun sl-lists-got-sources (r)
+    (if (not (sl-lists-ok? r))
+      (return (state-set "hublists.error" (str-concat (sl-lists-from) " didn't answer (" (sl-lists-text (try (get-attr r "error") (catch (e) ""))) "): Reload lists tries again."))))
+    (set src (get-attr r "sources"))
+    (set hosts (collections.map src (lambda (x) (sl-lists-host (get-attr x "url")))))
+    (set titles (list))
+    (set i 0)
+    (for x src
+      (set host (nth hosts i))
+      (set ttl (if (or (= host "") (> (length (collections.filter hosts (lambda (hh) (= hh host)))) 1))
+                 (str-concat (if (= host "") "" (str-concat host " ")) "(" (get-attr x "name") ")") host))
+      (set-attr x "title" ttl)
+      (append titles ttl)
+      (set i (+ i 1)))
+    (sl-rows "hublists.sources" src)
+    (state-set "hublists.titles" (string.join titles "\n"))
+    (state-set "hublists.sources_count" (str (length src)))
+    (if (= (length src) 0)
+      (return (state-set "hublists.error" (str-concat (sl-lists-from) " has no public lists configured."))) #f)
+    ; the first list at once, unless one is shown already
+    (if (= (sl-lists-text (state-get "hublists.current")) "")
+      (sl-lists-show (get-attr (nth src 0) "name") (sl-lists-text (state-get "edit.hublists.filter"))) #f)
+    #t)
+  (defun sl-lists-ok? (r) (and (not (is-null r)) (try (get-attr r "ok") (catch (e) #t)) (not (is-null (try (get-attr r "sources") (catch (e) (try (get-attr r "hubs") (catch (e2) nil))))))))
+  (defun sl-lists-pick (title)
+    (set titles (string.split (sl-lists-text (state-get "hublists.titles")) "\n"))
+    (set at -1)
+    (set i 0)
+    (for ttl titles (if (= ttl title) (set at i) #f) (set i (+ i 1)))
+    (if (< at 0) (return #f))
+    (sl-lists-show (sl-lists-text (state-get (str-concat "hublists.sources." (str at) ".name")))
+                   (sl-lists-text (state-get "edit.hublists.filter"))))
+  ; A list's hubs as rows: every field the details show, users_n to sort by, key (its link) to
+  ; select it by; sorted by users, most first, a page at a time, the first selected
+  (defun sl-lists-got-hubs (r name text)
+    (state-set "hublists.error" "")
+    (if (not (sl-lists-ok? r))
+      (return (state-set "hublists.error" (str-concat "The list " name " couldn't be read: " (sl-lists-text (try (get-attr r "error") (catch (e) "")))))))
+    (set rows (get-attr r "hubs"))
+    (for x rows
+      (set-attr x "users_n" (try (int (get-attr x "users")) (catch (e) 0)))
+      (set-attr x "key" (get-attr x "link")))
     (state-set "hublists.current" name)
-    (set r (try (room-call "sublevels.public_hubs" name text)
-             (catch (e) (dict "ok" #f "error" (sl-lists-text (get-attr e "message"))))))
-    (if (not (get-attr r "ok"))
-      (return (state-set "hublists.error" (sl-lists-text (get-attr r "error")))))
-    (state-set-tree "hublists.hubs" (get-attr r "hubs"))
-    (state-set "hublists.count" (sl-lists-text (get-attr r "count")))
-    (state-set "hublists.error" (if (= (get-attr r "state") "error")
-                                  (str-concat "the last fetch failed: " (sl-lists-text (get-attr r "error"))) ""))
+    (set at -1)
+    (for i (range 0 (int (sl-num "hublists.sources" 0)))
+      (if (= (state-get (str-concat "hublists.sources." (str i) ".name")) name) (set at i) #f))
+    (if (>= at 0) (state-set "edit.hublists.pick" (state-get (str-concat "hublists.sources." (str at) ".title"))) #f)
+    (set total (if (>= at 0) (state-get (str-concat "hublists.sources." (str at) ".count")) (str (length rows))))
+    (set fetched (if (>= at 0) (sl-lists-text (state-get (str-concat "hublists.sources." (str at) ".fetched"))) ""))
+    (state-set "hublists.line" (str-concat "Lists from " (sl-lists-from)
+                                           (if (= fetched "") "" (str-concat ", fetched " (sl-lists-ago fetched (time-now))))
+                                           (if (sl-lists-on-hub?) "" "\nYou're on no sublevels hub, so these are its public lists.")))
+    (state-set "hublists.count_line" (str-concat (sl-lists-text (get-attr r "count")) " of " total " hubs"
+                                                 (if (= (sl-lists-text text) "") "" (str-concat " match " (sl-lists-text text)))))
+    (if (= (get-attr r "state") "error")
+      (state-set "hublists.error" (str-concat "The list's last fetch failed: " (sl-lists-text (get-attr r "error")) "; these are the hubs it had.")) #f)
+    (table-set-rows "hublists.res" rows)
+    (sl-lists-select (if (> (int (sl-num "hublists.res.count" 0)) 0) (sl-lists-text (state-get "hublists.res.rows.0.key")) ""))
     #t)
-  (defun sl-lists-copy (i)
-    (set link (sl-lists-text (state-get (str-concat "hublists.hubs." i ".link"))))
-    (if (has? "clipboard-set") (clipboard-set link) #f)
-    (state-set "hublists.note" (str-concat "copied " link)))
-  (defun sl-fav-save ()
-    (if (= (sl-lists-text (state-get "me.client_id")) "") (return #f))
-    (set favs (list))
-    (for i (range 0 (int (if (= (sl-lists-text (state-get "favorites.count")) "") "0" (state-get "favorites.count"))))
-      (append favs (dict "name" (sl-lists-text (state-get (str-concat "favorites.hubs." i ".name")))
-                         "address" (sl-lists-text (state-get (str-concat "favorites.hubs." i ".address")))
-                         "description" (sl-lists-text (state-get (str-concat "favorites.hubs." i ".description"))))))
-    (try (room-call "sublevels.guest_settings_set" (state-get "me.client_id") (dict "favorites" favs))
-         (catch (e) #f)))
-  (defun sl-fav-load ()
-    (set r (try (room-call "sublevels.guest_settings" (state-get "me.client_id")) (catch (e) #f)))
-    (set favs (if (and r (get-attr r "ok"))
-                (try (get-attr (get-attr r "settings") "favorites") (catch (e) (list)))
-                (list)))
-    (set n 0)
-    (for f favs
-      (for k (list "name" "address" "description")
-        (state-set (str-concat "favorites.hubs." n "." k) (sl-lists-text (get-attr f k))))
-      (set n (+ n 1)))
-    (state-set "favorites.count" (str n))
-    (state-set "favorites.loaded" "1")
+  ; The selected hub's details (hublists.d.*), from the page shown: a selection is a row of it
+  (defun sl-lists-row (key)
+    (set found -1)
+    (for i (range 0 (int (sl-num "hublists.res.count" 0)))
+      (if (= (state-get (str-concat "hublists.res.rows." (str i) ".key")) key) (set found i) #f))
+    found)
+  (defun sl-lists-select (key)
+    (state-set "hublists.sel" (sl-lists-text key))
+    (set i (if (= (sl-lists-text key) "") -1 (sl-lists-row key)))
+    (if (< i 0) (return (state-set "hublists.shown" "")))
+    (set p (str-concat "hublists.res.rows." (str i) "."))
+    (defun f (k) (sl-lists-text (state-get (str-concat p k))))
+    (state-set "hublists.shown" key)
+    (state-set-tree "hublists.d"
+      (dict "name" (f "name") "description" (f "description") "address" (f "address") "here" (f "here")
+            "line" (string.join (collections.filter
+                                  (list (str-concat (f "users") " users") (f "country")
+                                        (if (= (f "shared") "") "" (str-concat "sharing " (f "shared")))
+                                        (if (or (= (f "minshare") "") (= (f "minshare") "0 B")) "" (str-concat "min share " (f "minshare")))
+                                        (if (or (= (f "minslots") "") (= (f "minslots") "0")) "" (str-concat "min " (f "minslots") " slots"))
+                                        (if (= (f "tls") "TLS") (str-concat "TLS" (if (= (f "kp") "") "" (str-concat ", keyprint " (f "kp")))) "no TLS"))
+                                  (lambda (w) (!= w ""))) " · ")))
     #t)
-  (defun sl-fav-add (i)
-    (set n (int (if (= (sl-lists-text (state-get "favorites.count")) "") "0" (state-get "favorites.count"))))
-    (set base (str-concat "hublists.hubs." i))
-    (set to (str-concat "favorites.hubs." n))
-    (state-set (str-concat to ".name") (sl-lists-text (state-get (str-concat base ".name"))))
-    (state-set (str-concat to ".address") (sl-lists-text (state-get (str-concat base ".link"))))
-    (state-set (str-concat to ".description") (sl-lists-text (state-get (str-concat base ".description"))))
-    (state-set "favorites.count" (str (+ n 1)))
-    (sl-fav-save)
-    (state-set "hublists.note" (str-concat "added " (sl-lists-text (state-get (str-concat base ".name"))) " to favorites")))
-  (defun sl-fav-remove (i)
-    (set n (int (state-get "favorites.count")))
-    (for j (range (int i) (- n 1))
-      (for k (list "name" "address" "description")
-        (state-set (str-concat "favorites.hubs." j "." k)
-                   (state-get (str-concat "favorites.hubs." (+ j 1) "." k)))))
-    (state-set "favorites.count" (str (- n 1)))
-    (sl-fav-save))
+  (defun sl-lists-connect-sel ()
+    (set key (sl-lists-text (state-get "hublists.shown")))
+    (if (= key "") (return (state-set "hublists.note" "Select a hub first.")))
+    (if (!= (sl-lists-text (state-get "hublists.d.here")) "") (return (sl-hubs-open "")))
+    (sl-hubs-connect key)
+    (state-set "hublists.note" (sl-lists-text (state-get "view.hubs.note"))))
+  (defun sl-lists-copy-sel ()
+    (set key (sl-lists-text (state-get "hublists.shown")))
+    (if (= key "") (return #f))
+    (if (has? "clipboard-set") (clipboard-set key) #f)
+    (state-set "hublists.note" (str-concat "Copied " key ": paste it into a DC client.")))
+  (defun sl-lists-fav-sel ()
+    (set key (sl-lists-text (state-get "hublists.shown")))
+    (if (= key "") (return #f))
+    (sl-fav-add-entry (sl-lists-text (state-get "hublists.d.name")) key (sl-lists-text (state-get "hublists.d.description")))
+    (state-set "hublists.note" (sl-text (state-get "favorites.note"))))
+  ; ISO 8601 (UTC) as how long ago from NOW (Unix seconds): just now, 12 min, 3 h, 2 days
+  (defun sl-lists-ago (iso now)
+    (set s (sl-lists-text iso))
+    (if (< (string.length s) 19) (return s))
+    (set y (int (string.substring s 0 4)))
+    (set m (int (string.substring s 5 2)))
+    (set d (int (string.substring s 8 2)))
+    (set y2 (if (<= m 2) (- y 1) y))
+    (set era (math.floor (/ y2 400)))
+    (set yoe (- y2 (* era 400)))
+    (set doy (+ (math.floor (/ (+ (* 153 (if (> m 2) (- m 3) (+ m 9))) 2) 5)) (- d 1)))
+    (set doe (+ (* yoe 365) (math.floor (/ yoe 4)) (- 0 (math.floor (/ yoe 100))) doy))
+    (set days (+ (* era 146097) doe -719468))
+    (set at_s (+ (* days 86400) (* 3600 (int (string.substring s 11 2))) (* 60 (int (string.substring s 14 2)))
+                 (int (string.substring s 17 2))))
+    (set ago (- now at_s))
+    (if (< ago 60) "just now"
+      (if (< ago 3600) (str-concat (str (int (/ ago 60))) " min ago")
+        (if (< ago 86400) (str-concat (str (int (/ ago 3600))) " h ago")
+          (str-concat (str (int (/ ago 86400))) (if (< ago 172800) " day ago" " days ago"))))))
 
 units:
   sl_public_hubs:
@@ -96,69 +242,123 @@ units:
     type: group
     id: "{id}_view"
     children:
+      # where the lists come from, and when the shown one was fetched
+      - text: ""
+        bind: hublists.line
+        visible_when: (!= (state-get "hublists.line") "")
+      - text: ""
+        bind: hublists.error
+        visible_when: (!= (state-get "hublists.error") "")
       - type: group
         layout: { kind: horizontal }
         children:
-          - { input_text: "List", bind: "edit.hublists.list" }
-          - { input_text: "Filter", bind: "edit.hublists.filter" }
-          - button: Show
-            on: (sl-lists-show (state-get "edit.hublists.list") (sl-lists-text (state-get "edit.hublists.filter")))
-          - button: Lists
+          - combo: "List"
+            bind: edit.hublists.pick
+            options: (string.split (state-get "hublists.titles") "\n")
+            visible_when: (!= (state-get "hublists.titles") "")
+            on: (sl-lists-pick (state-get "edit.hublists.pick"))
+          - input_text: "Filter (name, description, address)"
+            bind: edit.hublists.filter
+            on: (sl-lists-show (state-get "hublists.current") (state-get "edit.hublists.filter"))
+          - button: Reload lists
             on: (sl-lists-load)
-      - text: "Lists on this hub"
-      - type: table
-        id: "{id}_sources"
-        rows: (state-get "hublists.sources")
-        columns: [{label: ""}, name, state, fetched, hubs]
-        cells:
-          - button: Show
-            on: (sl-lists-show (state-get "hublists.sources.{i}.name") "")
-          - { text: "", bind: "hublists.sources.{i}.name" }
-          - { text: "", bind: "hublists.sources.{i}.state" }
-          - { text: "", bind: "hublists.sources.{i}.fetched" }
-          - { text: "", bind: "hublists.sources.{i}.count" }
-      - { text: "Showing", bind: "hublists.current" }
-      - { text: "Hubs", bind: "hublists.count" }
-      - { text: "", bind: "hublists.error" }
-      - { text: "", bind: "hublists.note" }
-      - include: sl_public_hubs_table
-        args: { rows: hublists.hubs, id: "{id}_hubs" }
-      - text: "Favorite hubs (this device)"
-      - type: table
-        id: "{id}_favorites"
-        rows: (int (if (is-null (state-get "favorites.count")) "0" (state-get "favorites.count")))
-        columns: [{label: ""}, name, address, description]
-        cells:
-          - button: Remove
-            on: (sl-fav-remove "{i}")
-          - { text: "", bind: "favorites.hubs.{i}.name" }
-          - { text: "", bind: "favorites.hubs.{i}.address" }
-          - { text: "", bind: "favorites.hubs.{i}.description" }
-  # LAYOUT §9's columns, and the TLS and keyprint. `here` is this hub: the one entry the app is
-  # connected to; every other row gives its link to copy into a DC client.
-  sl_public_hubs_table:
-    args: { rows: hublists.hubs, id: public_hubs_table }
-    type: table
-    id: "{id}"
-    rows: (state-get "{rows}")
-    columns: [{label: ""}, {label: ""}, {label: ""}, name, description, users, address, country, shared, min share, min slots, max hubs, max users, reliability, rating, TLS, keyprint]
-    cells:
-      - button: Copy
-        on: (sl-lists-copy "{i}")
-      - button: "+"
-        on: (sl-fav-add "{i}")
-      - { text: "", bind: "{rows}.{i}.here" }
-      - { text: "", bind: "{rows}.{i}.name" }
-      - { text: "", bind: "{rows}.{i}.description" }
-      - { text: "", bind: "{rows}.{i}.users" }
-      - { text: "", bind: "{rows}.{i}.address" }
-      - { text: "", bind: "{rows}.{i}.country" }
-      - { text: "", bind: "{rows}.{i}.shared" }
-      - { text: "", bind: "{rows}.{i}.minshare" }
-      - { text: "", bind: "{rows}.{i}.minslots" }
-      - { text: "", bind: "{rows}.{i}.maxhubs" }
-      - { text: "", bind: "{rows}.{i}.maxusers" }
-      - { text: "", bind: "{rows}.{i}.reliability" }
-      - { text: "", bind: "{rows}.{i}.rating" }
-      - { text: "", bind: "{rows}.{i}.tls" }
-      - { text: "", bind: "{rows}.{i}.kp" }
+      # the empty state: no list shown yet
+      - text: "No list shown yet: pick one above, or Reload lists."
+        visible_when: (and (= (state-get "hublists.current") "") (= (state-get "hublists.error") ""))
+      - type: group
+        visible_when: (!= (state-get "hublists.current") "")
+        children:
+          - text: ""
+            bind: '(string.join (list "Select a hub and press Enter, or Connect, to join it." (state-get "hublists.count_line")) "   ")'
+          - include: paged_table
+            args: { table: hublists.res }
+            slots:
+              table:
+                type: table
+                id: "{id}_hubs"
+                bind: hublists.res.sort
+                on: (table-resort "hublists.res")
+                autofocus: true
+                rows: (state-get "hublists.res.count")
+                select: single
+                selection: hublists.sel
+                row_key: "hublists.res.rows.{i}.key"
+                on_select: (sl-lists-select (state-get "hublists.sel"))
+                on_activate: (begin (sl-lists-select (state-get "hublists.sel")) (sl-lists-connect-sel))
+                columns:
+                  - { label: name, sort: name }
+                  - { label: users, sort: users_n }
+                  - { label: description, sort: description }
+                cells:
+                  - { text: "", bind: "hublists.res.rows.{i}.name" }
+                  - { text: "", bind: "hublists.res.rows.{i}.users" }
+                  - { text: "", bind: "hublists.res.rows.{i}.description" }
+          # the selected hub: what the table leaves out, and what to do with it
+          - type: group
+            id: "{id}_detail"
+            visible_when: (!= (state-get "hublists.shown") "")
+            children:
+              - text: ""
+                bind: '(string.join (list (state-get "hublists.d.name") (state-get "hublists.d.address")) "  ")'
+              - { text: "", bind: hublists.d.line }
+              - text: "You're on this hub."
+                visible_when: (!= (state-get "hublists.d.here") "")
+              # Connect leads where this client can reach the hub; else Copy address, with why. Where
+              # the window draws emoji (ui.icons, nav.ari) Copy address and Add to favorites are
+              # emoji with their words as tooltips, and Connect has its emoji beside its word.
+              - type: group
+                layout: { kind: horizontal }
+                visible_when: (or (!= (state-get "hublists.d.here") "") (= (state-get "view.hubs.interim") ""))
+                children:
+                  - button: "🔌 Connect"
+                    visible_when: (= (state-get "ui.icons") "1")
+                    on: (sl-lists-connect-sel)
+                  - button: Connect
+                    visible_when: (!= (state-get "ui.icons") "1")
+                    on: (sl-lists-connect-sel)
+                  - button: "📋"
+                    tooltip: Copy address
+                    visible_when: (= (state-get "ui.icons") "1")
+                    on: (sl-lists-copy-sel)
+                  - button: Copy address
+                    visible_when: (!= (state-get "ui.icons") "1")
+                    on: (sl-lists-copy-sel)
+                  - button: "⭐"
+                    tooltip: Add to favorites
+                    visible_when: (= (state-get "ui.icons") "1")
+                    on: (sl-lists-fav-sel)
+                  - button: Add to favorites
+                    visible_when: (!= (state-get "ui.icons") "1")
+                    on: (sl-lists-fav-sel)
+              - type: group
+                visible_when: (and (= (state-get "hublists.d.here") "") (!= (state-get "view.hubs.interim") ""))
+                children:
+                  - type: group
+                    layout: { kind: horizontal }
+                    children:
+                      - button: "📋"
+                        tooltip: Copy address
+                        visible_when: (= (state-get "ui.icons") "1")
+                        on: (sl-lists-copy-sel)
+                      - button: Copy address
+                        visible_when: (!= (state-get "ui.icons") "1")
+                        on: (sl-lists-copy-sel)
+                      - button: "🔌 Connect"
+                        visible_when: (= (state-get "ui.icons") "1")
+                        on: (sl-lists-connect-sel)
+                      - button: Connect
+                        visible_when: (!= (state-get "ui.icons") "1")
+                        on: (sl-lists-connect-sel)
+                      - button: "⭐"
+                        tooltip: Add to favorites
+                        visible_when: (= (state-get "ui.icons") "1")
+                        on: (sl-lists-fav-sel)
+                      - button: Add to favorites
+                        visible_when: (!= (state-get "ui.icons") "1")
+                        on: (sl-lists-fav-sel)
+                  - { text: "", bind: view.hubs.interim }
+      - text: ""
+        bind: hublists.note
+        visible_when: (!= (state-get "hublists.note") "")
+      - include: sl_hubs_favorites
+        args: { id: "{id}_favorites" }

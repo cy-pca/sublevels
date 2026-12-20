@@ -1,0 +1,22 @@
+# Files' Search details (components/sublevels/files.ari's sl_files_results_detail) while the detail
+# is written: sl-files-res-detail sets files.res.shown, then the detail's subtree, so a frame can
+# draw a shown result whose plain-hubs line (elsewhere) isn't there yet. That line shows only with
+# a value. For `ari snapshot` (client/tests/run.sh):
+#   ari snapshot --net --component-path client --frames 4 --width 80 --height 24 \
+#     client/tests/files_detail.ari --elsewhere unset
+#   --elsewhere unset: no such key (a detail half written); empty: ""; else its value.
+meta: { name: sublevels files detail test, min_libcvc: 4.0.14 }
+requires: [state-set-tree]
+import: [cvc://components/sublevels/files.ari]
+args:
+  elsewhere: { type: string, default: unset, help: "the detail's plain-hubs line: unset, empty, or its value" }
+init: |
+  (state-set "files.can_download" "1")
+  (state-set "files.res.shown" "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCAAA100")
+  (set d (dict "name" "Pink Floyd - Time.flac" "folder" "Music/Lossless" "size" "41.2 MiB (43200000 bytes)"
+               "type" "audio" "who" "alice, bob (1 free slot)" "hash" "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCAAA100"))
+  (set e (state-get "args.elsewhere"))
+  (if (!= e "unset") (set-attr d "elsewhere" (if (= e "empty") "" e)) #f)
+  (state-set-tree "files.res.detail" d)
+root:
+  - include: sl_files_results_detail
