@@ -155,7 +155,7 @@ sublevels-client [app] [ADDRESS ...] [options]
 - **A hub counts from its `$Hello`,** so the first `$MyINFO` sent there counts that hub too. Every hub counts, those on a relay included.
 - **The tag:** `<sublevels V:<version>,M:P,H:<normal>/<registered>/<op>,S:<slots>>`.
 - **When the counts change,** `$MyINFO` is sent again to every online NMDC hub, at most once every 10 seconds a hub (P2 §5).
-- **A sublevels hub's relay** learns the counts from the app's `sublevels.hello`, and writes them into the tag it gives the app's user. Today it writes a fixed `H:1/0/0`.
+- **A sublevels hub's relay** learns the counts from the app's `sublevels.hello`, and writes them into the tag it gives the app's user (the hub's half in #241). The app sends them in each hello, and sends the hello again when they change, at most once every 10 s (`me.ari`'s `sl-me-hello-counts`).
 
 ## 9. The browser: the gateway (off by default, later)
 
