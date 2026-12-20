@@ -72,6 +72,15 @@ def test_web_env_keeps_a_set_web_dir_and_needs_an_installed_web_app(tmp_path):
     assert tx.web_env({}, prefix=str(tmp_path)) == {}  # no txwtf-spa in this prefix
 
 
+def test_geo_env_hands_txwtf_the_hubs_geoip_database():
+    """TX.WTF places callers for its users' country rules on calls by the hub's own GeoIP
+    database (C4); without it every caller is ZZ to those rules."""
+    db = "/var/lib/sublevels/GeoLite2-City.mmdb"
+    assert tx.geo_env({"SUBLEVELS_GEOIP_DB": db}) == {"GEOIP_DATABASE_PATH": db}
+    assert tx.geo_env({"SUBLEVELS_GEOIP_DB": db, "GEOIP_DATABASE_PATH": "/elsewhere"}) == {}
+    assert tx.geo_env({"SUBLEVELS_GEOIP_DB": " "}) == {} and tx.geo_env({}) == {}
+
+
 def test_web_env_finds_the_web_app_beside_the_txwtf_package(tmp_path, monkeypatch):
     """An embedding interpreter (arisrvx) may report another sys.prefix: the prefix the txwtf
     package is installed in counts too."""
