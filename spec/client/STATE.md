@@ -46,7 +46,7 @@ No view reads an adapter directly, so a view behaves the same whatever the hub.
 |---|---|
 | `me.{nick, description, email, mode, away, away_message}` | the user's own settings (mode: `active`, `passive` or `relay`, D6) |
 | `me.{signed_in, account, guest_name, client_id}` | `signed_in` is `0` for a guest (who can chat, message and rename) and `1` once signed in to TX.WTF; `guest_name` is the default `guest-<4 hex>` from the client id |
-| `status.{hubs_normal, hubs_registered, hubs_op, up_speed, down_speed, up_total, down_total, free_space, hashing}` | the status bar (LAYOUT §1) |
+| `status.{hubs_normal, hubs_registered, hubs_op, up_speed, down_speed, up_total, down_total, free_space, hashing}` | the status bar (LAYOUT §1). The three hub counts are every online hub's `my_class` summed, relay hubs included, and are what the client's tag says as `H:` (docs/CLIENT_MULTIHUB.md §8) |
 | `views` (rows: `kind, key, title, unread`) | the open views (LAYOUT §1's views panel), with `current` |
 | `events` (rows: `time, level, text, view`) | results, errors and notices |
 
@@ -56,6 +56,8 @@ No view reads an adapter directly, so a view behaves the same whatever the hub.
 |---|---|
 | `hubs` (rows: `key, address, name, state`) | connected and connecting hubs |
 | `hubs.<h>.{address, name, topic, users_count, share_total, tls, keyprint, state, last_status, my_state}` | one hub. `state`: `connecting`, `login`, `online`, `redirect`, `disconnected` |
+| `hubs.<h>.{via, software, encoding, my_class}` | how the hub is reached: `relay` (a sublevels hub's relay, the native adapter) or `nmdc` (the vanilla adapter); the hub's software from its `$Lock`'s `Pk`; the code page in use; and this user's class there, `normal`, `registered` or `op` (docs/CLIENT_MULTIHUB.md §8) |
+| `hubs.<h>.sublevels.{version, relay, room, txwtf}` | for a hub whose `$Lock` says `Pk=sublevels`: what its `/.well-known/sublevels` says (docs/CLIENT_MULTIHUB.md §3); absent for any other hub, whose TX.WTF features are then off |
 | `hubs.<h>.{motd, rules}` | the hub's documents (D9) |
 | `<root>.users` (rows; the native root binds `sublevels.hubs.<h>.users.rows`) | `nick, description, tag, client, version, connection, email, share, ip, country, mode, tls, op, bot, account, via, away` |
 | `hubs.<h>.chat` | the main chat, paged as libcvc's ARIADNE_CHAT pages a room's: `head`, `first`, and `m.<seq>` = `{seq, time, nick, text, kind}`, with kind `chat`, `me`, `status` or `bot` |
@@ -118,6 +120,10 @@ An NMDC conversation with a hub's user arrives over room DMs (P3 §5). The adapt
 source `nmdc`, with the NMDC nick that the bridge carries as `peer`, and no `[room]` prefix. Until
 DM3 the app keeps those messages itself; the hub keeps none.
 
+An NMDC hub reached by the vanilla adapter has no TX.WTF to keep its private messages: they are
+conversations of source `nmdc` with their `hub`, kept in memory only (a local log, off by default,
+is later; docs/CLIENT_MULTIHUB.md §4).
+
 Actions: `pm h u text` (NMDC), and `dm c text`, which routes by the conversation's source. TX.WTF
 DMs are read and written by the app itself (DM1), with the session's credential.
 
@@ -170,11 +176,15 @@ Actions: `add_root`, `remove_root r`, `rename_root r name`, `refresh`.
 |---|---|
 | `hublists.sources` (rows: `url, name, state, fetched, count`) | the configured lists (P10 §4's XML) |
 | `hublists.hubs` (rows) | `name, description, users, address, country, shared, minshare, minslots, maxhubs, maxusers, reliability, rating, tls, kp, source` |
-| `favorites.hubs` (rows) | `autoconnect, name, description, address, nick, password_set, my_description, encoding` (the password lives with the host, as nicotina keeps tokens, never in state) |
+| `favorites.hubs` (rows) | `autoconnect, name, description, address, nick, asks_password, my_description, encoding, via, relay, txwtf` (`via`, `relay` and `txwtf`: how the hub was last reached, §3 of docs/CLIENT_MULTIHUB.md). A password is never kept, in state, settings or a log: libcvc has no host-held store for one, so a favorite that needs one asks at each connect (`asks_password`) |
 | `favorites.users` (rows) | `nick, hub, last_seen, description` |
 
 Actions: `fetch_lists`, `connect_listed i`, `favorite_listed i`, `favorite_save i`,
 `favorite_remove i`.
+
+The lists come from a sublevels hub (`GET /hublists`, `/hublists/<name>.json`: by name, never a
+URL), the page's own in a browser and a setting natively (thistledown by default), until the DSL
+reads `hublist.xml.bz2` itself (libcvc X3, X4).
 
 ### Admin (CLIENT_UI §4.9, sublevels hubs only)
 
