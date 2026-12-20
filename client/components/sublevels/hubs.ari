@@ -1,0 +1,224 @@
+# hubs.ari: many hubs at once (docs/CLIENT_MULTIHUB.md §4, spec/client/STATE.md "Hubs"). The
+# app's hubs are the relay's sublevels hub (sublevels.hubs.main, the native adapter's mirror) and
+# the plain NMDC hubs of the vanilla adapter, each at sublevels.client.hubs.<h> in the same shape
+# (name, topic, users.rows, users.names, chat.lines …) plus via, software, encoding, my_class and,
+# for a hub whose $Lock says Pk=sublevels, sublevels.{version, relay, room, txwtf}. This draws
+# them; it connects nothing. A view's action goes to the adapter as a command (sublevels.client.cmds,
+# rows: verb, hub, arg, arg2), which the vanilla adapter (components/sublevels/nmdc.ari, P13) takes
+# in order, or a test's fake one.
+#
+# Units:
+#   sl_hubs_view    Quick connect, and the hubs as a table: name, address, kind, state, users,
+#                   your class there and the TX.WTF site, with Open, Disconnect and Reconnect
+#   sl_hubs_status  "Hubs: 3 (2 normal, 1 registered, 0 op)": the hub counts the client's tag sends
+#                   as H: (P13 §4)
+#   sl_hub_kind     what hub HUB is, and which TX.WTF features are off there (args hub)
+# Functions:
+#   (sl-hubs-init)                 the state the units bind, before a tick
+#   (sl-hubs-tick)                 the table, the counts and each hub's kind line, once a second
+#   (sl-hub-address TEXT)          {ok address error}: TEXT as an address the client connects to
+#   (sl-hubs-connect TEXT)         Quick connect: a connect command, or the reason it can't be
+#   (sl-hubs-cmd VERB H ARG ARG2)  a command for the adapter of plain hubs
+#   (sl-hubs-open H)               show hub H ("" the relay's) in the Hub view
+#   (sl-hubs-counts)               {normal registered op}: the online hubs by your class on each
+#   (sl-hubs-say H TEXT) (sl-hubs-message H NICK) (sl-hubs-op H VERB)  the hub view's actions on a
+#                                  plain hub (hub.ari hands them here)
+
+meta: { name: sublevels hubs, min_libcvc: 4.0.12 }
+
+requires: [state-set-tree]
+
+import: [core.ari]
+
+functions: |
+  (defun sl-hubs-get (h field)
+    (sl-text (state-get (str-concat "sublevels.client.hubs." h "." field))))
+  (defun sl-hubs-init ()
+    (if (is-null (state-get "ui.hub")) (state-set "ui.hub" "") #f)
+    (state-set "view.hubs.address" "")
+    (state-set "view.hubs.note" "")
+    (state-set "view.hubs.next" "0")
+    (sl-rows "view.hubs.rows" (list))
+    (state-set "view.hubs.status" "Hubs: 0")
+    #t)
+  ; An address as the user typed it: dchub://, nmdc:// and nmdcs:// (with ?kp=), https:// for a
+  ; sublevels hub's site, or a bare host[:port], which is dchub://. NMDC's default port is 411.
+  (defun sl-hub-address (text)
+    (set txt (string.trim (sl-text text)))
+    (if (= txt "") (return (dict "ok" #f "error" "Type a hub's address.")))
+    (if (string.contains txt " ") (return (dict "ok" #f "error" "A hub's address has no spaces.")))
+    (set low (string.lower txt))
+    (if (or (string.starts-with low "adc://") (string.starts-with low "adcs://"))
+      (return (dict "ok" #f "error" "ADC hubs aren't supported yet: this client speaks NMDC.")))
+    (if (string.starts-with low "https://")
+      (return (dict "ok" #t "address" (str-concat "https://" (nth (string.split (string.substring txt 8) "/") 0)))))
+    (set scheme "dchub")
+    (set rest txt)
+    (for s (list "dchub" "nmdc" "nmdcs")
+      (if (string.starts-with low (str-concat s "://"))
+        (begin (set scheme s) (set rest (string.substring txt (+ (string.length s) 3)))) #f))
+    (if (string.contains rest "://")
+      (return (dict "ok" #f "error" "That isn't a hub's address: use dchub://, nmdcs:// or https://.")))
+    (set q "")
+    (if (string.contains rest "?")
+      (begin (set parts (string.split rest "?"))
+             (set rest (nth parts 0))
+             (set q (str-concat "?" (nth parts 1)))) #f)
+    (set hostport (nth (string.split rest "/") 0))
+    (if (= hostport "") (return (dict "ok" #f "error" "The address names no host.")))
+    ; a port when the last ":" is after any "]" (an IPv6 literal in brackets)
+    (set tail (nth (string.split hostport "]") (- (length (string.split hostport "]")) 1)))
+    (set has_port (string.contains tail ":"))
+    (dict "ok" #t "address" (str-concat scheme "://" (string.lower hostport) (if has_port "" ":411")
+                                        (if (= q "") "" (str-concat "/" q)))))
+  (defun sl-hubs-cmd (verb h a b)
+    (set rows (sl-rows-get "sublevels.client.cmds" (list "verb" "hub" "arg" "arg2")))
+    (append rows (dict "verb" verb "hub" (sl-text h) "arg" (sl-text a) "arg2" (sl-text b)))
+    (sl-rows "sublevels.client.cmds" rows)
+    #t)
+  (defun sl-hubs-connect (text)
+    (set r (sl-hub-address text))
+    (if (not (get-attr r "ok")) (return (state-set "view.hubs.note" (get-attr r "error"))))
+    (set address (get-attr r "address"))
+    (set h (sl-key address))
+    (if (and (!= (sl-hubs-get h "state") "") (!= (sl-hubs-get h "state") "disconnected"))
+      (begin (sl-hubs-open h)
+             (return (state-set "view.hubs.note" (str-concat "Already connected to " address "."))))
+      #f)
+    (sl-hubs-cmd "connect" h address "")
+    (state-set "view.hubs.address" "")
+    (state-set "view.hubs.note" (str-concat "Connecting to " address "…")))
+  (defun sl-hubs-open (h)
+    (state-set "ui.hub" (sl-text h))
+    (state-set "ui.view" "Hub")
+    #t)
+  ; Your class on the relay's hub: its roles (op, admin) as op, a signed-in or linked account as
+  ; registered, a guest as normal (docs/CLIENT_MULTIHUB.md §8)
+  (defun sl-hubs-relay-class ()
+    (set roles (sl-text (state-get "me.roles")))
+    (if (or (string.contains roles "op") (string.contains roles "admin")) "op"
+      (if (or (= (sl-text (state-get "sessions.site.state")) "in") (= (sl-text (state-get "me.linked")) "1"))
+        "registered" "normal")))
+  (defun sl-hubs-counts ()
+    (set n 0)
+    (set r 0)
+    (set o 0)
+    (set classes (list))
+    (if (= (sl-text (state-get "relay.status")) "joined") (append classes (sl-hubs-relay-class)) #f)
+    (for h (state-child-names "sublevels.client.hubs")
+      (if (= (sl-hubs-get h "state") "online") (append classes (sl-hubs-get h "my_class")) #f))
+    (for c classes
+      (if (= c "op") (set o (+ o 1)) (if (= c "registered") (set r (+ r 1)) (set n (+ n 1)))))
+    (dict "normal" n "registered" r "op" o))
+  ; Hub H's kind line: what it is, and which of its TX.WTF features are off (§3 of the doc)
+  (defun sl-hubs-kind (h)
+    (set name (sl-hubs-get h "name"))
+    (if (= name "") (set name (sl-hubs-get h "address")) #f)
+    (set software (sl-hubs-get h "software"))
+    (if (!= (sl-hubs-get h "sublevels.version") "")
+      (if (= (sl-hubs-get h "sublevels.txwtf") "")
+        (str-concat name " is a sublevels hub with no TX.WTF site, reached over NMDC here: Messages from accounts, calls and TX.WTF storage are off there.")
+        (str-concat name " is a sublevels hub, on NMDC here: room DMs, Files through the hub and Hub admin need its relay, which comes later."))
+      (str-concat name " is an NMDC hub" (if (= software "") "" (str-concat " (" software ")"))
+                  " with no TX.WTF site: Messages from accounts, calls and TX.WTF storage are off there.")))
+  (defun sl-hubs-tick ()
+    ; once a second, and at once when the relay's connection changes (the relay's hub counts)
+    (set rs (sl-text (state-get "relay.status")))
+    (if (and (< (time-now) (float (sl-text (state-get "view.hubs.next"))))
+             (= rs (sl-text (state-get "view.hubs.relay_status")))) (return #f))
+    (state-set "view.hubs.relay_status" rs)
+    (state-set "view.hubs.next" (str (+ (time-now) 1.0)))
+    (set rows (list))
+    (if (not (or (is-null (state-get "sublevels.hubs.main.name")) (= (sl-text (state-get "relay.status")) "")))
+      (append rows (dict "key" "" "name" (sl-text (state-get "sublevels.hubs.main.name"))
+                         "address" "(this hub's relay)" "kind" "sublevels"
+                         "state" (if (= (sl-text (state-get "relay.status")) "joined") "online" (sl-text (state-get "relay.status")))
+                         "users" (sl-text (state-get "sublevels.hubs.main.users.count"))
+                         "class" (sl-hubs-relay-class)
+                         "site" (sl-text (state-get "sessions.site.host"))))
+      #f)
+    (for h (state-child-names "sublevels.client.hubs")
+      (set software (sl-hubs-get h "software"))
+      (append rows (dict "key" h "name" (sl-hubs-get h "name") "address" (sl-hubs-get h "address")
+                         "kind" (if (!= (sl-hubs-get h "sublevels.version") "") "sublevels, over NMDC"
+                                  (if (= software "") "NMDC" (str-concat "NMDC: " software)))
+                         "state" (sl-hubs-get h "state") "users" (sl-hubs-get h "users.count")
+                         "class" (if (= (sl-hubs-get h "state") "online") (sl-hubs-get h "my_class") "")
+                         "site" (sl-hubs-get h "sublevels.txwtf")))
+      (state-set (str-concat "view." h ".kind") (sl-hubs-kind h)))
+    (sl-rows "view.hubs.rows" rows)
+    (set c (sl-hubs-counts))
+    (set total (+ (get-attr c "normal") (get-attr c "registered") (get-attr c "op")))
+    (state-set-tree "sublevels.client.status" (dict "hubs_normal" (str (get-attr c "normal"))
+                                                    "hubs_registered" (str (get-attr c "registered"))
+                                                    "hubs_op" (str (get-attr c "op"))))
+    (state-set "view.hubs.status"
+      (str-concat "Hubs: " (str total) " (" (str (get-attr c "normal")) " normal, "
+                  (str (get-attr c "registered")) " registered, " (str (get-attr c "op")) " op)"))
+    #t)
+  ; The hub view's actions on a plain hub (hub.ari's sl-hub-say, sl-hub-message and sl-hub-op hand
+  ; them here): chat and private messages go to the adapter; operator actions come later
+  (defun sl-hubs-say (h text)
+    (state-set (str-concat "view." h ".say_error") "")
+    (if (= (sl-text text) "") (return #f))
+    (if (!= (sl-hubs-get h "state") "online")
+      (return (state-set (str-concat "view." h ".say_error") "Not connected to this hub.")))
+    (sl-hubs-cmd "say" h text ""))
+  (defun sl-hubs-message (h nick)
+    (if (= (sl-text nick) "")
+      (return (state-set (str-concat "view." h ".op_result") "Pick a user first (the > in the user table).")))
+    (sl-hubs-cmd "pm_open" h nick "")
+    (state-set "ui.view" "Messages")
+    #t)
+  (defun sl-hubs-op (h verb)
+    (if (= verb "info") (return #f))  ; a pick's own lookup: the row already holds what NMDC gives
+    (state-set (str-concat "view." h ".op_result")
+               (str-concat verb ": operator actions on an NMDC hub come later; this hub's own commands work in its chat.")))
+
+units:
+  sl_hubs_view:
+    args: { id: hubs }
+    type: group
+    id: "{id}_view"
+    children:
+      - type: group
+        layout: { kind: horizontal }
+        children:
+          - { input_text: "Quick connect", bind: view.hubs.address }
+          - button: Connect
+            on: (sl-hubs-connect (state-get "view.hubs.address"))
+      - { text: "", bind: view.hubs.note, visible_when: (!= (state-get "view.hubs.note") "") }
+      - type: table
+        id: "{id}_table"
+        rows: (state-get "view.hubs.rows")
+        columns: [{label: ""}, {label: ""}, {label: ""}, name, address, kind, state, users, you are, site]
+        cells:
+          - button: Open
+            on: (sl-hubs-open (state-get "view.hubs.rows.{i}.key"))
+          - button: Disconnect
+            visible_when: (and (!= (state-get "view.hubs.rows.{i}.key") "") (!= (state-get "view.hubs.rows.{i}.state") "disconnected"))
+            on: (sl-hubs-cmd "disconnect" (state-get "view.hubs.rows.{i}.key") "" "")
+          - button: Reconnect
+            visible_when: (and (!= (state-get "view.hubs.rows.{i}.key") "") (= (state-get "view.hubs.rows.{i}.state") "disconnected"))
+            on: (sl-hubs-cmd "reconnect" (state-get "view.hubs.rows.{i}.key") "" "")
+          - { text: "", bind: "view.hubs.rows.{i}.name" }
+          - { text: "", bind: "view.hubs.rows.{i}.address" }
+          - { text: "", bind: "view.hubs.rows.{i}.kind" }
+          - { text: "", bind: "view.hubs.rows.{i}.state" }
+          - { text: "", bind: "view.hubs.rows.{i}.users" }
+          - { text: "", bind: "view.hubs.rows.{i}.class" }
+          - { text: "", bind: "view.hubs.rows.{i}.site" }
+  sl_hubs_status:
+    args: { id: hubs_status }
+    type: group
+    id: "{id}"
+    children:
+      - { text: "", bind: view.hubs.status }
+  sl_hub_kind:
+    args: { hub: main, id: hub_kind }
+    type: group
+    id: "{id}"
+    children:
+      - text: ""
+        bind: "view.{hub}.kind"
+        visible_when: (!= (state-get "view.{hub}.kind") "")
