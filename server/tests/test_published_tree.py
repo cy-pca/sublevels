@@ -12,7 +12,10 @@ from sublevels.nmdc.txwtf_accounts import Grant
 from sublevels.service import Service
 
 GUEST = {"id": "guest:ws:ipv4:127.0.0.1:5000"}
-USERS = {"joe.tok.x": {"id": 42, "username": "joe", "enabled": True, "is_admin": False}}
+USERS = {"joe.tok.x": {"id": 42, "username": "joe", "enabled": True, "is_admin": False},
+         # a TX.WTF guest's session (DM3c): the app's guest, signed in by its device key
+         "gst.tok.x": {"id": 77, "username": "guest-0123456789ab", "enabled": True,
+                       "is_guest": True}}
 
 
 class Tree:
@@ -36,7 +39,7 @@ def test_the_guest_scope_covers_every_key_publish_writes_but_the_accounts():
     w.hub.publish()
     t = tree.values[w.hub.tree_path]
     keys = {k for k in t if k != "users"} | {f"users.{k}" for k in t["users"]}
-    assert keys == set(scope.HUB_ANYONE) | set(scope.HUB_GUESTS) | {"users.rows_accounts"}
+    assert keys == set(scope.HUB_ANYONE) | set(scope.HUB_GUESTS) | set(scope.HUB_ACCOUNTS)
 
 
 def test_a_guest_on_a_registered_only_hub_reads_no_chat_and_no_users():
@@ -57,6 +60,40 @@ def test_a_guest_on_a_registered_only_hub_reads_no_chat_and_no_users():
     assert "conf" in got and "sublevels.hubs.main.chat" in got
     assert "sublevels.hubs.main.users.rows_accounts" not in got
     assert scope.reads({"id": "txwtf:42"}, hub=Hub)[:4] == list(scope.SHARED)
+
+
+class Links:
+    """links.Links as scope reads it: guest principal id -> the principal it's linked to."""
+
+    def __init__(self, **linked):
+        self.links = {pid: {"principal": {"id": to}} for pid, to in linked.items()}
+
+
+def test_a_txwtf_guest_reads_the_accounts_and_a_plain_guest_none():
+    """C4's option (a): a TX.WTF guest (txguest:, or a guest connection linked to one) reads the
+    rows' TX.WTF ids, for Message and Call; a plain relay guest still reads none (#212); and on a
+    hub for registered users only, no guest reads any."""
+    class Hub:
+        tree_path = "sublevels.hubs.main"
+
+        class config:
+            allow_guests = True
+
+    accounts = {f"sublevels.hubs.main.{k}" for k in scope.HUB_ACCOUNTS}
+    assert accounts == {"sublevels.hubs.main.users.rows_accounts",
+                        "sublevels.hubs.main.users.rows_nmdc_guests"}
+    assert accounts <= set(scope.reads({"id": "txguest:77"}, hub=Hub))
+    linked = Links(**{GUEST["id"]: "txguest:77"})
+    assert accounts <= set(scope.reads(GUEST, links=linked, hub=Hub))
+    assert not accounts & set(scope.reads(GUEST, hub=Hub))
+    assert not accounts & set(scope.reads(GUEST, links=Links(**{"other": "txguest:77"}), hub=Hub))
+    # a TX.WTF guest is a guest still: no files, and the rest a guest's
+    got = scope.reads({"id": "txguest:77"}, hub=Hub)
+    assert not any(k.startswith("sublevels.files") for k in got)
+    assert set(got) - accounts == set(scope.reads(GUEST, hub=Hub))
+    Hub.config.allow_guests = False
+    assert not accounts & set(scope.reads({"id": "txguest:77"}, hub=Hub))
+    assert not accounts & set(scope.reads(GUEST, links=linked, hub=Hub))
 
 
 def test_over_the_relay_guests_follow_allow_guests_and_never_read_accounts(server, harness):
@@ -87,6 +124,13 @@ def test_over_the_relay_guests_follow_allow_guests_and_never_read_accounts(serve
         assert joe.reads(f"{path}.chat.lines") and joe.reads(f"{path}.users.rows.0")
         hub.set_setting("allow_guests", True, by="test")
         assert guest.reads(f"{path}.chat.lines") and guest.reads(f"{path}.users.rows.0")
+        # a TX.WTF guest's connection (DM3c) reads the rows' accounts: C4's option (a)
+        txguest = harness.connect("gst.tok.x")
+        assert txguest.get(f"{path}.users.rows_accounts.1") == "5"
+        host.set_tree(f"{path}.users.rows_nmdc_guests", {"1": "1"})
+        assert txguest.get(f"{path}.users.rows_nmdc_guests.1") == "1"
+        assert guest.get(f"{path}.users.rows_nmdc_guests.1") is None
+        assert txguest.reads(f"{path}.chat.lines")  # the rest as any guest's
     finally:
         host._authenticate, host._read_scope, hub.on_rescope, hub.config = old
         hub.read_scoped = False
@@ -117,6 +161,30 @@ def test_a_users_txwtf_id_is_beside_the_rows_and_only_with_a_scope():
         assert all("account" not in r for r in t["rows"])
         i = next(i for i, r in enumerate(t["rows"]) if r["nick"] == "alice")
         assert t["rows_accounts"] == ({str(i): "5"} if scoped else {})
+
+
+def test_an_nmdc_guests_account_is_marked_and_a_logins_not():
+    """C4: an NMDC guest's TX.WTF guest (DM3b) can't answer a call (no app signs in as it), so its
+    row is marked beside the accounts, and the app offers Call to a TX.WTF login's alone."""
+    class TxGuest:
+        user_id = "9"
+
+    w, tree = published()
+    w.hub.read_scoped = True
+    w.login("alice")
+    w.login("bob")
+    users = {u.nick: u for u in w.hub.users.values()}
+    users["alice"].grant = Grant("not-a-token", "alice", [], user_id="5")
+    users["bob"].txwtf_guest = TxGuest()
+    w.hub.publish()
+    t = tree.values[w.hub.tree_path]["users"]
+    i = {r["nick"]: str(i) for i, r in enumerate(t["rows"])}
+    assert t["rows_accounts"] == {i["alice"]: "5", i["bob"]: "9"}
+    assert t["rows_nmdc_guests"] == {i["bob"]: "1"}
+    # unscoped: neither
+    w.hub.read_scoped = False
+    w.hub.publish()
+    assert tree.values[w.hub.tree_path]["users"]["rows_nmdc_guests"] == {}
 
 
 def test_the_hubs_publish_keeps_the_user_count_series():

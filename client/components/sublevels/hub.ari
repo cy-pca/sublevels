@@ -88,7 +88,8 @@ functions: |
                        "mode" "country" "description" "via")
             (set v (state-get (str-concat rows "." (str i) "." f)))
             (state-set (str-concat out f) (if (is-null v) "" v)))
-          (state-set (str-concat out "account") (sl-hub-account rows i))) #f))
+          (state-set (str-concat out "account") (sl-hub-account rows i))
+          (state-set (str-concat out "nmdc_guest") (sl-hub-nmdc-guest rows i))) #f))
     (if (or (string.contains (str (state-get "me.roles")) "op")
             (string.contains (str (state-get "me.roles")) "admin"))
       (sl-hub-op hub "info" (list nick)) #f)
@@ -99,6 +100,31 @@ functions: |
     (set v (state-get (str-concat rows "_accounts." (str i))))
     (if (or (is-null v) (= v "")) (set v (state-get (str-concat rows "." (str i) ".account"))) #f)
     (if (is-null v) "" v))
+  ; Whether row I's account is an NMDC guest's (its TX.WTF guest of one NMDC session, DM3b), which
+  ; no app answers a call for (ROWS_nmdc_guests.<i>, beside the accounts): "1" or ""
+  (defun sl-hub-nmdc-guest (rows i)
+    (set v (state-get (str-concat rows "_nmdc_guests." (str i))))
+    (if (= v "1") "1" ""))
+  ; Call (VIDEO: Video call) the picked user: their TX.WTF account, by nicotina's calls component,
+  ; which the app mounts (app.ari takes calls_ui.want). A TX.WTF login's NMDC row, or a relay row
+  ; with an account; never an NMDC guest's, nor yours. Signed in, or a guest of the site's own.
+  (defun sl-hub-call-picked (hub video)
+    (set out (str-concat "view." hub ".op_result"))
+    ; a plain NMDC hub (hubs.ari's) has no TX.WTF accounts to call: calls are a sublevels hub's
+    (if (sl-hub-nmdc? hub) (return (state-set out "Calls need a sublevels hub: this one is plain NMDC.")) #f)
+    (set account (state-get (str-concat "view." hub ".picked.account")))
+    (set nick (state-get (str-concat "view." hub ".user")))
+    (if (or (is-null account) (= account ""))
+      (return (state-set out (str-concat (if (is-null nick) "nobody" nick) " has no account to call."))))
+    (if (= (state-get (str-concat "view." hub ".picked.nmdc_guest")) "1")
+      (return (state-set out (str-concat nick " is an NMDC guest: calls need the app."))))
+    (if (not (or (= (state-get "sessions.site.state") "in") (= (state-get "sessions.site.state") "guest-in")))
+      (return (state-set out "Sign in to call them.")))
+    (if (= (int account) (int (state-get "sessions.site.me.id")))
+      (return (state-set out "That's you.")))
+    (state-set "calls_ui.want" (str-concat (if video "video " "call ") account))
+    (state-set out "")
+    #t)
   (defun sl-hub-message (hub rows)
     (if (sl-hub-nmdc? hub) (return (sl-hubs-message hub (state-get (str-concat "view." hub ".user")))) #f)
     (set nick (state-get (str-concat "view." hub ".user")))
@@ -110,7 +136,7 @@ functions: |
                (set via (state-get (str-concat rows "." (str i) ".via"))))
         #f))
     (set out (str-concat "view." hub ".op_result"))
-    (set txdm (and (not (or (is-null account) (= account ""))) (= (state-get "sessions.site.state") "in")
+    (set txdm (and (not (or (is-null account) (= account ""))) (or (= (state-get "sessions.site.state") "in") (= (state-get "sessions.site.state") "guest-in"))
                    (!= (int account) (int (state-get "sessions.site.me.id")))))
     (if (and (= via "nmdc") (not txdm))
       (return (if (= (state-get "dms.nmdc_ready") "1")
@@ -122,7 +148,8 @@ functions: |
     (if (or (is-null account) (= account ""))
       (return (state-set out (str-concat (if (is-null nick) "nobody" nick) " has no account"
                                          (if (= site_host "") "" (str-concat " on " site_host)) " to write to."))))
-    (if (!= (state-get "sessions.site.state") "in")
+    ;; signed in, or a guest of the site's own (guest-in, DM3c), as Messages takes either
+    (if (not (or (= (state-get "sessions.site.state") "in") (= (state-get "sessions.site.state") "guest-in")))
       (return (state-set out (if (= site_host "") "Sign in to write to them."
                                (str-concat "Sign in to " site_host " to write to them.")))))
     (if (= (int account) (int (state-get "sessions.site.me.id")))
@@ -215,8 +242,17 @@ units:
                 # an NMDC user's private message (DM2), or a TX.WTF DM with a user whose row has
                 # a TX.WTF account other than yours (DM1)
                 - menu_item: Message
-                  visible_when: (or (and (= (state-get "view.{hub}.picked.via") "nmdc") (= (state-get "dms.nmdc_ready") "1")) (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (= (state-get "sessions.site.state") "in") (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id")))))
+                  visible_when: (or (and (= (state-get "view.{hub}.picked.via") "nmdc") (= (state-get "dms.nmdc_ready") "1")) (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (or (= (state-get "sessions.site.state") "in") (= (state-get "sessions.site.state") "guest-in")) (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id")))))
                   on: (sl-hub-message "{hub}" "{root}.users.rows")
+                # a call (C4, nicotina's calls component, which the app mounts): a user with an
+                # account other than yours, never an NMDC guest's (no app answers for it), where the
+                # site has calls, this host opens relay links, and no call is on here
+                - menu_item: Call
+                  visible_when: (and (= (state-get "callctl.on") "1") (has? "relay-open") (has? "relay-device-key") (or (not (state-exists "callctl.role")) (= (state-get "callctl.role") "")) (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (!= (state-get "view.{hub}.picked.nmdc_guest") "1") (or (= (state-get "sessions.site.state") "in") (= (state-get "sessions.site.state") "guest-in")) (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id"))))
+                  on: (sl-hub-call-picked "{hub}" #f)
+                - menu_item: Video call
+                  visible_when: (and (= (state-get "callctl.on") "1") (has? "relay-open") (has? "relay-device-key") (or (not (state-exists "callctl.role")) (= (state-get "callctl.role") "")) (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (!= (state-get "view.{hub}.picked.nmdc_guest") "1") (or (= (state-get "sessions.site.state") "in") (= (state-get "sessions.site.state") "guest-in")) (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id"))))
+                  on: (sl-hub-call-picked "{hub}" #t)
                 # their files, on the Files view's Browse tab (FU3b), for a user who shares: asked
                 # for by files.browse_ask, which files.ari's tick takes (hub.ari doesn't need it)
                 - menu_item: Browse files
@@ -250,8 +286,14 @@ units:
                     bind: "view.{hub}.picked.address"
                     visible_when: (or (string.contains (str (state-get "me.roles")) "op") (string.contains (str (state-get "me.roles")) "admin"))
                   - button: Message
-                    visible_when: (or (and (= (state-get "view.{hub}.picked.via") "nmdc") (= (state-get "dms.nmdc_ready") "1")) (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (= (state-get "sessions.site.state") "in") (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id")))))
+                    visible_when: (or (and (= (state-get "view.{hub}.picked.via") "nmdc") (= (state-get "dms.nmdc_ready") "1")) (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (or (= (state-get "sessions.site.state") "in") (= (state-get "sessions.site.state") "guest-in")) (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id")))))
                     on: (sl-hub-message "{hub}" "{root}.users.rows")
+                  - button: Call
+                    visible_when: (and (= (state-get "callctl.on") "1") (has? "relay-open") (has? "relay-device-key") (or (not (state-exists "callctl.role")) (= (state-get "callctl.role") "")) (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (!= (state-get "view.{hub}.picked.nmdc_guest") "1") (or (= (state-get "sessions.site.state") "in") (= (state-get "sessions.site.state") "guest-in")) (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id"))))
+                    on: (sl-hub-call-picked "{hub}" #f)
+                  - button: Video call
+                    visible_when: (and (= (state-get "callctl.on") "1") (has? "relay-open") (has? "relay-device-key") (or (not (state-exists "callctl.role")) (= (state-get "callctl.role") "")) (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (!= (state-get "view.{hub}.picked.nmdc_guest") "1") (or (= (state-get "sessions.site.state") "in") (= (state-get "sessions.site.state") "guest-in")) (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id"))))
+                    on: (sl-hub-call-picked "{hub}" #t)
                   - button: Browse files
                     visible_when: (and (= (state-get "files.can_download") "1") (not (is-null (state-get "view.{hub}.picked.share_exact"))) (!= (state-get "view.{hub}.picked.share_exact") "") (!= (state-get "view.{hub}.picked.share_exact") "0"))
                     on: (begin (state-set "files.browse_ask" (state-get "view.{hub}.user")) (state-set "ui.view" "Files"))

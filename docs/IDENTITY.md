@@ -123,9 +123,11 @@ analytics series (D14) and members-only rooms follow from it. The first use is F
 results (CLIENT_FILES FU2c, server/src/sublevels/scope.py): every principal reads the tree every
 connection read before, plus only its own account's `sublevels.files.<key>`, a linked guest
 connection its account's while the link lasts. A guest reads what an NMDC guest is shown: not the
-users' TX.WTF ids (`users.rows_accounts`), and on a hub for registered users only (`allow_guests`
-off), no chat, no user list and no `conf`, only the hub's name, topic, documents, NMDCS address and
-user count.
+users' TX.WTF ids (`users.rows_accounts`, and `users.rows_nmdc_guests` beside them), and on a hub
+for registered users only (`allow_guests` off), no chat, no user list and no `conf`, only the hub's
+name, topic, documents, NMDCS address and user count. A TX.WTF guest (`txguest:`, or a guest
+connection linked to one) reads the ids too, for the user list's Message and Call (CALLS.md §9,
+C4): it's a TX.WTF identity, which may write to and call those ids already.
 
 ### 3.3 The NMDC hub
 

@@ -18,10 +18,12 @@
 #
 # ARIGL=1 adds the client's tools, ari and arigl, with cvcpkg's Xvfb and Mesa, for the room bridge's
 # end-to-end test and the client's tests, in a prefix of their own, ROOT/client: they reach the hub
-# only over the network, so they needn't share its libcvc. They're on CLIENT_LIBCVC, 4.0.17 like
-# the hub: the room and chat verbs on a relay: document (transfix/libcvc#1805, #1807) that NMDC
-# users' private messages in the app need (DM2, docs/CLIENT_DMS.md). ari and arigl 4.0.17+cvc.1
-# import nothing libcvc and cvcgl 4.0.17+cvc.2 lack (nm, linux x86_64), so those are pinned too.
+# only over the network, so they needn't share its libcvc. They're on CLIENT_LIBCVC, 4.0.21: the
+# call components (CR4, cvc://components/call.ari: the incoming-call dialog and the call window)
+# that the app's calls need (nicotina's components/calls.ari, docs/CALLS.md §9 C4), besides 4.0.17's
+# room and chat verbs on a relay: document (transfix/libcvc#1805, #1807) that NMDC users' private
+# messages in the app need (DM2, docs/CLIENT_DMS.md). ari and arigl 4.0.21+cvc.1 import nothing
+# libcvc and cvcgl 4.0.21+cvc.2 lack (nm, linux x86_64), so those are pinned too.
 set -euo pipefail
 
 [[ $# -eq 1 ]] || { echo "usage: $0 ROOT" >&2; exit 2; }
@@ -32,7 +34,7 @@ deps=$root/deps
 LIBCVC=${LIBCVC:-4.0.17}
 LIBCVC_BUILD=${LIBCVC_BUILD:-cvc.2}
 ARISRVX_BUILD=${ARISRVX_BUILD:-cvc.1}
-CLIENT_LIBCVC=${CLIENT_LIBCVC:-4.0.17}
+CLIENT_LIBCVC=${CLIENT_LIBCVC:-4.0.21}
 CLIENT_LIBCVC_BUILD=${CLIENT_LIBCVC_BUILD:-cvc.2}
 CLIENT_CVCGL_BUILD=${CLIENT_CVCGL_BUILD:-cvc.2}
 CLIENT_BUILD=${CLIENT_BUILD:-cvc.1}
