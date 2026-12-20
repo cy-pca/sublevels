@@ -75,6 +75,7 @@ No view reads an adapter directly, so a view behaves the same whatever the hub.
 | `hubs.<h>.redirect_to` | where a redirect not yet followed points (`state` is `redirect`) |
 | `hubs.<h>.my_ip` | the address the hub sees for this client (`$UserIP`) |
 | `hubs.<h>.pms.c.<k>.{nick, lines, unread, last}`, `hubs.<h>.pms.rows` (`key, nick, unread, last`), `pms.current` | the hub's private messages, in memory only, by a key from the nick |
+| `hubs.<h>.search.{id, query, state, count, error}`, `hubs.<h>.search.rows` (`nick, file, path, size, size_exact, tth, kind, free_slots, total_slots`) | the hub's last search (P13 §7): its id (the search command's), P4 §1's query as sent, `waiting` or `sent`, and each `$SR` as a row, up to 1000; `kind` is `file` or `folder`, `path` its folder with `\` |
 
 What only the adapter reads is at `sublevels.client.nmdc.<h>`.
 
