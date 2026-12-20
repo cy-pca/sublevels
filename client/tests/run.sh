@@ -32,8 +32,8 @@ fail() { echo "client: FAIL $*"; fails=$((fails + 1)); }
 # optional, and a host without them warns)
 if "$ari" test --net --e2ee-store "$work/e2ee-test" --component-path "$client" "$here/core.ari" \
      "$here/admin_actions.ari" "$here/files_view.ari" "$here/messages_view.ari" "$here/hubs_view.ari" \
-     >"$work/test.log" 2>&1; then
-  pass "ari test (core, admin actions, files, messages, hubs)"
+     "$here/public_hubs_view.ari" >"$work/test.log" 2>&1; then
+  pass "ari test (core, admin actions, files, messages, hubs, public hubs and favorites)"
 else
   fail "ari test"; cat "$work/test.log"
 fi
@@ -125,7 +125,7 @@ for backend in ftxui tvision; do
   missing=()
   for w in "Lists on this hub" "2027-01-15T08:00:00Z" "paladin" "9.0 TiB" "SHA256/PALADINKEY" \
            "this hub" "dchub://wintermute.example.net:411" "98.0%" "Favorite hubs (this device)" \
-           "[ Copy ]" "[ Remove ]"; do
+           "[ Copy ]" "[ Remove ]" "[ Connect ]" "[ Edit ]" "asks for a password" "connects"; do
     grep -qF -- "$w" "$out" || missing+=("$w")
   done
   if grep -q "warning" "$out"; then missing+=("(a warning)"); fi

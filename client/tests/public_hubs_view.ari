@@ -18,6 +18,8 @@ on_tick: |
       (state-set "favorites.hubs.0.name" "wintermute")
       (state-set "favorites.hubs.0.address" "dchub://wintermute.example.net:411")
       (state-set "favorites.hubs.0.description" "the other one")
+      (state-set "favorites.hubs.0.asks_password" "1")
+      (state-set "favorites.hubs.0.autoconnect" "1")
       (state-set "favorites.count" "1")))
 windows:
   - window: Public hubs
@@ -25,3 +27,27 @@ windows:
     children:
       - include: sl_public_hubs
         args: { id: public }
+tests:
+  connect_from_a_row: |
+    (sl-hubs-init)
+    (state-set "sublevels.client.cmds" "0")
+    ; another hub's row: its link (with its keyprint, over TLS) to the adapter
+    (state-set-tree "hublists.hubs" (list (dict "name" "paladin" "link" "nmdcs://paladin.example.net:4111?kp=SHA256/PALADINKEY" "here" "")
+                                          (dict "name" "Example Hub" "link" "dchub://hub.example.org:411" "here" "this hub")))
+    (sl-lists-connect "0")
+    (assert (= (list (state-get "sublevels.client.cmds.0.verb") (state-get "sublevels.client.cmds.0.arg"))
+               (list "connect" "nmdcs://paladin.example.net:4111/?kp=SHA256/PALADINKEY")))
+    (assert (string.starts-with (state-get "hublists.note") "Connecting to nmdcs://paladin.example.net:4111"))
+    ; this hub's own row: shown, not connected again
+    (sl-lists-connect "1")
+    (assert (= (state-get "sublevels.client.cmds") "1"))
+    (assert (= (list (state-get "ui.view") (state-get "ui.hub")) (list "Hub" "")))
+  add_from_a_row: |
+    (state-set "favorites.count" "0")
+    (state-set "favorites.kept" "")
+    (sl-fav-add "0")
+    (assert (= (state-get "favorites.count") "1"))
+    (assert (= (state-get "favorites.hubs.0.address") "nmdcs://paladin.example.net:4111/?kp=SHA256/PALADINKEY"))
+    (sl-fav-add "0")
+    (assert (= (state-get "favorites.count") "1") "once")
+    (assert (string.ends-with (state-get "hublists.note") "is a favorite already."))

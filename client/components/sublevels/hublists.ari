@@ -3,13 +3,12 @@
 # can't fetch another site's list) and serves them by name (server/src/sublevels/hublist/public.py:
 # room-call sublevels.public_lists and sublevels.public_hubs). The client never names a URL.
 #
-# Connecting: the app reaches sublevels hubs over their relay only, so the one entry it can connect
-# to is this hub (`here`); for every other, the view gives the link a DC client opens (dchub://, or
-# nmdcs://...?kp=) and a copy action, until the vanilla adapter (C4).
+# Connecting: Connect on a row gives its link (dchub://, or nmdcs://...?kp= with its keyprint) to
+# the vanilla adapter (hubs.ari's Quick connect, docs/CLIENT_MULTIHUB.md §5); on this hub's own
+# row (`here`) it shows the hub, which the app is on already. Copy puts the link on the clipboard
+# for another DC client.
 #
-# Favorites are this device's (favorites.hubs: name, address, description; never a password), kept
-# by the hub with the guest's settings per client id until libcvc keeps a document's settings
-# (transfix/libcvc#1654; components/sublevels/me.ari's client id).
+# Favorites are hubs.ari's (sl_hubs_favorites, never a password), shown here too: + adds a row.
 #
 # Units:
 #   sl_public_hubs     the lists, a filter, the hubs table, and the favorites (a group)
@@ -19,12 +18,14 @@
 #   (sl-lists-show NAME TEXT)  hublists.hubs: list NAME's hubs whose name, description or address
 #                              holds TEXT
 #   (sl-lists-copy I)          the link of row I onto the clipboard
-#   (sl-fav-add I) (sl-fav-remove I)  favorites.hubs, saved with the guest's settings
-#   (sl-fav-load)              favorites.hubs from the guest's settings (once me.client_id is known)
+#   (sl-lists-connect I)       row I connected (or, this hub's own, shown)
 
 meta: { name: sublevels public hubs, min_libcvc: 4.0.11 }
 
 requires: [room-call]
+
+# Quick connect and the favorites
+import: [hubs.ari]
 
 functions: |
   (defun sl-lists-text (v) (if (is-null v) "" (if (is-string v) v (json-encode v))))
@@ -49,46 +50,12 @@ functions: |
     (set link (sl-lists-text (state-get (str-concat "hublists.hubs." i ".link"))))
     (if (has? "clipboard-set") (clipboard-set link) #f)
     (state-set "hublists.note" (str-concat "copied " link)))
-  (defun sl-fav-save ()
-    (if (= (sl-lists-text (state-get "me.client_id")) "") (return #f))
-    (set favs (list))
-    (for i (range 0 (int (if (= (sl-lists-text (state-get "favorites.count")) "") "0" (state-get "favorites.count"))))
-      (append favs (dict "name" (sl-lists-text (state-get (str-concat "favorites.hubs." i ".name")))
-                         "address" (sl-lists-text (state-get (str-concat "favorites.hubs." i ".address")))
-                         "description" (sl-lists-text (state-get (str-concat "favorites.hubs." i ".description"))))))
-    (try (room-call "sublevels.guest_settings_set" (state-get "me.client_id") (dict "favorites" favs))
-         (catch (e) #f)))
-  (defun sl-fav-load ()
-    (set r (try (room-call "sublevels.guest_settings" (state-get "me.client_id")) (catch (e) #f)))
-    (set favs (if (and r (get-attr r "ok"))
-                (try (get-attr (get-attr r "settings") "favorites") (catch (e) (list)))
-                (list)))
-    (set n 0)
-    (for f favs
-      (for k (list "name" "address" "description")
-        (state-set (str-concat "favorites.hubs." n "." k) (sl-lists-text (get-attr f k))))
-      (set n (+ n 1)))
-    (state-set "favorites.count" (str n))
-    (state-set "favorites.loaded" "1")
-    #t)
-  (defun sl-fav-add (i)
-    (set n (int (if (= (sl-lists-text (state-get "favorites.count")) "") "0" (state-get "favorites.count"))))
+  (defun sl-lists-connect (i)
     (set base (str-concat "hublists.hubs." i))
-    (set to (str-concat "favorites.hubs." n))
-    (state-set (str-concat to ".name") (sl-lists-text (state-get (str-concat base ".name"))))
-    (state-set (str-concat to ".address") (sl-lists-text (state-get (str-concat base ".link"))))
-    (state-set (str-concat to ".description") (sl-lists-text (state-get (str-concat base ".description"))))
-    (state-set "favorites.count" (str (+ n 1)))
-    (sl-fav-save)
-    (state-set "hublists.note" (str-concat "added " (sl-lists-text (state-get (str-concat base ".name"))) " to favorites")))
-  (defun sl-fav-remove (i)
-    (set n (int (state-get "favorites.count")))
-    (for j (range (int i) (- n 1))
-      (for k (list "name" "address" "description")
-        (state-set (str-concat "favorites.hubs." j "." k)
-                   (state-get (str-concat "favorites.hubs." (+ j 1) "." k)))))
-    (state-set "favorites.count" (str (- n 1)))
-    (sl-fav-save))
+    (if (!= (sl-lists-text (state-get (str-concat base ".here"))) "")
+      (return (sl-hubs-open "")))
+    (sl-hubs-connect (sl-lists-text (state-get (str-concat base ".link"))))
+    (state-set "hublists.note" (sl-lists-text (state-get "view.hubs.note"))))
 
 units:
   sl_public_hubs:
@@ -123,26 +90,18 @@ units:
       - { text: "", bind: "hublists.note" }
       - include: sl_public_hubs_table
         args: { rows: hublists.hubs, id: "{id}_hubs" }
-      - text: "Favorite hubs (this device)"
-      - type: table
-        id: "{id}_favorites"
-        rows: (int (if (is-null (state-get "favorites.count")) "0" (state-get "favorites.count")))
-        columns: [{label: ""}, name, address, description]
-        cells:
-          - button: Remove
-            on: (sl-fav-remove "{i}")
-          - { text: "", bind: "favorites.hubs.{i}.name" }
-          - { text: "", bind: "favorites.hubs.{i}.address" }
-          - { text: "", bind: "favorites.hubs.{i}.description" }
-  # LAYOUT §9's columns, and the TLS and keyprint. `here` is this hub: the one entry the app is
-  # connected to; every other row gives its link to copy into a DC client.
+      - include: sl_hubs_favorites
+        args: { id: "{id}_favorites" }
+  # LAYOUT §9's columns, and the TLS and keyprint. `here` is this hub, which the app is on already.
   sl_public_hubs_table:
     args: { rows: hublists.hubs, id: public_hubs_table }
     type: table
     id: "{id}"
     rows: (state-get "{rows}")
-    columns: [{label: ""}, {label: ""}, {label: ""}, name, description, users, address, country, shared, min share, min slots, max hubs, max users, reliability, rating, TLS, keyprint]
+    columns: [{label: ""}, {label: ""}, {label: ""}, {label: ""}, name, description, users, address, country, shared, min share, min slots, max hubs, max users, reliability, rating, TLS, keyprint]
     cells:
+      - button: Connect
+        on: (sl-lists-connect "{i}")
       - button: Copy
         on: (sl-lists-copy "{i}")
       - button: "+"

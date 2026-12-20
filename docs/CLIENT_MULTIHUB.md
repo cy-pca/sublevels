@@ -112,6 +112,14 @@ These are generic host features, each a transfix/libcvc issue.
 - **Columns:** STATE.md's, plus how the hub was last reached.
 - **Actions:** add, edit, remove, and connect. Autoconnect runs at start.
 - **Where they're kept:** natively, with the app's settings; in the browser, per device as today.
+- **As built** (`hubs.ari`'s favorites, shown in the Hubs tab and in Public hubs):
+  - **Fields:** name, address, description, nick, code page, Connect at start, and "asks for a password", learnt when the hub last asked. Never the password.
+  - **Where:** they are the app's `saved:` `favorites.kept`: a file in the user's config directory natively, the page's storage in a browser. As before, a copy also goes with this device's guest settings at the relay's hub, which a client with no copy of its own loads.
+  - **Adding:** + on a Public hubs row, or Favorite on an open hub in the Hubs table. Each address is a favorite once.
+  - **Editing:** Edit checks the address, the nick and the code page.
+  - **Connect:** a favorite's Connect gives the adapter its nick and code page.
+  - **At start:** the favorites marked Connect at start connect one a second, unless `cfg.no_autoconnect` is set.
+  - **Public hubs:** a row's Connect gives its link to the adapter. This hub's own row shows the hub instead.
 
 **Passwords are never stored.**
 - libcvc keeps only bearer tokens captured from HTTP replies, and its settings are plain text. So there is no safe place for a hub password.
