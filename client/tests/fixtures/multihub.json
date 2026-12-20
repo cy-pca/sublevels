@@ -221,6 +221,37 @@
    "encoding": "cp1252",
    "my_class": "registered",
    "name": "Verli Example",
+   "pms": {
+    "c": {
+     "2bd806c97f0e00af": {
+      "last": "28920",
+      "lines": "[08:01] alice: are you on the other hub too?\n[08:02] joe: yes, as joe\n[08:02] alice: see you there",
+      "nick": "alice",
+      "unread": "1"
+     },
+     "81b637d8fcd2c6da": {
+      "last": "28800",
+      "lines": "[08:00] bob: thanks for the file list",
+      "nick": "bob",
+      "unread": "0"
+     }
+    },
+    "current": "",
+    "rows": [
+     {
+      "key": "2bd806c97f0e00af",
+      "last": "28920",
+      "nick": "alice",
+      "unread": "1"
+     },
+     {
+      "key": "81b637d8fcd2c6da",
+      "last": "28800",
+      "nick": "bob",
+      "unread": "0"
+     }
+    ]
+   },
    "share_total": "5.0 GiB",
    "software": "Verlihub 1.7.0.0",
    "state": "online",

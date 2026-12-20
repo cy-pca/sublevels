@@ -86,6 +86,7 @@ These are generic host features, each a transfix/libcvc issue.
 - **One hub view per hub,** in the views panel (LAYOUT §1), with unread marks. The header says what the hub is.
 - **Messages:** one list across hubs, with each conversation's source and hub.
   - A plain hub's private messages are kept in memory only.
+  - **As built so far:** a plain hub's private messages are in a pane under that hub's view (`hubs.ari`'s `sl_hub_pms`), and its users' Message opens them there. The fold into Messages' one list is its own change.
   - A local log, off by default, is later.
 - **Files:** per hub. On a plain hub, search only until X2-X7.
   - **As built so far:** Files' Search also sends its search to each plain hub online, and their files join its results by file hash, under "On plain NMDC hubs". A file only plain hubs have says it can't be downloaded yet.

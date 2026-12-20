@@ -141,6 +141,8 @@ hubs_checks=(
   "verli|--view hub --hub dchub___verli_example_net_411|Verli Example is an NMDC hub (Verlihub 1.7.0.0) with no TX.WTF site: Messages from accounts, calls and TX.WTF storage are off there.|Hub: Verli Example|Topic: a Verlihub|alice: hello everyone|@mod"
   "thistle2|--view hub --hub dchub___thistle2_example_411|Thistle Two is a sublevels hub, on NMDC here: room DMs, Files through the hub and Hub admin need its relay, which comes later.|Hub: Thistle Two"
   "locked|--view hub --hub dchub___locked_example_net_411 --prompts 1|The hub asks for the password of joe. This hub takes the password without TLS.|Password|[ Send ]"
+  "users|--view hub --hub dchub___verli_example_net_411 --tab Users|This hub's user table waits on a fix in libcvc (transfix/libcvc#2016).|The Chat tab lists everyone beside the chat"
+  "pms|--view pms --hub dchub___verli_example_net_411|Private messages, kept in this client only while it runs|Write to|[ Open ]|alice|bob|With: alice|alice: are you on the other hub too?|joe: yes, as joe"
   "moving|--view hub --hub dchub___moving_example_net_411 --prompts 1|The hub asks you to move to dchub://new.example.org:411. It said: This hub has moved.|[ Follow ]|[ Don't follow ]"
 )
 for backend in ftxui tvision; do

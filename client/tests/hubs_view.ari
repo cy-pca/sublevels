@@ -11,10 +11,11 @@ meta: { name: sublevels hubs view test, min_libcvc: 4.0.12 }
 requires: [json-parse, state-set-tree]
 import: [cvc://components/sublevels/hub.ari, cvc://components/sublevels/hubs.ari]
 args:
-  view: { type: string, default: hubs, help: "hubs, or hub (with --hub)" }
+  view: { type: string, default: hubs, help: "hubs, hub (with --hub), or pms (with --hub: its private messages, alice's open)" }
   hub: { type: string, default: "", help: "the hub shown with --view hub, by its key" }
   relay: { type: string, default: "", help: "1: the relay's hub too, joined, as a guest" }
   prompts: { type: string, default: "", help: "1: two hubs more, one asking for a password and one redirecting (fixtures/hub_prompts.json)" }
+  tab: { type: string, default: "", help: "the hub view's tab to show with --view hub (Chat by default)" }
 data:
   hubs: { uri: fixtures/multihub.json, as: text }
   main: { uri: fixtures/hub_main.json, as: text }
@@ -34,7 +35,9 @@ on_tick: |
       (if (= (state-get "args.relay") "1")
         (begin (state-set-tree "sublevels.hubs.main" (json-parse (state-get "data.main.text")))
                (state-set "relay.status" "joined")) #f)
-      (state-set "ui.hub" (state-get "args.hub"))) #f)
+      (state-set "ui.hub" (state-get "args.hub"))
+      (if (!= (state-get "args.tab") "") (state-set (str-concat "view." (state-get "args.hub") ".tab") (state-get "args.tab")) #f)
+      (if (= (state-get "args.view") "pms") (sl-hubs-pm-open (state-get "args.hub") "alice") #f)) #f)
   (if (= (state-get "test.loaded") "1") (sl-hubs-tick) #f)
 windows:
   - window: Hubs
@@ -55,6 +58,12 @@ windows:
             args: { hub: "{key}", id: "kind_{key}" }
           - include: sl_hub_view
             args: { hub: "{key}", id: "n_{key}", root: "sublevels.client.hubs.{key}" }
+      - type: group
+        repeat: { children: sublevels.client.hubs }
+        visible_when: (and (= (state-get "args.view") "pms") (= (state-get "ui.hub") "{key}"))
+        children:
+          - include: sl_hub_pms
+            args: { hub: "{key}", id: "p_{key}" }
 tests:
   addresses: |
     (defun addr (x) (get-attr (sl-hub-address x) "address"))
@@ -138,3 +147,56 @@ tests:
     (state-set "view.hubs.next" "0")
     (sl-hubs-tick)
     (assert (= (state-get "view.h.password") ""))
+  plain_pms: |
+    (sl-hubs-init)
+    (sl-rows "sublevels.client.cmds" (list))
+    ; the tick's once-a-second part stays out of this test (an action's budget): only the shown
+    ; hub's private messages, which run every frame
+    (state-set "view.hubs.next" (str (+ (time-now) 1000)))
+    (state-set "view.hubs.relay_status" (sl-text (state-get "relay.status")))
+    (state-set-tree "sublevels.client.hubs" (dict "h" (dict "state" "online" "address" "dchub://h.example:411")))
+    (state-set-tree "sublevels.client.hubs.h.pms" (dict "rows" (list) "c" (dict)))
+    (set key (string.substring (sha256-hex "alice") 0 16))
+    ; Message on a plain hub: the hub's own pane, not Messages, and the adapter's pm_open
+    (state-set "view.h.user" "alice")
+    (sl-hub-message "h" "sublevels.client.hubs.h.users.rows")
+    (assert (= (list (state-get "ui.view") (state-get "ui.hub")) (list "Hub" "h")))
+    (assert (= (list (state-get "view.h.pm.nick") (state-get "view.h.pm.key")) (list "alice" key)))
+    (assert (= (state-get "sublevels.client.cmds.0.verb") "pm_open"))
+    (assert (= (state-get "sublevels.client.cmds.0.arg") "alice"))
+    ; writing: the adapter's pm, to the conversation open; nothing with none open
+    (sl-hubs-pm-send "h" "hello")
+    (assert (= (list (state-get "sublevels.client.cmds.1.verb") (state-get "sublevels.client.cmds.1.arg")
+                     (state-get "sublevels.client.cmds.1.arg2")) (list "pm" "alice" "hello")))
+    (state-set "view.h.pm.nick" "")
+    (sl-hubs-pm-send "h" "again")
+    (assert (= (state-get "view.h.pm.error") "Open a conversation first."))
+    ; not while the hub is offline
+    (state-set "view.h.pm.nick" "alice")
+    (state-set "sublevels.client.hubs.h.state" "disconnected")
+    (sl-hubs-pm-send "h" "later")
+    (assert (= (state-get "view.h.pm.error") "Not connected to this hub."))
+  plain_pms_sync: |
+    ; (after plain_pms: hub h, alice's conversation open in its pane)
+    (sl-rows "sublevels.client.cmds" (list))
+    (state-set "view.hubs.next" (str (+ (time-now) 1000)))
+    (state-set "view.hubs.relay_status" (sl-text (state-get "relay.status")))
+    (set key (string.substring (sha256-hex "alice") 0 16))
+    ; what the adapter writes reaches the pane at the next frame, and an unread mark is cleared once
+    (state-set-tree (str-concat "sublevels.client.hubs.h.pms.c." key)
+                    (dict "nick" "alice" "lines" "[08:01] alice: hi" "unread" "1" "last" "100"))
+    (sl-hubs-tick)
+    (assert (= (state-get "view.h.pm.lines") "[08:01] alice: hi"))
+    (assert (= (state-get "view.pm_list") "0") "no rows yet: the adapter writes them")
+    (assert (= (state-get "sublevels.client.cmds.0.verb") "pm_open"))
+    (sl-hubs-tick)
+    (assert (= (int (state-get "sublevels.client.cmds")) 1) "asked once for each message")
+  plain_pms_to: |
+    ; a conversation by nick, typed (a plain hub's user table waits on transfix/libcvc#2016)
+    (state-set "view.h.pm.to" "bad nick")
+    (sl-hubs-pm-to "h")
+    (assert (= (state-get "view.h.pm.error") "A nick has no spaces, $ or |."))
+    (state-set "view.h.pm.to" " carol ")
+    (sl-hubs-pm-to "h")
+    (assert (= (list (state-get "view.h.pm.nick") (state-get "view.h.pm.to") (state-get "view.h.pm.error"))
+               (list "carol" "" "")))

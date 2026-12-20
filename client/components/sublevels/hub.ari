@@ -239,10 +239,11 @@ units:
             context_menu:
               id: "{id}_user_menu"
               items:
-                # an NMDC user's private message (DM2), or a TX.WTF DM with a user whose row has
-                # a TX.WTF account other than yours (DM1)
+                # a plain hub's private message (its own pane, hubs.ari's sl_hub_pms), an NMDC
+                # user's private message (DM2), or a TX.WTF DM with a user whose row has a TX.WTF
+                # account other than yours (DM1)
                 - menu_item: Message
-                  visible_when: (or (and (= (state-get "view.{hub}.picked.via") "nmdc") (= (state-get "dms.nmdc_ready") "1")) (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (or (= (state-get "sessions.site.state") "in") (= (state-get "sessions.site.state") "guest-in")) (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id")))))
+                  visible_when: (or (not (is-null (state-get "sublevels.client.hubs.{hub}.address"))) (and (= (state-get "view.{hub}.picked.via") "nmdc") (= (state-get "dms.nmdc_ready") "1")) (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (or (= (state-get "sessions.site.state") "in") (= (state-get "sessions.site.state") "guest-in")) (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id")))))
                   on: (sl-hub-message "{hub}" "{root}.users.rows")
                 # a call (C4, nicotina's calls component, which the app mounts): a user with an
                 # account other than yours, never an NMDC guest's (no app answers for it), where the
@@ -265,8 +266,16 @@ units:
                 - menu_item: Ban 1 hour
                   on: (sl-hub-op "{hub}" "ban" (list (str-concat "nick:" (state-get "view.{hub}.user")) "1h" (state-get "view.{hub}.reason")))
             children:
-              - include: sl_hub_users_table
-                args: { rows: "{root}.users.rows", id: "{id}_user_table", hub: "{hub}" }
+              # A plain hub's table (the vanilla adapter's) waits on transfix/libcvc#2016: inside the
+              # app's repeat over hubs, a table's cells don't get the hub's key, so it would draw
+              # every row empty and picked. Its names are on the Chat tab meanwhile.
+              - text: "This hub's user table waits on a fix in libcvc (transfix/libcvc#2016). The Chat tab lists everyone beside the chat, and Private messages below opens a conversation by nick."
+                visible_when: (not (is-null (state-get "sublevels.client.hubs.{hub}.address")))
+              - type: group
+                visible_when: (is-null (state-get "sublevels.client.hubs.{hub}.address"))
+                children:
+                  - include: sl_hub_users_table
+                    args: { rows: "{root}.users.rows", id: "{id}_user_table", hub: "{hub}" }
               # The picked user (LAYOUT §2), for everyone: what their $MyINFO says. An op or
               # admin also gets the address, from the hub's Info (P11 §6.6).
               - type: group
@@ -286,7 +295,7 @@ units:
                     bind: "view.{hub}.picked.address"
                     visible_when: (or (string.contains (str (state-get "me.roles")) "op") (string.contains (str (state-get "me.roles")) "admin"))
                   - button: Message
-                    visible_when: (or (and (= (state-get "view.{hub}.picked.via") "nmdc") (= (state-get "dms.nmdc_ready") "1")) (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (or (= (state-get "sessions.site.state") "in") (= (state-get "sessions.site.state") "guest-in")) (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id")))))
+                    visible_when: (or (not (is-null (state-get "sublevels.client.hubs.{hub}.address"))) (and (= (state-get "view.{hub}.picked.via") "nmdc") (= (state-get "dms.nmdc_ready") "1")) (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (or (= (state-get "sessions.site.state") "in") (= (state-get "sessions.site.state") "guest-in")) (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id")))))
                     on: (sl-hub-message "{hub}" "{root}.users.rows")
                   - button: Call
                     visible_when: (and (= (state-get "callctl.on") "1") (has? "relay-open") (has? "relay-device-key") (or (not (state-exists "callctl.role")) (= (state-get "callctl.role") "")) (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (!= (state-get "view.{hub}.picked.nmdc_guest") "1") (or (= (state-get "sessions.site.state") "in") (= (state-get "sessions.site.state") "guest-in")) (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id"))))
