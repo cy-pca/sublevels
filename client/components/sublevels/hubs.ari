@@ -191,16 +191,19 @@ units:
       - type: table
         id: "{id}_table"
         rows: (state-get "view.hubs.rows")
-        columns: [{label: ""}, {label: ""}, {label: ""}, name, address, kind, state, users, you are, site]
+        columns: [{label: ""}, {label: ""}, name, address, kind, state, users, you are, site]
         cells:
           - button: Open
             on: (sl-hubs-open (state-get "view.hubs.rows.{i}.key"))
-          - button: Disconnect
-            visible_when: (and (!= (state-get "view.hubs.rows.{i}.key") "") (!= (state-get "view.hubs.rows.{i}.state") "disconnected"))
-            on: (sl-hubs-cmd "disconnect" (state-get "view.hubs.rows.{i}.key") "" "")
-          - button: Reconnect
-            visible_when: (and (!= (state-get "view.hubs.rows.{i}.key") "") (= (state-get "view.hubs.rows.{i}.state") "disconnected"))
-            on: (sl-hubs-cmd "reconnect" (state-get "view.hubs.rows.{i}.key") "" "")
+          # one column: Disconnect while the hub is connected or connecting, Reconnect once it isn't
+          - type: group
+            children:
+              - button: Disconnect
+                visible_when: (and (!= (state-get "view.hubs.rows.{i}.key") "") (!= (state-get "view.hubs.rows.{i}.state") "disconnected"))
+                on: (sl-hubs-cmd "disconnect" (state-get "view.hubs.rows.{i}.key") "" "")
+              - button: Reconnect
+                visible_when: (and (!= (state-get "view.hubs.rows.{i}.key") "") (= (state-get "view.hubs.rows.{i}.state") "disconnected"))
+                on: (sl-hubs-cmd "reconnect" (state-get "view.hubs.rows.{i}.key") "" "")
           - { text: "", bind: "view.hubs.rows.{i}.name" }
           - { text: "", bind: "view.hubs.rows.{i}.address" }
           - { text: "", bind: "view.hubs.rows.{i}.kind" }
