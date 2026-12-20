@@ -99,7 +99,7 @@ functions: |
                (set via (state-get (str-concat rows "." (str i) ".via"))))
         #f))
     (set out (str-concat "view." hub ".op_result"))
-    (set txdm (and (not (or (is-null account) (= account ""))) (= (state-get "sessions.site.state") "in")
+    (set txdm (and (not (or (is-null account) (= account ""))) (or (= (state-get "sessions.site.state") "in") (= (state-get "sessions.site.state") "guest-in"))
                    (!= (int account) (int (state-get "sessions.site.me.id")))))
     (if (and (= via "nmdc") (not txdm))
       (return (if (= (state-get "dms.nmdc_ready") "1")
@@ -111,7 +111,8 @@ functions: |
     (if (or (is-null account) (= account ""))
       (return (state-set out (str-concat (if (is-null nick) "nobody" nick) " has no account"
                                          (if (= site_host "") "" (str-concat " on " site_host)) " to write to."))))
-    (if (!= (state-get "sessions.site.state") "in")
+    ;; signed in, or a guest of the site's own (guest-in, DM3c), as Messages takes either
+    (if (not (or (= (state-get "sessions.site.state") "in") (= (state-get "sessions.site.state") "guest-in")))
       (return (state-set out (if (= site_host "") "Sign in to write to them."
                                (str-concat "Sign in to " site_host " to write to them.")))))
     (if (= (int account) (int (state-get "sessions.site.me.id")))
@@ -203,7 +204,7 @@ units:
                 # an NMDC user's private message (DM2), or a TX.WTF DM with a user whose row has
                 # a TX.WTF account other than yours (DM1)
                 - menu_item: Message
-                  visible_when: (or (and (= (state-get "view.{hub}.picked.via") "nmdc") (= (state-get "dms.nmdc_ready") "1")) (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (= (state-get "sessions.site.state") "in") (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id")))))
+                  visible_when: (or (and (= (state-get "view.{hub}.picked.via") "nmdc") (= (state-get "dms.nmdc_ready") "1")) (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (or (= (state-get "sessions.site.state") "in") (= (state-get "sessions.site.state") "guest-in")) (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id")))))
                   on: (sl-hub-message "{hub}" "{root}.users.rows")
                 # their files, on the Files view's Browse tab (FU3b), for a user who shares: asked
                 # for by files.browse_ask, which files.ari's tick takes (hub.ari doesn't need it)
@@ -238,7 +239,7 @@ units:
                     bind: "view.{hub}.picked.address"
                     visible_when: (or (string.contains (str (state-get "me.roles")) "op") (string.contains (str (state-get "me.roles")) "admin"))
                   - button: Message
-                    visible_when: (or (and (= (state-get "view.{hub}.picked.via") "nmdc") (= (state-get "dms.nmdc_ready") "1")) (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (= (state-get "sessions.site.state") "in") (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id")))))
+                    visible_when: (or (and (= (state-get "view.{hub}.picked.via") "nmdc") (= (state-get "dms.nmdc_ready") "1")) (and (not (is-null (state-get "view.{hub}.picked.account"))) (!= (state-get "view.{hub}.picked.account") "") (or (= (state-get "sessions.site.state") "in") (= (state-get "sessions.site.state") "guest-in")) (!= (int (state-get "view.{hub}.picked.account")) (int (state-get "sessions.site.me.id")))))
                     on: (sl-hub-message "{hub}" "{root}.users.rows")
                   - button: Browse files
                     visible_when: (and (= (state-get "files.can_download") "1") (not (is-null (state-get "view.{hub}.picked.share_exact"))) (!= (state-get "view.{hub}.picked.share_exact") "") (!= (state-get "view.{hub}.picked.share_exact") "0"))

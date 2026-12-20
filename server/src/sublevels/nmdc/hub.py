@@ -2677,14 +2677,19 @@ class Hub:
         # ``via``: "nmdc" on an NMDC user's row (the app writes to them over room DMs, DM2).
         # The TX.WTF user id of the accounts the hub knows to be TX.WTF's (a TX.WTF login over
         # NMDC, a relay client whose calls act as one, a DC proxy), for the app's Message (DM1),
-        # is beside the rows, in ``rows_accounts.<i>``, which only signed-in principals read
-        # (scope.py), and only where the relay scopes reads. A TX.WTF guest's too (an NMDC guest's,
+        # is beside the rows, in ``rows_accounts.<i>``, which only signed-in principals and TX.WTF
+        # guests read (scope.py), and only where the relay scopes reads. A TX.WTF guest's too (an NMDC guest's,
         # DM3b; the app's own, DM3c); never a relay guest's with none, nor a hub account's.
+        # ``rows_nmdc_guests.<i>`` marks an NMDC guest's (its TX.WTF guest of one session): no app
+        # can answer a call for it, so the app offers Call to a TX.WTF login's NMDC row alone (C4).
         accounts: dict[str, str] = {}
+        nmdc_guests: dict[str, str] = {}
 
-        def account(a) -> dict:
+        def account(a, nmdc_guest=False) -> dict:
             if a and self.read_scoped:
                 accounts[str(len(rows))] = str(a)
+                if nmdc_guest:
+                    nmdc_guests[str(len(rows))] = "1"
             return {}
 
         rows = [{"nick": self.config.bot_nick, "share": "0 B", "description":
@@ -2703,7 +2708,8 @@ class Hub:
                          "via": "nmdc",  # an NMDC user: the app's Message is a room DM (DM2)
                          # a TX.WTF login's account, or an NMDC guest's TX.WTF guest (DM3b)
                          **account(getattr(u.grant, "user_id", "")
-                                   or getattr(u.txwtf_guest, "user_id", ""))})
+                                   or getattr(u.txwtf_guest, "user_id", ""),
+                                   nmdc_guest=not getattr(u.grant, "user_id", ""))})
         for p in sorted(self.participants.values(), key=lambda p: p.name.casefold()):
             rows.append({"nick": p.name, "share": "0 B", "description": f"[{p.label}]",
                          "mode": "P", "country": "", "tls": "", "op": "",
@@ -2729,7 +2735,7 @@ class Hub:
             "share_total": _size(share_total),
             "series": {"users": self.analytics.public_series()},  # Analytics' too: kept
             "users": {"count": len(self.users) + len(self.participants), "list": users,
-                      "rows": rows, "rows_accounts": accounts,
+                      "rows": rows, "rows_accounts": accounts, "rows_nmdc_guests": nmdc_guests,
                       # for a view that only binds (a program walking the list costs steps)
                       "names": "\n".join([("@" if u.is_op else "") + u.nick for u in sorted(
                           self.users.values(), key=lambda u: (not u.is_op, u.nick.casefold()))]
