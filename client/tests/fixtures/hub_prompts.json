@@ -1,0 +1,70 @@
+{
+  "hubs": {
+    "dchub___locked_example_net_411": {
+      "address": "dchub://locked.example.net:411",
+      "name": "Locked Example",
+      "topic": "",
+      "via": "nmdc",
+      "software": "Verlihub 1.7.0.0",
+      "encoding": "cp1252",
+      "my_class": "",
+      "state": "login",
+      "last_status": "",
+      "tls": "",
+      "keyprint": "",
+      "share_total": "0 B",
+      "redirect_to": "",
+      "asks_password": "1",
+      "password_note": "The hub asks for the password of joe. This hub takes the password without TLS.",
+      "users": {
+        "count": "0",
+        "names": "",
+        "rows": []
+      },
+      "chat": {
+        "lines": ""
+      },
+      "documents": {
+        "motd": {
+          "text": ""
+        },
+        "rules": {
+          "text": ""
+        }
+      }
+    },
+    "dchub___moving_example_net_411": {
+      "address": "dchub://moving.example.net:411",
+      "name": "Moving Example",
+      "topic": "",
+      "via": "nmdc",
+      "software": "Verlihub 1.7.0.0",
+      "encoding": "cp1252",
+      "my_class": "",
+      "state": "redirect",
+      "last_status": "The hub asks you to move to dchub://new.example.org:411. It said: This hub has moved.",
+      "tls": "",
+      "keyprint": "",
+      "share_total": "0 B",
+      "redirect_to": "dchub://new.example.org:411",
+      "asks_password": "",
+      "password_note": "",
+      "users": {
+        "count": "0",
+        "names": "",
+        "rows": []
+      },
+      "chat": {
+        "lines": ""
+      },
+      "documents": {
+        "motd": {
+          "text": ""
+        },
+        "rules": {
+          "text": ""
+        }
+      }
+    }
+  }
+}
