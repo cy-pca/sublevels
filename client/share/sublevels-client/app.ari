@@ -80,6 +80,9 @@ args:
   conference: { type: string, default: "", help: "a conference application's document, mounted beside" }
   fake_roles: { type: string, default: "", help: "tests only: these roles, with no hub to ask (Hub admin is offered for op and admin)" }
   open_admin: { type: string, default: "", help: "tests only: 1: open the admin console once Hub admin is offered, as picking it does" }
+  hubs: { type: string, default: "", help: "NMDC hubs to connect at start, space-separated (the launcher's addresses, docs/CLIENT_MULTIHUB.md §7)" }
+  no_autoconnect: { type: string, default: "", help: "1: the favorites marked Connect at start don't, this run" }
+  page: { type: string, default: "", help: "1: a browser's page (else sublevels_entry.json's): no NMDC hub can be reached from it" }
 
 # sublevels_entry.json beside this file, when there is one (above): the arguments a shell's catalog
 # application gets no argv for.
@@ -89,7 +92,7 @@ data:
 functions: |
   ; cfg.<k>: argument K, or, left empty, sublevels_entry.json's value (a mount's args are read-only).
   (defun sl-app-args ()
-    (for k (list "instance" "shell" "open_admin" "conference")
+    (for k (list "instance" "shell" "open_admin" "conference" "hubs" "no_autoconnect" "page")
       (set v (sl-me-text (state-get (str-concat "args." k))))
       (state-set (str-concat "cfg." k)
                  (if (!= v "") v
@@ -126,6 +129,9 @@ init: |
   (state-set "edit.name" "")
   (state-set "ui.signin_open" "")
   (state-set "ui.view" "Hub")
+  ; Public hubs' keys, and the favorite hubs from the client's own copy (hubs.ari's)
+  (sl-lists-init)
+  (sl-fav-load)
   ; Hubs (hubs.ari, which hub.ari imports): the hubs' table, the counts and ui.hub, the hub the
   ; Hub tab shows
   (sl-hubs-init)
@@ -210,11 +216,25 @@ on_tick: |
   (sl-app-say "hub" (sl-me-text (state-get "sublevels.hubs.main.name")))
   (sl-app-say "you are" (str-concat (sl-me-text (state-get "me.name"))
                                     (if (= (state-get "me.linked") "1") " (linked)" "")))
-  ; The favorite hubs (hubs.ari): the client's own copy at once, else this device's at the hub
-  ; once the relay has told the app its client id
-  (if (and (is-null (state-get "favorites.loaded"))
-           (or (!= (sl-me-text (state-get "favorites.kept")) "") (!= (sl-me-text (state-get "me.client_id")) "")))
-    (sl-fav-load) #f)
+  ; The view a run starts on, once (hubs.ari's sl-hubs-start-view): the launch sublevels hub's
+  ; (a relay is being joined), else the command line's first hub, else Hubs when favorites connect
+  ; at start, else Public hubs. Connecting at start never moves the user after this.
+  (if (is-null (state-get "view.started"))
+    (begin
+      (state-set "view.started" "1")
+      (set v (sl-hubs-start-view (not (is-null (state-get "relay.status"))) (sl-hubs-start-addresses)
+                                 (if (= (state-get "cfg.no_autoconnect") "1") 0
+                                   (length (collections.filter (sl-fav-rows) (lambda (f) (= (get-attr f "autoconnect") "1")))))))
+      (state-set "ui.hub" (get-attr v "hub"))
+      (state-set "ui.view" (get-attr v "view"))) #f)
+  ; An older client's favorites at the relay's hub, taken over once its client id is known
+  (if (and (= (sl-me-text (state-get "favorites.kept")) "") (!= (sl-me-text (state-get "me.client_id")) "")
+           (!= (state-get "favorites.migrated") "1"))
+    (begin (state-set "favorites.migrated" "1") (sl-fav-migrate)) #f)
+  ; Public hubs: its lists loaded each time the tab is shown, however it was reached
+  (if (= (state-get "ui.view") "Public hubs")
+    (if (!= (state-get "hublists.on_view") "1") (begin (state-set "hublists.on_view" "1") (sl-lists-load)) #f)
+    (state-set "hublists.on_view" ""))
   (if (and (!= (sl-me-text (state-get "me.client_id")) "") (is-null (state-get "files.prefs_loaded")))
     (sl-files-prefs-load) #f)
   ; Files: a fresh search's results, and the download queue, while the view is open.
@@ -252,10 +272,11 @@ menubar:
     items:
       - menu_item: Hub
         on: (state-set "ui.view" "Hub")
-      - menu_item: Hubs
+      # the hubs that need the user (a password ask, a redirect) counted in the label
+      - menu_item: '(if (or (is-null (state-get "view.hubs.waiting")) (= (state-get "view.hubs.waiting") "0")) "Hubs" (string.join (list "Hubs (" (state-get "view.hubs.waiting") " waiting)") ""))'
         on: (state-set "ui.view" "Hubs")
       - menu_item: Public hubs
-        on: (begin (state-set "ui.view" "Public hubs") (sl-lists-load))
+        on: (state-set "ui.view" "Public hubs")
       - menu_item: Files
         on: (begin (state-set "ui.view" "Files") (state-set "files.next_load" "0"))
       # the label counts the unread conversations: an expression, computed each frame on the read
@@ -311,7 +332,7 @@ windows:
           - button: Change name
             on: (sl-me-rename (state-get "edit.name"))
           - button: Public hubs
-            on: (begin (state-set "ui.view" "Public hubs") (sl-lists-load))
+            on: (state-set "ui.view" "Public hubs")
           - button: Sign in
             visible_when: (and (!= (state-get "cfg.shell") "1") (!= (state-get "sessions.site.state") "in"))
             on: (state-set "ui.signin_open" (if (= (state-get "ui.signin_open") "1") "" "1"))
@@ -326,8 +347,6 @@ windows:
       - type: tabs
         id: views
         bind: ui.view
-        # quoted: unquoted, YAML takes " #f)" for a comment and the program is cut short
-        on: '(if (= (state-get "ui.view") "Public hubs") (sl-lists-load) #f)'
         children:
           - type: group
             tab: Hub

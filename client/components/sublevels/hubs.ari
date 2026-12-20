@@ -32,7 +32,14 @@
 #                                  plain hub (hub.ari hands them here)
 #   (sl-hubs-password H)           the password typed for hub H's ask, to the adapter, and the field
 #                                  cleared at once
-#   (sl-hubs-connect-with TEXT OPTS)  Quick connect's, with a favorite's OPTS {nick encoding}
+#   (sl-hubs-connect-with TEXT OPTS)  Quick connect's, with a favorite's OPTS {nick encoding}: the
+#                                  hub's view shown at once, where its progress, asks and refusals
+#                                  are (as DC clients open a hub window on connect)
+#   (sl-hubs-interim)              "" where this client can reach a plain NMDC hub, else why not
+#                                  (view.hubs.interim, at every Connect)
+#   (sl-hubs-start-view RELAY ADDRESSES AUTOS)  {view hub}: the view a run starts on
+#   (sl-hubs-select ID) (sl-hubs-open-sel)  the Hubs table's selection, and Open (Enter)
+#   (sl-hubs-renick H)             a refused hub again, as the nick typed (view.<h>.nick)
 #   Favorites (favorites.hubs.<i>.{name address description nick encoding autoconnect
 #   asks_password}, favorites.count): never a password; "asks for a password" is all a favorite
 #   says of one, from the last time its hub asked (libcvc has no store safe for one, so each ask
@@ -44,8 +51,10 @@
 #   (sl-fav-load)                  favorites.kept drawn, or the older copy taken over once
 #   (sl-fav-add I)                 Public hubs' row I; (sl-fav-add-hub H) an open hub
 #   (sl-fav-remove I) (sl-fav-edit I) (sl-fav-edit-save) (sl-fav-connect I)
-#   (sl-fav-autoconnect NOW)       at start, the favorites marked to connect, one a second (P13
-#                                  §11), unless cfg.no_autoconnect
+#   (sl-fav-migrate)               an older client's copy at the relay's hub, taken over once
+#   (sl-fav-autoconnect NOW)       at start: the command line's addresses (cfg.hubs), then the
+#                                  favorites marked to connect (unless cfg.no_autoconnect), each
+#                                  once, one a second (P13 §11), never moving the user
 #   (sl-hubs-pm-open H NICK)       open the conversation with NICK in hub H's pane
 #   (sl-hubs-pm-to H)              the same for the nick typed into view.<h>.pm.to
 #   (sl-hubs-pm-send H TEXT)       TEXT to the conversation open in hub H's pane
@@ -66,7 +75,19 @@ functions: |
     (state-set "view.hubs.next" "0")
     (sl-rows "view.hubs.rows" (list))
     (state-set "view.hubs.status" "Hubs: 0")
+    (state-set "view.hubs.sel" "")
+    (state-set "view.hubs.plain" "0")
+    (state-set "view.hubs.waiting" "0")
+    (state-set "view.hubs.interim" (sl-hubs-interim))
     #t)
+  ; Whether Connect can reach a plain NMDC hub here, "" when it can: the vanilla adapter's pump
+  ; says so once it runs (sublevels.client.nmdc_ready, with libcvc's net-* release); a browser
+  ; can't (no sockets; its gateway, docs/CLIENT_MULTIHUB.md §9, is later). Copy address then leads.
+  (defun sl-hubs-interim ()
+    (if (= (sl-text (state-get "cfg.page")) "1")
+      "A browser can't connect to NMDC hubs.\nUse Copy address to open a hub in a DC client."
+      (if (= (sl-text (state-get "sublevels.client.nmdc_ready")) "1") ""
+        "This client can't connect to NMDC hubs until its libcvc update.\nUse Copy address to open a hub in another DC client.")))
   ; An address as the user typed it: dchub://, nmdc:// and nmdcs:// (with ?kp=), https:// for a
   ; sublevels hub's site, or a bare host[:port], which is dchub://. NMDC's default port is 411.
   (defun sl-hub-address (text)
@@ -103,18 +124,51 @@ functions: |
     (sl-rows "sublevels.client.cmds" rows)
     #t)
   (defun sl-hubs-connect (text) (sl-hubs-connect-with text nil))
-  (defun sl-hubs-connect-with (text opts)
+  (defun sl-hubs-connect-with (text opts) (sl-hubs-connect-do text opts #t))
+  ; MOVE: show the hub's view (a user's Connect); a run's start queue doesn't move the user
+  (defun sl-hubs-connect-do (text opts move)
     (set r (sl-hub-address text))
-    (if (not (get-attr r "ok")) (return (state-set "view.hubs.note" (get-attr r "error"))))
+    (if (not (get-attr r "ok")) (return (begin (state-set "view.hubs.note" (get-attr r "error")) #f)))
     (set address (get-attr r "address"))
     (set h (sl-key address))
     (if (and (!= (sl-hubs-get h "state") "") (!= (sl-hubs-get h "state") "disconnected"))
-      (begin (sl-hubs-open h)
-             (return (state-set "view.hubs.note" (str-concat "Already connected to " address "."))))
+      (begin (if move (sl-hubs-open h) #f)
+             (state-set "view.hubs.note" (str-concat address " is open already."))
+             (return #f))
       #f)
+    (set why (sl-hubs-interim))
+    (if (!= why "") (return (begin (state-set "view.hubs.note" (str-concat address ": " why)) #f)))
     (sl-hubs-cmd "connect" h address (if (is-null opts) "" (json-encode opts)))
     (state-set "view.hubs.address" "")
-    (state-set "view.hubs.note" (str-concat "Connecting to " address "…")))
+    (state-set "view.hubs.note" (str-concat "Connecting to " address "…"))
+    (if move (sl-hubs-open h) #f)
+    #t)
+  ; The Hubs table's selection (a row's id: its key, "relay" for the relay's hub) and its details
+  (defun sl-hubs-select (id)
+    (state-set "view.hubs.sel" (sl-text id))
+    #t)
+  (defun sl-hubs-open-sel ()
+    (set id (sl-text (state-get "view.hubs.sel")))
+    (if (= id "") (return #f))
+    (sl-hubs-open (if (= id "relay") "" id)))
+  ; A refused hub again as another nick: Quick connect's or the command line's (a favorite's nick
+  ; is its editor's)
+  (defun sl-hubs-renick (h)
+    (set nick (string.trim (sl-text (state-get (str-concat "view." h ".nick")))))
+    (if (or (= nick "") (string.contains nick " ") (string.contains nick "$") (string.contains nick "|")
+            (string.contains nick "<") (string.contains nick ">"))
+      (return (state-set (str-concat "view." h ".nick_error") "A nick has no spaces, $, |, < or >.")))
+    (state-set (str-concat "view." h ".nick_error") "")
+    (sl-hubs-connect-with (sl-hubs-get h "address") (dict "nick" nick)))
+  ; The view a run starts on (docs/CLIENT_MULTIHUB.md §7): the launch sublevels hub's (RELAY), in
+  ; the Hub tab; else the first address the command line gave, there; else the Hubs tab, where
+  ; favorites connect at start (AUTOS of them); else Public hubs, with a list shown
+  (defun sl-hubs-start-view (relay addresses autos)
+    (if relay (return (dict "view" "Hub" "hub" "")))
+    (if (> (length addresses) 0)
+      (return (dict "view" "Hub" "hub" (sl-key (get-attr (sl-hub-address (nth addresses 0)) "address")))))
+    (if (> autos 0) (return (dict "view" "Hubs" "hub" "")))
+    (dict "view" "Public hubs" "hub" ""))
   (defun sl-hubs-open (h)
     (state-set "ui.hub" (sl-text h))
     (state-set "ui.view" "Hub")
@@ -149,6 +203,8 @@ functions: |
       (str-concat name " is an NMDC hub" (if (= software "") "" (str-concat " (" software ")"))
                   " with no TX.WTF site: Messages from accounts, calls and TX.WTF storage are off there.")))
   (defun sl-hubs-tick ()
+    (set why (sl-hubs-interim))
+    (if (!= why (sl-text (state-get "view.hubs.interim"))) (state-set "view.hubs.interim" why) #f)
     ; each frame, the private messages of the plain hub shown
     (set shown (sl-text (state-get "ui.hub")))
     (if (and (!= shown "") (not (is-null (state-get (str-concat "sublevels.client.hubs." shown ".address")))))
@@ -163,27 +219,48 @@ functions: |
     (sl-fav-asks)
     (set rows (list))
     (if (not (or (is-null (state-get "sublevels.hubs.main.name")) (= (sl-text (state-get "relay.status")) "")))
-      (append rows (dict "key" "" "name" (sl-text (state-get "sublevels.hubs.main.name"))
+      (append rows (dict "key" "" "id" "relay" "name" (sl-text (state-get "sublevels.hubs.main.name"))
                          "address" "(this hub's relay)" "kind" "sublevels"
                          "state" (if (= (sl-text (state-get "relay.status")) "joined") "online" (sl-text (state-get "relay.status")))
-                         "users" (sl-text (state-get "sublevels.hubs.main.users.count"))
+                         "status" "" "users" (sl-text (state-get "sublevels.hubs.main.users.count"))
                          "class" (sl-hubs-relay-class)
                          "site" (sl-text (state-get "sessions.site.host"))))
       #f)
+    (set waiting (list))
+    (set plain 0)
     (for h (state-child-names "sublevels.client.hubs")
       (set software (sl-hubs-get h "software"))
-      (append rows (dict "key" h "name" (sl-hubs-get h "name") "address" (sl-hubs-get h "address")
+      (set st (sl-hubs-get h "state"))
+      (set ask (sl-hubs-cond (= (sl-hubs-get h "asks_password") "1") "asks for your password"
+                          (= st "redirect") "asks you to move to another hub"))
+      (set shown (and (= (sl-text (state-get "ui.view")) "Hub") (= (sl-text (state-get "ui.hub")) h)))
+      (if (and (!= ask "") (not shown))
+        (append waiting (dict "key" h "line" (str-concat (sl-hubs-or (sl-hubs-get h "name") (sl-hubs-get h "address")) " " ask))) #f)
+      (set plain (+ plain 1))
+      (append rows (dict "key" h "id" h "name" (sl-hubs-get h "name") "address" (sl-hubs-get h "address")
                          "kind" (if (!= (sl-hubs-get h "sublevels.version") "") "sublevels, over NMDC"
                                   (if (= software "") "NMDC" (str-concat "NMDC: " software)))
-                         "state" (sl-hubs-get h "state") "users" (sl-hubs-get h "users.count")
-                         "class" (if (= (sl-hubs-get h "state") "online") (sl-hubs-get h "my_class") "")
+                         "state" st "users" (sl-hubs-get h "users.count")
+                         "status" (if (!= ask "") (str-concat "! " ask)
+                                    (if (= st "connecting") "connecting…" (if (= st "login") "logging in…" (sl-hubs-get h "last_status"))))
+                         "class" (if (= st "online") (sl-hubs-get h "my_class") "")
                          "site" (sl-hubs-get h "sublevels.txwtf")))
-      (state-set (str-concat "view." h ".kind") (sl-hubs-kind h))
+      ; what the hub is, once its $Lock has said (connecting, it hasn't yet)
+      (state-set (str-concat "view." h ".kind") (if (or (= st "connecting") (and (= st "login") (= software ""))) "" (sl-hubs-kind h)))
+      (sl-hubs-progress h)
       ; a password typed for an ask that has ended isn't kept
       (if (and (!= (sl-hubs-get h "asks_password") "1")
                (!= (sl-text (state-get (str-concat "view." h ".password"))) ""))
         (state-set (str-concat "view." h ".password") "") #f))
     (sl-rows "view.hubs.rows" rows)
+    (state-set "view.hubs.plain" (str plain))
+    ; a hub that needs the user, while they're looking elsewhere (the app's header, Views › Hubs)
+    (state-set "view.hubs.waiting" (str (length waiting)))
+    (state-set "view.hubs.waiting_line" (if (= (length waiting) 0) ""
+                                          (str-concat (get-attr (nth waiting 0) "line")
+                                                      (if (> (length waiting) 1) (str-concat ", and " (str (- (length waiting) 1)) " more") ""))))
+    (state-set "view.hubs.waiting_key" (if (= (length waiting) 0) "" (get-attr (nth waiting 0) "key")))
+    (sl-hubs-detail)
     (set c (sl-hubs-counts))
     (set total (+ (get-attr c "normal") (get-attr c "registered") (get-attr c "op")))
     (state-set-tree "sublevels.client.status" (dict "hubs_normal" (str (get-attr c "normal"))
@@ -192,6 +269,39 @@ functions: |
     (state-set "view.hubs.status"
       (str-concat "Hubs: " (str total) " (" (str (get-attr c "normal")) " normal, "
                   (str (get-attr c "registered")) " registered, " (str (get-attr c "op")) " op)"))
+    #t)
+  (defun sl-hubs-cond (a x b y) (if a x (if b y "")))
+  (defun sl-hubs-or (v dflt) (if (= (sl-text v) "") dflt (sl-text v)))
+  ; A plain hub's view says where it stands before it is online (view.<h>.state_line), and after a
+  ; refusal the hub's own words with what to do next (view.<h>.refusal, view.<h>.fav)
+  (defun sl-hubs-progress (h)
+    (set st (sl-hubs-get h "state"))
+    (set nick (sl-hubs-or (state-get (str-concat "sublevels.client.nmdc." h ".nick")) (sl-text (state-get "me.nick"))))
+    (set line (if (= st "connecting") (str-concat "Connecting to " (sl-hubs-get h "address") "…")
+                (if (and (= st "login") (!= (sl-hubs-get h "asks_password") "1")) (str-concat "Logging in as " nick "…") "")))
+    (if (!= line (sl-text (state-get (str-concat "view." h ".state_line")))) (state-set (str-concat "view." h ".state_line") line) #f)
+    (set words (sl-hubs-get h "last_status"))
+    (set refusal (if (and (= st "disconnected") (!= words ""))
+                   (str-concat words (if (string.contains words "Reconnecting in") "" "\nIt won't connect again by itself."))
+                   ""))
+    (if (!= refusal (sl-text (state-get (str-concat "view." h ".refusal")))) (state-set (str-concat "view." h ".refusal") refusal) #f)
+    (set at (if (= refusal "") -1 (sl-fav-find (sl-hubs-get h "address"))))
+    (state-set (str-concat "view." h ".fav") (if (< at 0) "" (str at)))
+    #t)
+  ; The selected row's details (view.hubs.d.*)
+  (defun sl-hubs-detail ()
+    (set id (sl-text (state-get "view.hubs.sel")))
+    (set n (int (sl-num "view.hubs.rows" 0)))
+    (set at -1)
+    (for i (range 0 n) (if (= (state-get (str-concat "view.hubs.rows." (str i) ".id")) id) (set at i) #f))
+    (if (< at 0) (return (state-set-tree "view.hubs.d" (dict "id" "" "line" "" "status" "" "plain" "" "state" ""))))
+    (set r (str-concat "view.hubs.rows." (str at) "."))
+    (state-set-tree "view.hubs.d"
+      (dict "id" id "plain" (if (= id "relay") "" "1") "state" (sl-text (state-get (str-concat r "state")))
+            "line" (string.join (collections.filter (list (sl-text (state-get (str-concat r "name"))) (sl-text (state-get (str-concat r "address")))
+                                                          (sl-text (state-get (str-concat r "kind"))) (sl-text (state-get (str-concat r "site"))))
+                                                    (lambda (w) (!= w ""))) " · ")
+            "status" (sl-text (state-get (str-concat r "status")))))
     #t)
   ; --- favorites (docs/CLIENT_MULTIHUB.md §5, STATE.md "Hub lists and favorites") ---
   ; The favorites are favorites.kept, their JSON, which the host keeps (saved:); favorites.hubs and
@@ -214,20 +324,29 @@ functions: |
     (state-set "favorites.count" (str (length favs)))
     (state-set "favorites.kept" (json-encode favs))
     (length favs))
-  ; The client's own copy (saved:). With none yet (favorites.kept never written), an older client's
-  ; copy at the relay's hub is taken over, once: written here, even when empty, it is never read
-  ; again, and nothing is written back there.
+  ; The client's own copy (saved:), at the start of a run: drawn, and nothing else read
   (defun sl-fav-load ()
     (set favs (try (json-parse (sl-text (state-get "favorites.kept"))) (catch (e) nil)))
-    (if (and (not (is-list favs)) (!= (sl-text (state-get "me.client_id")) ""))
-      (begin
-        (set r (try (room-call "sublevels.guest_settings" (state-get "me.client_id")) (catch (e) #f)))
-        (set favs (if (and r (get-attr r "ok"))
-                    (try (get-attr (get-attr r "settings") "favorites") (catch (e) nil))
-                    nil))) #f)
-    (sl-fav-write (collections.map (if (is-list favs) favs (list)) sl-fav-norm))
+    (state-delete "favorites.hubs")
+    (if (is-list favs) (state-set-tree "favorites.hubs" favs) #f)
+    (state-set "favorites.count" (str (if (is-list favs) (length favs) 0)))
     (state-set "favorites.loaded" "1")
     #t)
+  ; With no copy here yet (favorites.kept never written), an older client's at the relay's hub is
+  ; taken over, once a client id is known: written here, even when empty, it is never read again,
+  ; and nothing is written back there
+  (defun sl-fav-migrate ()
+    (if (or (!= (sl-text (state-get "favorites.kept")) "") (= (sl-text (state-get "me.client_id")) "")) (return #f))
+    (set r (try (room-call "sublevels.guest_settings" (state-get "me.client_id")) (catch (e) #f)))
+    (set favs (if (and r (get-attr r "ok")) (try (get-attr (get-attr r "settings") "favorites") (catch (e) nil)) nil))
+    (sl-fav-write (collections.map (if (is-list favs) (sl-fav-merge favs) (sl-fav-rows)) sl-fav-norm))
+    (state-set "favorites.loaded" "1")
+    #t)
+  ; Those taken over, with any added here meanwhile (by address, these first)
+  (defun sl-fav-merge (old)
+    (set out (sl-fav-rows))
+    (for f old (if (< (sl-fav-find-in out (sl-text (try (get-attr f "address") (catch (e) "")))) 0) (append out f) #f))
+    out)
   ; The favorite's index for ADDRESS, -1 for none: each is kept as sl-hub-address writes it
   (defun sl-fav-find (address) (sl-fav-find-in (sl-fav-rows) address))
   (defun sl-fav-find-in (favs address)
@@ -308,23 +427,43 @@ functions: |
     (set opts (dict))
     (if (!= (sl-text (state-get (str-concat base "nick"))) "") (set-attr opts "nick" (state-get (str-concat base "nick"))) #f)
     (if (!= (sl-text (state-get (str-concat base "encoding"))) "") (set-attr opts "encoding" (state-get (str-concat base "encoding"))) #f)
-    (sl-hubs-connect-with (sl-text (state-get (str-concat base "address"))) (if (= (length opts) 0) nil opts)))
+    (sl-hubs-connect-with (sl-text (state-get (str-concat base "address"))) (if (= (length opts) 0) nil opts))
+    (state-set "favorites.note" (sl-text (state-get "view.hubs.note"))))
   ; At start, once they're loaded: each favorite marked to connect, one a second (P13 §11)
   (defun sl-fav-autoconnect (now)
-    (if (or (!= (sl-text (state-get "favorites.loaded")) "1") (= (sl-text (state-get "cfg.no_autoconnect")) "1"))
-      (return #f))
+    (if (!= (sl-text (state-get "favorites.loaded")) "1") (return #f))
     (if (= (sl-text (state-get "favorites.auto")) "")
       (begin
+        ; the command line's addresses, then the favorites marked, each once
         (set q (list))
-        (set i 0)
-        (for f (sl-fav-rows) (if (= (get-attr f "autoconnect") "1") (append q i) #f) (set i (+ i 1)))
+        (set seen (dict))
+        ; each address once, by the address as Quick connect writes it (a favorite's is kept so)
+        (for a (sl-hubs-start-addresses)
+          (set k (get-attr (sl-hub-address a) "address"))
+          (if (is-null (try (get-attr seen k) (catch (e) nil))) (begin (set-attr seen k #t) (append q (dict "address" a))) #f))
+        (if (!= (sl-text (state-get "cfg.no_autoconnect")) "1")
+          (for f (sl-fav-rows)
+            (if (= (get-attr f "autoconnect") "1")
+              (begin
+                (set k (get-attr f "address"))
+                (if (is-null (try (get-attr seen k) (catch (e) nil)))
+                  (begin (set-attr seen k #t)
+                         (append q (dict "address" (get-attr f "address") "nick" (get-attr f "nick") "encoding" (get-attr f "encoding")))) #f)) #f)) #f)
         (state-set "favorites.auto" (json-encode q))) #f)
     (set q (json-parse (state-get "favorites.auto")))
     (if (or (= (length q) 0) (< now (sl-num "favorites.auto_next" 0))) (return #f))
-    (sl-fav-connect (nth q 0))
+    (set x (nth q 0))
+    (set opts (dict))
+    (if (!= (sl-text (sl-hubs-opt x "nick")) "") (set-attr opts "nick" (get-attr x "nick")) #f)
+    (if (!= (sl-text (sl-hubs-opt x "encoding")) "") (set-attr opts "encoding" (get-attr x "encoding")) #f)
+    (sl-hubs-connect-do (get-attr x "address") (if (= (length opts) 0) nil opts) #f)
     (state-set "favorites.auto" (json-encode (slice q 1 (length q))))
     (state-set "favorites.auto_next" (str (+ now 1.0)))
     #t)
+  (defun sl-hubs-opt (d k) (try (get-attr d k) (catch (e) "")))
+  ; The command line's addresses (cfg.hubs, space-separated: the launcher's --hub and bare ones)
+  (defun sl-hubs-start-addresses ()
+    (collections.filter (string.split (sl-text (state-get "cfg.hubs")) " ") (lambda (a) (!= a ""))))
   ; A favorite learns that its hub asks for a password (never what the password is)
   (defun sl-fav-asks ()
     (for h (state-child-names "sublevels.client.hubs")
@@ -428,36 +567,66 @@ units:
       - type: group
         layout: { kind: horizontal }
         children:
-          - { input_text: "Quick connect", bind: view.hubs.address }
+          - { input_text: "Quick connect (dchub://, nmdcs://, or host:port)", bind: view.hubs.address, autofocus: true }
           - button: Connect
             on: (sl-hubs-connect (state-get "view.hubs.address"))
+      # until this client can reach a plain NMDC hub: why, at the button (hubs.ari's interim)
+      - text: ""
+        bind: view.hubs.interim
+        visible_when: (!= (state-get "view.hubs.interim") "")
       - { text: "", bind: view.hubs.note, visible_when: (!= (state-get "view.hubs.note") "") }
+      # the empty state: no hub of the vanilla adapter's yet
+      - type: group
+        id: "{id}_empty"
+        visible_when: (= (state-get "view.hubs.plain") "0")
+        children:
+          - text: "No other hubs yet."
+          - text: "Pick one from Public hubs, or type an address in Quick connect."
+          - button: Public hubs
+            on: (state-set "ui.view" "Public hubs")
+      - text: "Select a hub and press Enter, or Open, to show it."
+        visible_when: (!= (state-get "view.hubs.rows") "0")
       - type: table
         id: "{id}_table"
         rows: (state-get "view.hubs.rows")
-        columns: [{label: ""}, {label: ""}, {label: ""}, name, address, kind, state, users, you are, site]
+        visible_when: (!= (state-get "view.hubs.rows") "0")
+        select: single
+        selection: view.hubs.sel
+        row_key: "view.hubs.rows.{i}.id"
+        on_select: (begin (sl-hubs-select (state-get "view.hubs.sel")) (sl-hubs-detail))
+        on_activate: (begin (sl-hubs-select (state-get "view.hubs.sel")) (sl-hubs-open-sel))
+        columns: [name, state, status, users, you are, kind, address]
         cells:
-          - button: Open
-            on: (sl-hubs-open (state-get "view.hubs.rows.{i}.key"))
-          - button: Favorite
-            visible_when: (!= (state-get "view.hubs.rows.{i}.key") "")
-            on: (sl-fav-add-hub (state-get "view.hubs.rows.{i}.key"))
-          # one column: Disconnect while the hub is connected or connecting, Reconnect once it isn't
-          - type: group
-            children:
-              - button: Disconnect
-                visible_when: (and (!= (state-get "view.hubs.rows.{i}.key") "") (!= (state-get "view.hubs.rows.{i}.state") "disconnected"))
-                on: (sl-hubs-cmd "disconnect" (state-get "view.hubs.rows.{i}.key") "" "")
-              - button: Reconnect
-                visible_when: (and (!= (state-get "view.hubs.rows.{i}.key") "") (= (state-get "view.hubs.rows.{i}.state") "disconnected"))
-                on: (sl-hubs-cmd "reconnect" (state-get "view.hubs.rows.{i}.key") "" "")
           - { text: "", bind: "view.hubs.rows.{i}.name" }
-          - { text: "", bind: "view.hubs.rows.{i}.address" }
-          - { text: "", bind: "view.hubs.rows.{i}.kind" }
           - { text: "", bind: "view.hubs.rows.{i}.state" }
+          - { text: "", bind: "view.hubs.rows.{i}.status" }
           - { text: "", bind: "view.hubs.rows.{i}.users" }
           - { text: "", bind: "view.hubs.rows.{i}.class" }
-          - { text: "", bind: "view.hubs.rows.{i}.site" }
+          - { text: "", bind: "view.hubs.rows.{i}.kind" }
+          - { text: "", bind: "view.hubs.rows.{i}.address" }
+      # the selected hub: what the table leaves out, and what to do with it
+      - type: group
+        id: "{id}_detail"
+        visible_when: (!= (state-get "view.hubs.d.id") "")
+        children:
+          - { text: "", bind: view.hubs.d.line }
+          - text: ""
+            bind: view.hubs.d.status
+            visible_when: (!= (state-get "view.hubs.d.status") "")
+          - type: group
+            layout: { kind: horizontal }
+            children:
+              - button: Open
+                on: (sl-hubs-open-sel)
+              - button: Disconnect
+                visible_when: (and (= (state-get "view.hubs.d.plain") "1") (!= (state-get "view.hubs.d.state") "disconnected"))
+                on: (sl-hubs-cmd "disconnect" (state-get "view.hubs.d.id") "" "")
+              - button: Reconnect
+                visible_when: (and (= (state-get "view.hubs.d.plain") "1") (= (state-get "view.hubs.d.state") "disconnected"))
+                on: (sl-hubs-cmd "reconnect" (state-get "view.hubs.d.id") "" "")
+              - button: Add to favorites
+                visible_when: (= (state-get "view.hubs.d.plain") "1")
+                on: (sl-fav-add-hub (state-get "view.hubs.d.id"))
       - include: sl_hubs_favorites
         args: { id: "{id}_fav" }
   sl_hubs_favorites:
@@ -465,7 +634,8 @@ units:
     type: group
     id: "{id}"
     children:
-      - text: "Favorite hubs (this device): never a password; a hub that asks for one asks each time you connect"
+      - text: "Favorite hubs (this device): never a password."
+      - text: "A hub that asks for one asks each time you connect."
       - text: ""
         bind: favorites.note
         visible_when: (not (or (is-null (state-get "favorites.note")) (= (state-get "favorites.note") "")))
@@ -515,6 +685,16 @@ units:
     id: "{id}"
     children:
       - { text: "", bind: view.hubs.status }
+      # a hub that needs the user (a password ask, a redirect) while another view is shown
+      - type: group
+        id: "{id}_waiting"
+        layout: { kind: horizontal }
+        visible_when: (!= (state-get "view.hubs.waiting") "0")
+        children:
+          - text: ""
+            bind: '(string.join (list (state-get "view.hubs.waiting_line") " ") "")'
+          - button: Show
+            on: (sl-hubs-open (state-get "view.hubs.waiting_key"))
   sl_hub_kind:
     args: { hub: main, id: hub_kind }
     type: group
@@ -523,6 +703,34 @@ units:
       - text: ""
         bind: "view.{hub}.kind"
         visible_when: (!= (state-get "view.{hub}.kind") "")
+      # where it stands, before it is online: connecting, then logging in
+      - text: ""
+        bind: "view.{hub}.state_line"
+        visible_when: (not (or (is-null (state-get "view.{hub}.state_line")) (= (state-get "view.{hub}.state_line") "")))
+      # refused or lost: the hub's own words, whether it tries again, and what to do
+      - type: group
+        id: "{id}_refusal"
+        visible_when: (not (or (is-null (state-get "view.{hub}.refusal")) (= (state-get "view.{hub}.refusal") "")))
+        children:
+          - { text: "", bind: "view.{hub}.refusal" }
+          - type: group
+            layout: { kind: horizontal }
+            children:
+              - button: Reconnect
+                on: (sl-hubs-cmd "reconnect" "{hub}" "" "")
+              - button: Edit favorite
+                visible_when: (not (or (is-null (state-get "view.{hub}.fav")) (= (state-get "view.{hub}.fav") "")))
+                on: (begin (sl-fav-edit (state-get "view.{hub}.fav")) (state-set "ui.view" "Hubs"))
+          - type: group
+            layout: { kind: horizontal }
+            visible_when: (or (is-null (state-get "view.{hub}.fav")) (= (state-get "view.{hub}.fav") ""))
+            children:
+              - { input_text: "Change nick", bind: "view.{hub}.nick" }
+              - button: Reconnect as
+                on: (sl-hubs-renick "{hub}")
+          - text: ""
+            bind: "view.{hub}.nick_error"
+            visible_when: (not (or (is-null (state-get "view.{hub}.nick_error")) (= (state-get "view.{hub}.nick_error") "")))
       # the hub waits for a password (P13 §2 step 6): asked here, with whether it crosses in clear
       - type: group
         id: "{id}_password"

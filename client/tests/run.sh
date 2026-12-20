@@ -117,27 +117,75 @@ for backend in ftxui tvision; do
   done
 done
 
-# Public hubs (LAYOUT §9): the hub's configured lists, their hubs and the favorites.
+# Public hubs (LAYOUT §9, docs/CLIENT_MULTIHUB.md §5): a first-time user's way to a hub from a list,
+# a step a case, at 80x24 (and once at 220x40), in both terminal backends.
+# CASE|ARGS|SIZE|what it must show|...; a want starting with ! must not show.
+public_checks=(
+  "the tab opened, a list shown|||Lists from Example Hub (the hub you're on), fetched|List: < lists.example >|Select a hub and press Enter, or Connect, to join it.|3 of 3 hubs|paladin|wintermute|120 users · US · sharing 3.0 TiB · TLS, keyprint SHA256/PALADINKEY|[ Copy address ][ Connect ][ Add to favorites ]|This client can't connect to NMDC hubs until its libcvc update.|Use Copy address to open a hub in another DC client."
+  "with the adapter's pump: Connect leads|--ready 1||[ Connect ][ Copy address ][ Add to favorites ]|!This client can't connect"
+  "on no sublevels hub: the public lists|--nohub 1||Lists from thistledown.sublevels.net, fetched|You're on no sublevels hub, so these are its public lists.|3 of 3 hubs"
+  "a hub with no lists|--empty 1||Example Hub (the hub you're on) has no public lists configured.|!List: <"
+  "wide, with the favorites|--ready 1|220x40|nmdcs://paladin.example.net:4111|Favorite hubs (this device): never a password.|[ Connect ] [ Edit ] [ Remove ]|wintermute|connects|asks for a pass"
+)
 for backend in ftxui tvision; do
-  out=$work/public-$backend.txt
-  "$ari" snapshot --backend "$backend" --component-path "$client" --frames 8 --width 220 \
-    --height 40 "$here/public_hubs_view.ari" >"$out" 2>&1
-  missing=()
-  for w in "Lists on this hub" "2027-01-15T08:00:00Z" "paladin" "9.0 TiB" "SHA256/PALADINKEY" \
-           "this hub" "dchub://wintermute.example.net:411" "98.0%" "Favorite hubs (this device)" \
-           "[ Copy ]" "[ Remove ]" "[ Connect ]" "[ Edit ]" "asks for a password" "connects"; do
-    grep -qF -- "$w" "$out" || missing+=("$w")
+  for c in "${public_checks[@]}"; do
+    IFS='|' read -r what args size want <<<"$c"
+    size=${size:-80x24}
+    out=$work/public-$backend-$(printf '%s' "$what" | tr -c 'A-Za-z0-9' _).txt
+    # shellcheck disable=SC2086 # ARGS are words
+    "$ari" snapshot --backend "$backend" --net --component-path "$client" --frames 10 --width "${size%x*}" \
+      --height "${size#*x}" "$here/public_hubs_view.ari" $args >"$out" 2>&1
+    missing=()
+    IFS='|' read -ra wants <<<"$want"
+    for w in "${wants[@]}"; do
+      if [[ "$w" == !* ]]; then grep -qF -- "${w#!}" "$out" && missing+=("(not) ${w#!}")
+      else grep -qF -- "$w" "$out" || missing+=("$w"); fi
+    done
+    if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
+    if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: Public hubs, $what"
+    else fail "$backend: Public hubs, $what: missing ${missing[*]}"; cat "$out"; fi
   done
-  if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
-  if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: Public hubs"
-  else fail "$backend: Public hubs: missing ${missing[*]}"; cat "$out"; fi
+done
+
+# The Hubs tab and a plain hub's view as a first-time user meets them (docs/CLIENT_MULTIHUB.md §5,
+# P13), at 80x24: no hubs yet, a hub connecting, refused, waiting for the user while they look
+# elsewhere, the interim line, and the view a run starts on. CASE|ARGS|what it must show|...; a
+# want starting with ! must not show.
+hubs_ux_checks=(
+  "no hubs yet|--view hubs --none 1|No other hubs yet.|Pick one from Public hubs, or type an address in Quick connect.|[ Public hubs ]|!name state status"
+  "the interim at Quick connect|--view hubs --none 1|Quick connect (dchub://, nmdcs://, or host:port)|This client can't connect to NMDC hubs until its libcvc update.|Use Copy address to open a hub in another DC client."
+  "a hub connecting|--view hub --hub dchub___new_example_net_411 --prompts 1|Connecting to dchub://new.example.net:411…|!with no TX.WTF site"
+  "a hub refused|--view hub --hub dchub___taken_example_net_411 --prompts 1|The hub refused the nick joe. It said: That nick is taken.|It won't connect again by itself.|[ Reconnect ]|Change nick|[ Reconnect as ]"
+  "a hub waiting for you|--view hubs --prompts 1|Locked Example asks for your password, and 1 more [ Show ]|Locked  login"
+  "the start: the launch sublevels hub|--view hubs --none 1 --start relay|Starts on Hub"
+  "the start: the command line's first hub|--view hubs --none 1 --start addresses|Starts on Hub (dchub___first_example_net_411)"
+  "the start: favorites that connect at start|--view hubs --none 1 --start favorites|Starts on Hubs"
+  "the start: nothing given|--view hubs --none 1 --start nothing|Starts on Public hubs"
+)
+for backend in ftxui tvision; do
+  for c in "${hubs_ux_checks[@]}"; do
+    IFS='|' read -r what args want <<<"$c"
+    out=$work/hubsux-$backend-$(printf '%s' "$what" | tr -c 'A-Za-z0-9' _).txt
+    # shellcheck disable=SC2086 # ARGS are words
+    "$ari" snapshot --backend "$backend" --component-path "$client" --frames 8 --width 80 --height 24 \
+      "$here/hubs_view.ari" $args >"$out" 2>&1
+    missing=()
+    IFS='|' read -ra wants <<<"$want"
+    for w in "${wants[@]}"; do
+      if [[ "$w" == !* ]]; then grep -qF -- "${w#!}" "$out" && missing+=("(not) ${w#!}")
+      else grep -qF -- "$w" "$out" || missing+=("$w"); fi
+    done
+    if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
+    if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: hubs at 80x24, $what"
+    else fail "$backend: hubs at 80x24, $what: missing ${missing[*]}"; cat "$out"; fi
+  done
 done
 
 # Many hubs at once (docs/CLIENT_MULTIHUB.md §4): the Hubs view with the relay's hub beside the
 # plain ones, two plain hubs' views with their kind lines, and a hub asking for a password and one
 # redirecting (P13 §2, §8). VIEW|ARGS|what it must show|...
 hubs_checks=(
-  "hubs|--view hubs --relay 1|Hubs: 4 (2 normal, 1 registered, 1 op)|Quick connect|[ Connect ]|Example Hub|(this hub's relay)|Gone Example|[ Reconnect ]|disconnected|NMDC: Verlihub 1.7.0.0|registered|nmdcs://ptoka.example.org:411|op|sublevels, over NMDC|https://thistle2.example"
+  "hubs|--view hubs --relay 1|Hubs: 4 (2 normal, 1 registered, 1 op)|Quick connect|[ Connect ]|Select a hub and press Enter, or Open, to show it.|Example Hub|(this hub's relay)|Gone Example|the hub didn't answer|disconnected|NMDC: Verlihub 1.7.0.0|registered|nmdcs://ptoka.example.org:411|op|sublevels, over NMDC"
   "verli|--view hub --hub dchub___verli_example_net_411|Verli Example is an NMDC hub (Verlihub 1.7.0.0) with no TX.WTF site: Messages from accounts, calls and TX.WTF storage are off there.|Hub: Verli Example|Topic: a Verlihub|alice: hello everyone|@mod"
   "thistle2|--view hub --hub dchub___thistle2_example_411|Thistle Two is a sublevels hub, on NMDC here: room DMs, Files through the hub and Hub admin need its relay, which comes later.|Hub: Thistle Two"
   "locked|--view hub --hub dchub___locked_example_net_411 --prompts 1|The hub asks for the password of joe. This hub takes the password without TLS.|Password|[ Send ]"
@@ -326,6 +374,14 @@ if [[ -x "$arigl" && -n "${DISPLAY:-}" ]]; then
       fail "arigl snapshot (Files, $view)"; cat "$work/files-arigl-$view.log"
     fi
   done
+  # Public hubs with no list yet: an empty table drew a warning (its rows unset) before the UX pass
+  if "$arigl" snapshot --net --component-path "$client" --frames 12 --png "$work/public-empty.png" \
+       "$here/public_hubs_view.ari" --empty 1 >"$work/public-empty-arigl.log" 2>&1 \
+     && [[ -s "$work/public-empty.png" ]] && ! grep -q "warning" "$work/public-empty-arigl.log"; then
+    pass "arigl snapshot (Public hubs, no list: no warning)"
+  else
+    fail "arigl snapshot (Public hubs, no list: no warning)"; cat "$work/public-empty-arigl.log"
+  fi
   # many hubs: the Hubs view, and a plain hub's view with its kind line
   for view in hubs verli; do
     args=(--view hubs --relay 1); [[ $view == verli ]] && args=(--view hub --hub dchub___verli_example_net_411)

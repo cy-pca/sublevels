@@ -123,6 +123,35 @@ These are generic host features, each a transfix/libcvc issue.
   - **At start:** the favorites marked Connect at start connect one a second, unless `cfg.no_autoconnect` is set.
   - **Public hubs:** a row's Connect gives its link to the adapter. This hub's own row shows the hub instead.
 
+**Connecting from a list, as built** (Joe, 2026-12-20: "make sure that when the sublevels client runs on native, it is clear to the user how to connect to a hub from the hublist. Focus on UX principles"). The walkthrough that led to it is in the shared notes, client-hublist-ux.md.
+- **Public hubs, in order:**
+  - **On opening the tab:** the lists load, and the first is shown.
+  - **The source line:** "Lists from <the hub you're on>, fetched 12 min ago". On no sublevels hub, thistledown's public `/hublists`, and the line says so.
+  - **Picking a list:** from the lists' titles (their source's host).
+  - **The filter** matches name, description and address: "3 of 412 hubs".
+  - **The table** shows name, users and description, sorted by users with the most first, a page at a time, the first hub selected. Its line says "Select a hub and press Enter, or Connect, to join it".
+  - **Under the table:** the selected hub's details, and Connect, Copy address and Add to favorites.
+- **Connect** (Enter, a favorite's, or Quick connect) shows that hub's view at once, as DC clients open a hub window.
+  - The view says "Connecting to …", then "Logging in as …".
+  - A password ask and a redirect are there.
+  - After a refusal, it shows the hub's own words, whether it will try again, and Reconnect with Change nick, or Edit favorite.
+  - A hub already open is shown, not connected twice. This hub's own row shows the Hub tab.
+- **The Hubs tab** is the overview.
+  - Every row shows its state and the hub's last line. A row is selected, and Enter or Open shows it.
+  - With no hubs: "No other hubs yet", with Public hubs and Quick connect.
+  - A hub waiting for the user while another view is shown is named in the header, with Show, and counted in Views › Hubs ("Hubs (1 waiting)"). A tab's own title can't change.
+- **Until the client can reach a plain hub,** Connect says why at the button, and Copy address leads.
+  - Natively, the line comes off when the vanilla adapter's pump sets `sublevels.client.nmdc_ready`.
+  - In a browser it stays (`cfg.page`, from the page's `sublevels_entry.json`).
+- **The view a run starts on:**
+  - the launch sublevels hub's;
+  - else the command line's first hub (`cfg.hubs`);
+  - else Hubs, when favorites connect at start;
+  - else Public hubs.
+  - Connecting at start never moves the user after that. The command line's addresses connect first, then the favorites, each once, one a second.
+- **The launcher** still requires `--relay`. Bare addresses and a run with no sublevels hub are its next change (§7).
+  - On no sublevels hub, a request to the public lists waits, at most 5 s, in the program that asks.
+
 **Passwords are never stored.**
 - libcvc keeps only bearer tokens captured from HTTP replies, and its settings are plain text. So there is no safe place for a hub password.
 - A favorite that needs one shows "asks for a password", and the client asks when the hub sends `$GetPass`.

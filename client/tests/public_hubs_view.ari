@@ -1,12 +1,21 @@
-# The Public hubs view (components/sublevels/hublists.ari, LAYOUT §9) over
-# client/tests/fixtures/public_hubs.json: what the hub's sublevels.public_lists and public_hubs
-# answer (server/tools/make_public_fixture.py), written where the view's calls would, with one
-# favorite. For `ari snapshot` in FTXUI and tvision (client/tests/run.sh). The relay is a fake here
-# (room-call, defined again below), which keeps each call's name, for what the favorites may ask a
-# hub: an older copy read once, nothing ever written.
-meta: { name: sublevels public hubs view test, min_libcvc: 4.0.11 }
-requires: [json-parse, state-set-tree]
+# Public hubs (components/sublevels/hublists.ari, LAYOUT §9, docs/CLIENT_MULTIHUB.md §5) as a
+# first-time user meets it: the lists load as the tab opens and the first is shown, sorted by
+# users, its first hub selected with its details and actions. The two ways to the lists are fakes
+# here (sl-lists-relay and sl-lists-http, defined again below) over one list of three hubs (as
+# server/tools/make_public_fixture.py's), and so is the relay (room-call), which keeps each call's
+# name, for what the favorites may ask a hub: an older copy read once, nothing ever written.
+# For `ari snapshot` in FTXUI and tvision, and arigl (client/tests/run.sh):
+#   (none)        on the relay's hub, this client unable to reach a plain hub yet (the interim)
+#   --ready 1     the vanilla adapter's pump running (sublevels.client.nmdc_ready)
+#   --nohub 1     on no sublevels hub: thistledown's public lists
+#   --empty 1     a hub with no public lists
+meta: { name: sublevels public hubs view test, min_libcvc: 4.0.14 }
+requires: [json-parse, state-set-tree, room-call]
 import: [cvc://components/sublevels/hublists.ari]
+args:
+  ready: { type: string, default: "", help: "1: the vanilla adapter's pump running" }
+  nohub: { type: string, default: "", help: "1: on no sublevels hub (the public lists)" }
+  empty: { type: string, default: "", help: "1: no lists" }
 functions: |
   (defun room-call (&rest a)
     (set calls (if (is-null (state-get "test.calls")) "" (state-get "test.calls")))
@@ -14,50 +23,141 @@ functions: |
     (if (= (nth a 0) "sublevels.guest_settings")
       (dict "ok" #t "settings" (dict "favorites" (json-parse (state-get "test.hub_favs"))))
       (dict "ok" #t)))
-data:
-  lists: { uri: fixtures/public_hubs.json, as: text }
+  (defun pv-hub (name description users address country tls kp here)
+    (dict "name" name "description" description "users" users "address" address "country" country
+          "shared" "3.0 TiB" "minshare" "0 B" "minslots" "0" "maxhubs" "0" "maxusers" "0" "reliability" "98.0%"
+          "rating" "" "tls" tls "kp" kp "link" (if (= kp "") address (str-concat address "?kp=" kp)) "here" here
+          "source" "te"))
+  (defun pv-hubs ()
+    (list (pv-hub "Example Hub" "this hub" "3" "dchub://hub.example.org:411" "DE" "" "" "this hub")
+          (pv-hub "wintermute" "the other one" "64" "dchub://wintermute.example.net:411" "GB" "" "" "")
+          (pv-hub "paladin" "the sublevels hub" "120" "nmdcs://paladin.example.net:4111" "US" "TLS" "SHA256/PALADINKEY" "")))
+  (defun pv-sources ()
+    (if (= (state-get "args.empty") "1") (list)
+      (list (dict "name" "te" "url" "https://lists.example/hublist.xml" "state" "ok" "fetched" "2026-12-20T10:00:00Z"
+                  "count" "3" "error" ""))))
+  (defun pv-list (text)
+    (set rows (collections.filter (pv-hubs)
+                (lambda (h) (string.contains (string.lower (string.join (list (get-attr h "name") (get-attr h "description") (get-attr h "address")) " "))
+                                             (string.lower text)))))
+    (dict "ok" #t "name" "te" "url" "https://lists.example/hublist.xml" "state" "ok" "error" ""
+          "count" (str (length rows)) "hubs" rows))
+  (defun pv-note (k) (state-set "test.via" (str-concat (if (is-null (state-get "test.via")) "" (state-get "test.via")) k ";")))
+  (defun sl-lists-relay (name args)
+    (pv-note "relay")
+    (if (= name "sublevels.public_lists") (dict "ok" #t "sources" (pv-sources)) (pv-list (nth args 1))))
+  ; Until the tick has made the answers into rows
+  (defun pv-wait ()
+    (set n 0)
+    (while (and (< n 100) (or (!= (sl-text (state-get "hublists.ans_seq")) (sl-text (state-get "hublists.seq")))
+                              (!= (sl-text (state-get "hublists.done_seq")) (sl-text (state-get "hublists.seq")))))
+      (sleep 0.05) (set n (+ n 1)))
+    (assert (< n 100) "the tick made the rows"))
+  (defun sl-lists-http (path)
+    (pv-note (str-concat "https" path))
+    (if (= path "/hublists") (dict "ok" #t "sources" (pv-sources))
+      (pv-list (nth (string.split path "?q=") 1))))
+init: |
+  (sl-hubs-init)
+  (sl-lists-init)
+  (if (!= (state-get "args.nohub") "1") (state-set "relay.status" "joined") #f)
+  (state-set "sublevels.hubs.main.name" "Example Hub")
+  (if (= (state-get "args.ready") "1") (state-set "sublevels.client.nmdc_ready" "1") #f)
+  (state-set "favorites.kept" (json-encode (list (dict "name" "wintermute" "address" "dchub://wintermute.example.net:411"
+                                                       "description" "the other one" "nick" "" "encoding" ""
+                                                       "autoconnect" "1" "asks_password" "1"))))
+  (sl-fav-load)
 on_tick: |
-  (if (and (is-null (state-get "hublists.current")) (= (data-status "lists") "ready"))
-    (begin
-      (set d (json-parse (state-get "data.lists.text")))
-      (state-set-tree "hublists.sources" (get-attr d "sources"))
-      (state-set-tree "hublists.hubs" (get-attr (get-attr d "list") "hubs"))
-      (state-set "hublists.count" (get-attr (get-attr d "list") "count"))
-      (state-set "hublists.current" (get-attr (get-attr d "list") "name"))
-      (state-set "favorites.hubs.0.name" "wintermute")
-      (state-set "favorites.hubs.0.address" "dchub://wintermute.example.net:411")
-      (state-set "favorites.hubs.0.description" "the other one")
-      (state-set "favorites.hubs.0.asks_password" "1")
-      (state-set "favorites.hubs.0.autoconnect" "1")
-      (state-set "favorites.count" "1")))
+  ; the tab opened, as the app does: its lists loaded, the first shown
+  (if (is-null (state-get "test.opened")) (begin (state-set "test.opened" "1") (sl-lists-load)) #f)
+  (sl-lists-tick)
+  (sl-hubs-tick)
 windows:
   - window: Public hubs
     id: public
+    size: [1000, 640]
     children:
       - include: sl_public_hubs
         args: { id: public }
 tests:
-  connect_from_a_row: |
-    (sl-hubs-init)
-    (state-set "sublevels.client.cmds" "0")
-    ; another hub's row: its link (with its keyprint, over TLS) to the adapter
-    (state-set-tree "hublists.hubs" (list (dict "name" "paladin" "link" "nmdcs://paladin.example.net:4111?kp=SHA256/PALADINKEY" "here" "")
-                                          (dict "name" "Example Hub" "link" "dchub://hub.example.org:411" "here" "this hub")))
-    (sl-lists-connect "0")
+  the_first_list_shown_sorted_by_users: |
+    (sl-lists-init)
+    (state-set "test.via" "")
+    (sl-lists-load)
+    (pv-wait)
+    (assert (= (state-get "hublists.current") "te"))
+    (assert (= (state-get "hublists.titles") "lists.example"))
+    (assert (= (state-get "edit.hublists.pick") "lists.example"))
+    (assert (string.starts-with (state-get "hublists.line") "Lists from Example Hub (the hub you're on), fetched "))
+    (assert (= (state-get "hublists.count_line") "3 of 3 hubs"))
+    ; users, most first, and the first selected with its details
+    (assert (= (list (state-get "hublists.res.rows.0.name") (state-get "hublists.res.rows.1.name") (state-get "hublists.res.rows.2.name"))
+               (list "paladin" "wintermute" "Example Hub")))
+    (assert (= (state-get "hublists.shown") "nmdcs://paladin.example.net:4111?kp=SHA256/PALADINKEY"))
+    (assert (string.contains (state-get "hublists.d.line") "120 users · US"))
+    (assert (string.ends-with (state-get "hublists.d.line") "TLS, keyprint SHA256/PALADINKEY"))
+    (assert (= (state-get "test.via") "relay;relay;"))
+  a_pick_and_a_filter: |
+    (sl-lists-pick "lists.example")
+    (pv-wait)
+    (assert (= (state-get "hublists.current") "te"))
+    (state-set "edit.hublists.filter" "winter")
+    (sl-lists-show "te" "winter")
+    (pv-wait)
+    (assert (= (state-get "hublists.count_line") "1 of 3 hubs match winter"))
+    (assert (= (state-get "hublists.res.count") "1"))
+    (assert (= (state-get "hublists.shown") "dchub://wintermute.example.net:411"))
+    (state-set "edit.hublists.filter" "")
+  enter_connects_the_selected_hub: |
+    ; (after a_pick_and_a_filter: wintermute the one row shown)
+    (sl-rows "sublevels.client.cmds" (list))
+    (sl-lists-select "dchub://wintermute.example.net:411")
+    ; the interim: no command, and the line says why, with Copy address the way
+    (state-set "sublevels.client.nmdc_ready" "")
+    (sl-lists-connect-sel)
+    (assert (= (int (sl-num "sublevels.client.cmds" 0)) 0))
+    (assert (string.contains (state-get "hublists.note") "Use Copy address to open a hub in another DC client") (state-get "hublists.note"))
+    ; with the pump: connected, and the hub's view shown at once
+    (state-set "sublevels.client.nmdc_ready" "1")
+    (sl-lists-connect-sel)
     (assert (= (list (state-get "sublevels.client.cmds.0.verb") (state-get "sublevels.client.cmds.0.arg"))
-               (list "connect" "nmdcs://paladin.example.net:4111/?kp=SHA256/PALADINKEY")))
-    (assert (string.starts-with (state-get "hublists.note") "Connecting to nmdcs://paladin.example.net:4111"))
-    ; this hub's own row: shown, not connected again
-    (sl-lists-connect "1")
-    (assert (= (state-get "sublevels.client.cmds") "1"))
+               (list "connect" "dchub://wintermute.example.net:411")))
+    (assert (= (list (state-get "ui.view") (state-get "ui.hub")) (list "Hub" "dchub___wintermute_example_net_411")))
+  the_whole_list_again: |
+    (sl-lists-show "te" "")
+    (pv-wait)
+    (assert (= (state-get "hublists.res.count") "3"))
+  this_hubs_own_row_shows_it: |
+    (sl-rows "sublevels.client.cmds" (list))
+    (sl-lists-select "dchub://hub.example.org:411")
+    (state-set "ui.view" "Public hubs")
+    (sl-lists-connect-sel)
+    (assert (= (int (sl-num "sublevels.client.cmds" 0)) 0))
     (assert (= (list (state-get "ui.view") (state-get "ui.hub")) (list "Hub" "")))
-  add_from_a_row: |
-    (state-set "favorites.count" "0")
-    (state-set "favorites.kept" "")
-    (sl-fav-add "0")
+  on_no_sublevels_hub_the_public_lists: |
+    (state-set "relay.status" "")
+    (sl-lists-init)
+    (state-set "test.via" "")
+    (sl-lists-load)
+    (pv-wait)
+    (assert (= (state-get "test.via") "https/hublists;https/hublists/te.json?q=;") (state-get "test.via"))
+    (assert (string.starts-with (state-get "hublists.line") "Lists from thistledown.sublevels.net, fetched "))
+    (assert (string.ends-with (state-get "hublists.line") "\nYou're on no sublevels hub, so these are its public lists."))
+    (state-set "relay.status" "joined")
+  how_long_ago: |
+    (set t0 1797760800)  ; 2026-12-20T10:00:00Z
+    (assert (= (sl-lists-ago "2026-12-20T10:00:00Z" (+ t0 30)) "just now"))
+    (assert (= (sl-lists-ago "2026-12-20T10:00:00Z" (+ t0 720)) "12 min ago"))
+    (assert (= (sl-lists-ago "2026-12-20T10:00:00Z" (+ t0 10800)) "3 h ago"))
+    (assert (= (sl-lists-ago "2026-12-18T10:00:00Z" t0) "2 days ago"))
+  add_to_favorites_from_a_hub: |
+    (state-set "favorites.kept" "[]")
+    (sl-fav-load)
+    (sl-lists-select "nmdcs://paladin.example.net:4111?kp=SHA256/PALADINKEY")
+    (sl-lists-fav-sel)
     (assert (= (state-get "favorites.count") "1"))
     (assert (= (state-get "favorites.hubs.0.address") "nmdcs://paladin.example.net:4111/?kp=SHA256/PALADINKEY"))
-    (sl-fav-add "0")
+    (sl-lists-fav-sel)
     (assert (= (state-get "favorites.count") "1") "once")
     (assert (string.ends-with (state-get "hublists.note") "is a favorite already."))
   an_older_copy_at_the_hub_taken_over_once: |
@@ -67,19 +167,19 @@ tests:
                                                          "description" "the other one"))))
     (state-set "favorites.kept" "")
     (state-set "me.client_id" "c1")
-    (sl-fav-load)
+    (sl-fav-migrate)
     (assert (= (state-get "test.calls") "sublevels.guest_settings;"))
     (assert (= (list (state-get "favorites.count") (state-get "favorites.hubs.0.name") (state-get "favorites.hubs.0.nick"))
                (list "1" "wintermute" "")))
     (assert (string.contains (state-get "favorites.kept") "wintermute"))
     ; kept here now: never read there again
-    (sl-fav-load)
+    (sl-fav-migrate)
     (assert (= (state-get "test.calls") "sublevels.guest_settings;"))
     ; a hub with none: kept here as none, and not asked again either
     (state-set "favorites.kept" "")
     (state-set "test.hub_favs" "[]")
-    (sl-fav-load)
-    (sl-fav-load)
+    (sl-fav-migrate)
+    (sl-fav-migrate)
     (assert (= (list (state-get "favorites.kept") (state-get "test.calls"))
                (list "[]" "sublevels.guest_settings;sublevels.guest_settings;")))
   a_change_writes_nothing_to_a_hub: |
