@@ -1082,4 +1082,58 @@ tests:
     (fv-act "upwatch")
     (assert (= (state-get "fv.upwatch") "") "nothing moved: not read again")
     (state-set "fv.up_push" "")
-
+  plain_hubs_join_the_results: |
+    ; a plain NMDC hub online (the vanilla adapter's): Search sends it the same search, and its files
+    ; join the results by file hash, as sources of their own that a download doesn't ask for
+    (state-set-tree "sublevels.client.hubs.p" (dict "state" "online" "via" "nmdc" "name" "Plain Hub"
+                                                    "address" "dchub://plain.example.net:411"))
+    (state-set "sublevels.client.cmds" "0")
+    (state-set "edit.files.type" "audio")
+    (state-set "edit.files.size" "")
+    (sl-files-search "money")
+    (assert (= (state-get "sublevels.client.cmds") "1"))
+    (assert (= (list (state-get "sublevels.client.cmds.0.verb") (state-get "sublevels.client.cmds.0.hub")
+                     (state-get "sublevels.client.cmds.0.arg2")) (list "search" "p" "7")))
+    (set q (json-parse (state-get "sublevels.client.cmds.0.arg")))
+    (assert (= (list (get-attr q "terms") (get-attr q "type") (get-attr q "size")) (list "money" 2 0)) (json-encode q))
+    ; the proxy has one file; the plain hub has it too, and one more, a folder and a file with no hash
+    (state-set "fv.res_mode" "")
+    (state-set "fv.res_reset" "1")
+    (state-set "fv.res_seq" "1")
+    (state-set "fv.res_rows" (json-encode (list (dict "seq" 1 "tth" (fv-tth 1) "name" "Money.flac" "path" "Music/Money.flac"
+                                                       "size" 1000 "free" 0 "sources" (list (dict "nick" "alice" "free" 0 "total" 3))))))
+    (state-set-tree "sublevels.client.hubs.p.search"
+      (dict "id" "7" "state" "sent" "count" "4"
+            "rows" (list (dict "nick" "zed" "file" "Money.flac" "path" "Music" "size_exact" "1000" "tth" (fv-tth 1)
+                               "kind" "file" "free_slots" "1" "total_slots" "2")
+                         (dict "nick" "yan" "file" "Money (live).flac" "path" "Live\\1973" "size_exact" "2000" "tth" (fv-tth 2)
+                               "kind" "file" "free_slots" "0" "total_slots" "1")
+                         (dict "nick" "yan" "file" "Pink Floyd" "path" "Music" "size_exact" "" "tth" "" "kind" "folder"
+                               "free_slots" "0" "total_slots" "1")
+                         (dict "nick" "xu" "file" "no hash.mp3" "path" "" "size_exact" "5" "tth" "" "kind" "file"
+                               "free_slots" "0" "total_slots" "1"))))
+    (state-set "files.search_until" (str (+ (time-now) 30)))
+    (fv-poll)
+    (assert (= (state-get "files.res.total") "2") (state-get "files.res.total"))
+    (set both (sl-files-row "files.res" (fv-tth 1)))
+    (assert (= (get-attr both "users_text") "2, 1 free") (get-attr both "users_text"))
+    (assert (= (get-attr both "who") "alice") "the proxy's sources alone are what a download asks for")
+    (assert (= (get-attr both "elsewhere") "zed (Plain Hub)") (get-attr both "elsewhere"))
+    (set only (sl-files-row "files.res" (fv-tth 2)))
+    (assert (= (list (get-attr only "name") (get-attr only "folder") (get-attr only "size") (get-attr only "who"))
+               (list "Money (live).flac" "Live/1973" 2000 "")) (json-encode only))
+    (assert (= (state-get "files.found_users") "3") (state-get "files.found_users"))
+    (sl-files-res-detail (fv-tth 2))
+    (assert (= (state-get "files.res.detail.elsewhere") "yan (Plain Hub)"))
+    (assert (= (sl-files-job-one "add" only) "it is only on plain NMDC hubs, which this client can't download from yet"))
+  plain_hubs_alone_when_the_proxy_cant: |
+    ; the hub's proxy down: the plain hub (plain_hubs_join_the_results') is searched alone, with a
+    ; search id of its own
+    (state-set "fv.relay_down" "1")
+    (sl-files-search "time")
+    (state-set "fv.relay_down" "")
+    (assert (= (state-get "files.error") "") (state-get "files.error"))
+    (assert (string.starts-with (state-get "files.search_id") "nmdc-"))
+    (assert (= (state-get "sublevels.client.cmds.1.arg2") (state-get "files.search_id")))
+    (state-delete "sublevels.client.hubs.p")
+    (state-set "sublevels.client.cmds" "0")
