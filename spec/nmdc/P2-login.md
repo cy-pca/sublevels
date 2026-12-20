@@ -288,6 +288,15 @@ hub     the user list (§6), $HubTopic, the message of the day (§7)
     too. The label comes from what the client declares when it joins (the app's `sublevels.hello`,
     or the relay's client metadata where libcvc provides it). It is `cyprty` for a room participant
     that declares nothing, and `ariadne` for any other relay connection.
+  - **Their `H:`** is `1/0/0`, this hub alone, unless the app declares its hub counts:
+    `sublevels.hello`'s fourth argument, `normal/registered/op` (each 0 to 999, at least one hub;
+    docs/CLIENT_MULTIHUB.md §8, P13 §4). Then the tag carries those, and so does the user row's
+    `hubs`.
+    - A malformed or empty value leaves the last counts.
+    - A change of counts alone sends the user's `$MyINFO` again, at most once every
+      `myinfo_interval` (10 s), as an NMDC user's update is (above). The newest is sent when the
+      interval ends.
+    - A DC proxy's entry (P5 §6.1) is the hub's own and stays `1/0/0`.
   - **Order with D13's country:** `[CC]` goes first, then the description, then the label:
     `[GB] hello [cyprty]<cyprty V:…>`.
   - **A label is informational.** The hub trusts nothing by it.
@@ -361,8 +370,8 @@ delay other connections' traffic.
 ## 8. Native users in the NMDC view
 
 Users who connect natively over arisrvx appear to NMDC users as ordinary users. The hub writes a
-`$MyINFO` for each, with the tag `<sublevels V:<version>,M:P,H:1/0/0,S:0>` until native sharing
-exists (M3, M4). They take part in chat (P3) and search (P4) through the hub. Relay-mode
+`$MyINFO` for each, with the tag `<sublevels V:<version>,M:P,H:<hubs>,S:0>` until native sharing
+exists (M3, M4), where `<hubs>` is the app's declared counts or `1/0/0` (§5). They take part in chat (P3) and search (P4) through the hub. Relay-mode
 transfers are between native clients only [D-6].
 
 ## Captured in M1
