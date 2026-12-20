@@ -1985,7 +1985,7 @@ units:
           - { text: "Who has it", bind: files.res.detail.who }
           # only with a value: sl-files-res-detail sets files.res.shown before this subtree, so a
           # frame can draw the group with elsewhere not yet written (nil, which isn't "")
-          - text: "On plain NMDC hubs"
+          - text: "On other hubs"
             bind: files.res.detail.elsewhere
             visible_when: (and (not (is-null (state-get "files.res.detail.elsewhere"))) (!= (state-get "files.res.detail.elsewhere") ""))
           - { text: "File hash", bind: files.res.detail.hash }

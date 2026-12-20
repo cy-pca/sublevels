@@ -215,8 +215,8 @@ for backend in ftxui tvision; do
   done
 done
 # Search's details while they are written (tests/files_detail.ari): a result shown before its
-# plain-hubs line is (elsewhere unset), or with none (""), draws no "On plain NMDC hubs" line; with
-# one, it does. ELSEWHERE|shown (1) or not (0).
+# plain-hubs line is (elsewhere unset), or with none (""), draws no "On other hubs" line; with one,
+# it does. None says NMDC (Files' rule, above), the line shown or not. ELSEWHERE|shown (1) or not (0).
 for backend in ftxui tvision; do
   for c in "unset|0" "empty|0" "yan (Plain Hub)|1"; do
     IFS='|' read -r e want <<<"$c"
@@ -224,8 +224,8 @@ for backend in ftxui tvision; do
     "$ari" snapshot --net --backend "$backend" --component-path "$client" --frames 4 --width 80 \
       --height 24 "$here/files_detail.ari" --elsewhere "$e" >"$out" 2>&1
     if grep -qF "Who has it: alice, bob (1 free slot)" "$out" && ! grep -q "warning" "$out" \
-       && [[ $(grep -c "On plain NMDC hubs" "$out") == "$want" ]] \
-       && { [[ $want == 0 ]] || grep -qF "On plain NMDC hubs: yan (Plain Hub)" "$out"; }; then
+       && ! grep -q "NMDC" "$out" && [[ $(grep -c "On other hubs" "$out") == "$want" ]] \
+       && { [[ $want == 0 ]] || grep -qF "On other hubs: yan (Plain Hub)" "$out"; }; then
       pass "$backend: Files, Search's details with the plain-hubs line $e"
     else fail "$backend: Files, Search's details with the plain-hubs line $e"; cat "$out"; fi
   done
