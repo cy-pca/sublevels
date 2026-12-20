@@ -15,6 +15,8 @@
 #   sl_hub_pms      a plain hub's private messages (args hub): its conversations, the one open and
 #                   a line to write in it. They are the adapter's (hubs.<h>.pms, in memory only:
 #                   a plain hub has no TX.WTF to keep them); Messages' one list across hubs comes later
+#   sl_hubs_favorites  the favorite hubs (docs/CLIENT_MULTIHUB.md §5): Connect, Edit, Remove, and
+#                   the editor (args id); in the Hubs tab and in Public hubs
 #   sl_hub_kind     what hub HUB is, and which TX.WTF features are off there; and what the hub
 #                   waits on the user for: the password it asks for (masked, never kept), or a
 #                   redirect to follow or not (args hub)
@@ -30,13 +32,27 @@
 #                                  plain hub (hub.ari hands them here)
 #   (sl-hubs-password H)           the password typed for hub H's ask, to the adapter, and the field
 #                                  cleared at once
+#   (sl-hubs-connect-with TEXT OPTS)  Quick connect's, with a favorite's OPTS {nick encoding}
+#   Favorites (favorites.hubs.<i>.{name address description nick encoding autoconnect
+#   asks_password}, favorites.count): never a password; "asks for a password" is all a favorite
+#   says of one, from the last time its hub asked (libcvc has no store safe for one, so each ask
+#   is answered as it comes, P13 §2 step 6). Kept in the client's own settings only (the app's
+#   saved: favorites.kept: a file in the user's config directory natively, the page's storage in
+#   a browser): never at a hub, whose operator would learn every other hub its user goes to. The
+#   copy an older client kept with this device's guest settings at the relay's hub is read once,
+#   into favorites.kept, when there is none here yet, and never written.
+#   (sl-fav-load)                  favorites.kept drawn, or the older copy taken over once
+#   (sl-fav-add I)                 Public hubs' row I; (sl-fav-add-hub H) an open hub
+#   (sl-fav-remove I) (sl-fav-edit I) (sl-fav-edit-save) (sl-fav-connect I)
+#   (sl-fav-autoconnect NOW)       at start, the favorites marked to connect, one a second (P13
+#                                  §11), unless cfg.no_autoconnect
 #   (sl-hubs-pm-open H NICK)       open the conversation with NICK in hub H's pane
 #   (sl-hubs-pm-to H)              the same for the nick typed into view.<h>.pm.to
 #   (sl-hubs-pm-send H TEXT)       TEXT to the conversation open in hub H's pane
 
 meta: { name: sublevels hubs, min_libcvc: 4.0.12 }
 
-requires: [state-set-tree]
+requires: [state-set-tree, json-parse, room-call]
 
 import: [core.ari]
 
@@ -86,7 +102,8 @@ functions: |
     (append rows (dict "verb" verb "hub" (sl-text h) "arg" (sl-text a) "arg2" (sl-text b)))
     (sl-rows "sublevels.client.cmds" rows)
     #t)
-  (defun sl-hubs-connect (text)
+  (defun sl-hubs-connect (text) (sl-hubs-connect-with text nil))
+  (defun sl-hubs-connect-with (text opts)
     (set r (sl-hub-address text))
     (if (not (get-attr r "ok")) (return (state-set "view.hubs.note" (get-attr r "error"))))
     (set address (get-attr r "address"))
@@ -95,7 +112,7 @@ functions: |
       (begin (sl-hubs-open h)
              (return (state-set "view.hubs.note" (str-concat "Already connected to " address "."))))
       #f)
-    (sl-hubs-cmd "connect" h address "")
+    (sl-hubs-cmd "connect" h address (if (is-null opts) "" (json-encode opts)))
     (state-set "view.hubs.address" "")
     (state-set "view.hubs.note" (str-concat "Connecting to " address "…")))
   (defun sl-hubs-open (h)
@@ -142,6 +159,8 @@ functions: |
              (= rs (sl-text (state-get "view.hubs.relay_status")))) (return #f))
     (state-set "view.hubs.relay_status" rs)
     (state-set "view.hubs.next" (str (+ (time-now) 1.0)))
+    (sl-fav-autoconnect (time-now))
+    (sl-fav-asks)
     (set rows (list))
     (if (not (or (is-null (state-get "sublevels.hubs.main.name")) (= (sl-text (state-get "relay.status")) "")))
       (append rows (dict "key" "" "name" (sl-text (state-get "sublevels.hubs.main.name"))
@@ -173,6 +192,148 @@ functions: |
     (state-set "view.hubs.status"
       (str-concat "Hubs: " (str total) " (" (str (get-attr c "normal")) " normal, "
                   (str (get-attr c "registered")) " registered, " (str (get-attr c "op")) " op)"))
+    #t)
+  ; --- favorites (docs/CLIENT_MULTIHUB.md §5, STATE.md "Hub lists and favorites") ---
+  ; The favorites are favorites.kept, their JSON, which the host keeps (saved:); favorites.hubs and
+  ; favorites.count are drawn from it. So reading them is one parse and writing them one tree,
+  ; whatever their number (an action may take 5000 steps).
+  (defun sl-fav-fields () (list "name" "address" "description" "nick" "encoding" "autoconnect" "asks_password"))
+  (defun sl-fav-count () (int (sl-num "favorites.count" 0)))
+  (defun sl-fav-rows ()
+    (set favs (try (json-parse (sl-text (state-get "favorites.kept"))) (catch (e) nil)))
+    (if (is-list favs) favs (list)))
+  ; A favorite with every field as text (one kept by an older client has three)
+  (defun sl-fav-norm (f)
+    (set out (dict))
+    (for k (sl-fav-fields) (set-attr out k (sl-text (try (get-attr f k) (catch (e) "")))))
+    out)
+  ; FAVS as the favorites, drawn and kept (here only: nothing goes to a hub)
+  (defun sl-fav-write (favs)
+    (state-delete "favorites.hubs")
+    (state-set-tree "favorites.hubs" favs)
+    (state-set "favorites.count" (str (length favs)))
+    (state-set "favorites.kept" (json-encode favs))
+    (length favs))
+  ; The client's own copy (saved:). With none yet (favorites.kept never written), an older client's
+  ; copy at the relay's hub is taken over, once: written here, even when empty, it is never read
+  ; again, and nothing is written back there.
+  (defun sl-fav-load ()
+    (set favs (try (json-parse (sl-text (state-get "favorites.kept"))) (catch (e) nil)))
+    (if (and (not (is-list favs)) (!= (sl-text (state-get "me.client_id")) ""))
+      (begin
+        (set r (try (room-call "sublevels.guest_settings" (state-get "me.client_id")) (catch (e) #f)))
+        (set favs (if (and r (get-attr r "ok"))
+                    (try (get-attr (get-attr r "settings") "favorites") (catch (e) nil))
+                    nil))) #f)
+    (sl-fav-write (collections.map (if (is-list favs) favs (list)) sl-fav-norm))
+    (state-set "favorites.loaded" "1")
+    #t)
+  ; The favorite's index for ADDRESS, -1 for none: each is kept as sl-hub-address writes it
+  (defun sl-fav-find (address) (sl-fav-find-in (sl-fav-rows) address))
+  (defun sl-fav-find-in (favs address)
+    (set want (get-attr (sl-hub-address address) "address"))
+    (set at -1)
+    (set i 0)
+    (for f favs (if (= (get-attr f "address") want) (set at i) #f) (set i (+ i 1)))
+    at)
+  (defun sl-fav-add-entry (name address description)
+    (set r (sl-hub-address address))
+    (if (not (get-attr r "ok")) (return (state-set "favorites.note" (get-attr r "error"))))
+    (set favs (sl-fav-rows))
+    (if (>= (sl-fav-find-in favs (get-attr r "address")) 0)
+      (return (state-set "favorites.note" (str-concat (if (= name "") (get-attr r "address") name) " is a favorite already."))))
+    (append favs (dict "name" name "address" (get-attr r "address") "description" description "nick" "" "encoding" ""
+                       "autoconnect" "" "asks_password" ""))
+    (sl-fav-write favs)
+    (state-set "favorites.note" (str-concat "Added " (if (= name "") (get-attr r "address") name) " to favorites."))
+    #t)
+  ; Public hubs' row I (hublists.hubs, its link: dchub://, or nmdcs:// with its keyprint)
+  (defun sl-fav-add (i)
+    (set base (str-concat "hublists.hubs." i))
+    (sl-fav-add-entry (sl-text (state-get (str-concat base ".name"))) (sl-text (state-get (str-concat base ".link")))
+                      (sl-text (state-get (str-concat base ".description"))))
+    (state-set "hublists.note" (sl-text (state-get "favorites.note"))))
+  ; An open plain hub H, from the Hubs table
+  (defun sl-fav-add-hub (h)
+    (sl-fav-add-entry (sl-hubs-get h "name") (sl-hubs-get h "address") (sl-hubs-get h "topic"))
+    (state-set "view.hubs.note" (sl-text (state-get "favorites.note"))))
+  (defun sl-fav-remove (i)
+    (set favs (sl-fav-rows))
+    (if (or (< (int i) 0) (>= (int i) (length favs))) (return #f))
+    (del-nth favs (int i))
+    (sl-fav-write favs)
+    (if (= (sl-text (state-get "edit.fav.i")) (str i)) (state-set "edit.fav.i" "") #f)
+    #t)
+  (defun sl-fav-edit (i)
+    (set base (str-concat "favorites.hubs." (str i) "."))
+    (for k (list "name" "address" "description" "nick" "encoding")
+      (state-set (str-concat "edit.fav." k) (sl-text (state-get (str-concat base k)))))
+    (state-set "edit.fav.autoconnect" (if (= (state-get (str-concat base "autoconnect")) "1") "1" "0"))
+    (state-set "edit.fav.error" "")
+    (state-set "edit.fav.i" (str i))
+    #t)
+  ; The editor's fields into favorite edit.fav.i, checked: an NMDC address, a nick NMDC takes, a
+  ; code page this client has (or none, for the default)
+  (defun sl-fav-edit-save ()
+    (set i (int (sl-num "edit.fav.i" -1)))
+    (if (or (< i 0) (>= i (sl-fav-count))) (return #f))
+    (set r (sl-hub-address (state-get "edit.fav.address")))
+    (if (not (get-attr r "ok")) (return (state-set "edit.fav.error" (get-attr r "error"))))
+    (set nick (string.trim (sl-text (state-get "edit.fav.nick"))))
+    (if (or (string.contains nick " ") (string.contains nick "$") (string.contains nick "|")
+            (string.contains nick "<") (string.contains nick ">"))
+      (return (state-set "edit.fav.error" "A nick has no spaces, $, |, < or >.")))
+    (set enc (string.lower (string.trim (sl-text (state-get "edit.fav.encoding")))))
+    (if (not (or (= enc "") (= enc "cp1252") (= enc "cp1251") (= enc "cp1250") (= enc "latin-1") (= enc "utf-8")))
+      (return (state-set "edit.fav.error" "The code page is cp1252, cp1251, cp1250, latin-1 or utf-8 (empty: cp1252).")))
+    (set favs (sl-fav-rows))
+    (set at (sl-fav-find-in favs (get-attr r "address")))
+    (if (and (>= at 0) (!= at i))
+      (return (state-set "edit.fav.error" "Another favorite has that address.")))
+    (set f (nth favs i))
+    (set-attr f "name" (string.trim (sl-text (state-get "edit.fav.name"))))
+    (if (!= (get-attr f "address") (get-attr r "address")) (set-attr f "asks_password" "") #f)
+    (set-attr f "address" (get-attr r "address"))
+    (set-attr f "description" (sl-text (state-get "edit.fav.description")))
+    (set-attr f "nick" nick)
+    (set-attr f "encoding" enc)
+    (set-attr f "autoconnect" (if (= (sl-text (state-get "edit.fav.autoconnect")) "1") "1" ""))
+    (sl-fav-write favs)
+    (state-set "edit.fav.i" "")
+    (state-set "edit.fav.error" "")
+    #t)
+  ; Favorite I connected with its own nick and code page (Quick connect's, else)
+  (defun sl-fav-connect (i)
+    (set base (str-concat "favorites.hubs." (str i) "."))
+    (set opts (dict))
+    (if (!= (sl-text (state-get (str-concat base "nick"))) "") (set-attr opts "nick" (state-get (str-concat base "nick"))) #f)
+    (if (!= (sl-text (state-get (str-concat base "encoding"))) "") (set-attr opts "encoding" (state-get (str-concat base "encoding"))) #f)
+    (sl-hubs-connect-with (sl-text (state-get (str-concat base "address"))) (if (= (length opts) 0) nil opts)))
+  ; At start, once they're loaded: each favorite marked to connect, one a second (P13 §11)
+  (defun sl-fav-autoconnect (now)
+    (if (or (!= (sl-text (state-get "favorites.loaded")) "1") (= (sl-text (state-get "cfg.no_autoconnect")) "1"))
+      (return #f))
+    (if (= (sl-text (state-get "favorites.auto")) "")
+      (begin
+        (set q (list))
+        (set i 0)
+        (for f (sl-fav-rows) (if (= (get-attr f "autoconnect") "1") (append q i) #f) (set i (+ i 1)))
+        (state-set "favorites.auto" (json-encode q))) #f)
+    (set q (json-parse (state-get "favorites.auto")))
+    (if (or (= (length q) 0) (< now (sl-num "favorites.auto_next" 0))) (return #f))
+    (sl-fav-connect (nth q 0))
+    (state-set "favorites.auto" (json-encode (slice q 1 (length q))))
+    (state-set "favorites.auto_next" (str (+ now 1.0)))
+    #t)
+  ; A favorite learns that its hub asks for a password (never what the password is)
+  (defun sl-fav-asks ()
+    (for h (state-child-names "sublevels.client.hubs")
+      (if (= (sl-hubs-get h "asks_password") "1")
+        (begin
+          (set favs (sl-fav-rows))
+          (set at (sl-fav-find-in favs (sl-hubs-get h "address")))
+          (if (and (>= at 0) (!= (get-attr (nth favs at) "asks_password") "1"))
+            (begin (set-attr (nth favs at) "asks_password" "1") (sl-fav-write favs)) #f)) #f))
     #t)
   ; The hub view's actions on a plain hub (hub.ari's sl-hub-say, sl-hub-message and sl-hub-op hand
   ; them here): chat and private messages go to the adapter; operator actions come later
@@ -274,10 +435,13 @@ units:
       - type: table
         id: "{id}_table"
         rows: (state-get "view.hubs.rows")
-        columns: [{label: ""}, {label: ""}, name, address, kind, state, users, you are, site]
+        columns: [{label: ""}, {label: ""}, {label: ""}, name, address, kind, state, users, you are, site]
         cells:
           - button: Open
             on: (sl-hubs-open (state-get "view.hubs.rows.{i}.key"))
+          - button: Favorite
+            visible_when: (!= (state-get "view.hubs.rows.{i}.key") "")
+            on: (sl-fav-add-hub (state-get "view.hubs.rows.{i}.key"))
           # one column: Disconnect while the hub is connected or connecting, Reconnect once it isn't
           - type: group
             children:
@@ -294,6 +458,57 @@ units:
           - { text: "", bind: "view.hubs.rows.{i}.users" }
           - { text: "", bind: "view.hubs.rows.{i}.class" }
           - { text: "", bind: "view.hubs.rows.{i}.site" }
+      - include: sl_hubs_favorites
+        args: { id: "{id}_fav" }
+  sl_hubs_favorites:
+    args: { id: hubs_favorites }
+    type: group
+    id: "{id}"
+    children:
+      - text: "Favorite hubs (this device): never a password; a hub that asks for one asks each time you connect"
+      - text: ""
+        bind: favorites.note
+        visible_when: (not (or (is-null (state-get "favorites.note")) (= (state-get "favorites.note") "")))
+      - type: table
+        id: "{id}_table"
+        rows: (int (if (or (is-null (state-get "favorites.count")) (= (state-get "favorites.count") "")) "0" (state-get "favorites.count")))
+        columns: [{label: ""}, {label: ""}, {label: ""}, name, address, description, nick, at start, password]
+        cells:
+          - button: Connect
+            on: (sl-fav-connect "{i}")
+          - button: Edit
+            on: (sl-fav-edit "{i}")
+          - button: Remove
+            on: (sl-fav-remove "{i}")
+          - { text: "", bind: "favorites.hubs.{i}.name" }
+          - { text: "", bind: "favorites.hubs.{i}.address" }
+          - { text: "", bind: "favorites.hubs.{i}.description" }
+          - { text: "", bind: "favorites.hubs.{i}.nick" }
+          - text: ""
+            bind: '(if (= (state-get "favorites.hubs.{i}.autoconnect") "1") "connects" "")'
+          - text: ""
+            bind: '(if (= (state-get "favorites.hubs.{i}.asks_password") "1") "asks for a password" "")'
+      # the editor, for the favorite Edit picked
+      - type: group
+        id: "{id}_edit"
+        visible_when: (not (or (is-null (state-get "edit.fav.i")) (= (state-get "edit.fav.i") "")))
+        children:
+          - { input_text: "Name", bind: edit.fav.name }
+          - { input_text: "Address", bind: edit.fav.address }
+          - { input_text: "Description", bind: edit.fav.description }
+          - { input_text: "Nick (empty: yours)", bind: edit.fav.nick }
+          - { input_text: "Code page (empty: cp1252)", bind: edit.fav.encoding }
+          - { checkbox: "Connect at start", bind: edit.fav.autoconnect }
+          - type: group
+            layout: { kind: horizontal }
+            children:
+              - button: Save
+                on: (sl-fav-edit-save)
+              - button: Cancel
+                on: (state-set "edit.fav.i" "")
+          - text: ""
+            bind: edit.fav.error
+            visible_when: (not (or (is-null (state-get "edit.fav.error")) (= (state-get "edit.fav.error") "")))
   sl_hubs_status:
     args: { id: hubs_status }
     type: group

@@ -58,6 +58,10 @@ requires: [room-call, net, net.auth, json-parse, state-set-tree, {name: notify, 
            {name: stream-set-muted, optional: true}, {name: stream_view, optional: true},
            {name: audio-tone, optional: true}, {name: audio-tone-stop, optional: true}]
 
+# what the host keeps across runs (ARIADNE.md: natively a file in the user's config directory, in a
+# browser the page's storage): the favorite hubs, never a password (hubs.ari)
+saved: [favorites.kept]
+
 import:
   - components/sublevels/hub.ari
   - components/sublevels/act.ari
@@ -206,8 +210,10 @@ on_tick: |
   (sl-app-say "hub" (sl-me-text (state-get "sublevels.hubs.main.name")))
   (sl-app-say "you are" (str-concat (sl-me-text (state-get "me.name"))
                                     (if (= (state-get "me.linked") "1") " (linked)" "")))
-  ; This device's favorite hubs, once the relay has told the app its client id (hublists.ari).
-  (if (and (!= (sl-me-text (state-get "me.client_id")) "") (is-null (state-get "favorites.loaded")))
+  ; The favorite hubs (hubs.ari): the client's own copy at once, else this device's at the hub
+  ; once the relay has told the app its client id
+  (if (and (is-null (state-get "favorites.loaded"))
+           (or (!= (sl-me-text (state-get "favorites.kept")) "") (!= (sl-me-text (state-get "me.client_id")) "")))
     (sl-fav-load) #f)
   (if (and (!= (sl-me-text (state-get "me.client_id")) "") (is-null (state-get "files.prefs_loaded")))
     (sl-files-prefs-load) #f)

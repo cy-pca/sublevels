@@ -192,6 +192,7 @@ Actions: `add_root`, `remove_root r`, `rename_root r name`, `refresh`.
 | `hublists.sources` (rows: `url, name, state, fetched, count`) | the configured lists (P10 §4's XML) |
 | `hublists.hubs` (rows) | `name, description, users, address, country, shared, minshare, minslots, maxhubs, maxusers, reliability, rating, tls, kp, source` |
 | `favorites.hubs` (rows) | `autoconnect, name, description, address, nick, asks_password, my_description, encoding, via, relay, txwtf` (`via`, `relay` and `txwtf`: how the hub was last reached, §3 of docs/CLIENT_MULTIHUB.md). A password is never kept, in state, settings or a log: libcvc has no host-held store for one, so a favorite that needs one asks at each connect (`asks_password`) |
+| `favorites.kept`, `favorites.count`, `favorites.note` | as built (`hubs.ari`): the favorites' JSON, which the app's `saved:` keeps (the rows are drawn from it), their number, and the last add's line. Each favorite: `name, address, description, nick, encoding, autoconnect, asks_password` |
 | `favorites.users` (rows) | `nick, hub, last_seen, description` |
 
 Actions: `fetch_lists`, `connect_listed i`, `favorite_listed i`, `favorite_save i`,
