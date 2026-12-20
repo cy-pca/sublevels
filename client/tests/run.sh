@@ -47,6 +47,21 @@ else
   fail "ari test (discovery)"; cat "$work/discovery.log"
 fi
 
+# The vanilla adapter (components/sublevels/nmdc.ari, P13) against scripted hubs, with no network.
+# It needs libcvc's code pages and bit operations (LA, transfix/libcvc#1986): an older ari is skipped.
+printf 'meta: { name: has LA, min_libcvc: 4.0.12 }\nrequires: [bit-xor, bytes.from-list]\nroot:\n  - text: LA\n' \
+  >"$work/has_la.ari"
+if "$ari" check "$work/has_la.ari" >/dev/null 2>&1; then
+  if "$ari" test --net-allow https://hub.example.net --component-path "$client" "$here/nmdc_adapter.ari" \
+       >"$work/nmdc.log" 2>&1; then
+    pass "ari test (nmdc adapter)"
+  else
+    fail "ari test (nmdc adapter)"; cat "$work/nmdc.log"
+  fi
+else
+  echo "client: SKIP the nmdc adapter (this ari has no code pages or bit operations: libcvc LA)"
+fi
+
 # 2. every tab, in both terminal backends: TAB|what it must show|...
 checks=(
   "Hub|Name: Example Hub|Transport: auto|New topic: [the example topic]|Hub accounts' passwords need TLS: false|Warning for a password over plain NMDC: {nick}, you logged in with your password over an unencrypted connection|Accounts on hub.example.org always log in over TLS.|These two settings are for the hub's own accounts.|[ Take hub passwords over TLS only ]|[ Save warning ]"

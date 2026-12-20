@@ -64,6 +64,21 @@ No view reads an adapter directly, so a view behaves the same whatever the hub.
 | `hubs.<h>.menus` (rows: `context, title, command`) | the hub's `$UserCommand` items (P6 §5) |
 | `hubs.<h>.bridge.{room, people}` | the conference room a bridged hub joins (#17), for "join the room" |
 
+**As the vanilla adapter writes it** (S3, `components/sublevels/nmdc.ari`, P13):
+- **The row:** `nick, description, tag, software, mode, slots, hubs, connection, email, share, share_exact, tls, op` (op: `op`, `bot` or empty). A node costs, so no more (docs/CLIENT_MULTIHUB.md §10).
+- **The chat** is `chat.lines` alone, the last 100, as the hub view binds it.
+- **Besides the hub's fields:**
+
+| Path | Holds |
+|---|---|
+| `hubs.<h>.{asks_password, password_note}` | `"1"` while the hub waits for a password (P13 §2 step 6), and the line to show where it is asked |
+| `hubs.<h>.redirect_to` | where a redirect not yet followed points (`state` is `redirect`) |
+| `hubs.<h>.my_ip` | the address the hub sees for this client (`$UserIP`) |
+| `hubs.<h>.pms.c.<k>.{nick, lines, unread, last}`, `hubs.<h>.pms.rows` (`key, nick, unread, last`), `pms.current` | the hub's private messages, in memory only, by a key from the nick |
+| `hubs.<h>.search.{id, query, state, count, error}`, `hubs.<h>.search.rows` (`nick, file, path, size, size_exact, tth, kind, free_slots, total_slots`) | the hub's last search (P13 §7): its id (the search command's), P4 §1's query as sent, `waiting` or `sent`, and each `$SR` as a row, up to 1000; `kind` is `file` or `folder`, `path` its folder with `\` |
+
+What only the adapter reads is at `sublevels.client.nmdc.<h>`.
+
 Actions:
 - `connect address [kp]`, `disconnect h`, `reconnect h`, `follow_redirect h`;
 - `say h text`, `me h text`;

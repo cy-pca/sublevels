@@ -1,6 +1,6 @@
 # The client on any hub, and on many hubs at once
 
-Status: designed 2026-12-19, nothing built. It builds on [CLIENT_UI.md](CLIENT_UI.md) §3's two adapters, [ROADMAP.md](ROADMAP.md) D2, and the vanilla root of [spec/client/STATE.md](../spec/client/STATE.md).
+Status: designed 2026-12-19. Built so far: the server's discovery document and lists (S2), the Hubs view on fixtures (S4), the discovery client without sockets (S5a), the relay's hub counts (S6), and the vanilla adapter against scripted hubs (S3, below), whose sockets wait for libcvc's N5 release. It builds on [CLIENT_UI.md](CLIENT_UI.md) §3's two adapters, [ROADMAP.md](ROADMAP.md) D2, and the vanilla root of [spec/client/STATE.md](../spec/client/STATE.md).
 
 The sublevels client should be an ordinary multi-hub Direct Connect client as well as a sublevels one (Joe, 2026-12-19):
 
@@ -89,6 +89,7 @@ These are generic host features, each a transfix/libcvc issue.
   - **As built so far:** a plain hub's private messages are in a pane under that hub's view (`hubs.ari`'s `sl_hub_pms`), and its users' Message opens them there. The fold into Messages' one list is its own change.
   - A local log, off by default, is later.
 - **Files:** per hub. On a plain hub, search only until X2-X7.
+  - **As built so far:** Files' Search also sends its search to each plain hub online, and their files join its results by file hash, under "On plain NMDC hubs". A file only plain hubs have says it can't be downloaded yet.
 - **The status bar:** "Hubs: 3 (2 normal, 1 registered, 0 op)", from `status.hubs_*`.
 
 ## 5. Hub lists, favorites and passwords
@@ -194,6 +195,18 @@ Measured on libcvc 4.0.16 natively. 3000 synthetic `$MyINFO` lines (264 KB) were
   - hubs started a second apart, with the per-tick allowance shared between them.
 - **`$Key`** costs 11,257 steps once a connection with the bit operations, against 61,367 with arithmetic XOR.
 - **Not measured yet:** the browser.
+
+**As built (S3, `components/sublevels/nmdc.ari`), measured on LA's libcvc build, natively:**
+- **A `$MyINFO` costs about 0.7 ms** for a new user and 0.5 ms for an update. Of that:
+  - the parse is about 0.3 ms (the DSL is about 2.5 µs an operation);
+  - the row is 13 nodes, the fields the views read, and making a node costs about 12 µs (writing one that exists, under 2 µs).
+- **So the share a tick is time, not lines:** 8 ms of parsing a tick (`sublevels.client.nmdc_budget_ms`), shared between the hubs with lines waiting, the time checked after each line.
+  - 1500 users take some 135 ticks, and no tick runs past 15 ms; 3000 take about 330 ticks, about 5 s at 60 frames a second.
+  - Rows appear as they are parsed.
+- **The names beside the chat** are kept one node a user, operators apart. They are rebuilt by one read, a sort and a join, at most every `max(2, users / 500)` seconds and once the list is in: about 13 ms for 3000.
+  - A case-blind sort would cost a DSL step a name (some 20 ms more), so each part is in code-point order.
+- **The `$Key`** uses a table of the 256 nibble-swapped and escaped values, made once a run: a few hundred steps a key.
+- **What would make a big list cheaper** is libcvc's, not this document's: a cheaper node, or a bulk write of rows.
 
 ## 11. Tests
 
