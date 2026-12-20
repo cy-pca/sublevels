@@ -89,7 +89,7 @@ These are generic host features, each a transfix/libcvc issue.
   - **As built:** a plain hub's private messages are in Messages' one list, each titled with its hub as a badge ("zed · Verli Example"), signed in or not (`messages.ari`'s `p:<hub>:<key>` conversations). They're also in a pane under that hub's view (`hubs.ari`'s `sl_hub_pms`), where its users' Message opens them.
   - A local log, off by default, is later.
 - **Files:** per hub. On a plain hub, search only until X2-X7.
-  - **As built so far:** Files' Search also sends its search to each plain hub online, and their files join its results by file hash, under "On plain NMDC hubs". A file only plain hubs have says it can't be downloaded yet.
+  - **As built so far:** Files' Search also sends its search to each plain hub online, and their files join its results by file hash, under "On other hubs". A file only plain hubs have says it can't be downloaded yet.
 - **The status bar:** "Hubs: 3 (2 normal, 1 registered, 0 op)", from `status.hubs_*`.
 
 ## 5. Hub lists, favorites and passwords
