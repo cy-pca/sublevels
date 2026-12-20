@@ -1,0 +1,101 @@
+# The discovery client (components/sublevels/discovery.ari, P13 §10) with no network: its URLs, the
+# literal addresses it refuses, the policy check, and its checks and parse over replies made here.
+# client/tests/run.sh runs it as
+#   ari test --net-allow https://hub.example.net --component-path client client/tests/discovery.ari
+# so https://hub.example.net is the one origin the policy names.
+meta: { name: sublevels discovery test, min_libcvc: 4.0.12 }
+import: [cvc://components/sublevels/discovery.ari]
+root:
+  - text: discovery
+functions: |
+  (defun doc-reply (doc)
+    (dict "ok" #t "status" 200 "url" "https://hub.example.net/.well-known/sublevels"
+          "body" (string.encode (json-encode doc)) "error" ""))
+  (defun good-doc ()
+    (dict "sublevels" "0.3.17"
+          "hub" (dict "name" "Thistle" "nmdc" "dchub://hub.example.net:411"
+                      "nmdcs" "nmdcs://hub.example.net:411/?kp=SHA256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+                      "keyprint" "SHA256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+          "relay" (dict "urls" (list "wss://hub.example.net/relay-ws" "grpcs://hub.example.net:7700") "room" "thistle")
+          "txwtf" "https://hub.example.net"))
+  (defun parsed (reply) (sl-disc-parse reply "https://hub.example.net/.well-known/sublevels"))
+tests:
+  urls: |
+    (assert (= (sl-disc-url "dchub://Hub.Example.net:411") "https://hub.example.net/.well-known/sublevels")
+            (sl-disc-url "dchub://Hub.Example.net:411"))
+    (assert (= (sl-disc-url "nmdcs://[2001:db8::1]:411/?kp=SHA256/X") "https://[2001:db8::1]/.well-known/sublevels")
+            (sl-disc-url "nmdcs://[2001:db8::1]:411/?kp=SHA256/X"))
+    (assert (= (sl-disc-url "https://site.example:8443/app") "https://site.example:8443/.well-known/sublevels"))
+    (assert (= (sl-disc-url "nmdc://hub.example.net") "https://hub.example.net/.well-known/sublevels"))
+    (assert (= (sl-disc-url "adc://hub.example.net:411") ""))
+    (assert (= (sl-disc-url "dchub://") ""))
+    (assert (= (sl-disc-url "dchub://user@hub.example.net") ""))
+  literal_private: |
+    (for h (list "10.1.2.3" "172.20.0.1" "192.168.1.5" "100.64.0.1" "127.0.0.1" "169.254.1.1" "0.0.0.0"
+                 "[::1]" "[fd00::1]" "[fc00::5]" "[fe80::1]" "[::]")
+      (assert (sl-disc-literal-private? h) h))
+    (for h (list "8.8.8.8" "172.32.0.1" "100.128.0.1" "11.0.0.1" "[2001:db8::1]" "hub.example" "10.example.org")
+      (assert (not (sl-disc-literal-private? h)) h))
+  policy: |
+    ; only the origin the policy names may be asked (run.sh's --net-allow)
+    (assert (get-attr (sl-disc-check "https://hub.example.net/.well-known/sublevels") "ok"))
+    (set no (sl-disc-check "https://other.example.org/.well-known/sublevels"))
+    (assert (not (get-attr no "ok")))
+    (assert (string.contains (get-attr no "error") "start it with that site") (get-attr no "error"))
+    (assert (not (get-attr (sl-disc-check "") "ok")))
+  parse_good: |
+    (set r (parsed (doc-reply (good-doc))))
+    (assert (get-attr r "ok") (sl-text (get-attr r "error")))
+    (set d (get-attr r "doc"))
+    (assert (= (get-attr d "version") "0.3.17"))
+    (assert (= (get-attr d "name") "Thistle"))
+    (assert (= (get-attr d "keyprint") "SHA256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
+    ; TLS relays first, gRPC before WebSocket
+    (assert (= (get-attr d "relay") "grpcs://hub.example.net:7700") (get-attr d "relay"))
+    (assert (= (get-attr d "relay_urls") (list "grpcs://hub.example.net:7700" "wss://hub.example.net/relay-ws")))
+    (assert (= (get-attr d "room") "thistle"))
+    (assert (= (get-attr d "txwtf") "https://hub.example.net"))
+  parse_refused: |
+    (defun error-of (reply) (get-attr (parsed reply) "error"))
+    (assert (string.starts-with (error-of (dict "ok" #f "status" 0 "url" "" "body" "" "error" "refused")) "no answer"))
+    (set r (doc-reply (good-doc)))
+    (set-attr r "status" 404)
+    (assert (= (error-of r) "the site answered 404"))
+    (set r (doc-reply (good-doc)))
+    (set-attr r "url" "https://elsewhere.example/.well-known/sublevels")
+    (assert (string.contains (error-of r) "redirected"))
+    (set r (doc-reply (good-doc)))
+    ; a well-formed document padded past 16 KiB (the range's printed form is about 19 KB)
+    (set-attr r "body" (string.encode (str-concat "{\"sublevels\": \"0.3.17\", \"pad\": \""
+                                                  (string.replace (str (collections.range 0 4000)) " " "x") "\"}")))
+    (assert (string.contains (error-of r) "longer than 16 KiB") (error-of r))
+    (set r (doc-reply (good-doc)))
+    (set-attr r "body" (string.encode "not json"))
+    (assert (string.contains (error-of r) "isn't a sublevels discovery document"))
+    (assert (string.contains (error-of (doc-reply (dict "hub" (dict "name" "x")))) "isn't a sublevels"))
+    (assert (string.contains (error-of (doc-reply (dict "sublevels" "0.3 17"))) "isn't a sublevels"))
+  parse_drops_bad_fields: |
+    (set doc (good-doc))
+    (set-attr doc "relay" (dict "urls" (list "https://hub.example.net/relay" "ftp://x" 7) "room" "thistle"))
+    (set-attr doc "txwtf" "https://hub.example.net/app")
+    (set-attr (get-attr doc "hub") "keyprint" "SHA256/short")
+    (set-attr (get-attr doc "hub") "nmdc" "http://hub.example.net")
+    (set r (parsed (doc-reply doc)))
+    (assert (get-attr r "ok"))
+    (set d (get-attr r "doc"))
+    (assert (= (get-attr d "relay") "") "no relay URL of a relay's scheme")
+    (assert (= (get-attr d "txwtf") "") "a site with a path is not a site")
+    (assert (= (get-attr d "keyprint") ""))
+    (assert (= (get-attr d "nmdc") ""))
+    ; a bad room drops the relay, and a missing relay or TX.WTF is a plain answer
+    (set doc (good-doc))
+    (set-attr doc "relay" (dict "urls" (list "wss://hub.example.net/relay-ws") "room" "a room"))
+    (assert (= (get-attr (get-attr (parsed (doc-reply doc)) "doc") "relay") ""))
+    (set r (parsed (doc-reply (dict "sublevels" "0.3.17" "hub" nil "relay" nil "txwtf" nil))))
+    (assert (and (get-attr r "ok") (= (get-attr (get-attr r "doc") "relay") "") (= (get-attr (get-attr r "doc") "txwtf") "")))
+  store: |
+    (sl-disc-store "h1" (parsed (doc-reply (good-doc))))
+    (assert (= (state-get "sublevels.client.hubs.h1.sublevels.room") "thistle"))
+    (assert (= (state-get "sublevels.client.hubs.h1.discovery_error") ""))
+    (sl-disc-store "h1" (dict "ok" #f "error" "the site answered 404"))
+    (assert (= (state-get "sublevels.client.hubs.h1.discovery_error") "the site answered 404"))

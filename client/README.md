@@ -21,6 +21,7 @@ for testing, admin and general chat, signed in with the hub's TX.WTF.
 | `components/sublevels/tables.ari` | the console's tables, over `type: table`; U1 replaces only this file |
 | `components/sublevels/admin.ari` | the admin view: `sl_admin` (a window) and `sl_admin_view` (a group) |
 | `share/sublevels-client/admin.ari` | the admin console as an app |
+| `components/sublevels/discovery.ari` | whether a hub is a sublevels hub, and where its relay and TX.WTF are: its `/.well-known/sublevels`, read under P13 §10's rules (https, the policy's origins only, no redirects, 16 KiB, 5 s), checked and parsed |
 | `components/sublevels/me.ari` | who this client is in the hub's chat: a guest's name, and renaming |
 | `components/sublevels/files.ari` | Files (CLIENT_FILES FU1): sub-tabs Search, Transfers, Finished and Share over other people's files, downloaded into TX.WTF storage through the hub's DC proxy (`sublevels.files.*`), the finished ones read from TX.WTF |
 | `share/sublevels-client/app.ari` | the sublevels app: the hub view for guests and accounts, nicotina's sign-in, the admin console (a window of its own) for ops and admins |
