@@ -102,6 +102,33 @@ class Service:
             out["nmdcs"] = {"address": self.hub.nmdcs_url(), "keyprint": self.hub.keyprint}
         return out
 
+    def discovery(self) -> dict:
+        """``GET /.well-known/sublevels``: what a client that found this hub by its ``$Lock``
+        (``Pk=sublevels``) needs for the hub's own features (docs/CLIENT_MULTIHUB.md §3): the
+        version, the hub's NMDC addresses, its relay's public URLs and room, and its TX.WTF site.
+        ``relay`` is null without public relay URLs, and ``txwtf`` without a TX.WTF clients can
+        reach; a client then takes the hub for a plain NMDC hub. All of it is public."""
+        hub = self.hub
+        out: dict = {"sublevels": self.version, "hub": None, "relay": None, "txwtf": None}
+        if hub is None:
+            return out
+        plain = hub.listed_address()
+        out["hub"] = {"name": hub.config.name,
+                      "nmdc": f"dchub://{plain}" if plain else None,
+                      "nmdcs": hub.nmdcs_url() or None,
+                      "keyprint": hub.keyprint or None}
+        urls = list(hub.config.relay_public)
+        if not urls and self.calls is not None and self.calls.on and self.calls.url:
+            urls = [self.calls.url]  # the relay's public WebSocket URL (txwtf_calls.py)
+        if urls:
+            out["relay"] = {"urls": urls, "room": hub.config.room}
+        txwtf = self.txwtf
+        if txwtf.get("mode") == "external" and txwtf.get("url") and not _loopback_url(txwtf["url"]):
+            out["txwtf"] = txwtf["url"].rstrip("/")
+        elif txwtf.get("mode") in ("embedded", "external") and getattr(hub, "txwtf_host", ""):
+            out["txwtf"] = "https://" + hub.txwtf_host
+        return out
+
     def public_live(self) -> dict:
         """P11 §6.6's public snapshots: the totals, the share distribution and by country, with
         txwtf's /stats/public names where they mean the same (Hub.public_live)."""

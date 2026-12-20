@@ -28,6 +28,11 @@
   "state"}``: listed, hidden, banned...), ``DELETE /admin/hublist/entry?address=`` and
   ``POST /admin/hublist/ping`` (``{"address"}``: ping it now) and ``POST /admin/hublist/mirrors``
   (fetch the mirrors now).
+- ``GET /hublists`` and ``GET /hublists/<name>.json?q=``: the public hub lists this hub is
+  configured with (``SUBLEVELS_PUBLIC_LISTS``), by name, fetched and cached by the hub
+  (hublist/public.py); and ``GET /.well-known/sublevels``, the hub's discovery document
+  (Service.discovery). Public: anyone may read them, from any origin, at most 60 a minute from
+  one address.
 - ``GET /admin/hublists``: the hub-list targets, each registration's result and the pingers'
   visits (P9, D15); ``POST /admin/hublists/register`` registers with every push target now.
 - ``POST /media/ticket`` (``{"url"}``, a TX.WTF session as the bearer) and
@@ -51,6 +56,9 @@ from . import __version__
 from .nmdc.documents import NAMES, DocumentError
 from .service import Service
 
+PUBLIC_RATE = (60, 60.0)  # the public JSON routes: requests a minute from one address
+MAX_FILTER = 100  # characters of a hub list's filter (?q=) used
+
 
 def create_app(service: Service) -> FastAPI:
     app = FastAPI(title="sublevels", version=__version__)
@@ -61,21 +69,52 @@ def create_app(service: Service) -> FastAPI:
 
     install_media(app, service)  # POST /media/ticket, GET /media/fetch/<ticket> (media.py)
 
-    # The client's Public hubs (LAYOUT §9): the lists configured on this hub, by name only.
+    # Public, read-only JSON a client on any origin may read (the native client's Public hubs,
+    # docs/CLIENT_MULTIHUB.md §5.1, and its discovery of the hub, §3): cached by a client for 5
+    # minutes, and at most PUBLIC_RATE of them a minute from one address (429 past it).
+    from .links import client_address
+    from .nmdc.limits import Window, client_group
+
+    public_windows: dict[str, Window] = {}
+
+    def public(request: Request, response: Response) -> None:
+        key = client_group(client_address(request)) or "?"
+        w = public_windows.get(key)
+        if w is None:
+            if len(public_windows) >= 4096:
+                public_windows.pop(next(iter(public_windows)))
+            w = public_windows[key] = Window(*PUBLIC_RATE)
+        if not w.allow(service.clock()):
+            raise HTTPException(429, "too many requests: try again in a minute",
+                                headers={"Retry-After": "60"})
+        response.headers["Cache-Control"] = "public, max-age=300"
+        response.headers["Access-Control-Allow-Origin"] = "*"
+
+    # The client's Public hubs (LAYOUT §9): the lists configured on this hub, by name only. A
+    # client never names a URL, so the hub fetches only what its operator configured.
     @app.get("/hublists")
-    def public_lists() -> dict:
+    def public_lists(request: Request, response: Response) -> dict:
+        public(request, response)
         pl = service.public_lists
         return {"sources": pl.listing() if pl is not None else []}
 
     @app.get("/hublists/{name}.json")
-    async def public_hubs(name: str, q: str = "") -> dict:
+    async def public_hubs(name: str, request: Request, response: Response, q: str = "") -> dict:
+        public(request, response)
         pl = service.public_lists
         if pl is None:
             raise HTTPException(404, "this hub serves no public lists")
         try:
-            return await pl.hubs(name, q)
+            return await pl.hubs(name, q[:MAX_FILTER])
         except KeyError as e:
             raise HTTPException(404, str(e).strip("'\""))
+
+    # What a client that found this hub by its $Lock (Pk=sublevels) needs for its own features:
+    # its relay and its TX.WTF site (Service.discovery).
+    @app.get("/.well-known/sublevels")
+    def well_known_sublevels(request: Request, response: Response) -> dict:
+        public(request, response)
+        return service.discovery()
 
     @app.get("/healthz")
     def healthz() -> dict:
