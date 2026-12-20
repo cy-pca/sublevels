@@ -211,8 +211,8 @@ done
 
 # The view bar (components/sublevels/nav.ari): a button a view, the one shown pressed in ("[>Hubs<]"
 # in both terminal backends) and the rest raised, at 80x24: each view shown in turn has exactly one
-# pressed, its own; the counts beside their buttons; a hub view's own buttons. In a terminal they are
-# words (the emoji are arigl's, below).
+# pressed, its own; the counts beside their buttons; an admin's bar with both counts inside the
+# frame; a hub view's own buttons. In a terminal they are words (the emoji are arigl's, below).
 for backend in ftxui tvision; do
   for view in Hub Hubs "Public hubs" Files Messages; do
     out=$work/nav-$backend-${view// /_}.txt
@@ -227,8 +227,10 @@ for backend in ftxui tvision; do
   done
 done
 nav_checks=(
-  "the counts|--view Hubs --waiting 2 --unread 3|[ Hub ][>Hubs<](2 waiting)[ Public hubs ][ Files ][ Messages ](3)|![ Hub admin ]"
-  "an op or an admin|--view Files --admin 1|[ Hub ][ Hubs ][ Public hubs ][>Files<][ Messages ][ Hub admin ]"
+  "the counts|--view Hubs --waiting 2 --unread 3|[ Hub ][>Hubs<](2 waiting)[ Public hubs ][ Files ][ Messages ](3)|![ Admin ]"
+  "an op or an admin|--view Files --admin 1|[ Hub ][ Hubs ][ Public hubs ][>Files<][ Messages ][ Admin ]"
+  "an admin, both counts, in 80 columns|--view Hubs --waiting 9 --unread 12 --admin 1|[ Hub ][>Hubs<](9 waiting)[ Public hubs ][ Files ][ Messages ](12)[ Admin ] │"
+  "an admin, two-digit counts, in 80 columns|--view Hubs --waiting 12 --unread 12 --admin 1|[ Hub ][>Hubs<](12)[ Public hubs ][ Files ][ Messages ](12)[ Admin ]"
   "a hub view's own, Chat when unset|--view Hub|[>Chat<][ Users ][ Message of the day ][ Rules ]|Hub tab: Chat"
   "a hub view's own, Rules|--view Hub --hubtab Rules|[ Chat ][ Users ][ Message of the day ][>Rules<]"
 )

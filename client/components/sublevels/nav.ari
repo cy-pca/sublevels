@@ -80,7 +80,9 @@ units:
             visible_when: (= (state-get "me.admin") "1")
             on: (sl-nav-go "Hub admin")
       # words, where a host draws no emoji: the same buttons, the shown one pressed in; the counts
-      # follow their button
+      # follow their button. All of it fits 80 columns (76 inside the window's frame) with an
+      # admin's button and both counts: "Admin" there (its emoji's tooltip and the Views menu say
+      # Hub admin), and "(12)" once ten or more hubs wait (the header's line names them).
       - type: group
         layout: { kind: horizontal }
         visible_when: (!= (state-get "ui.icons") "1")
@@ -92,7 +94,7 @@ units:
             selected: (= (state-get "ui.view") "Hubs")
             on: (sl-nav-go "Hubs")
           - text: ""
-            bind: '(string.join (list "(" (state-get "view.hubs.waiting") " waiting)") "")'
+            bind: '(if (< (string.length (state-get "view.hubs.waiting")) 2) (string.join (list "(" (state-get "view.hubs.waiting") " waiting)") "") (string.join (list "(" (state-get "view.hubs.waiting") ")") ""))'
             color: [0.95, 0.75, 0.3]
             visible_when: (not (or (is-null (state-get "view.hubs.waiting")) (= (state-get "view.hubs.waiting") "0")))
           - button: Public hubs
@@ -108,7 +110,7 @@ units:
             bind: '(string.join (list "(" (state-get "dms.count") ")") "")'
             color: [0.95, 0.75, 0.3]
             visible_when: (not (or (is-null (state-get "dms.count")) (= (state-get "dms.count") "")))
-          - button: Hub admin
+          - button: Admin
             selected: (= (state-get "ui.admin_open") "1")
             visible_when: (= (state-get "me.admin") "1")
             on: (sl-nav-go "Hub admin")

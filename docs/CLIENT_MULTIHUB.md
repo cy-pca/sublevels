@@ -144,6 +144,7 @@ These are generic host features, each a transfix/libcvc issue.
   - The bar has Hub, Hubs, Public hubs, Files, Messages, and Hub admin for an op or an admin. The view shown is pressed in and the others are raised. A hub view's Chat, Users, Message of the day and Rules are the same kind of bar.
   - **Where the window draws emoji** (`ui.icons`, as nicotina's `session.caps.icons`), each button is an emoji with its word as a tooltip: 🏠 Hub, 📡 Hubs, 🌍 Public hubs, 📁 Files, 📩 Messages, 🛠 Hub admin; 💬 Chat, 👥 Users, 📜 Message of the day, 📃 Rules. The list and hub actions are 📋 Copy address and ⭐ Add to favorites, and Connect keeps its word beside 🔌.
   - **In a terminal** they are words: `[>Hub<][ Hubs ][ Public hubs ][ Files ][ Messages ]`. Hubs waiting for the user and unread messages are counted beside their buttons.
+  - **The bar fits 80 columns** with every button and both counts. In words, Hub admin is "Admin" (its tooltip and the Views menu keep "Hub admin"). Ten or more hubs waiting show as "(12)", without "waiting", since the header's line names them.
 - **Until the client can reach a plain hub,** Connect says why at the button, and Copy address leads.
   - Natively, the line comes off when the vanilla adapter's pump sets `sublevels.client.nmdc_ready`.
   - In a browser it stays (`cfg.page`, from the page's `sublevels_entry.json`).

@@ -82,7 +82,7 @@ for backend in ftxui tvision; do
   (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
      --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
      app.ari --instance "$stub" --fake_roles "admin, op" >"$admin" 2>&1) || true
-  if has "$admin" "Signed in to ${stub#http://} as ada" && has "$admin" "[ Hub admin ]" && ! grep -qF "Bans" "$admin" \
+  if has "$admin" "Signed in to ${stub#http://} as ada" && has "$admin" "[ Admin ]" && ! grep -qF "Bans" "$admin" \
      && ! grep -qF "Create an account" "$admin"; then
     pass "signed in as an admin ($backend): the session at its site's host, Hub admin offered, the console not opened by itself"
   else fail "signed in as an admin ($backend)"; cat "$admin"; fi
@@ -90,7 +90,7 @@ for backend in ftxui tvision; do
   (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
      --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
      app.ari --instance "$stub" --fake_roles "op" >"$op" 2>&1) || true
-  if has "$op" "Signed in to ${stub#http://} as ada" && has "$op" "[ Hub admin ]" && ! grep -qF "Bans" "$op"; then
+  if has "$op" "Signed in to ${stub#http://} as ada" && has "$op" "[ Admin ]" && ! grep -qF "Bans" "$op"; then
     pass "signed in as an op ($backend): Hub admin offered (P11 §6.6), not opened"
   else fail "signed in as an op ($backend)"; cat "$op"; fi
   user=$work/user-$backend.txt
