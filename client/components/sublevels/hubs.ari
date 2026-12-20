@@ -12,6 +12,9 @@
 #                   your class there and the TX.WTF site, with Open, Disconnect and Reconnect
 #   sl_hubs_status  "Hubs: 3 (2 normal, 1 registered, 0 op)": the hub counts the client's tag sends
 #                   as H: (P13 §4)
+#   sl_hub_pms      a plain hub's private messages (args hub): its conversations, the one open and
+#                   a line to write in it. They are the adapter's (hubs.<h>.pms, in memory only:
+#                   a plain hub has no TX.WTF to keep them); Messages' one list across hubs comes later
 #   sl_hub_kind     what hub HUB is, and which TX.WTF features are off there; and what the hub
 #                   waits on the user for: the password it asks for (masked, never kept), or a
 #                   redirect to follow or not (args hub)
@@ -27,6 +30,8 @@
 #                                  plain hub (hub.ari hands them here)
 #   (sl-hubs-password H)           the password typed for hub H's ask, to the adapter, and the field
 #                                  cleared at once
+#   (sl-hubs-pm-open H NICK)       open the conversation with NICK in hub H's pane
+#   (sl-hubs-pm-send H TEXT)       TEXT to the conversation open in hub H's pane
 
 meta: { name: sublevels hubs, min_libcvc: 4.0.12 }
 
@@ -126,6 +131,10 @@ functions: |
       (str-concat name " is an NMDC hub" (if (= software "") "" (str-concat " (" software ")"))
                   " with no TX.WTF site: Messages from accounts, calls and TX.WTF storage are off there.")))
   (defun sl-hubs-tick ()
+    ; each frame, the private messages of the plain hub shown
+    (set shown (sl-text (state-get "ui.hub")))
+    (if (and (!= shown "") (not (is-null (state-get (str-concat "sublevels.client.hubs." shown ".address")))))
+      (sl-hubs-pm-sync shown) #f)
     ; once a second, and at once when the relay's connection changes (the relay's hub counts)
     (set rs (sl-text (state-get "relay.status")))
     (if (and (< (time-now) (float (sl-text (state-get "view.hubs.next"))))
@@ -175,8 +184,56 @@ functions: |
   (defun sl-hubs-message (h nick)
     (if (= (sl-text nick) "")
       (return (state-set (str-concat "view." h ".op_result") "Pick a user first (the > in the user table).")))
+    (sl-hubs-pm-open h nick))
+  ; A plain hub's private messages: the conversation open in its pane is view.<h>.pm.{nick, key,
+  ; lines}, the lines copied from the adapter's (hubs.<h>.pms.c.<key>) each frame the hub is shown
+  ; (sl-hubs-pm-sync). KEY is the adapter's for NICK (nmdc.ari's sl-nmdc-ukey). The list of
+  ; conversations is copied too, to view.pm_list, for the hub shown: a table's cells inside the
+  ; app's repeat over hubs don't get the repeat's {key} (ARIADNE_SPEC, repeat:), so they bind a
+  ; path without one.
+  (defun sl-hubs-pm-key (nick) (string.substring (sha256-hex nick) 0 16))
+  (defun sl-hubs-pm-open (h nick)
+    (set v (str-concat "view." h ".pm."))
+    (state-set (str-concat v "nick") nick)
+    (state-set (str-concat v "key") (sl-hubs-pm-key nick))
+    (state-set (str-concat v "error") "")
     (sl-hubs-cmd "pm_open" h nick "")
-    (state-set "ui.view" "Messages")
+    (sl-hubs-pm-sync h)
+    (state-set "ui.hub" h)
+    (state-set "ui.view" "Hub")
+    #t)
+  (defun sl-hubs-pm-send (h text)
+    (set v (str-concat "view." h ".pm."))
+    (state-set (str-concat v "error") "")
+    (if (= (sl-text text) "") (return #f))
+    (set nick (sl-text (state-get (str-concat v "nick"))))
+    (if (= nick "") (return (state-set (str-concat v "error") "Open a conversation first.")))
+    (if (!= (sl-hubs-get h "state") "online")
+      (return (state-set (str-concat v "error") "Not connected to this hub.")))
+    (sl-hubs-cmd "pm" h nick text))
+  ; The open conversation's lines into the pane, and its unread mark cleared while it is shown
+  (defun sl-hubs-pm-list (h)
+    (set rows (str-concat "sublevels.client.hubs." h ".pms.rows"))
+    (set open (sl-text (state-get (str-concat "view." h ".pm.key"))))
+    (set mark (str-concat h " " (sl-text (state-get (str-concat rows ".rev"))) " " open))
+    (if (= mark (sl-text (state-get "view.pm_list_of"))) (return #f))
+    (state-set "view.pm_list_of" mark)
+    (set out (sl-rows-get rows (list "key" "nick" "unread")))
+    (for r out (set-attr r "open" (if (= (get-attr r "key") open) "1" "")))
+    (sl-rows "view.pm_list" out))
+  (defun sl-hubs-pm-sync (h)
+    (set v (str-concat "view." h ".pm."))
+    (set key (sl-text (state-get (str-concat v "key"))))
+    (if (= key "") (return (sl-hubs-pm-list h)))
+    (sl-hubs-pm-list h)
+    (set c (str-concat "sublevels.client.hubs." h ".pms.c." key))
+    (set lines (sl-text (state-get (str-concat c ".lines"))))
+    (if (!= lines (sl-text (state-get (str-concat v "lines")))) (state-set (str-concat v "lines") lines) #f)
+    (if (and (> (int (sl-num (str-concat c ".unread") 0)) 0) (= (sl-text (state-get "ui.view")) "Hub")
+             (= (sl-text (state-get "ui.hub")) h) (!= (sl-text (state-get (str-concat v "asked"))) (sl-text (state-get (str-concat c ".last")))))
+      ; asked once for each message, so a slow adapter isn't asked every frame
+      (begin (state-set (str-concat v "asked") (sl-text (state-get (str-concat c ".last"))))
+             (sl-hubs-cmd "pm_open" h (state-get (str-concat v "nick")) "")) #f)
     #t)
   ; The password hub H asks for (P13 §2 step 6), typed into view.<h>.password: sent as the
   ; adapter's password command, and the field emptied at once (it is also emptied once the hub
@@ -271,3 +328,41 @@ units:
                 on: (sl-hubs-cmd "follow_redirect" "{hub}" "" "")
               - button: "Don't follow"
                 on: (sl-hubs-cmd "disconnect" "{hub}" "" "")
+  sl_hub_pms:
+    args: { hub: main, id: hub_pms }
+    type: group
+    id: "{id}"
+    visible_when: (and (not (is-null (state-get "sublevels.client.hubs.{hub}.address"))) (or (not (or (is-null (state-get "sublevels.client.hubs.{hub}.pms.rows")) (= (state-get "sublevels.client.hubs.{hub}.pms.rows") "") (= (state-get "sublevels.client.hubs.{hub}.pms.rows") "0"))) (not (or (is-null (state-get "view.{hub}.pm.nick")) (= (state-get "view.{hub}.pm.nick") "")))))
+    children:
+      - separator
+      - text: "Private messages, kept in this client only while it runs (the hub has no TX.WTF to keep them)"
+      - type: group
+        layout: { kind: horizontal, col_widths: ["30%", "70%"] }
+        children:
+          - type: table
+            id: "{id}_list"
+            # the hub shown's conversations (view.pm_list, sl-hubs-pm-list): the cells bind no {hub}
+            rows: (state-get "view.pm_list")
+            columns: [{label: ""}, with, unread]
+            cells:
+              - button: Open
+                on: (sl-hubs-pm-open (state-get "ui.hub") (state-get "view.pm_list.{i}.nick"))
+                selected: (= (state-get "view.pm_list.{i}.open") "1")
+              - { text: "", bind: "view.pm_list.{i}.nick" }
+              - { text: "", bind: "view.pm_list.{i}.unread" }
+          - type: group
+            id: "{id}_open"
+            children:
+              - { text: "With", bind: "view.{hub}.pm.nick" }
+              - text_view: "Conversation"
+                bind: "view.{hub}.pm.lines"
+                height: 160
+                follow: true
+              - message_input: "Write"
+                bind: "view.{hub}.pm.draft"
+                max_lines: 3
+                max_length: 1024
+                on: (sl-hubs-pm-send "{hub}" (get-attr event "text"))
+              - text: ""
+                bind: "view.{hub}.pm.error"
+                visible_when: (not (or (is-null (state-get "view.{hub}.pm.error")) (= (state-get "view.{hub}.pm.error") "")))
