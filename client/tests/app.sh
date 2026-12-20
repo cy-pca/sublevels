@@ -82,7 +82,7 @@ for backend in ftxui tvision; do
   (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
      --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
      app.ari --instance "$stub" --fake_roles "admin, op" >"$admin" 2>&1) || true
-  if has "$admin" "Signed in to ${stub#http://} as ada" && has "$admin" "[ Hub admin ]" && ! grep -qF "Bans" "$admin" \
+  if has "$admin" "Signed in to ${stub#http://} as ada" && has "$admin" "[ Admin ]" && ! grep -qF "Bans" "$admin" \
      && ! grep -qF "Create an account" "$admin"; then
     pass "signed in as an admin ($backend): the session at its site's host, Hub admin offered, the console not opened by itself"
   else fail "signed in as an admin ($backend)"; cat "$admin"; fi
@@ -90,7 +90,7 @@ for backend in ftxui tvision; do
   (cd "$stage" && "$ari" snapshot --backend "$backend" --net-policy "$work/stub.policy" \
      --credential-env txwtf=STUB_TOKEN "${relay[@]}" --frames 600 --width 200 --height 50 \
      app.ari --instance "$stub" --fake_roles "op" >"$op" 2>&1) || true
-  if has "$op" "Signed in to ${stub#http://} as ada" && has "$op" "[ Hub admin ]" && ! grep -qF "Bans" "$op"; then
+  if has "$op" "Signed in to ${stub#http://} as ada" && has "$op" "[ Admin ]" && ! grep -qF "Bans" "$op"; then
     pass "signed in as an op ($backend): Hub admin offered (P11 §6.6), not opened"
   else fail "signed in as an op ($backend)"; cat "$op"; fi
   user=$work/user-$backend.txt
@@ -277,13 +277,14 @@ guest() {  # guest OUT: the app as a guest of the hub
 guest "$work/guest.txt"
 if has "$work/guest.txt" "Hub connection: joined" && has "$work/guest.txt" "You are: guest-" \
    && has "$work/guest.txt" "[ Sign in ]" && has "$work/guest.txt" "ncuser" \
-   && has "$work/guest.txt" "(*) Hub  ( ) Hubs  ( ) Public hubs  ( ) Files  ( ) Messages" && has "$work/guest.txt" " Views " \
+   && has "$work/guest.txt" "[>Hub<][ Hubs ][ Public hubs ][ Files ][ Messages ]" \
+   && has "$work/guest.txt" "[>Chat<][ Users ][ Message of the day ][ Rules ]" && has "$work/guest.txt" " Views " \
    && has "$work/guest.txt" "Hubs: 1 (1 normal, 0 registered, 0 op)" \
    && has "$work/guest.txt" "sublevels: encrypted messages: locked" \
    && ! grep -qF "waiting for credential" "$work/guest.txt" && ! grep -qF "Create an account" "$work/guest.txt" \
    && ! grep -qF "Hub admin" "$work/guest.txt" \
    && ! grep -qF "which this host does not provide" "$work/guest.txt"; then
-  pass "a guest: joined at once as guest-<hex>, the chat and users in the Hub tab (Views menu), Sign in offered, no credential waited for"
+  pass "a guest: joined at once as guest-<hex>, the chat and users in the Hub view (the view bar, the Views menu), Sign in offered, no credential waited for"
 else fail "a guest"; cat "$work/guest.txt"; fi
 if "$ari" test --net-policy "$work/real.policy" --relay "grpc://127.0.0.1:$st" --relay-room standup \
      --component-path "$client" "$here/app_guest.ari" >"$work/guest-test.log" 2>&1; then

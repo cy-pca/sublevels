@@ -151,7 +151,7 @@ nicotina = {"slug": "nicotina", "title": host or "nicotina",
 json.dump({"demos": [{"slug": "sublevels", "title": "sublevels",
                       "desc": "the hub: its chat, users and public hubs", "doc": "app.ari"}, nicotina]},
           open(f"{out}/apps.json", "w"), indent=1)
-json.dump({"instance": instance, "shell": "1"}, open(f"{out}/sublevels_entry.json", "w"))
+json.dump({"instance": instance, "shell": "1", "page": "1"}, open(f"{out}/sublevels_entry.json", "w"))
 json.dump({"instance": instance}, open(f"{out}/nicotina/shell_entry.json", "w"))
 PY
 install -m 0644 "$shell_doc" "$out/shell.ari"

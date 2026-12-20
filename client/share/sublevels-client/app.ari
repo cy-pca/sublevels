@@ -70,6 +70,7 @@ import:
   - components/sublevels/hublists.ari
   - components/sublevels/files.ari
   - components/sublevels/messages.ari
+  - components/sublevels/nav.ari
   - nicotina/components/calls.ari    # calls: TX.WTF's signalling, libcvc's dialog and call window (C4)
 
 relay: { room: standup, subscribe: [sublevels] }
@@ -80,6 +81,9 @@ args:
   conference: { type: string, default: "", help: "a conference application's document, mounted beside" }
   fake_roles: { type: string, default: "", help: "tests only: these roles, with no hub to ask (Hub admin is offered for op and admin)" }
   open_admin: { type: string, default: "", help: "tests only: 1: open the admin console once Hub admin is offered, as picking it does" }
+  hubs: { type: string, default: "", help: "NMDC hubs to connect at start, space-separated (the launcher's addresses, docs/CLIENT_MULTIHUB.md §7)" }
+  no_autoconnect: { type: string, default: "", help: "1: the favorites marked Connect at start don't, this run" }
+  page: { type: string, default: "", help: "1: a browser's page (else sublevels_entry.json's): no NMDC hub can be reached from it" }
 
 # sublevels_entry.json beside this file, when there is one (above): the arguments a shell's catalog
 # application gets no argv for.
@@ -89,7 +93,7 @@ data:
 functions: |
   ; cfg.<k>: argument K, or, left empty, sublevels_entry.json's value (a mount's args are read-only).
   (defun sl-app-args ()
-    (for k (list "instance" "shell" "open_admin" "conference")
+    (for k (list "instance" "shell" "open_admin" "conference" "hubs" "no_autoconnect" "page")
       (set v (sl-me-text (state-get (str-concat "args." k))))
       (state-set (str-concat "cfg." k)
                  (if (!= v "") v
@@ -126,6 +130,11 @@ init: |
   (state-set "edit.name" "")
   (state-set "ui.signin_open" "")
   (state-set "ui.view" "Hub")
+  ; the view switcher's form: emoji where the window draws them, else words (nav.ari)
+  (sl-nav-init)
+  ; Public hubs' keys, and the favorite hubs from the client's own copy (hubs.ari's)
+  (sl-lists-init)
+  (sl-fav-load)
   ; Hubs (hubs.ari, which hub.ari imports): the hubs' table, the counts and ui.hub, the hub the
   ; Hub tab shows
   (sl-hubs-init)
@@ -188,6 +197,10 @@ on_tick: |
   (if (and (= (state-get "cfg.open_admin") "1") (= (state-get "me.admin") "1")
            (!= (state-get "ui.admin_open") "1"))
     (sl-app-admin-open) #f)
+  ; the view bar's Hub admin (nav.ari asks: ui.admin_want), for an op or an admin only
+  (if (= (state-get "ui.admin_want") "1")
+    (begin (state-set "ui.admin_want" "")
+           (if (= (state-get "me.admin") "1") (sl-app-admin-open) #f)) #f)
   (if (and (= (state-get "me.admin") "1") (= (state-get "ui.admin_open") "1"))
     (begin
       (state-set "rpc.link" (sl-me-text (state-get "me.link_secret")))
@@ -210,11 +223,27 @@ on_tick: |
   (sl-app-say "hub" (sl-me-text (state-get "sublevels.hubs.main.name")))
   (sl-app-say "you are" (str-concat (sl-me-text (state-get "me.name"))
                                     (if (= (state-get "me.linked") "1") " (linked)" "")))
-  ; The favorite hubs (hubs.ari): the client's own copy at once, else this device's at the hub
-  ; once the relay has told the app its client id
-  (if (and (is-null (state-get "favorites.loaded"))
-           (or (!= (sl-me-text (state-get "favorites.kept")) "") (!= (sl-me-text (state-get "me.client_id")) "")))
-    (sl-fav-load) #f)
+  ; The view a run starts on, once (hubs.ari's sl-hubs-start-view): the launch sublevels hub's
+  ; (a relay is being joined: the host has one, though its status may come a tick later), else the
+  ; command line's first hub, else Hubs when favorites connect at start, else Public hubs.
+  ; Connecting at start never moves the user after this.
+  (if (is-null (state-get "view.started"))
+    (begin
+      (state-set "view.started" "1")
+      (set v (sl-hubs-start-view (or (has? "room-call") (not (is-null (state-get "relay.status"))))
+                                 (sl-hubs-start-addresses)
+                                 (if (= (state-get "cfg.no_autoconnect") "1") 0
+                                   (length (collections.filter (sl-fav-rows) (lambda (f) (= (get-attr f "autoconnect") "1")))))))
+      (state-set "ui.hub" (get-attr v "hub"))
+      (state-set "ui.view" (get-attr v "view"))) #f)
+  ; An older client's favorites at the relay's hub, taken over once its client id is known
+  (if (and (= (sl-me-text (state-get "favorites.kept")) "") (!= (sl-me-text (state-get "me.client_id")) "")
+           (!= (state-get "favorites.migrated") "1"))
+    (begin (state-set "favorites.migrated" "1") (sl-fav-migrate)) #f)
+  ; Public hubs: its lists loaded each time the tab is shown, however it was reached
+  (if (= (state-get "ui.view") "Public hubs")
+    (if (!= (state-get "hublists.on_view") "1") (begin (state-set "hublists.on_view" "1") (sl-lists-load)) #f)
+    (state-set "hublists.on_view" ""))
   (if (and (!= (sl-me-text (state-get "me.client_id")) "") (is-null (state-get "files.prefs_loaded")))
     (sl-files-prefs-load) #f)
   ; Files: a fresh search's results, and the download queue, while the view is open.
@@ -241,8 +270,8 @@ on_tick: |
   (calls-run "callctl")
 
 # The layout (CLIENT_UI §8.5, LAYOUT §1): one central window shows one view at a time. The views
-# (the hub, Public hubs, Files, Messages) are tabs at ui.view, switched there, from the header's buttons,
-# or from the Views menu. Applications (the admin console, and in the shell nicotina's) keep
+# (the hub, Hubs, Public hubs, Files, Messages) are groups shown by ui.view, switched from the view
+# bar (nav.ari: a button a view, the one shown pressed in) or from the Views menu. Applications (the admin console, and in the shell nicotina's) keep
 # windows of their own, which the shell's Windows menu lists and brings to the front (libcvc#1715).
 # The central window doesn't open maximized: in the shell that would cover nicotina's window.
 # role: app (libcvc 4.0.14, SH19): in the shell the Views menu's items go straight into Apps ›
@@ -253,17 +282,18 @@ menubar:
     role: app
     items:
       - menu_item: Hub
-        on: (state-set "ui.view" "Hub")
-      - menu_item: Hubs
-        on: (state-set "ui.view" "Hubs")
+        on: (sl-nav-go "Hub")
+      # the hubs that need the user (a password ask, a redirect) counted in the label
+      - menu_item: '(if (or (is-null (state-get "view.hubs.waiting")) (= (state-get "view.hubs.waiting") "0")) "Hubs" (string.join (list "Hubs (" (state-get "view.hubs.waiting") " waiting)") ""))'
+        on: (sl-nav-go "Hubs")
       - menu_item: Public hubs
-        on: (begin (state-set "ui.view" "Public hubs") (sl-lists-load))
+        on: (sl-nav-go "Public hubs")
       - menu_item: Files
-        on: (begin (state-set "ui.view" "Files") (state-set "files.next_load" "0"))
+        on: (sl-nav-go "Files")
       # the label counts the unread conversations: an expression, computed each frame on the read
       # lane (so string.join, not str-concat, which isn't there), shown as written if it fails
       - menu_item: '(if (or (is-null (state-get "dms.count")) (= (state-get "dms.count") "")) "Messages" (string.join (list "Messages (" (state-get "dms.count") ")") ""))'
-        on: (state-set "ui.view" "Messages")
+        on: (sl-nav-go "Messages")
       - menu_item: Hub admin
         visible_when: (= (state-get "me.admin") "1")
         on: (sl-app-admin-open)
@@ -312,67 +342,63 @@ windows:
           - { input_text: "New name", bind: edit.name }
           - button: Change name
             on: (sl-me-rename (state-get "edit.name"))
-          - button: Public hubs
-            on: (begin (state-set "ui.view" "Public hubs") (sl-lists-load))
           - button: Sign in
             visible_when: (and (!= (state-get "cfg.shell") "1") (!= (state-get "sessions.site.state") "in"))
             on: (state-set "ui.signin_open" (if (= (state-get "ui.signin_open") "1") "" "1"))
-          - button: Hub admin
-            visible_when: (= (state-get "me.admin") "1")
-            on: (sl-app-admin-open)
       - { text: "", bind: me.name_error, visible_when: (!= (state-get "me.name_error") "") }
       - { text: "", bind: me.link_error, visible_when: (!= (state-get "me.link_error") "") }
       - { text: "Your roles on the hub", bind: me.roles, visible_when: (!= (state-get "me.roles") "") }
       - include: sl_files_summary    # "Files: 2 downloading, 38 % · 1 finished", outside the tabs
       - include: sl_hubs_status      # "Hubs: 3 (2 normal, 1 registered, 0 op)"
-      - type: tabs
-        id: views
-        bind: ui.view
-        # quoted: unquoted, YAML takes " #f)" for a comment and the program is cut short
-        on: '(if (= (state-get "ui.view") "Public hubs") (sl-lists-load) #f)'
+      # the views (nav.ari's bar: a button a view, the one shown pressed in), each a group shown
+      # while ui.view names it
+      - include: sl_nav_bar
+      - type: group
+        id: view_hub
+        visible_when: (= (state-get "ui.view") "Hub")
         children:
           - type: group
-            tab: Hub
+            visible_when: (= (state-get "ui.hub") "")
             children:
-              - type: group
-                visible_when: (= (state-get "ui.hub") "")
-                children:
-                  - include: sl_hub_view     # the relay's hub, `main` (a unit's args are fixed at load)
-                    args: { hub: "main", id: hub, root: sublevels.hubs.main }
-              # a plain NMDC hub (hubs.ari's Open): one view a hub, each over its own subtree, the
-              # one picked shown, with its kind line above it
-              - type: group
-                repeat: { children: sublevels.client.hubs }
-                visible_when: (= (state-get "ui.hub") "{key}")
-                children:
-                  - include: sl_hub_kind
-                    args: { hub: "{key}", id: "kind_{key}" }
-                  - include: sl_hub_view
-                    args: { hub: "{key}", id: "n_{key}", root: "sublevels.client.hubs.{key}" }
-                  - include: sl_hub_pms
-                    args: { hub: "{key}", id: "pms_{key}" }
+              - include: sl_hub_view     # the relay's hub, `main` (a unit's args are fixed at load)
+                args: { hub: "main", id: hub, root: sublevels.hubs.main }
+          # a plain NMDC hub (hubs.ari's Open): one view a hub, each over its own subtree, the
+          # one picked shown, with its kind line above it
           - type: group
-            tab: Hubs
+            repeat: { children: sublevels.client.hubs }
+            visible_when: (= (state-get "ui.hub") "{key}")
             children:
-              - include: sl_hubs_view
-                args: { id: hubs }
-          - type: group
-            tab: Public hubs
-            children:
-              - include: sl_public_hubs
-                args: { id: public }
-          - type: group
-            tab: Files
-            children:
-              - include: sl_files_view
-                args: { id: files }
-          # TX.WTF DMs, the one set of conversations (DM1); NMDC users' private messages join
-          # them once libcvc lets a relay-joined document read room DMs (DM2, libcvc#1807).
-          - type: group
-            tab: Messages
-            children:
-              - include: sl_messages_view
-                args: { id: messages, session: sessions.site }
+              - include: sl_hub_kind
+                args: { hub: "{key}", id: "kind_{key}" }
+              - include: sl_hub_view
+                args: { hub: "{key}", id: "n_{key}", root: "sublevels.client.hubs.{key}" }
+              - include: sl_hub_pms
+                args: { hub: "{key}", id: "pms_{key}" }
+      - type: group
+        id: view_hubs
+        visible_when: (= (state-get "ui.view") "Hubs")
+        children:
+          - include: sl_hubs_view
+            args: { id: hubs }
+      - type: group
+        id: view_public
+        visible_when: (= (state-get "ui.view") "Public hubs")
+        children:
+          - include: sl_public_hubs
+            args: { id: public }
+      - type: group
+        id: view_files
+        visible_when: (= (state-get "ui.view") "Files")
+        children:
+          - include: sl_files_view
+            args: { id: files }
+      # TX.WTF DMs and NMDC users' private messages, the one set of conversations (DM1, DM2)
+      - type: group
+        id: view_messages
+        visible_when: (= (state-get "ui.view") "Messages")
+        children:
+          - include: sl_messages_view
+            args: { id: messages, session: sessions.site }
   - window: Sign in
     id: signin
     pos: [80, 50]

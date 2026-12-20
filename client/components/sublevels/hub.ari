@@ -10,8 +10,8 @@
 #       - include: sl_hub_view
 #         args: { hub: main, id: hub, root: sublevels.hubs.main }
 # Units:
-#   sl_hub_view    the header (users, share, the TLS address and keyprint), and tabs: the chat with
-#                  its input and the users beside it, the user table, the MOTD and the rules
+#   sl_hub_view    the header (users, share, the TLS address and keyprint), and its views: the
+#                  chat with its input and the users beside it, the user table, the MOTD, the rules
 #                  (args hub: the key for view.<hub>.*, id, and root: the hub's subtree, which the
 #                  view binds and nothing else; STATE.md "Hubs": sublevels.hubs.<h> for a sublevels
 #                  hub's mirror, sublevels.client.hubs.<h> for the vanilla adapter's)
@@ -41,8 +41,8 @@ meta: { name: sublevels hub view, min_libcvc: 4.0.11 }
 
 requires: [room-call]
 
-# a plain NMDC hub's actions (sl-hub-nmdc?, below) are hubs.ari's
-import: [hubs.ari]
+# a plain NMDC hub's actions (sl-hub-nmdc?, below) are hubs.ari's; the view's tab buttons nav.ari's
+import: [hubs.ari, nav.ari]
 
 functions: |
   ; Whether HUB is a plain NMDC hub of the vanilla adapter's (sublevels.client.hubs.<hub>), whose
@@ -202,13 +202,15 @@ units:
         visible_when: (and (not (is-null (state-get "{root}.nmdcs.keyprint"))) (!= (state-get "{root}.nmdcs.keyprint") ""))
       - separator
       # C2 (CLIENT_UI §4.2): the chat with the users beside it, the full user list, and the hub's
-      # documents (D9), each a tab.
-      - type: tabs
+      # documents (D9), each a group shown by view.<hub>.tab, switched from nav.ari's buttons (the
+      # one shown pressed in), Chat when unset.
+      - include: sl_nav_hub_tabs
+        args: { hub: "{hub}" }
+      - type: group
         id: "{id}_tabs"
-        bind: "view.{hub}.tab"
         children:
           - type: group
-            tab: Chat
+            visible_when: (or (is-null (state-get "view.{hub}.tab")) (= (state-get "view.{hub}.tab") "") (= (state-get "view.{hub}.tab") "Chat"))
             # The chat takes three quarters of the spare width and the users the rest: with
             # natural widths (no col_widths) a narrow first frame can leave the chat a sliver.
             layout: { kind: horizontal, col_widths: ["75%", "25%"] }
@@ -234,7 +236,7 @@ units:
                     bind: "{root}.users.names"
                     height: 260
           - type: group
-            tab: Users
+            visible_when: (= (state-get "view.{hub}.tab") "Users")
             # P6 §6's actions on the picked user, for ops and admins (the hub refuses anyone else).
             context_menu:
               id: "{id}_user_menu"
@@ -326,13 +328,13 @@ units:
                         on: (sl-hub-op "{hub}" "ban" (list (str-concat "nick:" (state-get "view.{hub}.user")) (state-get "view.{hub}.ban_for") (state-get "view.{hub}.reason")))
                   - { text: "", bind: "view.{hub}.op_result" }
           - type: group
-            tab: Message of the day
+            visible_when: (= (state-get "view.{hub}.tab") "Message of the day")
             children:
               - text_view: "Message of the day"
                 bind: "{root}.documents.motd.text"
                 height: 300
           - type: group
-            tab: Rules
+            visible_when: (= (state-get "view.{hub}.tab") "Rules")
             children:
               - text_view: "Rules"
                 bind: "{root}.documents.rules.text"

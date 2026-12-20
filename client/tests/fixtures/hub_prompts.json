@@ -65,6 +65,72 @@
           "text": ""
         }
       }
+    },
+    "dchub___new_example_net_411": {
+      "address": "dchub://new.example.net:411",
+      "name": "",
+      "topic": "",
+      "via": "nmdc",
+      "software": "",
+      "encoding": "cp1252",
+      "my_class": "",
+      "state": "connecting",
+      "last_status": "",
+      "tls": "",
+      "keyprint": "",
+      "share_total": "0 B",
+      "redirect_to": "",
+      "asks_password": "",
+      "password_note": "",
+      "users": {
+        "count": "0",
+        "names": "",
+        "rows": []
+      },
+      "chat": {
+        "lines": ""
+      },
+      "documents": {
+        "motd": {
+          "text": ""
+        },
+        "rules": {
+          "text": ""
+        }
+      }
+    },
+    "dchub___taken_example_net_411": {
+      "address": "dchub://taken.example.net:411",
+      "name": "Taken Example",
+      "topic": "",
+      "via": "nmdc",
+      "software": "Verlihub 1.7.0.0",
+      "encoding": "cp1252",
+      "my_class": "",
+      "state": "disconnected",
+      "last_status": "The hub refused the nick joe. It said: That nick is taken.",
+      "tls": "",
+      "keyprint": "",
+      "share_total": "0 B",
+      "redirect_to": "",
+      "asks_password": "",
+      "password_note": "",
+      "users": {
+        "count": "0",
+        "names": "",
+        "rows": []
+      },
+      "chat": {
+        "lines": ""
+      },
+      "documents": {
+        "motd": {
+          "text": ""
+        },
+        "rules": {
+          "text": ""
+        }
+      }
     }
   }
 }

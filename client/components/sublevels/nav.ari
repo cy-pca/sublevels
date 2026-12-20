@@ -1,0 +1,156 @@
+# nav.ari: the app's view switcher (Joe, 2026-12-20: "for UX, also instead of radio buttons please
+# lean on Icons with tooltips (like we did for nicotina buttons- showing them pressed when selected
+# and raised when unselected)"), as nicotina's nav_bar (share/nicotina/ui/app.ari): a button a view,
+# the one shown drawn pressed in (selected:), the others raised.
+#
+# Where a window draws emoji (ui.icons: the host has text.emoji and isn't a terminal, as nicotina's
+# session.caps.icons) each button is an emoji, with its word as a tooltip: one the emoji font has
+# and the UI font doesn't, so none comes out as a plain glyph, and that stands out on the button
+# (🌍, not 🌐's blue on blue). In a terminal, which shows no tooltips, each button is its word.
+#
+# ui.view is the one state: this bar, the Views menu, the header's button and the start-view rule
+# (hubs.ari's sl-hubs-start-view) all set it, and the app's views are groups shown by it.
+#
+# Units:
+#   sl_nav_bar         the bar: Hub, Hubs (with the hubs waiting for the user as a badge), Public
+#                      hubs, Files, Messages (with its unread count), and Hub admin for an op or an
+#                      admin
+#   sl_nav_hub_tabs    a hub view's own: Chat, Users, Message of the day, Rules (args hub), over
+#                      view.<hub>.tab, Chat when unset
+# Functions:
+#   (sl-nav-init)        ui.icons, once
+#   (sl-nav-go VIEW)     show VIEW ("Hub admin" asks the app to open its console: ui.admin_want)
+#   (sl-nav-views)       the bar's views, in its order
+
+meta: { name: sublevels nav, min_libcvc: 4.0.12 }
+
+functions: |
+  (defun sl-nav-init ()
+    (state-set "ui.icons" (if (and (has? "text.emoji") (not (has? "term"))) "1" ""))
+    #t)
+  (defun sl-nav-views () (list "Hub" "Hubs" "Public hubs" "Files" "Messages"))
+  (defun sl-nav-go (view)
+    (if (= view "Hub admin") (return (state-set "ui.admin_want" "1")))
+    (state-set "ui.view" view)
+    ; Files looks again as it is shown, as the Views menu has it do
+    (if (= view "Files") (state-set "files.next_load" "0") #f)
+    #t)
+
+units:
+  sl_nav_bar:
+    type: group
+    id: nav_bar
+    children:
+      # emoji, each its word as a tooltip
+      - type: group
+        layout: { kind: horizontal }
+        visible_when: (= (state-get "ui.icons") "1")
+        children:
+          - button: "🏠"
+            tooltip: Hub
+            selected: (= (state-get "ui.view") "Hub")
+            on: (sl-nav-go "Hub")
+          - button: "📡"
+            tooltip: '(if (or (is-null (state-get "view.hubs.waiting")) (= (state-get "view.hubs.waiting") "0")) "Hubs" (string.join (list "Hubs (" (state-get "view.hubs.waiting") " waiting)") ""))'
+            selected: (= (state-get "ui.view") "Hubs")
+            on: (sl-nav-go "Hubs")
+          - text: ""
+            bind: view.hubs.waiting
+            color: [0.95, 0.75, 0.3]
+            visible_when: (not (or (is-null (state-get "view.hubs.waiting")) (= (state-get "view.hubs.waiting") "0")))
+          - button: "🌍"
+            tooltip: Public hubs
+            selected: (= (state-get "ui.view") "Public hubs")
+            on: (sl-nav-go "Public hubs")
+          - button: "📁"
+            tooltip: Files
+            selected: (= (state-get "ui.view") "Files")
+            on: (sl-nav-go "Files")
+          - button: "📩"
+            tooltip: '(if (or (is-null (state-get "dms.count")) (= (state-get "dms.count") "")) "Messages" (string.join (list "Messages (" (state-get "dms.count") " unread)") ""))'
+            selected: (= (state-get "ui.view") "Messages")
+            on: (sl-nav-go "Messages")
+          - text: ""
+            bind: dms.count
+            color: [0.95, 0.75, 0.3]
+            visible_when: (not (or (is-null (state-get "dms.count")) (= (state-get "dms.count") "")))
+          - button: "🛠"
+            tooltip: Hub admin
+            selected: (= (state-get "ui.admin_open") "1")
+            visible_when: (= (state-get "me.admin") "1")
+            on: (sl-nav-go "Hub admin")
+      # words, where a host draws no emoji: the same buttons, the shown one pressed in; the counts
+      # follow their button. All of it fits 80 columns (76 inside the window's frame) with an
+      # admin's button and both counts: "Admin" there (its emoji's tooltip and the Views menu say
+      # Hub admin), and "(12)" once ten or more hubs wait (the header's line names them).
+      - type: group
+        layout: { kind: horizontal }
+        visible_when: (!= (state-get "ui.icons") "1")
+        children:
+          - button: Hub
+            selected: (= (state-get "ui.view") "Hub")
+            on: (sl-nav-go "Hub")
+          - button: Hubs
+            selected: (= (state-get "ui.view") "Hubs")
+            on: (sl-nav-go "Hubs")
+          - text: ""
+            bind: '(if (< (string.length (state-get "view.hubs.waiting")) 2) (string.join (list "(" (state-get "view.hubs.waiting") " waiting)") "") (string.join (list "(" (state-get "view.hubs.waiting") ")") ""))'
+            color: [0.95, 0.75, 0.3]
+            visible_when: (not (or (is-null (state-get "view.hubs.waiting")) (= (state-get "view.hubs.waiting") "0")))
+          - button: Public hubs
+            selected: (= (state-get "ui.view") "Public hubs")
+            on: (sl-nav-go "Public hubs")
+          - button: Files
+            selected: (= (state-get "ui.view") "Files")
+            on: (sl-nav-go "Files")
+          - button: Messages
+            selected: (= (state-get "ui.view") "Messages")
+            on: (sl-nav-go "Messages")
+          - text: ""
+            bind: '(string.join (list "(" (state-get "dms.count") ")") "")'
+            color: [0.95, 0.75, 0.3]
+            visible_when: (not (or (is-null (state-get "dms.count")) (= (state-get "dms.count") "")))
+          - button: Admin
+            selected: (= (state-get "ui.admin_open") "1")
+            visible_when: (= (state-get "me.admin") "1")
+            on: (sl-nav-go "Hub admin")
+  sl_nav_hub_tabs:
+    args: { hub: main }
+    type: group
+    children:
+      - type: group
+        layout: { kind: horizontal }
+        visible_when: (= (state-get "ui.icons") "1")
+        children:
+          - button: "💬"
+            tooltip: Chat
+            selected: (or (is-null (state-get "view.{hub}.tab")) (= (state-get "view.{hub}.tab") "") (= (state-get "view.{hub}.tab") "Chat"))
+            on: (state-set "view.{hub}.tab" "Chat")
+          - button: "👥"
+            tooltip: Users
+            selected: (= (state-get "view.{hub}.tab") "Users")
+            on: (state-set "view.{hub}.tab" "Users")
+          - button: "📜"
+            tooltip: Message of the day
+            selected: (= (state-get "view.{hub}.tab") "Message of the day")
+            on: (state-set "view.{hub}.tab" "Message of the day")
+          - button: "📃"
+            tooltip: Rules
+            selected: (= (state-get "view.{hub}.tab") "Rules")
+            on: (state-set "view.{hub}.tab" "Rules")
+      - type: group
+        layout: { kind: horizontal }
+        visible_when: (!= (state-get "ui.icons") "1")
+        children:
+          - button: Chat
+            selected: (or (is-null (state-get "view.{hub}.tab")) (= (state-get "view.{hub}.tab") "") (= (state-get "view.{hub}.tab") "Chat"))
+            on: (state-set "view.{hub}.tab" "Chat")
+          - button: Users
+            selected: (= (state-get "view.{hub}.tab") "Users")
+            on: (state-set "view.{hub}.tab" "Users")
+          - button: Message of the day
+            selected: (= (state-get "view.{hub}.tab") "Message of the day")
+            on: (state-set "view.{hub}.tab" "Message of the day")
+          - button: Rules
+            selected: (= (state-get "view.{hub}.tab") "Rules")
+            on: (state-set "view.{hub}.tab" "Rules")
