@@ -219,8 +219,10 @@ on_tick: |
     (sl-files-prefs-load) #f)
   ; Files: a fresh search's results, and the download queue, while the view is open.
   (sl-files-tick)
-  ; Hubs: the table, the counts (the tag's H:) and each plain hub's kind line, once a second
+  ; Hubs: the table, the counts (the tag's H:) and each plain hub's kind line, once a second; and
+  ; the hello again when the counts changed, so the relay's hub tags this app with them (#241)
   (sl-hubs-tick)
+  (sl-me-hello-counts (time-now))
   ; Messages: the session's conversations, what's new, and what its widgets asked for. A
   ; notification for a new DM only alone: in the shell nicotina's app posts the same one.
   (sl-dm-tick "sessions.site" (= (state-get "ui.view") "Messages") (!= (state-get "cfg.shell") "1"))

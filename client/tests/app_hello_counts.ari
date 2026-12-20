@@ -1,0 +1,70 @@
+# The app's half of the hub counts (docs/CLIENT_MULTIHUB.md §8, the relay's half in #241): the
+# hello (components/sublevels/me.ari) carries the counts hubs.ari writes for the tag's H:, and goes
+# again when they change, at most once every 10 s, the newest counts when the window ends. The
+# hello is a fake here (sl-me-hello-call, defined again below), which keeps each call.
+meta: { name: sublevels app hello counts test, min_libcvc: 4.0.11 }
+requires: [room-call, json-parse]
+import: [cvc://components/sublevels/me.ari]
+root:
+  - text: hello counts
+functions: |
+  (defun sl-me-hello-call (reads hubs)
+    (set calls (if (is-null (state-get "test.calls")) (list) (json-parse (state-get "test.calls"))))
+    (append calls (dict "reads" reads "hubs" hubs "key" (if (sl-me-key) "1" "")))
+    (state-set "test.calls" (json-encode calls))
+    (dict "ok" #t))
+  (defun calls () (if (is-null (state-get "test.calls")) (list) (json-parse (state-get "test.calls"))))
+  (defun counts (n r o)
+    (state-set "sublevels.client.status.hubs_normal" (str n))
+    (state-set "sublevels.client.status.hubs_registered" (str r))
+    (state-set "sublevels.client.status.hubs_op" (str o)))
+tests:
+  the_hello_carries_the_counts: |
+    (state-set "relay.status" "joined")
+    (state-set "me.name" "guest-1a2b")
+    (sl-me-hello)
+    (assert (= (get-attr (nth (calls) 0) "hubs") "") "no counts before hubs.ari has counted")
+    (counts 1 0 0)
+    (sl-me-hello)
+    (assert (= (get-attr (nth (calls) 1) "hubs") "1/0/0"))
+    ; a linked connection's key still goes last
+    (state-set "me.link_secret" "fixture-secret")
+    (sl-me-hello)
+    (assert (= (list (get-attr (nth (calls) 2) "hubs") (get-attr (nth (calls) 2) "key")) (list "1/0/0" "1")))
+    (state-set "me.link_secret" "")
+  a_change_goes_again_at_most_once_a_window: |
+    (state-set "test.calls" "[]")
+    (set t0 (time-now))
+    (counts 1 0 0)
+    (sl-me-hello)
+    (assert (= (length (calls)) 1))
+    ; the same counts: nothing; a change within 10 s: held
+    (sl-me-hello-counts (+ t0 2))
+    (assert (= (length (calls)) 1))
+    (counts 2 0 0)
+    (sl-me-hello-counts (+ t0 3))
+    (counts 2 1 0)
+    (sl-me-hello-counts (+ t0 6))
+    (assert (= (length (calls)) 1) "held within the window")
+    ; the window over: once, with the newest counts
+    (sl-me-hello-counts (+ t0 10.5))
+    (assert (= (length (calls)) 2))
+    (assert (= (get-attr (nth (calls) 1) "hubs") "2/1/0"))
+    (sl-me-hello-counts (+ t0 11))
+    (assert (= (length (calls)) 2) "the same counts again send nothing")
+    ; and the next change waits for the next window
+    (counts 2 1 1)
+    (sl-me-hello-counts (+ t0 15))
+    (assert (= (length (calls)) 2))
+    (sl-me-hello-counts (+ t0 21))
+    (assert (= (get-attr (nth (calls) 2) "hubs") "2/1/1"))
+  not_before_the_relay_is_joined: |
+    (state-set "test.calls" "[]")
+    (state-set "relay.status" "connecting")
+    (counts 3 0 0)
+    (sl-me-hello-counts (+ (time-now) 100))
+    (assert (= (length (calls)) 0))
+    (state-set "relay.status" "joined")
+    (state-set "me.name" "")
+    (sl-me-hello-counts (+ (time-now) 100))
+    (assert (= (length (calls)) 0) "nor before the hub has named this client")
