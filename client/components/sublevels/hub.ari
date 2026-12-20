@@ -31,6 +31,8 @@
 #                           row's `via` "nmdc") gets a private message over room DMs (DM2:
 #                           dms.cmd "nwith"), from anyone, once the app has joined the room
 #                           (dms.nmdc_ready).
+#   On a plain NMDC hub (sublevels.client.hubs.<HUB>, the vanilla adapter's), the three hand
+#                           over to hubs.ari's sl-hubs-say, sl-hubs-message and sl-hubs-op.
 #
 # The hub publishes the chat as ready lines (chat.lines) and the users as names (users.names), so
 # the view draws them with no program walking rows each frame.
@@ -39,8 +41,16 @@ meta: { name: sublevels hub view, min_libcvc: 4.0.11 }
 
 requires: [room-call]
 
+# a plain NMDC hub's actions (sl-hub-nmdc?, below) are hubs.ari's
+import: [hubs.ari]
+
 functions: |
+  ; Whether HUB is a plain NMDC hub of the vanilla adapter's (sublevels.client.hubs.<hub>), whose
+  ; actions hubs.ari takes, rather than the relay's
+  (defun sl-hub-nmdc? (hub)
+    (not (is-null (state-get (str-concat "sublevels.client.hubs." hub ".address")))))
   (defun sl-hub-say (hub text)
+    (if (sl-hub-nmdc? hub) (return (sl-hubs-say hub text)) #f)
     (state-set (str-concat "view." hub ".say_error") "")
     (if (= text "") (return #f))
     (set me (if (is-null (state-get "me.name")) "" (state-get "me.name")))
@@ -90,6 +100,7 @@ functions: |
     (if (or (is-null v) (= v "")) (set v (state-get (str-concat rows "." (str i) ".account"))) #f)
     (if (is-null v) "" v))
   (defun sl-hub-message (hub rows)
+    (if (sl-hub-nmdc? hub) (return (sl-hubs-message hub (state-get (str-concat "view." hub ".user")))) #f)
     (set nick (state-get (str-concat "view." hub ".user")))
     (set account "")
     (set via "")
@@ -121,6 +132,7 @@ functions: |
     (state-set "ui.view" "Messages")
     #t)
   (defun sl-hub-op (hub verb args)
+    (if (sl-hub-nmdc? hub) (return (sl-hubs-op hub verb)) #f)
     (set out (str-concat "view." hub ".op_result"))
     (set a (nth args 0))
     (if (or (is-null a) (= a "") (= a "nick:"))

@@ -277,7 +277,8 @@ guest() {  # guest OUT: the app as a guest of the hub
 guest "$work/guest.txt"
 if has "$work/guest.txt" "Hub connection: joined" && has "$work/guest.txt" "You are: guest-" \
    && has "$work/guest.txt" "[ Sign in ]" && has "$work/guest.txt" "ncuser" \
-   && has "$work/guest.txt" "(*) Hub  ( ) Public hubs  ( ) Files  ( ) Messages" && has "$work/guest.txt" " Views " \
+   && has "$work/guest.txt" "(*) Hub  ( ) Hubs  ( ) Public hubs  ( ) Files  ( ) Messages" && has "$work/guest.txt" " Views " \
+   && has "$work/guest.txt" "Hubs: 1 (1 normal, 0 registered, 0 op)" \
    && has "$work/guest.txt" "sublevels: encrypted messages: locked" \
    && ! grep -qF "waiting for credential" "$work/guest.txt" && ! grep -qF "Create an account" "$work/guest.txt" \
    && ! grep -qF "Hub admin" "$work/guest.txt" \
