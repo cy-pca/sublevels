@@ -56,7 +56,7 @@ functions: |
     (state-delete (str-concat "sublevels.client.hubs." h)))
   (defun na-myinfo (nick desc tag conn flag email share)
     (str-concat "$MyINFO $ALL " nick " " desc tag "$ $" conn (na-chr flag) "$" email "$" share "$|"))
-  (defun na-own (counts) (na-myinfo "joe" "" (str-concat "<sublevels V:0.3.16,M:P,H:" counts ",S:0>") "100" 1 "" "0"))
+  (defun na-own (counts) (na-myinfo "joe" "" (str-concat "<sublevels V:" (sl-nmdc-version) ",M:P,H:" counts ",S:0>") "100" 1 "" "0"))
   (defun na-supports () "$Supports NoGetINFO NoHello UserIP2 HubTopic BotList|")
 
   ; A plain hub (Verlihub): the login, the user list, chat, the hub's name and topic, sending

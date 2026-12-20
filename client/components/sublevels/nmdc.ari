@@ -49,7 +49,7 @@ import: [core.ari, hubs.ari, discovery.ari]
 
 functions: |
   ; this client's version, the tag's V: (server/tests/test_versions.py keeps it with the package's)
-  (defun sl-nmdc-version () "0.3.16")
+  (defun sl-nmdc-version () "0.3.17")
   (defun sl-nmdc-get (h f) (sl-text (state-get (str-concat "sublevels.client.nmdc." h "." f))))
   (defun sl-nmdc-put (h f v) (state-set (str-concat "sublevels.client.nmdc." h "." f) v))
   (defun sl-nmdc-rget (h f) (sl-text (state-get (str-concat "sublevels.client.hubs." h "." f))))
