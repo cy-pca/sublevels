@@ -111,10 +111,12 @@ These are generic host features, each a transfix/libcvc issue.
 **Favorites:**
 - **Columns:** STATE.md's, plus how the hub was last reached.
 - **Actions:** add, edit, remove, and connect. Autoconnect runs at start.
-- **Where they're kept:** natively, with the app's settings; in the browser, per device as today.
+- **Where they're kept:** on this device only, in the client's own settings, natively and in the browser. Never at a hub: a user's favorites list the other hubs they use, and a copy at a sublevels hub would tell its operator every one.
 - **As built** (`hubs.ari`'s favorites, shown in the Hubs tab and in Public hubs):
   - **Fields:** name, address, description, nick, code page, Connect at start, and "asks for a password", learnt when the hub last asked. Never the password.
-  - **Where:** they are the app's `saved:` `favorites.kept`: a file in the user's config directory natively, the page's storage in a browser. As before, a copy also goes with this device's guest settings at the relay's hub, which a client with no copy of its own loads.
+  - **Where:** they are the app's `saved:` `favorites.kept`: a file in the user's config directory natively, the page's storage in a browser. Nothing is written to a hub.
+    - An older client kept a copy with this device's guest settings at the relay's hub. It is read once, into `favorites.kept`, when there is none here yet, and never read again after that.
+    - The copy at the hub is left as it is; removing it would be a server change.
   - **Adding:** + on a Public hubs row, or Favorite on an open hub in the Hubs table. Each address is a favorite once.
   - **Editing:** Edit checks the address, the nick and the code page.
   - **Connect:** a favorite's Connect gives the adapter its nick and code page.

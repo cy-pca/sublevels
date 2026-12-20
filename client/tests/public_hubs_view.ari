@@ -1,10 +1,19 @@
 # The Public hubs view (components/sublevels/hublists.ari, LAYOUT §9) over
 # client/tests/fixtures/public_hubs.json: what the hub's sublevels.public_lists and public_hubs
 # answer (server/tools/make_public_fixture.py), written where the view's calls would, with one
-# favorite. For `ari snapshot` in FTXUI and tvision (client/tests/run.sh).
+# favorite. For `ari snapshot` in FTXUI and tvision (client/tests/run.sh). The relay is a fake here
+# (room-call, defined again below), which keeps each call's name, for what the favorites may ask a
+# hub: an older copy read once, nothing ever written.
 meta: { name: sublevels public hubs view test, min_libcvc: 4.0.11 }
 requires: [json-parse, state-set-tree]
 import: [cvc://components/sublevels/hublists.ari]
+functions: |
+  (defun room-call (&rest a)
+    (set calls (if (is-null (state-get "test.calls")) "" (state-get "test.calls")))
+    (state-set "test.calls" (str-concat calls (nth a 0) ";"))
+    (if (= (nth a 0) "sublevels.guest_settings")
+      (dict "ok" #t "settings" (dict "favorites" (json-parse (state-get "test.hub_favs"))))
+      (dict "ok" #t)))
 data:
   lists: { uri: fixtures/public_hubs.json, as: text }
 on_tick: |
@@ -51,3 +60,48 @@ tests:
     (sl-fav-add "0")
     (assert (= (state-get "favorites.count") "1") "once")
     (assert (string.ends-with (state-get "hublists.note") "is a favorite already."))
+  an_older_copy_at_the_hub_taken_over_once: |
+    ; none here yet: the copy an older client kept at the relay's hub, read once, kept here
+    (state-set "test.calls" "")
+    (state-set "test.hub_favs" (json-encode (list (dict "name" "wintermute" "address" "dchub://wintermute.example.net:411"
+                                                         "description" "the other one"))))
+    (state-set "favorites.kept" "")
+    (state-set "me.client_id" "c1")
+    (sl-fav-load)
+    (assert (= (state-get "test.calls") "sublevels.guest_settings;"))
+    (assert (= (list (state-get "favorites.count") (state-get "favorites.hubs.0.name") (state-get "favorites.hubs.0.nick"))
+               (list "1" "wintermute" "")))
+    (assert (string.contains (state-get "favorites.kept") "wintermute"))
+    ; kept here now: never read there again
+    (sl-fav-load)
+    (assert (= (state-get "test.calls") "sublevels.guest_settings;"))
+    ; a hub with none: kept here as none, and not asked again either
+    (state-set "favorites.kept" "")
+    (state-set "test.hub_favs" "[]")
+    (sl-fav-load)
+    (sl-fav-load)
+    (assert (= (list (state-get "favorites.kept") (state-get "test.calls"))
+               (list "[]" "sublevels.guest_settings;sublevels.guest_settings;")))
+  a_change_writes_nothing_to_a_hub: |
+    ; with a client id, as on a relay: add, the password mark, edit and remove ask no hub anything
+    (state-set "test.calls" "")
+    (state-set "me.client_id" "c1")
+    (state-set "favorites.kept" "[]")
+    (sl-fav-load)
+    (sl-fav-add-entry "paladin" "nmdcs://paladin.example.net:4111/?kp=SHA256/PALADINKEY" "")
+    (state-set-tree "sublevels.client.hubs.p" (dict "address" "nmdcs://paladin.example.net:4111/?kp=SHA256/PALADINKEY"
+                                                    "asks_password" "1"))
+    (sl-fav-asks)
+    (state-delete "sublevels.client.hubs.p")
+    (assert (= (state-get "favorites.hubs.0.asks_password") "1"))
+    (sl-fav-remove 0)
+    (assert (= (state-get "favorites.count") "0"))
+    (assert (= (state-get "test.calls") "") (state-get "test.calls"))
+  an_edit_writes_nothing_to_a_hub: |
+    (state-set "test.calls" "")
+    (sl-fav-add-entry "wintermute" "dchub://wintermute.example.net:411" "")
+    (sl-fav-edit 0)
+    (state-set "edit.fav.nick" "joe_w")
+    (sl-fav-edit-save)
+    (assert (= (state-get "favorites.hubs.0.nick") "joe_w"))
+    (assert (= (state-get "test.calls") "") (state-get "test.calls"))
