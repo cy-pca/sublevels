@@ -637,6 +637,16 @@ Migrations run at start.
 
 ### What changes on upgrade
 
+- **Next release: TX.WTF 0.7.5, and the hub's prefix on libcvc 4.0.21.** Install `txwtf-cp312==0.7.5` with libcvc
+  4.0.21+cvc.2, arisrvx and pycvc-cp312 4.0.21+cvc.1 and the new version (§3). txwtf-full and txwtf-spa stay at 0.7.4,
+  whose range admits 0.7.5.
+  - No migrations: TX.WTF 0.7.5 adds none (its head stays `dm3c4a`), and the hub's database stays at 0009.
+  - The recipe asks for txwtf-cp312 0.7.5 or later, and arisrvx and pycvc-cp312 4.0.21 or later. TX.WTF 0.7.5 pins
+    those three libcvc builds exactly (cy-pca/txwtf#105).
+  - TX.WTF 0.7.5 also gives calls' member brief the caller's username, and sends `blocked_present` on a late join too
+    (cy-pca/txwtf#102).
+  - libcvc 4.0.21 carries calls' end-to-end encrypted media and call components (CR3, CR4). With it the hub's relay is
+    on the libcvc the app and the page have used since 0.3.17. Relay streams stay refused (0.3.16).
 - **0.3.17: back up first.** No migrations: the hub's database stays at 0009, and TX.WTF stays at 0.7.4, whose
   database stays at `dm3c4a`. The hub's prefix stays on libcvc 4.0.17.
 - **0.3.17: calls** (D21 C4: #236, #243, #244, #245; cy-pca/nicotina#94, #95). Upgrading turns them on (§7d).
@@ -678,16 +688,6 @@ Migrations run at start.
   reload; the hub needs no restart for them. Set `SUBLEVELS_RELAY_PUBLIC` (§7) so the discovery
   document names the relay; without it, it names the calls' relay URL when calls are on.
   Without the lines nothing breaks: native clients reach the hub as a plain NMDC hub.
-- **Next release: TX.WTF 0.7.5, and the hub's prefix on libcvc 4.0.21.** Install `txwtf-cp312==0.7.5` with libcvc
-  4.0.21+cvc.2, arisrvx and pycvc-cp312 4.0.21+cvc.1 and the new version (§3). txwtf-full and txwtf-spa stay at 0.7.4,
-  whose range admits 0.7.5.
-  - No migrations: TX.WTF 0.7.5 adds none (its head stays `dm3c4a`), and the hub's database stays at 0009.
-  - The recipe asks for txwtf-cp312 0.7.5 or later, and arisrvx and pycvc-cp312 4.0.21 or later. TX.WTF 0.7.5 pins
-    those three libcvc builds exactly (cy-pca/txwtf#105).
-  - TX.WTF 0.7.5 also gives calls' member brief the caller's username, and sends `blocked_present` on a late join too
-    (cy-pca/txwtf#102).
-  - libcvc 4.0.21 carries calls' end-to-end encrypted media and call components (CR3, CR4). With it the hub's relay is
-    on the libcvc the app and the page have used since 0.3.17. Relay streams stay refused (0.3.16).
 - **0.3.16: back up first.** TX.WTF 0.7.4 migrates its own database at the upgrade: `lc2b` -> `dm3c4a` adds
   `conversation.bridged_at`, null for every existing conversation (cy-pca/txwtf#94). The hub's database stays at
   0009.
