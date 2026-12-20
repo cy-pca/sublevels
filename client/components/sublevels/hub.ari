@@ -266,8 +266,16 @@ units:
                 - menu_item: Ban 1 hour
                   on: (sl-hub-op "{hub}" "ban" (list (str-concat "nick:" (state-get "view.{hub}.user")) "1h" (state-get "view.{hub}.reason")))
             children:
-              - include: sl_hub_users_table
-                args: { rows: "{root}.users.rows", id: "{id}_user_table", hub: "{hub}" }
+              # A plain hub's table (the vanilla adapter's) waits on transfix/libcvc#2016: inside the
+              # app's repeat over hubs, a table's cells don't get the hub's key, so it would draw
+              # every row empty and picked. Its names are on the Chat tab meanwhile.
+              - text: "This hub's user table waits on a fix in libcvc (transfix/libcvc#2016). The Chat tab lists everyone beside the chat, and Private messages below opens a conversation by nick."
+                visible_when: (not (is-null (state-get "sublevels.client.hubs.{hub}.address")))
+              - type: group
+                visible_when: (is-null (state-get "sublevels.client.hubs.{hub}.address"))
+                children:
+                  - include: sl_hub_users_table
+                    args: { rows: "{root}.users.rows", id: "{id}_user_table", hub: "{hub}" }
               # The picked user (LAYOUT §2), for everyone: what their $MyINFO says. An op or
               # admin also gets the address, from the hub's Info (P11 §6.6).
               - type: group

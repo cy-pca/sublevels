@@ -31,6 +31,7 @@
 #   (sl-hubs-password H)           the password typed for hub H's ask, to the adapter, and the field
 #                                  cleared at once
 #   (sl-hubs-pm-open H NICK)       open the conversation with NICK in hub H's pane
+#   (sl-hubs-pm-to H)              the same for the nick typed into view.<h>.pm.to
 #   (sl-hubs-pm-send H TEXT)       TEXT to the conversation open in hub H's pane
 
 meta: { name: sublevels hubs, min_libcvc: 4.0.12 }
@@ -202,6 +203,13 @@ functions: |
     (state-set "ui.hub" h)
     (state-set "ui.view" "Hub")
     #t)
+  (defun sl-hubs-pm-to (h)
+    (set nick (string.trim (sl-text (state-get (str-concat "view." h ".pm.to")))))
+    (if (= nick "") (return (state-set (str-concat "view." h ".pm.error") "Type the nick to write to.")))
+    (if (or (string.contains nick " ") (string.contains nick "$") (string.contains nick "|"))
+      (return (state-set (str-concat "view." h ".pm.error") "A nick has no spaces, $ or |.")))
+    (state-set (str-concat "view." h ".pm.to") "")
+    (sl-hubs-pm-open h nick))
   (defun sl-hubs-pm-send (h text)
     (set v (str-concat "view." h ".pm."))
     (state-set (str-concat v "error") "")
@@ -332,10 +340,17 @@ units:
     args: { hub: main, id: hub_pms }
     type: group
     id: "{id}"
-    visible_when: (and (not (is-null (state-get "sublevels.client.hubs.{hub}.address"))) (or (not (or (is-null (state-get "sublevels.client.hubs.{hub}.pms.rows")) (= (state-get "sublevels.client.hubs.{hub}.pms.rows") "") (= (state-get "sublevels.client.hubs.{hub}.pms.rows") "0"))) (not (or (is-null (state-get "view.{hub}.pm.nick")) (= (state-get "view.{hub}.pm.nick") "")))))
+    visible_when: (not (is-null (state-get "sublevels.client.hubs.{hub}.address")))
     children:
       - separator
       - text: "Private messages, kept in this client only while it runs (the hub has no TX.WTF to keep them)"
+      # a conversation by nick: the user table that would pick one waits on transfix/libcvc#2016
+      - type: group
+        layout: { kind: horizontal }
+        children:
+          - { input_text: "Write to", bind: "view.{hub}.pm.to" }
+          - button: Open
+            on: (sl-hubs-pm-to "{hub}")
       - type: group
         layout: { kind: horizontal, col_widths: ["30%", "70%"] }
         children:

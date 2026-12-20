@@ -15,6 +15,7 @@ args:
   hub: { type: string, default: "", help: "the hub shown with --view hub, by its key" }
   relay: { type: string, default: "", help: "1: the relay's hub too, joined, as a guest" }
   prompts: { type: string, default: "", help: "1: two hubs more, one asking for a password and one redirecting (fixtures/hub_prompts.json)" }
+  tab: { type: string, default: "", help: "the hub view's tab to show with --view hub (Chat by default)" }
 data:
   hubs: { uri: fixtures/multihub.json, as: text }
   main: { uri: fixtures/hub_main.json, as: text }
@@ -35,6 +36,7 @@ on_tick: |
         (begin (state-set-tree "sublevels.hubs.main" (json-parse (state-get "data.main.text")))
                (state-set "relay.status" "joined")) #f)
       (state-set "ui.hub" (state-get "args.hub"))
+      (if (!= (state-get "args.tab") "") (state-set (str-concat "view." (state-get "args.hub") ".tab") (state-get "args.tab")) #f)
       (if (= (state-get "args.view") "pms") (sl-hubs-pm-open (state-get "args.hub") "alice") #f)) #f)
   (if (= (state-get "test.loaded") "1") (sl-hubs-tick) #f)
 windows:
@@ -189,3 +191,12 @@ tests:
     (assert (= (state-get "sublevels.client.cmds.0.verb") "pm_open"))
     (sl-hubs-tick)
     (assert (= (int (state-get "sublevels.client.cmds")) 1) "asked once for each message")
+  plain_pms_to: |
+    ; a conversation by nick, typed (a plain hub's user table waits on transfix/libcvc#2016)
+    (state-set "view.h.pm.to" "bad nick")
+    (sl-hubs-pm-to "h")
+    (assert (= (state-get "view.h.pm.error") "A nick has no spaces, $ or |."))
+    (state-set "view.h.pm.to" " carol ")
+    (sl-hubs-pm-to "h")
+    (assert (= (list (state-get "view.h.pm.nick") (state-get "view.h.pm.to") (state-get "view.h.pm.error"))
+               (list "carol" "" "")))
