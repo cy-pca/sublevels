@@ -701,11 +701,13 @@ jobs:
     env:
       # arigl-web for the web page; 4.0.13 (libcvc#1715) runs the shell page's hub app, and 4.0.14 the
       # shell's SH19 menus (web_smoke walks its Windows menu, grouped per application), 4.0.16
-      # (libcvc#1812) the policy's media-relay line, which build.sh writes (SH18b §8.3), and 4.0.17
+      # (libcvc#1812) the policy's media-relay line, which build.sh writes (SH18b §8.3), 4.0.17
       # the room and chat verbs on a relay: document (libcvc#1805, #1807) that NMDC users' private
-      # messages in the app need (DM2). ari, arigl and the page's shell.ari are 4.0.17's too, from
-      # the client's own prefix (~/sublevels-ci/client, server/ci/install.sh), as the hub's is.
-      ARIGL_WEB: "4.0.17+cvc.1"
+      # messages in the app need (DM2), and 4.0.21 the call components (CR4,
+      # cvc://components/call.ari) that the app's calls import (C4). ari, arigl and the page's
+      # shell.ari are 4.0.21's too, from the client's own prefix (~/sublevels-ci/client,
+      # server/ci/install.sh's CLIENT_LIBCVC).
+      ARIGL_WEB: "4.0.21+cvc.1"
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-cvcpkg
@@ -732,7 +734,7 @@ jobs:
           cvcpkg install "txwtf-full==$TXWTF_FULL" "txwtf-cp312==$TXWTF_BACKEND" --prefix ~/sublevels-ci/deps --config release --link shared \
             --no-fallback-to-source
           # APP_OUT: app.sh's logs and TX.WTF's refused requests, uploaded with the snapshots
-          # ARI: the client's 4.0.17 (DM2's end-to-end test runs, not skipped); REQUIRE_DM2: a skip
+          # ARI: the client's 4.0.21 (DM2's end-to-end test runs, not skipped); REQUIRE_DM2: a skip
           # is a failure
           APP_OUT="$RUNNER_TEMP/client/app" ARISRVX=~/sublevels-ci/deps/bin/arisrvx REQUIRE_SHELL=1 \
             ARI=~/sublevels-ci/client/bin/ari REQUIRE_DM2=1 bash client/tests/app.sh ~/sublevels-ci/deps nicotina

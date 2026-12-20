@@ -448,7 +448,8 @@ default and needs nothing more than §5 and §8 already give:
   `txwtf rotate-call-key --grace-hours 48 --prune`. The new key is published at once and signs an
   hour later.
 - **Guests.** With `--no-guests` the hub also turns TX.WTF's `calls.allow_anonymous` off at
-  start. Otherwise it's TX.WTF's admin's, on by default.
+  start. Otherwise it's TX.WTF's admin's, on by default. Dropping `--no-guests` later doesn't
+  turn it back on: set it back in TX.WTF's admin (`/admin/calls/settings`).
 - **Off.** `--no-calls` gives the relay no call flags and clears `calls.relay_url`, so TX.WTF's
   calls are off. They're off as well when TX.WTF is elsewhere or off, or with no data directory.
 - **The journal says** `calls: on, at wss://HOST/relay-ws`, then the relay's

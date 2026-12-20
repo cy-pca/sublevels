@@ -181,8 +181,8 @@ Status: DECIDED in outline (2026-12-09). Joe's decisions are in §1 and §8, and
 
 C1 and C2 can run in parallel once C0 is agreed. C3 and C4 need both.
 
-**C4 status (2026-12-19).** Four PRs, from the C3/C4 design note's §3, in this order; 2 to 4
-aren't built yet:
+**C4 status (2026-12-20).** Four PRs, from the C3/C4 design note's §3, in this order; 1 is merged
+(cy-pca/sublevels#236), 2 is in review, 3 and 4 aren't built yet:
 
 1. **The relay as the call relay.**
    - bin/sublevels gives arisrvx `--call-keys <data-dir>/call-keys.json --call-issuer
@@ -191,7 +191,16 @@ aren't built yet:
      and keeps it current through rotations.
    - It sets TX.WTF's `calls.relay_url`, and `calls.allow_anonymous` off with `--no-guests`.
    - Call links never become participants (SERVER_SETUP §7d).
-2. Call in the user list, with relay connections linked to a TX.WTF guest reading
-   `rows_accounts`.
+2. **Call in the user list.**
+   - Call and Video call sit beside Message, in the Users menu and the picked-user pane. They
+     go to a TX.WTF login's NMDC row, or a relay row with an account, and never to an NMDC
+     guest's row, which is marked beside the accounts (`users.rows_nmdc_guests`): no app answers
+     for it.
+   - The app mounts nicotina's calls component (`components/calls.ari`, cy-pca/nicotina#95),
+     which brings the dialog and the call window.
+   - A TX.WTF guest, or a guest connection linked to one, reads the rows' accounts (the design
+     note's option (a)). A plain relay guest still reads none.
+   - Message takes `guest-in` too.
+   - The client's libcvc is 4.0.21 for the call components.
 3. NMDC: a bot PM for a TX.WTF login's call, and the hub declining for an NMDC guest at once.
 4. The app pauses the conference's audio during a call.
