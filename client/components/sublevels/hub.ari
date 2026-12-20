@@ -110,6 +110,8 @@ functions: |
   ; with an account; never an NMDC guest's, nor yours. Signed in, or a guest of the site's own.
   (defun sl-hub-call-picked (hub video)
     (set out (str-concat "view." hub ".op_result"))
+    ; a plain NMDC hub (hubs.ari's) has no TX.WTF accounts to call: calls are a sublevels hub's
+    (if (sl-hub-nmdc? hub) (return (state-set out "Calls need a sublevels hub: this one is plain NMDC.")) #f)
     (set account (state-get (str-concat "view." hub ".picked.account")))
     (set nick (state-get (str-concat "view." hub ".user")))
     (if (or (is-null account) (= account ""))
