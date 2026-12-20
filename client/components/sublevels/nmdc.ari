@@ -32,11 +32,18 @@
 #   (sl-nmdc-target ADDRESS PIN)         {ok url opts error}: net-connect's URL and options
 #   (sl-nmdc-myinfo H)                   the client's $MyINFO for hub H (P13 §3)
 #   (sl-nmdc-version)                    this client's version, for the tag's V:
+#   (sl-nmdc-search-query Q)             {ok query error}: P4 §1's query for Q {terms type size
+#                                        size_mode tth} (type 1-9, size_mode "min" or "max")
+#
+# Search (P13 §7): the search command (arg Q as JSON, arg2 the search's id) sends a passive
+# $Search, at most one every 10 s a hub (a newer one waiting replaces an older); each $SR that
+# comes back is a row at hubs.<h>.search.rows (nick file path size size_exact tth kind
+# free_slots total_slots), up to 1000, with hubs.<h>.search.{id query state count error}.
 #
 # Text: every frame is decoded with the hub's code page (encoding: the connect's, else cp1252),
 # and what is sent is encoded with it, a character the page lacks as ?. The $Key is bytes.
 #
-# Not here yet: search (P13 §7), the app's pump over net-* (with libcvc's N5 release), and the views
+# Not here yet: the app's pump over net-* (with libcvc's N5 release), and the views
 # for a password, a redirect's Follow and plain hubs' private messages (the state is written for
 # them: STATE.md "As the vanilla adapter writes it").
 
@@ -343,8 +350,9 @@ functions: |
       (return (sl-nmdc-close fx h "The hub is full." (sl-nmdc-backoff h (get-attr fx "now") 60))))
     (if (= cmd "$ForceMove") (return (sl-nmdc-on-forcemove fx h (string.trim arg))))
     (if (= cmd "$MCTo:") (return (sl-nmdc-on-mcto fx h arg)))
+    (if (= cmd "$SR") (return (sl-nmdc-on-sr fx h arg)))
     ; the rest needs what this client doesn't have yet: a share (other users' $Search), P8's
-    ; connections ($ConnectToMe, $RevConnectToMe), menus ($UserCommand), search results ($SR)
+    ; connections ($ConnectToMe, $RevConnectToMe), menus ($UserCommand)
     #f)
 
   (defun sl-nmdc-on-lock (fx h body)
@@ -788,10 +796,101 @@ functions: |
     (if (= verb "say") (return (sl-nmdc-say fx h a)))
     (if (= verb "pm") (return (sl-nmdc-pm fx h a (get-attr c "arg2"))))
     (if (= verb "pm_open") (return (sl-nmdc-pm-open h a)))
+    (if (= verb "search")
+      (return (sl-nmdc-search fx h (try (json-parse a) (catch (e) nil)) (get-attr c "arg2"))))
     ; a password answers the hub's ask and goes at once; one typed when none is asked is dropped
     (if (= verb "password")
       (return (if (= (sl-nmdc-get h "phase") "password") (sl-nmdc-send-pass fx h a) #f)))
     #f)
+
+  ; --- search (§7, P4) ---
+  ; P4 §1's five fields: <sizelimit>?<ismax>?<size>?<type>?<pattern>, the terms with each space as $
+  ; (a $ or | typed is a space too), or TTH: and its 39 base32 digits for type 9
+  (defun sl-nmdc-search-query (q)
+    (if (is-null q) (return (dict "ok" #f "error" "That search can't be read.")))
+    (set kind (int (sl-text (sl-nmdc-opt q "type" "1"))))
+    (if (or (< kind 1) (> kind 9)) (return (dict "ok" #f "error" "A search's type is 1 to 9.")))
+    (set size (int (sl-text (sl-nmdc-opt q "size" "0"))))
+    (if (< size 0) (set size 0) #f)
+    (set at_most (= (sl-text (sl-nmdc-opt q "size_mode" "")) "max"))
+    (set pattern "")
+    (if (= kind 9)
+      (begin
+        (set tth (string.upper (string.trim (sl-text (sl-nmdc-opt q "tth" "")))))
+        (set ok (= (string.length tth) 39))
+        (for c (string.split tth "") (if (not (string.contains "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567" c)) (set ok #f) #f))
+        (if (not ok) (return (dict "ok" #f "error" "A TTH is 39 base32 digits.")))
+        (set pattern (str-concat "TTH:" tth)))
+      (begin
+        (set words (list))
+        (for w (string.split (string.replace (string.replace (sl-text (sl-nmdc-opt q "terms" "")) "|" " ") "$" " ") " ")
+          (if (!= w "") (append words w) #f))
+        (if (= (length words) 0) (return (dict "ok" #f "error" "Type something to search for.")))
+        (set pattern (string.join words "$"))))
+    (dict "ok" #t "error" ""
+          "query" (str-concat (if (> size 0) "T" "F") "?" (if (and at_most (> size 0)) "T" "F") "?" (str size) "?"
+                              (str kind) "?" pattern)))
+  ; A new search on hub H: its results start empty, and it goes out as soon as the hub's 10 s allow
+  (defun sl-nmdc-search (fx h q id)
+    (set base (str-concat "sublevels.client.hubs." h ".search"))
+    (set r (sl-nmdc-search-query q))
+    (if (not (get-attr r "ok")) (return (state-set (str-concat base ".error") (get-attr r "error"))))
+    (if (!= (sl-nmdc-get h "phase") "online")
+      (return (state-set (str-concat base ".error") "Not connected to this hub.")))
+    (state-set-tree base (dict "id" (sl-text id) "query" (get-attr r "query") "state" "waiting" "count" "0"
+                               "error" "" "rows" (list)))
+    (sl-nmdc-put h "search_out" (str-concat "$Search Hub:" (sl-nmdc-get h "nick") " " (get-attr r "query") "|"))
+    (sl-nmdc-search-release fx h))
+  (defun sl-nmdc-search-release (fx h)
+    (set line (sl-nmdc-get h "search_out"))
+    (if (= line "") (return #f))
+    (if (< (- (get-attr fx "now") (sl-nmdc-num h "t_search")) 10) (return #f))
+    (sl-nmdc-write fx h line)
+    (sl-nmdc-put h "search_out" "")
+    (sl-nmdc-put h "t_search" (str (get-attr fx "now")))
+    (sl-nmdc-rput h "search.state" "sent")
+    #t)
+  ; $SR <source> <result> <free>/<total><05><hubname or TTH:hash> (<hub address>)[<05><target>]
+  ; (ARG after "$SR "), <result> a file's <path><05><size> or a folder's <path>, the path's
+  ; separator \ (P4 §2)
+  (defun sl-nmdc-on-sr (fx h arg)
+    (set base (str-concat "sublevels.client.hubs." h ".search"))
+    (if (= (sl-nmdc-rget h "search.state") "") (return #f))
+    (set n (int (sl-num (str-concat base ".count") 0)))
+    (if (>= n 1000) (return #f))
+    (set parts (string.split arg (bytes.decode (bytes.from-list (list 5)) "latin-1")))
+    (if (< (length parts) 2) (return #f))
+    (set head (nth parts 0))
+    (set nick (nth (string.split head " ") 0))
+    (set rest (string.substring head (+ (string.length nick) 1)))
+    (set second (string.split (nth parts 1) " "))
+    (set file (and (>= (length parts) 3) (= (length second) 2) (string.contains (nth second 1) "/")))
+    (set path rest)
+    (set size "")
+    (set slots "")
+    (set where "")
+    (if file
+      (begin (set size (nth second 0)) (set slots (nth second 1)) (set where (nth parts 2)))
+      (begin
+        (set words (string.split rest " "))
+        (set slots (nth words (- (length words) 1)))
+        (set path (string.substring rest 0 (- (string.length rest) (+ (string.length slots) 1))))
+        (set where (nth parts 1))))
+    (set tth (if (string.starts-with where "TTH:") (nth (string.split (string.substring where 4) " ") 0) ""))
+    (set names (string.split path "\\"))
+    (set name (nth names (- (length names) 1)))
+    (set bytes_n (if (and (!= size "") (string.contains "0123456789" (string.substring size 0 1))) (int size) 0))
+    (set free (nth (string.split slots "/") 0))
+    (set total (if (string.contains slots "/") (nth (string.split slots "/") 1) ""))
+    (state-set-tree (str-concat base ".rows." (str n))
+                    (dict "nick" nick "file" name
+                          "path" (string.join (slice names 0 (- (length names) 1)) "\\")
+                          "size" (if file (sl-nmdc-size bytes_n) "") "size_exact" (if file (str bytes_n) "")
+                          "tth" tth "kind" (if file "file" "folder") "free_slots" free "total_slots" total))
+    (state-set (str-concat base ".rows") (str (+ n 1)))
+    (state-set (str-concat base ".count") (str (+ n 1)))
+    (state-set (str-concat base ".rows.rev") (str (+ 1 (int (sl-num (str-concat base ".rows.rev") 0)))))
+    #t)
 
   ; --- the client's $MyINFO (§3) ---
   (defun sl-nmdc-myinfo (h)
@@ -879,6 +978,7 @@ functions: |
       (return (sl-nmdc-close fx h "The hub sent nothing for 10 minutes." (sl-nmdc-backoff h now 0))))
     (sl-nmdc-release fx h "held_chat" 5)
     (sl-nmdc-release fx h "held_pm" 10)
+    (sl-nmdc-search-release fx h)
     (if (and (!= (sl-nmdc-get h "nicklist") "") (>= (- now (sl-nmdc-num h "t_nicklist")) 10))
       (begin
         (set nicks (json-parse (sl-nmdc-get h "nicklist")))

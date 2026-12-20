@@ -437,6 +437,48 @@ functions: |
     (na-keep "pm" "getinfo" (json-encode (na-take h)))
     (na-forget h))
 
+  ; Search, passive (P13 §7, P4): the query's fields, one search every 10 s a hub (the newest of
+  ; those waiting), and the results as rows
+  (defun na-search ()
+    (set h (na-up "dchub://find.example.net" "EXTENDEDPROTOCOLxyz" "Hub 1" 9500))
+    (na-take h)
+    (defun ask (q id) (sl-hubs-cmd "search" h (json-encode q) id))
+    (ask (dict "terms" "dark side  of|the$moon" "type" 2 "size" 1048576 "size_mode" "min") "s1")
+    (na-tick 9501)
+    (na-keep "search" "first" (json-encode (na-take h)))
+    (na-keep "search" "state1" (sl-nmdc-rget h "search.state"))
+    (ask (dict "terms" "time" "type" 1) "s2")
+    (na-tick 9504)
+    (ask (dict "terms" "money" "type" 1 "size" 5000000 "size_mode" "max") "s3")
+    (na-tick 9505)
+    (na-keep "search" "held" (json-encode (na-take h)))
+    (na-keep "search" "state3" (sl-nmdc-rget h "search.state"))
+    (na-keep "search" "id3" (sl-nmdc-rget h "search.id"))
+    (na-tick 9511)
+    (na-keep "search" "newest" (json-encode (na-take h)))
+    (set sep (na-chr 5))
+    (set tth "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFG")
+    (na-recv h (str-concat "$SR alice Music\\Pink Floyd\\05 - Money.flac" sep "29000000 2/5" sep "TTH:" tth " (203.0.113.5:411)|"
+                           "$SR bob Music\\Pink Floyd 1/3" sep "Find Example (203.0.113.5)|"
+                           "$SR carol money talks.mp3" sep "123 0/1" sep "Find Example (203.0.113.5)" sep "joe|") 9512)
+    (na-tick 9512)
+    (set rows (str-concat "sublevels.client.hubs." h ".search.rows"))
+    (na-keep "search" "count" (sl-nmdc-rget h "search.count"))
+    (na-keep "search" "rows" (json-encode (sl-rows-get rows (list "nick" "file" "path" "size" "size_exact" "tth" "kind"
+                                                                  "free_slots" "total_slots"))))
+    (ask (dict "type" 9 "tth" (string.lower tth)) "s4")
+    (na-tick 9530)
+    (na-keep "search" "tth" (json-encode (na-take h)))
+    (na-keep "search" "cleared" (sl-nmdc-rget h "search.count"))
+    (ask (dict "terms" "  " "type" 1) "s5")
+    (na-tick 9541)
+    (na-keep "search" "empty" (sl-nmdc-rget h "search.error"))
+    (ask (dict "type" 9 "tth" "SHORT") "s6")
+    (na-tick 9542)
+    (na-keep "search" "badtth" (sl-nmdc-rget h "search.error"))
+    (na-keep "search" "none_sent" (json-encode (na-take h)))
+    (na-forget h))
+
   ; A big hub's list (P13 §5, docs/CLIENT_MULTIHUB.md §10): 1500 users in one burst (half a big
   ; hub's, to keep init: inside its limits), parsed for 8 ms a tick, the rows there as they come
   (defun na-burst ()
@@ -482,6 +524,7 @@ init: |
   (na-sublevels)
   (na-codepage)
   (na-messages)
+  (na-search)
   (na-burst)
 tests:
   keys: |
@@ -690,3 +733,28 @@ tests:
     (assert (= (r "count") "1500"))
     (assert (= (r "names") "1500") (r "names"))
     (assert (= (r "share") "1.5 TiB") (r "share"))
+  search: |
+    (defun r (k) (na-r "search" k))
+    ; the terms' spaces (and a typed $ or |) as $, a minimum size, audio
+    (assert (= (json-parse (r "first")) (list "$Search Hub:joe T?F?1048576?2?dark$side$of$the$moon|")) (r "first"))
+    (assert (= (r "state1") "sent"))
+    ; within 10 s: held, and only the newest goes, once the 10 s are up
+    (assert (= (json-parse (r "held")) (list)) (r "held"))
+    (assert (= (list (r "state3") (r "id3")) (list "waiting" "s3")))
+    (assert (= (json-parse (r "newest")) (list "$Search Hub:joe T?T?5000000?1?money|")) (r "newest"))
+    (assert (= (r "count") "3"))
+    (set rows (json-parse (r "rows")))
+    (defun f (i k) (get-attr (nth rows i) k))
+    (assert (= (list (f 0 "nick") (f 0 "file") (f 0 "path") (f 0 "size") (f 0 "size_exact") (f 0 "kind"))
+               (list "alice" "05 - Money.flac" "Music\\Pink Floyd" "27.7 MiB" "29000000" "file")) (json-encode (nth rows 0)))
+    (assert (= (list (f 0 "tth") (f 0 "free_slots") (f 0 "total_slots")) (list "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFG" "2" "5")))
+    (assert (= (list (f 1 "nick") (f 1 "file") (f 1 "path") (f 1 "kind") (f 1 "size") (f 1 "free_slots") (f 1 "tth"))
+               (list "bob" "Pink Floyd" "Music" "folder" "" "1" "")) (json-encode (nth rows 1)))
+    ; a hub that leaves the target on: the result still reads
+    (assert (= (list (f 2 "nick") (f 2 "file") (f 2 "size_exact") (f 2 "total_slots")) (list "carol" "money talks.mp3" "123" "1"))
+            (json-encode (nth rows 2)))
+    (assert (= (json-parse (r "tth")) (list "$Search Hub:joe F?F?0?9?TTH:ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFG|")) (r "tth"))
+    (assert (= (r "cleared") "0") "a new search starts its results empty")
+    (assert (= (r "empty") "Type something to search for."))
+    (assert (= (r "badtth") "A TTH is 39 base32 digits."))
+    (assert (= (json-parse (r "none_sent")) (list)))
