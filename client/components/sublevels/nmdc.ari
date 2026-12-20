@@ -140,8 +140,10 @@ functions: |
           "address" a "error" ""))
 
   ; --- opening and closing ---
-  ; Hub H at ADDRESS for the first time this run, or again: OPTS {nick encoding password
-  ; follow_redirects} (a favorite's), else the user's settings (me.nick, me.name)
+  ; Hub H at ADDRESS for the first time this run, or again: OPTS {nick encoding follow_redirects}
+  ; (a favorite's), else the user's settings (me.nick, me.name). Never a password: it is the one
+  ; the user types when the hub asks (P13 §2 step 6), so none waits in state for a hub that may not
+  ; ask, nor goes out without the line saying whether the hub takes it over TLS.
   (defun sl-nmdc-open (fx h address opts)
     (set r (sl-hub-address address))
     (set base (str-concat "sublevels.client.hubs." h))
@@ -163,7 +165,7 @@ functions: |
     (set p (str-concat "sublevels.client.nmdc." h))
     (state-set-tree p (dict "address" (if (get-attr r "ok") (get-attr r "address") (sl-text address))
                             "nick" nick "encoding" page "phase" "closed" "backoff" "10" "redirects" "0"
-                            "password" (sl-text (sl-nmdc-opt opts "password" ""))
+                            "password" ""
                             "follow" (sl-text (sl-nmdc-opt opts "follow_redirects" ""))
                             "pin" (sl-nmdc-get h "pin") "pending" "" "chat" (sl-nmdc-get h "chat")))
     (if (not (get-attr r "ok"))
@@ -379,9 +381,8 @@ functions: |
   (defun sl-nmdc-on-getpass (fx h arg)
     (if (!= (string.trim arg) "")
       (return (sl-nmdc-close fx h "The hub asked for a salted password (SaltPass), which this client doesn't support." nil)))
-    (set pw (sl-nmdc-get h "password"))
-    (if (!= pw "") (return (sl-nmdc-send-pass fx h pw)))
-    ; the user is asked now, while the hub's login timer runs (§2 step 6)
+    ; the user is asked now, while the hub's login timer runs (§2 step 6), and the password command
+    ; answers it
     (sl-nmdc-put h "phase" "password")
     (sl-nmdc-rput h "asks_password" "1")
     (sl-nmdc-rput h "password_note"
@@ -402,6 +403,7 @@ functions: |
     (if (= (sl-nmdc-get h "phase") "online") (return #f))
     (set now (get-attr fx "now"))
     (sl-nmdc-put h "phase" "online")
+    (sl-nmdc-put h "password" "")
     (sl-nmdc-put h "t_online" (str now))
     (sl-nmdc-put h "redirects" "0")
     (sl-nmdc-rput h "my_class" (if (= (sl-nmdc-get h "op") "1") "op"
@@ -786,9 +788,9 @@ functions: |
     (if (= verb "say") (return (sl-nmdc-say fx h a)))
     (if (= verb "pm") (return (sl-nmdc-pm fx h a (get-attr c "arg2"))))
     (if (= verb "pm_open") (return (sl-nmdc-pm-open h a)))
+    ; a password answers the hub's ask and goes at once; one typed when none is asked is dropped
     (if (= verb "password")
-      (return (if (= (sl-nmdc-get h "phase") "password") (sl-nmdc-send-pass fx h a)
-                (sl-nmdc-put h "password" a))))
+      (return (if (= (sl-nmdc-get h "phase") "password") (sl-nmdc-send-pass fx h a) #f)))
     #f)
 
   ; --- the client's $MyINFO (§3) ---
