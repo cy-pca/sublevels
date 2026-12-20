@@ -172,8 +172,8 @@ none, as a site's is.
   docs/CLIENT_MULTIHUB.md). A unit's args are text substituted at load, so a plain hub's view is
   one instance of a `repeat: {children: sublevels.client.hubs}` group (libcvc 4.0.12+), whose
   `{key}` fills the view's root and keys; the Hub tab shows the one picked (`ui.hub`, from the
-  Hubs view's Open). A tab bar over computed `options:` and `values:` marks its selection by the
-  label, not the value (libcvc 4.0.21), so the picking is the Hubs view's, not a tab bar's.
+  Hubs view's Open). A tab bar can't do that picking: with a computed `options:`, its `values:` is
+  ignored and its key holds the option's label (libcvc's ARIADNE_SPEC, `combo:`).
 
 ## Tests
 
