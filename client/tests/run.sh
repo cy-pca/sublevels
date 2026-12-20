@@ -47,6 +47,15 @@ else
   fail "ari test (discovery)"; cat "$work/discovery.log"
 fi
 
+# Public hubs on no sublevels hub: the public site asked by a process of its own, so nothing waits
+# for it (the site a test host the policy allows and nothing answers for)
+if "$ari" test --net-allow https://hub.example.net --component-path "$client" "$here/public_fetch.ari" \
+     >"$work/public-fetch.log" 2>&1; then
+  pass "ari test (the public lists, not waited for)"
+else
+  fail "ari test (the public lists, not waited for)"; cat "$work/public-fetch.log"
+fi
+
 # The vanilla adapter (components/sublevels/nmdc.ari, P13) against scripted hubs, with no network.
 # It needs libcvc's code pages and bit operations (LA, transfix/libcvc#1986): an older ari is skipped.
 printf 'meta: { name: has LA, min_libcvc: 4.0.12 }\nrequires: [bit-xor, bytes.from-list]\nroot:\n  - text: LA\n' \

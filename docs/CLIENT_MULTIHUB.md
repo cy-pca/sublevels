@@ -155,7 +155,7 @@ These are generic host features, each a transfix/libcvc issue.
   - else Public hubs.
   - Connecting at start never moves the user after that. The command line's addresses connect first, then the favorites, each once, one a second.
 - **The launcher** still requires `--relay`. Bare addresses and a run with no sublevels hub are its next change (§7).
-  - On no sublevels hub, a request to the public lists waits, at most 5 s, in the program that asks.
+  - On no sublevels hub, the public lists are asked by a process of their own (5 s at most), so nothing waits for them. The tab says "Loading lists from thistledown.sublevels.net…" meanwhile.
 
 **Passwords are never stored.**
 - libcvc keeps only bearer tokens captured from HTTP replies, and its settings are plain text. So there is no safe place for a hub password.

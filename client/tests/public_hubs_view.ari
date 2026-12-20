@@ -1,7 +1,7 @@
 # Public hubs (components/sublevels/hublists.ari, LAYOUT §9, docs/CLIENT_MULTIHUB.md §5) as a
 # first-time user meets it: the lists load as the tab opens and the first is shown, sorted by
 # users, its first hub selected with its details and actions. The two ways to the lists are fakes
-# here (sl-lists-relay and sl-lists-http, defined again below) over one list of three hubs (as
+# here (sl-lists-relay and sl-lists-http-start, defined again below) over one list of three hubs (as
 # server/tools/make_public_fixture.py's), and so is the relay (room-call), which keeps each call's
 # name, for what the favorites may ask a hub: an older copy read once, nothing ever written.
 # For `ari snapshot` in FTXUI and tvision, and arigl (client/tests/run.sh):
@@ -53,10 +53,14 @@ functions: |
                               (!= (sl-text (state-get "hublists.done_seq")) (sl-text (state-get "hublists.seq")))))
       (sleep 0.05) (set n (+ n 1)))
     (assert (< n 100) "the tick made the rows"))
-  (defun sl-lists-http (path)
+  ; the public site's answer, written as sl-lists-http-start's process writes it
+  (defun sl-lists-http-start (path seq)
     (pv-note (str-concat "https" path))
-    (if (= path "/hublists") (dict "ok" #t "sources" (pv-sources))
-      (pv-list (nth (string.split path "?q=") 1))))
+    (state-set "hublists.http.error" "")
+    (state-set "hublists.http.status" "200")
+    (state-set "hublists.http.body" (json-encode (if (= path "/hublists") (dict "sources" (pv-sources))
+                                                   (pv-list (nth (string.split path "?q=") 1)))))
+    (state-set "hublists.http.seq" (str seq)))
 init: |
   (sl-hubs-init)
   (sl-lists-init)
