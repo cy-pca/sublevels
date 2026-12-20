@@ -56,11 +56,11 @@ permissions:
 
 env:
   # TX.WTF for the steps that run against it: the release recipes/sublevels asks for
-  # (txwtf-full >=0.7.4,<0.8.0, which asks for txwtf-cp312 and txwtf-spa >=0.7.4), with its backend
-  # named too (cy-pca/txwtf#93, libcvc 4.0.17, the hub's; #94 and #96, DM3c's encryption rules).
-  # cvcpkg install takes an exact version; ==0.7.4 matches any +cvc.N.
+  # (txwtf-full >=0.7.4,<0.8.0, which asks for txwtf-cp312 and txwtf-spa >=0.7.4), with the backend
+  # it asks for named too (txwtf-cp312 >=0.7.5,<0.8.0: cy-pca/txwtf#105, libcvc 4.0.21, the hub's;
+  # #102, calls' member brief). cvcpkg install takes an exact version; ==0.7.5 matches any +cvc.N.
   TXWTF_FULL: "0.7.4"
-  TXWTF_BACKEND: "0.7.4"
+  TXWTF_BACKEND: "0.7.5"
   # nicotina, whose components the app and the page run: a fixed commit, not its main, so a
   # sublevels build can't break when nicotina moves on. 0deb408 is cy-pca/nicotina#95's merge on
   # its main: its calls component (components/calls.ari, its COMPONENTS.md 3.14), which the app
@@ -244,7 +244,7 @@ jobs:
           python-version: '3.12'
       - uses: ./.github/actions/setup-cvcpkg
         if: matrix.transport == 'engine'
-      - name: The engine (pycvc 4.0.17 from cvcpkg; the hub runs on its python)
+      - name: The engine (pycvc 4.0.21 from cvcpkg; the hub runs on its python)
         if: matrix.transport == 'engine'
         run: |
           bash server/ci/install.sh ~/sublevels-ci
@@ -295,7 +295,7 @@ jobs:
           python-version: '3.12'
       - uses: ./.github/actions/setup-cvcpkg
         if: matrix.transport == 'engine'
-      - name: The engine (pycvc 4.0.17 from cvcpkg; the hub runs on its python)
+      - name: The engine (pycvc 4.0.21 from cvcpkg; the hub runs on its python)
         if: matrix.transport == 'engine'
         run: |
           bash server/ci/install.sh ~/sublevels-ci
@@ -365,7 +365,7 @@ jobs:
         with:
           python-version: '3.12'
       - uses: ./.github/actions/setup-cvcpkg
-      - name: The engine (pycvc 4.0.17 from cvcpkg; the hub runs on its python)
+      - name: The engine (pycvc 4.0.21 from cvcpkg; the hub runs on its python)
         if: matrix.transport == 'engine'
         run: |
           bash server/ci/install.sh ~/sublevels-ci
@@ -427,7 +427,7 @@ jobs:
         with:
           python-version: '3.12'
       - uses: ./.github/actions/setup-cvcpkg
-      - name: The engine (pycvc 4.0.17 from cvcpkg; the hub runs on its python)
+      - name: The engine (pycvc 4.0.21 from cvcpkg; the hub runs on its python)
         run: |
           bash server/ci/install.sh ~/sublevels-ci
           echo "PY=$HOME/sublevels-ci/deps/bin/python3.12" >> "$GITHUB_ENV"
@@ -508,7 +508,7 @@ jobs:
           python-version: '3.12'
       - uses: ./.github/actions/setup-cvcpkg
         if: matrix.transport == 'engine'
-      - name: The engine (pycvc 4.0.17 from cvcpkg; the hub runs on its python)
+      - name: The engine (pycvc 4.0.21 from cvcpkg; the hub runs on its python)
         if: matrix.transport == 'engine'
         run: |
           bash server/ci/install.sh ~/sublevels-ci
@@ -629,7 +629,7 @@ jobs:
           python-version: '3.12'
       - uses: ./.github/actions/setup-cvcpkg
         if: matrix.transport == 'engine'
-      - name: The engine (pycvc 4.0.17 from cvcpkg; the hub runs on its python)
+      - name: The engine (pycvc 4.0.21 from cvcpkg; the hub runs on its python)
         if: matrix.transport == 'engine'
         run: |
           bash server/ci/install.sh ~/sublevels-ci
@@ -652,7 +652,7 @@ jobs:
 
   bridge-e2e:
     # The room bridge through libcvc's real host code (server/interop/bridge_e2e.py): `sublevels
-    # serve` (arisrvx 4.0.17, the bridged-users API) with an NMDC client "zed", and an Ariadne client
+    # serve` (arisrvx 4.0.21, the bridged-users API) with an NMDC client "zed", and an Ariadne client
     # (arigl 4.0.17, from the client's own prefix, in conference mode running
     # server/interop/bridge_client.ari, under cvcpkg's Xvfb and Mesa) in the same room: the room
     # lists zed, chat goes both ways, and a direct message gets its reply.
@@ -666,7 +666,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-cvcpkg
-      - name: Install arisrvx and pycvc 4.0.17, and arigl 4.0.17 with Xvfb and Mesa (cvcpkg)
+      - name: Install arisrvx and pycvc 4.0.21, and arigl 4.0.17 with Xvfb and Mesa (cvcpkg)
         run: ARIGL=1 bash server/ci/install.sh ~/sublevels-ci
       - name: Xvfb
         run: |
