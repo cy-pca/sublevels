@@ -88,6 +88,7 @@ These are generic host features, each a transfix/libcvc issue.
   - A plain hub's private messages are kept in memory only.
   - A local log, off by default, is later.
 - **Files:** per hub. On a plain hub, search only until X2-X7.
+  - **As built so far:** Files' Search also sends its search to each plain hub online, and their files join its results by file hash, under "On plain NMDC hubs". A file only plain hubs have says it can't be downloaded yet.
 - **The status bar:** "Hubs: 3 (2 normal, 1 registered, 0 op)", from `status.hubs_*`.
 
 ## 5. Hub lists, favorites and passwords

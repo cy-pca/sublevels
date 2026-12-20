@@ -35,6 +35,9 @@
 #                              file hash, or a magnet link, searches by hash)
 #   (sl-files-alternates TTH)  other copies of a result (sl-files-search-tth TTH NAME)
 #   (sl-files-poll)            the current search's results (sl-files-results) into files.res
+#   (sl-files-nmdc-search ...) the same search on each plain NMDC hub online (the vanilla adapter's
+#                              search command, docs/CLIENT_MULTIHUB.md): their files join the
+#                              results by file hash (sl-files-plus-nmdc), as sources of their own
 #   (sl-files-get-tth TTH) (sl-files-download-selected)   download from everyone who has it
 #   (sl-files-browse USER)     USER's files ("" your own share) on the Browse tab, a folder at a
 #                              time (FU3b): sl-files-br-open, -up, -find, -download, -download-folder
@@ -322,6 +325,8 @@ functions: |
   (defun sl-files-job-one (op x)
     (if (or (= op "pause") (= op "resume") (= op "move") (string.starts-with op "prio_"))
       (return (sl-files-job-queue op x)) #f)
+    (if (and (= op "add") (= (sl-files-text (get-attr x "who")) "") (!= (sl-files-text (sl-files-of x "elsewhere" "")) ""))
+      (return "it is only on plain NMDC hubs, which this client can't download from yet") #f)
     (if (= op "add")
       (let ((r (try (sl-files-call "sublevels.files.queue"
                       (list "add" (dict "tth" (get-attr x "tth") "size" (get-attr x "size") "name" (get-attr x "name")
@@ -454,6 +459,59 @@ functions: |
     (set tth (sl-files-tth-of q))
     (sl-files-search-run (if (= tth "") q "") tth (if (= tth "") (sl-files-quote q) "that file")))
   (defun sl-files-search-now () (sl-files-search (state-get "edit.files.query")))
+  ; Plain NMDC hubs online (the vanilla adapter's, sublevels.client.hubs.<h> with via nmdc)
+  (defun sl-files-nmdc-hubs ()
+    (collections.filter (state-child-names "sublevels.client.hubs")
+      (lambda (h) (and (= (state-get (str-concat "sublevels.client.hubs." h ".state")) "online")
+                       (= (state-get (str-concat "sublevels.client.hubs." h ".via")) "nmdc")))))
+  ; The same search on each of PLAIN: the adapter's search command (P13 §7), under the search's ID
+  (defun sl-files-nmdc-search (plain q tth type bytes most id)
+    (set kinds (dict "any" 1 "audio" 2 "compressed" 3 "document" 4 "executable" 5 "picture" 6 "video" 7))
+    (set query (json-encode (if (= tth "") (dict "terms" q "type" (sl-files-of kinds type 1) "size" bytes
+                                                 "size_mode" (if most "max" "min"))
+                              (dict "type" 9 "tth" tth))))
+    (for h plain
+      (set n (sl-files-int (state-get "sublevels.client.cmds")))
+      (state-set-tree (str-concat "sublevels.client.cmds." (str n)) (dict "verb" "search" "hub" h "arg" query "arg2" (sl-files-text id)))
+      (state-set "sublevels.client.cmds" (str (+ n 1))))
+    #t)
+  ; ITEMS with plain hubs' files for this search (hubs.<h>.search, its id this one's) merged in by
+  ; file hash, each such user a source in "plain" ({at words}): kept apart from the proxy's
+  ; sources, which a download asks for. A folder or a file with no hash is left out: Search finds
+  ; files by hash.
+  (defun sl-files-plus-nmdc (items)
+    (set id (sl-files-text (state-get "files.search_id")))
+    (set hubs (sl-files-nmdc-hubs))
+    (if (or (= id "") (= (length hubs) 0)) (return items))
+    (set by (dict))
+    (for x items (set-attr by (get-attr x "tth") x))
+    (for h hubs
+      (set base (str-concat "sublevels.client.hubs." h))
+      (if (= (sl-files-text (state-get (str-concat base ".search.id"))) id)
+        (begin
+          (set host (nth (string.split (nth (string.split (sl-files-text (state-get (str-concat base ".address"))) "://") 1) ":") 0))
+          (set hub_name (sl-files-or (state-get (str-concat base ".name")) host))
+          (for i (range 0 (sl-files-int (state-get (str-concat base ".search.rows"))))
+            (set r (str-concat base ".search.rows." (str i) "."))
+            (set tth (sl-files-text (state-get (str-concat r "tth"))))
+            (if (and (!= tth "") (= (state-get (str-concat r "kind")) "file"))
+              (begin
+                (set x (sl-files-of by tth nil))
+                (if (is-null x)
+                  (begin
+                    (set folder (string.replace (sl-files-text (state-get (str-concat r "path"))) "\\" "/"))
+                    (set name (sl-files-text (state-get (str-concat r "file"))))
+                    (set x (dict "tth" tth "name" name "path" (if (= folder "") name (str-concat folder "/" name))
+                                 "size" (sl-files-int (state-get (str-concat r "size_exact"))) "free" 0
+                                 "sources" (list) "plain" (list)))
+                    (set-attr by tth x)
+                    (append items x)) #f)
+                (if (is-null (sl-files-of x "plain" nil)) (set-attr x "plain" (list)) #f)
+                (set nick (sl-files-text (state-get (str-concat r "nick"))))
+                (append (get-attr x "plain") (dict "at" (str-concat nick "@" host) "words" (str-concat nick " (" hub_name ")")))
+                (if (> (sl-files-int (state-get (str-concat r "free_slots"))) 0) (set-attr x "free" (+ (get-attr x "free") 1)) #f))
+              #f))) #f))
+    items)
   (defun sl-files-search-tth (tth name)
     (sl-files-search-run "" (sl-files-text tth) (str-concat "other copies of " (sl-files-quote name))))
   (defun sl-files-alternates (tth)
@@ -473,10 +531,13 @@ functions: |
       (return #t))
     (set r (try (sl-files-call "sublevels.files.search" (list q type bytes most tth))
              (catch (e) (dict "ok" #f "error" (sl-files-text (get-attr e "message"))))))
-    (if (not (get-attr r "ok")) (return (sl-files-fail (get-attr r "error"))))
+    ; plain NMDC hubs are searched too, and alone when the hub's proxy can't search
+    (set plain (sl-files-nmdc-hubs))
+    (if (and (not (get-attr r "ok")) (= (length plain) 0)) (return (sl-files-fail (get-attr r "error"))))
     (state-set "files.error" "")
     (state-set "files.note" "")
-    (state-set "files.search_id" (str (get-attr r "id")))
+    (state-set "files.search_id" (if (get-attr r "ok") (str (get-attr r "id")) (str-concat "nmdc-" (str (int (time-now))))))
+    (sl-files-nmdc-search plain q tth type bytes most (state-get "files.search_id"))
     (state-set "files.search_key" key)
     ; FU2c: what changed since this cursor is all a poll brings; the rows so far, by file hash.
     ; A hub that pushes the results (part 2) says where: this account's own subtree.
@@ -514,6 +575,7 @@ functions: |
   ; no cursor, gets its whole set asked for instead, from then on (files.res_legacy).
   (defun sl-files-poll ()
     (if (= (sl-files-text (state-get "files.search_id")) "") (return #f))
+    (if (string.starts-with (state-get "files.search_id") "nmdc-") (return (sl-files-results (list))))
     (set id (int (state-get "files.search_id")))
     (set path (sl-files-text (state-get "files.res_path")))
     (if (and (!= path "") (= (sl-files-text (state-get (str-concat path ".id"))) (str id))
@@ -586,6 +648,7 @@ functions: |
   ; nicks hold no spaces) into files.res, rebuilt only when they changed since the last look, and
   ; then each row anew only when its users changed (files.res_cache, by hash, users and free slots).
   (defun sl-files-results (items)
+    (set items (sl-files-plus-nmdc items))
     (set sig (sha256-hex (json-encode items)))
     (if (!= sig (sl-files-text (state-get "files.res_sig")))
       (begin
@@ -596,9 +659,10 @@ functions: |
         (set rows (list))
         (for x items
           (set src (get-attr x "sources"))
-          (set n (length src))
+          (set plain (sl-files-of x "plain" (list)))
+          (set n (+ (length src) (length plain)))
           (set free (get-attr x "free"))
-          (set k (str-concat (get-attr x "tth") "|" free "|" (sha256-hex (json-encode src))))
+          (set k (str-concat (get-attr x "tth") "|" free "|" (sha256-hex (json-encode (list src plain)))))
           (set row (try (get-attr cache k) (catch (e) nil)))
           (if (is-null row)
             (begin
@@ -612,15 +676,20 @@ functions: |
                              "users" n "free" free
                              "users_text" (if (> free 0) (str-concat (str n) ", " (str free) " free") (str n))
                              "who" (string.join (collections.map src (lambda (s) (get-attr s "nick"))) " ")
+                             ; on plain hubs: nick@host each (for the users' count), and in words
+                             "who_plain" (string.join (collections.map plain (lambda (s) (get-attr s "at"))) " ")
+                             "elsewhere" (string.join (collections.map plain (lambda (s) (get-attr s "words"))) ", ")
                              "type" (if (< (length ext) 2) "other"
                                       (try (get-attr kinds (nth ext (- (length ext) 1))) (catch (e) "other"))))))
             #f)
           (set-attr fresh k row)
           (append whos (get-attr row "who"))
+          (if (!= (get-attr row "who_plain") "") (append whos (get-attr row "who_plain")) #f)
           (append rows row))
         (state-set "files.res_cache" (json-encode fresh))
         (state-set "files.found" (str (length rows)))
-        (state-set "files.found_users" (str (length (collections.unique (string.split (string.join whos " ") " ")))))
+        (state-set "files.found_users" (str (length (collections.filter (collections.unique (string.split (string.join whos " ") " "))
+                                                                         (lambda (w) (!= w ""))))))
         (sl-files-hold "files.res" rows "tth")
         (state-set "files.res_sig" sig)
         (sl-files-res-detail (state-get "files.res.shown"))) #f)
@@ -651,7 +720,8 @@ functions: |
             "type" (get-attr x "type")
             "who" (str-concat (string.replace (get-attr x "who") " " ", ")
                               (if (> (get-attr x "free") 0) (str-concat " (" (sl-files-count (get-attr x "free") "free slot") ")") ""))
-            "hash" (get-attr x "tth")))
+            "hash" (get-attr x "tth")
+            "elsewhere" (sl-files-or (get-attr x "elsewhere") "")))
     #t)
   (defun sl-files-magnet (x)
     (str-concat "magnet:?xt=urn:tree:tiger:" (get-attr x "tth") "&xl=" (str (get-attr x "size"))
@@ -1913,6 +1983,9 @@ units:
           - { text: "Folder", bind: files.res.detail.folder }
           - { text: "Size", bind: files.res.detail.size }
           - { text: "Who has it", bind: files.res.detail.who }
+          - text: "On plain NMDC hubs"
+            bind: files.res.detail.elsewhere
+            visible_when: (!= (state-get "files.res.detail.elsewhere") "")
           - { text: "File hash", bind: files.res.detail.hash }
           - type: group
             layout: { kind: horizontal }
