@@ -32,8 +32,8 @@ fail() { echo "client: FAIL $*"; fails=$((fails + 1)); }
 # optional, and a host without them warns)
 if "$ari" test --net --e2ee-store "$work/e2ee-test" --component-path "$client" "$here/core.ari" \
      "$here/admin_actions.ari" "$here/files_view.ari" "$here/messages_view.ari" "$here/hubs_view.ari" \
-     "$here/public_hubs_view.ari" "$here/nav_view.ari" >"$work/test.log" 2>&1; then
-  pass "ari test (core, admin actions, files, messages, hubs, public hubs and favorites, the view bar)"
+     "$here/public_hubs_view.ari" "$here/app_hello_counts.ari" "$here/nav_view.ari" >"$work/test.log" 2>&1; then
+  pass "ari test (core, admin actions, files, messages, hubs, public hubs and favorites, the hello's hub counts, the view bar)"
 else
   fail "ari test"; cat "$work/test.log"
 fi
@@ -340,6 +340,8 @@ dm_checks=(
   "no TX.WTF session: no Message|ada|--view Hub --pick carol --out 1|User: carol|![ Message ]"
   "no TX.WTF session: no TX.WTF conversations|ada|--out 1|Sign in to 127.0.0.1 for your direct messages there.|NMDC users' private messages are here either way.|No conversations yet|!grace|!TX.WTF"
   "Message: the 1:1 made and shown|ada|--view Hub --pick carol --message 1|5 conversations|carol (Carol Shaw)|No messages yet.|Message:"
+  "a plain NMDC hub's private messages, its hub as a badge|ivy|--plain 1|1 conversation, 1 unread|● zed · Plain Hub|08:03"
+  "a plain NMDC hub's conversation opened|ivy|--plain 1 --open p:ph:zed|zed · Plain Hub|On Plain Hub, a plain NMDC hub: kept in this client only while it runs.|[08:03] zed: are you there?|Message:"
   "a user who refuses DMs|ada|--with 7|Couldn't start the conversation: This user doesn't take direct messages (HTTP 403)"
 )
 for backend in ftxui tvision; do

@@ -109,7 +109,7 @@ conversations, from the session the app keeps with nicotina's `session.ari` at `
 | `dms.thread` | its messages, oldest first, as lines |
 | `dms.who.<user id>.{username, name}`, `dms.convs.<id>.{group, name, peer, encrypted, members}` | what TX.WTF said of each, asked once a run |
 | `dms.e2ee.{line, cmd, id, text}` | the encrypted conversations' fragment (`dm_e2ee.ari`): what this host does with them, and what it is asked |
-| `dms.cmd`, `dms.arg` | a widget's ask: `open` (a conversation id, or `n:<pid>` for an NMDC user's), `send`, `with` (a TX.WTF user id: the 1:1, made if need be), `nwith` (an NMDC user's nick), `refresh`, `back` |
+| `dms.cmd`, `dms.arg` | a widget's ask: `open` (a conversation id, `n:<pid>` for an NMDC user's, or `p:<hub>:<key>` for a plain hub's: the vanilla adapter's `hubs.<h>.pms`, in `dms.rows` as "<nick> · <hub>"), `send`, `with` (a TX.WTF user id: the 1:1, made if need be), `nwith` (an NMDC user's nick), `refresh`, `back` |
 | `dms.count` | the unread conversations of both kinds, which Views › Messages shows |
 | `dms.nrows` (rows: `id, mark, title, at`), `dms.nunread`, `dms.nrev` | NMDC users' conversations (DM2, `dm_nmdc.ari`): `id` is `n:<their bridged pid>`, `title` "<nick> · NMDC" |
 | `dms.nroom`, `dms.nroom_name`, `dms.nmdc_ready` | the room-join handle on the app's relay, the hub's room, and `"1"` once joined |

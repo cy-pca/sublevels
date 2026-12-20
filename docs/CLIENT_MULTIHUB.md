@@ -86,7 +86,7 @@ These are generic host features, each a transfix/libcvc issue.
 - **One hub view per hub,** in the views panel (LAYOUT §1), with unread marks. The header says what the hub is.
 - **Messages:** one list across hubs, with each conversation's source and hub.
   - A plain hub's private messages are kept in memory only.
-  - **As built so far:** a plain hub's private messages are in a pane under that hub's view (`hubs.ari`'s `sl_hub_pms`), and its users' Message opens them there. The fold into Messages' one list is its own change.
+  - **As built:** a plain hub's private messages are in Messages' one list, each titled with its hub as a badge ("zed · Verli Example"), signed in or not (`messages.ari`'s `p:<hub>:<key>` conversations). They're also in a pane under that hub's view (`hubs.ari`'s `sl_hub_pms`), where its users' Message opens them.
   - A local log, off by default, is later.
 - **Files:** per hub. On a plain hub, search only until X2-X7.
   - **As built so far:** Files' Search also sends its search to each plain hub online, and their files join its results by file hash, under "On plain NMDC hubs". A file only plain hubs have says it can't be downloaded yet.
@@ -199,7 +199,7 @@ sublevels-client [app] [ADDRESS ...] [options]
 - **A hub counts from its `$Hello`,** so the first `$MyINFO` sent there counts that hub too. Every hub counts, those on a relay included.
 - **The tag:** `<sublevels V:<version>,M:P,H:<normal>/<registered>/<op>,S:<slots>>`.
 - **When the counts change,** `$MyINFO` is sent again to every online NMDC hub, at most once every 10 seconds a hub (P2 §5).
-- **A sublevels hub's relay** learns the counts from the app's `sublevels.hello`, and writes them into the tag it gives the app's user. Today it writes a fixed `H:1/0/0`.
+- **A sublevels hub's relay** learns the counts from the app's `sublevels.hello`, and writes them into the tag it gives the app's user (the hub's half in #241). The app sends them in each hello, and sends the hello again when they change, at most once every 10 s (`me.ari`'s `sl-me-hello-counts`).
 
 ## 9. The browser: the gateway (off by default, later)
 

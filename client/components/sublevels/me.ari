@@ -7,8 +7,11 @@
 #   (sl-me-name)          ask the relay for this client's name and claim it at the hub: me.name;
 #                         with the settings the hub keeps for this client id (a nick it chose)
 #   (sl-me-rename NAME)   take NAME: me.name, or why not in me.name_error
-#   (sl-me-hello)         say this is the sublevels app, for its label in NMDC (D18), and that
-#                         it reads room DMs once Messages has joined the room (DM2)
+#   (sl-me-hello)         say this is the sublevels app, for its label in NMDC (D18), that it
+#                         reads room DMs once Messages has joined the room (DM2), and its hub
+#                         counts for its tag's H: (docs/CLIENT_MULTIHUB.md §8)
+#   (sl-me-hello-counts NOW)  the hello again when the hub counts changed, at most once every
+#                         10 s (the relay's own window for the tag, P2 §5): from the app's tick
 #   (sl-me-link SITE CRED)  link this guest connection to the account signed in at SITE, whose
 #                         session the host holds as credential CRED (server/src/sublevels/links.py)
 #   (sl-me-unlink)        sign-out: a guest again
@@ -68,12 +71,36 @@ functions: |
   ; tick.
   ; Once Messages has joined the room (dm_nmdc.ari's dms.nmdc_ready), it says it reads room DMs
   ; ("dm"), so NMDC users' private messages reach it (DM2) rather than the bot's "can't receive".
+  ; The hub counts go with it, normal/registered/op, as hubs.ari's sl-hubs-tick writes them
+  ; (sublevels.client.status): the hub puts them in the tag it gives this connection (#241).
   (defun sl-me-hello ()
     (if (= (sl-me-text (state-get "me.name")) "") (return #f))
     (set reads (if (= (sl-me-text (state-get "dms.nmdc_ready")) "1") "dm" ""))
-    (try (if (sl-me-key) (room-call "sublevels.hello" "sublevels" "" reads (sl-me-key))
-           (room-call "sublevels.hello" "sublevels" "" reads))
-         (catch (e) #f)))
+    (set hubs (sl-me-counts))
+    (state-set "me.hello_hubs" hubs)
+    (state-set "me.hello_at" (str (time-now)))
+    (try (sl-me-hello-call reads hubs) (catch (e) #f)))
+  ; sublevels.hello (rpc.py): the label, the version, what it reads, the hub counts, and a linked
+  ; connection's key last
+  (defun sl-me-hello-call (reads hubs)
+    (if (sl-me-key) (room-call "sublevels.hello" "sublevels" "" reads hubs (sl-me-key))
+      (room-call "sublevels.hello" "sublevels" "" reads hubs)))
+  ; The tag's H: as the hub takes it ("2/1/0"), "" before hubs.ari has counted
+  (defun sl-me-counts ()
+    (set n (sl-me-text (state-get "sublevels.client.status.hubs_normal")))
+    (if (= n "") (return ""))
+    (str-concat n "/" (sl-me-text (state-get "sublevels.client.status.hubs_registered")) "/"
+                (sl-me-text (state-get "sublevels.client.status.hubs_op"))))
+  (defun sl-me-hello-counts (now)
+    (if (or (!= (sl-me-text (state-get "relay.status")) "joined") (= (sl-me-text (state-get "me.name")) ""))
+      (return #f))
+    (set hubs (sl-me-counts))
+    (if (or (= hubs "") (= hubs (sl-me-text (state-get "me.hello_hubs")))) (return #f))
+    (set at (sl-me-text (state-get "me.hello_at")))
+    (if (and (!= at "") (< (- now (float at)) 10)) (return #f))
+    (sl-me-hello)
+    (state-set "me.hello_at" (str now))
+    #t)
   (defun sl-me-link (site cred)
     (set r (try (room-call "sublevels.link_begin") (catch (e) #f)))
     (if (not (and r (get-attr r "ok")))
