@@ -1,0 +1,176 @@
+# discovery.ari: is this a sublevels hub, and where are its relay and its TX.WTF? (spec/nmdc/P13
+# §10, docs/CLIENT_MULTIHUB.md §3). A hub whose $Lock says Pk=sublevels serves
+# https://<its host>/.well-known/sublevels (the hub's api.py, Service.discovery). This reads it
+# under P13 §10's rules, and anything else is no answer: the hub is then a plain NMDC hub.
+#
+# The rules, and how each is kept:
+#   - https only: the URL is built here, always https://;
+#   - the certificate verified against the system's roots: the host's https does so;
+#   - a public address, or a private one only when named: the host's policy allows only the
+#     origins it names (an allow line names one origin), so the URL must pass net-allowed?, and a
+#     literal private or loopback address is refused unless the policy names it;
+#   - no redirects: the host follows them (each hop checked by its policy), so an answer from
+#     any URL but the one asked is refused;
+#   - at most 16 KiB: a longer body is refused (the host has no cap of its own to read it short);
+#   - within 5 s: await's timeout.
+#
+# Functions:
+#   (sl-disc-url ADDRESS)       the discovery URL for a hub's address (dchub://, nmdc://,
+#                               nmdcs:// or https://), or "" for one it can't be built for
+#   (sl-disc-literal-private? HOST)  #t for a loopback, private, link-local or shared-address
+#                               literal (IPv4 or bracketed IPv6)
+#   (sl-disc-check URL)         {ok error}: whether URL may be fetched at all
+#   (sl-disc-parse REPLY URL)   {ok error doc}: an http-get reply for URL, checked and parsed:
+#                               doc is {version name nmdc nmdcs keyprint relay relay_urls room
+#                               txwtf}: relay_urls the listed relay URLs, TLS first, and relay
+#                               the first of them ("" for none)
+#   (sl-disc-fetch ADDRESS)     the same, fetched (an action: it waits, at most 5 s)
+#   (sl-disc-store H RESULT)    a result into sublevels.client.hubs.<H>.sublevels (or its error
+#                               into .discovery_error)
+
+meta: { name: sublevels discovery, min_libcvc: 4.0.12 }
+
+requires: [json-parse, {name: http-get-async, optional: true}, {name: "net-allowed?", optional: true}]
+
+import: [core.ari]
+
+functions: |
+  (defun sl-disc-fail (why) (dict "ok" #f "error" why))
+  ; The host part of an address's authority: host, or [v6] kept in its brackets.
+  (defun sl-disc-host (authority)
+    (if (string.starts-with authority "[")
+      (str-concat (nth (string.split authority "]") 0) "]")
+      (nth (string.split authority ":") 0)))
+  (defun sl-disc-url (address)
+    (set a (string.trim (sl-text address)))
+    (set low (string.lower a))
+    (set rest "")
+    (for s (list "https://" "dchub://" "nmdcs://" "nmdc://")
+      (if (and (= rest "") (string.starts-with low s)) (set rest (string.substring a (string.length s))) #f))
+    (if (= rest "") (return ""))
+    (set authority (nth (string.split (nth (string.split rest "?") 0) "/") 0))
+    (set host (string.lower (sl-disc-host authority)))
+    (if (or (= host "") (= host "[]") (string.contains host "@") (string.contains host " ")) (return ""))
+    ; https:// keeps its own port; an NMDC address's port is the hub's, not its site's
+    (if (string.starts-with low "https://")
+      (str-concat "https://" (string.lower authority) "/.well-known/sublevels")
+      (str-concat "https://" host "/.well-known/sublevels")))
+  ; Literal addresses that are never public: IPv4 0/8, 10/8, 100.64/10, 127/8, 169.254/16,
+  ; 172.16/12, 192.168/16; IPv6 ::, ::1, fc00::/7 and fe80::/10 (a hostname is the policy's)
+  (defun sl-disc-literal-private? (host)
+    (set h (string.lower (sl-text host)))
+    (if (string.starts-with h "[")
+      (begin
+        (set v6 (string.replace (string.replace h "[" "") "]" ""))
+        (return (or (= v6 "::") (= v6 "::1") (string.starts-with v6 "fc") (string.starts-with v6 "fd")
+                    (string.starts-with v6 "fe8") (string.starts-with v6 "fe9")
+                    (string.starts-with v6 "fea") (string.starts-with v6 "feb")))))
+    (set parts (string.split h "."))
+    (if (!= (length parts) 4) (return #f))
+    (for p parts
+      (if (or (= p "") (> (string.length p) 3)) (return #f) #f)
+      (for c (string.split p "") (if (not (string.contains "0123456789" c)) (return #f) #f)))
+    (set a (int (nth parts 0)))
+    (set b (int (nth parts 1)))
+    (or (= a 0) (= a 10) (= a 127) (and (= a 100) (>= b 64) (<= b 127)) (and (= a 169) (= b 254))
+        (and (= a 172) (>= b 16) (<= b 31)) (and (= a 192) (= b 168))))
+  (defun sl-disc-check (url)
+    (if (= (sl-text url) "") (return (sl-disc-fail "this address names no site to ask")))
+    (if (not (has? "http-get-async")) (return (sl-disc-fail "this host makes no https requests")))
+    (set allowed (if (has? "net-allowed?") (net-allowed? url) #f))
+    (if (not allowed)
+      (return (sl-disc-fail (str-concat "this client may not reach " (nth (string.split url "/.well-known") 0)
+                                        " (start it with that site to use its sublevels features)"))))
+    ; a literal private address passes only because the policy names it
+    (dict "ok" #t "error" ""))
+  (defun sl-disc-version? (v)
+    (and (is-string v) (> (string.length v) 0) (<= (string.length v) 32)
+         (not (string.contains v " ")) (not (string.contains v "|")) (not (string.contains v "$"))))
+  (defun sl-disc-keyprint? (k)
+    (if (not (is-string k)) (return #f))
+    (if (not (string.starts-with k "SHA256/")) (return #f))
+    (set b32 (string.substring k 7))
+    (if (!= (string.length b32) 52) (return #f))
+    (set ok #t)
+    (for c (string.split b32 "") (if (not (string.contains "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567" c)) (set ok #f) #f))
+    ok)
+  (defun sl-disc-room? (r)
+    (if (not (and (is-string r) (> (string.length r) 0) (<= (string.length r) 64))) (return #f))
+    (set ok #t)
+    (for c (string.split r "")
+      (if (not (string.contains "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" c)) (set ok #f) #f))
+    ok)
+  ; A URL of one of SCHEMES with a host, no spaces, at most 300 characters.
+  (defun sl-disc-url-of? (u schemes)
+    (if (not (and (is-string u) (<= (string.length u) 300) (not (string.contains u " ")))) (return #f))
+    (set ok #f)
+    (for s schemes
+      (if (and (string.starts-with (string.lower u) s) (> (string.length u) (string.length s))) (set ok #t) #f))
+    ok)
+  ; The URLs in the order to try them: TLS first (grpcs://, then wss://), then plain grpc:// and
+  ; ws://. A browser build has no gRPC (relay-open refuses it), so a joiner there takes the first
+  ; ws(s):// one; nothing here can tell which build it is.
+  (defun sl-disc-order-relays (urls)
+    (set out (list))
+    (for s (list "grpcs://" "wss://" "grpc://" "ws://")
+      (for u urls (if (string.starts-with (string.lower u) s) (append out u) #f)))
+    out)
+  (defun sl-disc-parse (reply url)
+    (if (not (get-attr reply "ok")) (return (sl-disc-fail (str-concat "no answer: " (sl-text (get-attr reply "error"))))))
+    (if (!= (int (get-attr reply "status")) 200)
+      (return (sl-disc-fail (str-concat "the site answered " (str (get-attr reply "status"))))))
+    (if (!= (sl-text (get-attr reply "url")) url)
+      (return (sl-disc-fail "the site redirected the request, which isn't followed")))
+    (set body (get-attr reply "body"))
+    (set size (if (is-string body) (string.byte-length body) (bytes.length body)))
+    (if (> size 16384) (return (sl-disc-fail "the answer is longer than 16 KiB")))
+    (set doc (try (json-parse body) (catch (e) nil)))
+    (if (not (sl-disc-version? (try (get-attr doc "sublevels") (catch (e) nil))))
+      (return (sl-disc-fail "the answer isn't a sublevels discovery document")))
+    (set hub (try (get-attr doc "hub") (catch (e) nil)))
+    (set relay (try (get-attr doc "relay") (catch (e) nil)))
+    (set txwtf (try (get-attr doc "txwtf") (catch (e) nil)))
+    (set out (dict "version" (get-attr doc "sublevels") "name" "" "nmdc" "" "nmdcs" "" "keyprint" ""
+                   "relay" "" "relay_urls" (list) "room" "" "txwtf" ""))
+    (if (not (is-null hub))
+      (begin
+        (set name (try (get-attr hub "name") (catch (e) nil)))
+        (if (and (is-string name) (<= (string.length name) 256)) (set-attr out "name" name) #f)
+        (set n (try (get-attr hub "nmdc") (catch (e) nil)))
+        (if (sl-disc-url-of? n (list "dchub://" "nmdc://")) (set-attr out "nmdc" n) #f)
+        (set s (try (get-attr hub "nmdcs") (catch (e) nil)))
+        (if (sl-disc-url-of? s (list "nmdcs://")) (set-attr out "nmdcs" s) #f)
+        (set k (try (get-attr hub "keyprint") (catch (e) nil)))
+        (if (sl-disc-keyprint? k) (set-attr out "keyprint" k) #f))
+      #f)
+    (if (not (is-null relay))
+      (begin
+        (set urls (list))
+        (for u (try (slice (get-attr relay "urls") 0 4) (catch (e) (list)))
+          (if (sl-disc-url-of? u (list "grpcs://" "wss://" "grpc://" "ws://")) (append urls u) #f))
+        (set room (try (get-attr relay "room") (catch (e) nil)))
+        (if (and (> (length urls) 0) (sl-disc-room? room))
+          (begin (set ordered (sl-disc-order-relays urls))
+                 (set-attr out "relay_urls" ordered)
+                 (set-attr out "relay" (nth ordered 0))
+                 (set-attr out "room" room)) #f))
+      #f)
+    (if (and (sl-disc-url-of? txwtf (list "https://")) (not (string.contains (string.substring txwtf 8) "/")))
+      (set-attr out "txwtf" txwtf) #f)
+    (dict "ok" #t "error" "" "doc" out))
+  (defun sl-disc-fetch (address)
+    (set url (sl-disc-url address))
+    (set c (sl-disc-check url))
+    (if (not (get-attr c "ok")) (return c))
+    (set reply (try (await (http-get-async url (dict "headers" (dict "Accept" "application/json"))) 5)
+                 (catch (e) (dict "ok" #f "status" 0 "error" (if (string.contains (str e) "TimeoutError")
+                                                               "the site didn't answer within 5 s"
+                                                               (sl-text (get-attr e "message")))))))
+    (sl-disc-parse reply url))
+  (defun sl-disc-store (h result)
+    (set base (str-concat "sublevels.client.hubs." h))
+    (if (get-attr result "ok")
+      (begin (state-set-tree (str-concat base ".sublevels") (get-attr result "doc"))
+             (state-set (str-concat base ".discovery_error") ""))
+      (state-set (str-concat base ".discovery_error") (sl-text (get-attr result "error"))))
+    (get-attr result "ok"))

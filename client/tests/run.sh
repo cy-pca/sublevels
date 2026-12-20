@@ -38,6 +38,15 @@ else
   fail "ari test"; cat "$work/test.log"
 fi
 
+# The discovery client (P13 §10), with no network: https://hub.example.net is the one origin the
+# policy names
+if "$ari" test --net-allow https://hub.example.net --component-path "$client" "$here/discovery.ari" \
+     >"$work/discovery.log" 2>&1; then
+  pass "ari test (discovery)"
+else
+  fail "ari test (discovery)"; cat "$work/discovery.log"
+fi
+
 # 2. every tab, in both terminal backends: TAB|what it must show|...
 checks=(
   "Hub|Name: Example Hub|Transport: auto|New topic: [the example topic]|Hub accounts' passwords need TLS: false|Warning for a password over plain NMDC: {nick}, you logged in with your password over an unencrypted connection|Accounts on hub.example.org always log in over TLS.|These two settings are for the hub's own accounts.|[ Take hub passwords over TLS only ]|[ Save warning ]"
