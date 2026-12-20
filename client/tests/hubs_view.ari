@@ -14,16 +14,23 @@ args:
   view: { type: string, default: hubs, help: "hubs, or hub (with --hub)" }
   hub: { type: string, default: "", help: "the hub shown with --view hub, by its key" }
   relay: { type: string, default: "", help: "1: the relay's hub too, joined, as a guest" }
+  prompts: { type: string, default: "", help: "1: two hubs more, one asking for a password and one redirecting (fixtures/hub_prompts.json)" }
 data:
   hubs: { uri: fixtures/multihub.json, as: text }
   main: { uri: fixtures/hub_main.json, as: text }
+  prompts: { uri: fixtures/hub_prompts.json, as: text }
 init: |
   (sl-hubs-init)
 on_tick: |
-  (if (and (is-null (state-get "test.loaded")) (= (data-status "hubs") "ready") (= (data-status "main") "ready"))
+  (if (and (is-null (state-get "test.loaded")) (= (data-status "hubs") "ready") (= (data-status "main") "ready")
+           (= (data-status "prompts") "ready"))
     (begin
       (state-set "test.loaded" "1")
       (state-set-tree "sublevels.client.hubs" (get-attr (json-parse (state-get "data.hubs.text")) "hubs"))
+      (if (= (state-get "args.prompts") "1")
+        (begin (set more (get-attr (json-parse (state-get "data.prompts.text")) "hubs"))
+               (for k (collections.dict-keys more)
+                 (state-set-tree (str-concat "sublevels.client.hubs." k) (get-attr more k)))) #f)
       (if (= (state-get "args.relay") "1")
         (begin (state-set-tree "sublevels.hubs.main" (json-parse (state-get "data.main.text")))
                (state-set "relay.status" "joined")) #f)
@@ -109,3 +116,25 @@ tests:
     (sl-hub-say "dchub___up_example_411" "again")
     (assert (= (state-get "view.dchub___up_example_411.say_error") "Not connected to this hub."))
     (assert (= (int (state-get "sublevels.client.cmds")) 2))
+  password_prompt: |
+    (sl-hubs-init)
+    (sl-rows "sublevels.client.cmds" (list))
+    (state-set-tree "sublevels.client.hubs" (dict "h" (dict "state" "login" "address" "dchub://h.example:411"
+                                                            "asks_password" "1")))
+    ; nothing typed: a line, no command
+    (sl-hubs-password "h")
+    (assert (= (state-get "view.h.password_error") "Type the password first."))
+    (assert (= (int (sl-num "sublevels.client.cmds" 0)) 0))
+    ; typed: the adapter's password command, and the field emptied at once
+    (state-set "view.h.password" "fixture-pass")
+    (sl-hubs-password "h")
+    (assert (= (state-get "sublevels.client.cmds.0.verb") "password"))
+    (assert (= (state-get "sublevels.client.cmds.0.arg") "fixture-pass"))
+    (assert (= (state-get "view.h.password") ""))
+    (assert (= (state-get "view.h.password_error") ""))
+    ; typed for an ask that ended: emptied by the tick
+    (state-set "view.h.password" "fixture-late")
+    (state-set "sublevels.client.hubs.h.asks_password" "")
+    (state-set "view.hubs.next" "0")
+    (sl-hubs-tick)
+    (assert (= (state-get "view.h.password") ""))

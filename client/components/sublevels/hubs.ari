@@ -12,7 +12,9 @@
 #                   your class there and the TX.WTF site, with Open, Disconnect and Reconnect
 #   sl_hubs_status  "Hubs: 3 (2 normal, 1 registered, 0 op)": the hub counts the client's tag sends
 #                   as H: (P13 §4)
-#   sl_hub_kind     what hub HUB is, and which TX.WTF features are off there (args hub)
+#   sl_hub_kind     what hub HUB is, and which TX.WTF features are off there; and what the hub
+#                   waits on the user for: the password it asks for (masked, never kept), or a
+#                   redirect to follow or not (args hub)
 # Functions:
 #   (sl-hubs-init)                 the state the units bind, before a tick
 #   (sl-hubs-tick)                 the table, the counts and each hub's kind line, once a second
@@ -23,6 +25,8 @@
 #   (sl-hubs-counts)               {normal registered op}: the online hubs by your class on each
 #   (sl-hubs-say H TEXT) (sl-hubs-message H NICK) (sl-hubs-op H VERB)  the hub view's actions on a
 #                                  plain hub (hub.ari hands them here)
+#   (sl-hubs-password H)           the password typed for hub H's ask, to the adapter, and the field
+#                                  cleared at once
 
 meta: { name: sublevels hubs, min_libcvc: 4.0.12 }
 
@@ -145,7 +149,11 @@ functions: |
                          "state" (sl-hubs-get h "state") "users" (sl-hubs-get h "users.count")
                          "class" (if (= (sl-hubs-get h "state") "online") (sl-hubs-get h "my_class") "")
                          "site" (sl-hubs-get h "sublevels.txwtf")))
-      (state-set (str-concat "view." h ".kind") (sl-hubs-kind h)))
+      (state-set (str-concat "view." h ".kind") (sl-hubs-kind h))
+      ; a password typed for an ask that has ended isn't kept
+      (if (and (!= (sl-hubs-get h "asks_password") "1")
+               (!= (sl-text (state-get (str-concat "view." h ".password"))) ""))
+        (state-set (str-concat "view." h ".password") "") #f))
     (sl-rows "view.hubs.rows" rows)
     (set c (sl-hubs-counts))
     (set total (+ (get-attr c "normal") (get-attr c "registered") (get-attr c "op")))
@@ -170,6 +178,16 @@ functions: |
     (sl-hubs-cmd "pm_open" h nick "")
     (state-set "ui.view" "Messages")
     #t)
+  ; The password hub H asks for (P13 §2 step 6), typed into view.<h>.password: sent as the
+  ; adapter's password command, and the field emptied at once (it is also emptied once the hub
+  ; stops asking: sl-hubs-tick)
+  (defun sl-hubs-password (h)
+    (set p (str-concat "view." h ".password"))
+    (set pw (sl-text (state-get p)))
+    (state-set p "")
+    (if (= pw "") (return (state-set (str-concat "view." h ".password_error") "Type the password first.")))
+    (state-set (str-concat "view." h ".password_error") "")
+    (sl-hubs-cmd "password" h pw ""))
   (defun sl-hubs-op (h verb)
     (if (= verb "info") (return #f))  ; a pick's own lookup: the row already holds what NMDC gives
     (state-set (str-concat "view." h ".op_result")
@@ -225,3 +243,31 @@ units:
       - text: ""
         bind: "view.{hub}.kind"
         visible_when: (!= (state-get "view.{hub}.kind") "")
+      # the hub waits for a password (P13 §2 step 6): asked here, with whether it crosses in clear
+      - type: group
+        id: "{id}_password"
+        visible_when: (= (state-get "sublevels.client.hubs.{hub}.asks_password") "1")
+        children:
+          - { text: "", bind: "sublevels.client.hubs.{hub}.password_note" }
+          - type: group
+            layout: { kind: horizontal }
+            children:
+              - { input_text: "Password", bind: "view.{hub}.password", password: true }
+              - button: Send
+                on: (sl-hubs-password "{hub}")
+          - text: ""
+            bind: "view.{hub}.password_error"
+            visible_when: (not (or (is-null (state-get "view.{hub}.password_error")) (= (state-get "view.{hub}.password_error") "")))
+      # a redirect not followed by itself (P13 §8): where to, and whether to go
+      - type: group
+        id: "{id}_redirect"
+        visible_when: (= (state-get "sublevels.client.hubs.{hub}.state") "redirect")
+        children:
+          - { text: "", bind: "sublevels.client.hubs.{hub}.last_status" }
+          - type: group
+            layout: { kind: horizontal }
+            children:
+              - button: Follow
+                on: (sl-hubs-cmd "follow_redirect" "{hub}" "" "")
+              - button: "Don't follow"
+                on: (sl-hubs-cmd "disconnect" "{hub}" "" "")

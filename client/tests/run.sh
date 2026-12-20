@@ -134,11 +134,14 @@ for backend in ftxui tvision; do
 done
 
 # Many hubs at once (docs/CLIENT_MULTIHUB.md §4): the Hubs view with the relay's hub beside the
-# plain ones, and two plain hubs' views with their kind lines. VIEW|ARGS|what it must show|...
+# plain ones, two plain hubs' views with their kind lines, and a hub asking for a password and one
+# redirecting (P13 §2, §8). VIEW|ARGS|what it must show|...
 hubs_checks=(
   "hubs|--view hubs --relay 1|Hubs: 4 (2 normal, 1 registered, 1 op)|Quick connect|[ Connect ]|Example Hub|(this hub's relay)|Gone Example|[ Reconnect ]|disconnected|NMDC: Verlihub 1.7.0.0|registered|nmdcs://ptoka.example.org:411|op|sublevels, over NMDC|https://thistle2.example"
   "verli|--view hub --hub dchub___verli_example_net_411|Verli Example is an NMDC hub (Verlihub 1.7.0.0) with no TX.WTF site: Messages from accounts, calls and TX.WTF storage are off there.|Hub: Verli Example|Topic: a Verlihub|alice: hello everyone|@mod"
   "thistle2|--view hub --hub dchub___thistle2_example_411|Thistle Two is a sublevels hub, on NMDC here: room DMs, Files through the hub and Hub admin need its relay, which comes later.|Hub: Thistle Two"
+  "locked|--view hub --hub dchub___locked_example_net_411 --prompts 1|The hub asks for the password of joe. This hub takes the password without TLS.|Password|[ Send ]"
+  "moving|--view hub --hub dchub___moving_example_net_411 --prompts 1|The hub asks you to move to dchub://new.example.org:411. It said: This hub has moved.|[ Follow ]|[ Don't follow ]"
 )
 for backend in ftxui tvision; do
   for c in "${hubs_checks[@]}"; do
