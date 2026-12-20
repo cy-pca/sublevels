@@ -637,7 +637,42 @@ Migrations run at start.
 
 ### What changes on upgrade
 
-- **Next release: two vhost lines for clients elsewhere** (§8). `/hublists` and
+- **0.3.17: back up first.** No migrations: the hub's database stays at 0009, and TX.WTF stays at 0.7.4, whose
+  database stays at `dm3c4a`. The hub's prefix stays on libcvc 4.0.17.
+- **0.3.17: calls** (D21 C4: #236, #243, #244, #245; cy-pca/nicotina#94, #95). Upgrading turns them on (§7d).
+  - **The relay is the embedded TX.WTF's call relay.** bin/sublevels gives arisrvx `--call-keys
+    <data-dir>/call-keys.json --call-issuer --call-audience wss://HOST/relay-ws`, from `TXWTF_LOCAL_DOMAIN`.
+    The call links use §8's existing `/relay-ws` route, so no new Apache route is needed.
+    - The hub writes TX.WTF's call keys for the relay and sets TX.WTF's `calls.relay_url`.
+    - The journal says `calls: on, at wss://HOST/relay-ws`, and `/healthz` gives `"calls": "on"`.
+    - `--no-calls` keeps them off. `--no-guests` also turns TX.WTF's `calls.allow_anonymous` off.
+  - **In the app:** Call and Video call sit beside Message, in the Users menu and the picked user's pane.
+    - They're offered for a TX.WTF login's NMDC row and a relay row with an account, never an NMDC guest's.
+    - The app mounts nicotina's calls component: the incoming-call dialog, and the call window, end-to-end
+      encrypted with a safety code to compare.
+    - A guest of the app signed in as a TX.WTF guest can call and be called.
+  - **On NMDC,** which has no media, nobody takes a call:
+    - a TX.WTF login is told of a call by a bot PM with a link to answer it at `https://HOST/app/messages/<id>`,
+      then "The call from <name> ended." if nothing answered;
+    - an NMDC guest's call is declined at once, and the bot says calls need the app.
+  - **Country rules:** TX.WTF's users may refuse calls by the caller's country (their `/calls/policy`).
+    - The embedded TX.WTF now places callers by the hub's own `--geoip-db` (`GEOIP_DATABASE_PATH`, unless that's
+      set).
+    - Without a database, every caller is unknown (`ZZ`) to those rules.
+  - Who may call whom is TX.WTF's: `/admin/calls/settings` for the site, and each user's rules in the app's Calls
+    tab.
+  - Not yet: pausing the room's conference during a call waits for the app to mount one (C5, CALLS.md §7).
+- **0.3.17: the app and the page on libcvc 4.0.21** (#243), for the call components.
+  - sublevels-client needs ari and arigl 4.0.21 or later.
+  - Build the page with arigl-web 4.0.21+cvc.1 and `--shell-doc` from a libcvc 4.0.21 prefix of its own (§8), apart
+    from the hub's, which stays on 4.0.17.
+  - Use nicotina at 0deb408 (`NICOTINA_REF`), which has the calls component.
+- **0.3.17: the app's Hubs tab** (#240, #241, #242, CLIENT_MULTIHUB.md).
+  - It lists the relay's hub with the hub counts.
+  - Connecting to plain NMDC hubs waits for the client's NMDC adapter (CLIENT_MULTIHUB S3), so Quick connect does
+    nothing yet.
+  - The hub takes an app's hub counts in `sublevels.hello` for its tag's `H:` (#241). Today's app doesn't send them.
+- **0.3.17: two vhost lines for clients elsewhere** (#238, §8). `/hublists` and
   `/.well-known/sublevels` go to the hub's HTTP API: the public lists by name, and where the hub's
   relay and TX.WTF are. Add them, after a backup of the vhost, then `configtest` and a graceful
   reload; the hub needs no restart for them. Set `SUBLEVELS_RELAY_PUBLIC` (§7) so the discovery
