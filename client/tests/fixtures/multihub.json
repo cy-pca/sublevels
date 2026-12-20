@@ -1,0 +1,575 @@
+{
+ "hubs": {
+  "dchub___gone_example_com_411": {
+   "address": "dchub://gone.example.com:411",
+   "chat": {
+    "lines": ""
+   },
+   "last_status": "the hub didn't answer",
+   "my_class": "",
+   "name": "Gone Example",
+   "software": "",
+   "state": "disconnected",
+   "users": {
+    "count": "0",
+    "names": "",
+    "rows": []
+   },
+   "via": "nmdc"
+  },
+  "dchub___thistle2_example_411": {
+   "address": "dchub://thistle2.example:411",
+   "chat": {
+    "lines": "[08:00] alice: hello everyone"
+   },
+   "documents": {
+    "motd": {
+     "text": ""
+    },
+    "rules": {
+     "text": ""
+    }
+   },
+   "encoding": "cp1252",
+   "my_class": "normal",
+   "name": "Thistle Two",
+   "share_total": "5.0 GiB",
+   "software": "sublevels 0.3.17",
+   "state": "online",
+   "sublevels": {
+    "relay": "wss://thistle2.example/relay-ws",
+    "room": "thistle2",
+    "txwtf": "https://thistle2.example",
+    "version": "0.3.17"
+   },
+   "topic": "another sublevels hub",
+   "users": {
+    "count": 5,
+    "list": {
+     "u1": {
+      "client": "EiskaltDC++",
+      "country": "GB",
+      "description": "",
+      "mode": "A",
+      "nick": "alice",
+      "op": false,
+      "protocol": "nmdc",
+      "share": 5368709120
+     },
+     "u2": {
+      "client": "AirDC++",
+      "country": "DE",
+      "description": "",
+      "mode": "P",
+      "nick": "bob",
+      "op": false,
+      "protocol": "nmdc",
+      "share": 0
+     },
+     "u3": {
+      "client": "AirDC++",
+      "country": "",
+      "description": "",
+      "mode": "P",
+      "nick": "zed",
+      "op": false,
+      "protocol": "nmdc",
+      "share": 0
+     },
+     "u4": {
+      "client": "test",
+      "country": "",
+      "description": "",
+      "mode": "A",
+      "nick": "mod",
+      "op": true,
+      "protocol": "nmdc",
+      "share": 1048576
+     }
+    },
+    "names": "@mod\nalice\nbob\nzed\ncarol",
+    "rows": [
+     {
+      "client": "sublevels",
+      "connection": "Hub",
+      "country": "",
+      "description": "the hub",
+      "email": "",
+      "hubs": "0/0/1",
+      "mode": "A",
+      "nick": "sublevels",
+      "op": "bot",
+      "share": "0 B",
+      "share_exact": "0",
+      "slots": "0",
+      "software": "sublevels 0.3.16",
+      "tag": "<sublevels V:0.3.16,M:A,H:0/0/1,S:0>",
+      "tls": "",
+      "version": "0.3.16"
+     },
+     {
+      "client": "test",
+      "connection": "LAN(T3)",
+      "country": "",
+      "description": "",
+      "email": "",
+      "hubs": "1/0/0",
+      "mode": "A",
+      "nick": "mod",
+      "op": "op",
+      "share": "1.0 MiB",
+      "share_exact": "1048576",
+      "slots": "3",
+      "software": "test 1.0",
+      "tag": "<test V:1.0,M:A,H:1/0/0,S:3>",
+      "tls": "",
+      "version": "1.0",
+      "via": "nmdc"
+     },
+     {
+      "client": "EiskaltDC++",
+      "connection": "LAN(T3)",
+      "country": "GB",
+      "description": "",
+      "email": "alice@example.org",
+      "hubs": "1/0/2",
+      "mode": "A",
+      "nick": "alice",
+      "op": "",
+      "share": "5.0 GiB",
+      "share_exact": "5368709120",
+      "slots": "5",
+      "software": "EiskaltDC++ 2.6.4",
+      "tag": "<EiskaltDC++ V:2.6.4,M:A,H:1/0/2,S:5>",
+      "tls": "",
+      "version": "2.6.4",
+      "via": "nmdc"
+     },
+     {
+      "client": "AirDC++",
+      "connection": "LAN(T3)",
+      "country": "DE",
+      "description": "",
+      "email": "bob@example.org",
+      "hubs": "0/1/0",
+      "mode": "P",
+      "nick": "bob",
+      "op": "",
+      "share": "0 B",
+      "share_exact": "0",
+      "slots": "3",
+      "software": "AirDC++ 4.21",
+      "tag": "<AirDC++ V:4.21,M:P,H:0/1/0,S:3,O:2>",
+      "tls": "",
+      "version": "4.21",
+      "via": "nmdc"
+     },
+     {
+      "client": "AirDC++",
+      "connection": "LAN(T3)",
+      "country": "",
+      "description": "",
+      "email": "zed@example.org",
+      "hubs": "0/1/0",
+      "mode": "P",
+      "nick": "zed",
+      "op": "",
+      "share": "0 B",
+      "share_exact": "0",
+      "slots": "3",
+      "software": "AirDC++ 4.21",
+      "tag": "<AirDC++ V:4.21,M:P,H:0/1/0,S:3,O:2>",
+      "tls": "",
+      "version": "4.21",
+      "via": "nmdc"
+     },
+     {
+      "client": "sublevels",
+      "connection": "Ariadne",
+      "country": "",
+      "description": "[sublevels]",
+      "email": "",
+      "hubs": "1/0/0",
+      "mode": "P",
+      "nick": "carol",
+      "op": "",
+      "share": "0 B",
+      "share_exact": "0",
+      "slots": "0",
+      "software": "sublevels 0.3.13",
+      "tag": "<sublevels V:0.3.13,M:A,H:1/0/0,S:0>",
+      "tls": "",
+      "version": "0.3.13"
+     }
+    ]
+   },
+   "via": "nmdc"
+  },
+  "dchub___verli_example_net_411": {
+   "address": "dchub://verli.example.net:411",
+   "chat": {
+    "lines": "[08:00] alice: hello everyone"
+   },
+   "documents": {
+    "motd": {
+     "text": ""
+    },
+    "rules": {
+     "text": ""
+    }
+   },
+   "encoding": "cp1252",
+   "my_class": "registered",
+   "name": "Verli Example",
+   "share_total": "5.0 GiB",
+   "software": "Verlihub 1.7.0.0",
+   "state": "online",
+   "topic": "a Verlihub",
+   "users": {
+    "count": 5,
+    "list": {
+     "u1": {
+      "client": "EiskaltDC++",
+      "country": "GB",
+      "description": "",
+      "mode": "A",
+      "nick": "alice",
+      "op": false,
+      "protocol": "nmdc",
+      "share": 5368709120
+     },
+     "u2": {
+      "client": "AirDC++",
+      "country": "DE",
+      "description": "",
+      "mode": "P",
+      "nick": "bob",
+      "op": false,
+      "protocol": "nmdc",
+      "share": 0
+     },
+     "u3": {
+      "client": "AirDC++",
+      "country": "",
+      "description": "",
+      "mode": "P",
+      "nick": "zed",
+      "op": false,
+      "protocol": "nmdc",
+      "share": 0
+     },
+     "u4": {
+      "client": "test",
+      "country": "",
+      "description": "",
+      "mode": "A",
+      "nick": "mod",
+      "op": true,
+      "protocol": "nmdc",
+      "share": 1048576
+     }
+    },
+    "names": "@mod\nalice\nbob\nzed\ncarol",
+    "rows": [
+     {
+      "client": "sublevels",
+      "connection": "Hub",
+      "country": "",
+      "description": "the hub",
+      "email": "",
+      "hubs": "0/0/1",
+      "mode": "A",
+      "nick": "sublevels",
+      "op": "bot",
+      "share": "0 B",
+      "share_exact": "0",
+      "slots": "0",
+      "software": "sublevels 0.3.16",
+      "tag": "<sublevels V:0.3.16,M:A,H:0/0/1,S:0>",
+      "tls": "",
+      "version": "0.3.16"
+     },
+     {
+      "client": "test",
+      "connection": "LAN(T3)",
+      "country": "",
+      "description": "",
+      "email": "",
+      "hubs": "1/0/0",
+      "mode": "A",
+      "nick": "mod",
+      "op": "op",
+      "share": "1.0 MiB",
+      "share_exact": "1048576",
+      "slots": "3",
+      "software": "test 1.0",
+      "tag": "<test V:1.0,M:A,H:1/0/0,S:3>",
+      "tls": "",
+      "version": "1.0",
+      "via": "nmdc"
+     },
+     {
+      "client": "EiskaltDC++",
+      "connection": "LAN(T3)",
+      "country": "GB",
+      "description": "",
+      "email": "alice@example.org",
+      "hubs": "1/0/2",
+      "mode": "A",
+      "nick": "alice",
+      "op": "",
+      "share": "5.0 GiB",
+      "share_exact": "5368709120",
+      "slots": "5",
+      "software": "EiskaltDC++ 2.6.4",
+      "tag": "<EiskaltDC++ V:2.6.4,M:A,H:1/0/2,S:5>",
+      "tls": "",
+      "version": "2.6.4",
+      "via": "nmdc"
+     },
+     {
+      "client": "AirDC++",
+      "connection": "LAN(T3)",
+      "country": "DE",
+      "description": "",
+      "email": "bob@example.org",
+      "hubs": "0/1/0",
+      "mode": "P",
+      "nick": "bob",
+      "op": "",
+      "share": "0 B",
+      "share_exact": "0",
+      "slots": "3",
+      "software": "AirDC++ 4.21",
+      "tag": "<AirDC++ V:4.21,M:P,H:0/1/0,S:3,O:2>",
+      "tls": "",
+      "version": "4.21",
+      "via": "nmdc"
+     },
+     {
+      "client": "AirDC++",
+      "connection": "LAN(T3)",
+      "country": "",
+      "description": "",
+      "email": "zed@example.org",
+      "hubs": "0/1/0",
+      "mode": "P",
+      "nick": "zed",
+      "op": "",
+      "share": "0 B",
+      "share_exact": "0",
+      "slots": "3",
+      "software": "AirDC++ 4.21",
+      "tag": "<AirDC++ V:4.21,M:P,H:0/1/0,S:3,O:2>",
+      "tls": "",
+      "version": "4.21",
+      "via": "nmdc"
+     },
+     {
+      "client": "sublevels",
+      "connection": "Ariadne",
+      "country": "",
+      "description": "[sublevels]",
+      "email": "",
+      "hubs": "1/0/0",
+      "mode": "P",
+      "nick": "carol",
+      "op": "",
+      "share": "0 B",
+      "share_exact": "0",
+      "slots": "0",
+      "software": "sublevels 0.3.13",
+      "tag": "<sublevels V:0.3.13,M:A,H:1/0/0,S:0>",
+      "tls": "",
+      "version": "0.3.13"
+     }
+    ]
+   },
+   "via": "nmdc"
+  },
+  "nmdcs___ptoka_example_org_411": {
+   "address": "nmdcs://ptoka.example.org:411",
+   "chat": {
+    "lines": "[08:00] alice: hello everyone"
+   },
+   "documents": {
+    "motd": {
+     "text": ""
+    },
+    "rules": {
+     "text": ""
+    }
+   },
+   "encoding": "cp1252",
+   "keyprint": "SHA256/PTOKAKEY",
+   "my_class": "op",
+   "name": "Ptoka Example",
+   "share_total": "5.0 GiB",
+   "software": "PtokaX 0.5.3.0",
+   "state": "online",
+   "tls": "1",
+   "topic": "a PtokaX hub",
+   "users": {
+    "count": 5,
+    "list": {
+     "u1": {
+      "client": "EiskaltDC++",
+      "country": "GB",
+      "description": "",
+      "mode": "A",
+      "nick": "alice",
+      "op": false,
+      "protocol": "nmdc",
+      "share": 5368709120
+     },
+     "u2": {
+      "client": "AirDC++",
+      "country": "DE",
+      "description": "",
+      "mode": "P",
+      "nick": "bob",
+      "op": false,
+      "protocol": "nmdc",
+      "share": 0
+     },
+     "u3": {
+      "client": "AirDC++",
+      "country": "",
+      "description": "",
+      "mode": "P",
+      "nick": "zed",
+      "op": false,
+      "protocol": "nmdc",
+      "share": 0
+     },
+     "u4": {
+      "client": "test",
+      "country": "",
+      "description": "",
+      "mode": "A",
+      "nick": "mod",
+      "op": true,
+      "protocol": "nmdc",
+      "share": 1048576
+     }
+    },
+    "names": "@mod\nalice\nbob\nzed\ncarol",
+    "rows": [
+     {
+      "client": "sublevels",
+      "connection": "Hub",
+      "country": "",
+      "description": "the hub",
+      "email": "",
+      "hubs": "0/0/1",
+      "mode": "A",
+      "nick": "sublevels",
+      "op": "bot",
+      "share": "0 B",
+      "share_exact": "0",
+      "slots": "0",
+      "software": "sublevels 0.3.16",
+      "tag": "<sublevels V:0.3.16,M:A,H:0/0/1,S:0>",
+      "tls": "",
+      "version": "0.3.16"
+     },
+     {
+      "client": "test",
+      "connection": "LAN(T3)",
+      "country": "",
+      "description": "",
+      "email": "",
+      "hubs": "1/0/0",
+      "mode": "A",
+      "nick": "mod",
+      "op": "op",
+      "share": "1.0 MiB",
+      "share_exact": "1048576",
+      "slots": "3",
+      "software": "test 1.0",
+      "tag": "<test V:1.0,M:A,H:1/0/0,S:3>",
+      "tls": "",
+      "version": "1.0",
+      "via": "nmdc"
+     },
+     {
+      "client": "EiskaltDC++",
+      "connection": "LAN(T3)",
+      "country": "GB",
+      "description": "",
+      "email": "alice@example.org",
+      "hubs": "1/0/2",
+      "mode": "A",
+      "nick": "alice",
+      "op": "",
+      "share": "5.0 GiB",
+      "share_exact": "5368709120",
+      "slots": "5",
+      "software": "EiskaltDC++ 2.6.4",
+      "tag": "<EiskaltDC++ V:2.6.4,M:A,H:1/0/2,S:5>",
+      "tls": "",
+      "version": "2.6.4",
+      "via": "nmdc"
+     },
+     {
+      "client": "AirDC++",
+      "connection": "LAN(T3)",
+      "country": "DE",
+      "description": "",
+      "email": "bob@example.org",
+      "hubs": "0/1/0",
+      "mode": "P",
+      "nick": "bob",
+      "op": "",
+      "share": "0 B",
+      "share_exact": "0",
+      "slots": "3",
+      "software": "AirDC++ 4.21",
+      "tag": "<AirDC++ V:4.21,M:P,H:0/1/0,S:3,O:2>",
+      "tls": "",
+      "version": "4.21",
+      "via": "nmdc"
+     },
+     {
+      "client": "AirDC++",
+      "connection": "LAN(T3)",
+      "country": "",
+      "description": "",
+      "email": "zed@example.org",
+      "hubs": "0/1/0",
+      "mode": "P",
+      "nick": "zed",
+      "op": "",
+      "share": "0 B",
+      "share_exact": "0",
+      "slots": "3",
+      "software": "AirDC++ 4.21",
+      "tag": "<AirDC++ V:4.21,M:P,H:0/1/0,S:3,O:2>",
+      "tls": "",
+      "version": "4.21",
+      "via": "nmdc"
+     },
+     {
+      "client": "sublevels",
+      "connection": "Ariadne",
+      "country": "",
+      "description": "[sublevels]",
+      "email": "",
+      "hubs": "1/0/0",
+      "mode": "P",
+      "nick": "carol",
+      "op": "",
+      "share": "0 B",
+      "share_exact": "0",
+      "slots": "0",
+      "software": "sublevels 0.3.13",
+      "tag": "<sublevels V:0.3.13,M:A,H:1/0/0,S:0>",
+      "tls": "",
+      "version": "0.3.13"
+     }
+    ]
+   },
+   "via": "nmdc"
+  }
+ }
+}

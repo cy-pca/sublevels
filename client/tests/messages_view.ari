@@ -151,6 +151,55 @@ tests:
     (assert (= (state-get "view.t.picked.account") "5"))
     (sl-hub-pick "t" "t.rows" "c")
     (assert (= (state-get "view.t.picked.account") ""))
+  a_call_is_for_a_txwtf_login: |
+    ; C4: Call and Video call ask nicotina's calls component (app.ari takes calls_ui.want) for the
+    ; picked user's TX.WTF account: an NMDC login's (nmdc, no flag), a relay row's; never an NMDC
+    ; guest's (rows_nmdc_guests: no app answers for it), nor yours, nor when out. (Split in four:
+    ; a test's program has a step cap, which each pick's walk of the rows counts against.)
+    (state-set-tree "t.crows" (list (dict "nick" "login" "via" "nmdc") (dict "nick" "nguest" "via" "nmdc")
+                                    (dict "nick" "app") (dict "nick" "nobody" "via" "nmdc") (dict "nick" "me")))
+    (state-set-tree "t.crows_accounts" (dict "0" "5" "1" "9" "2" "12" "4" "1"))
+    (state-set-tree "t.crows_nmdc_guests" (dict "1" "1"))
+    (state-set "me.roles" "")
+    (state-set "t.was_state" (if (is-null (state-get "sessions.site.state")) "" (state-get "sessions.site.state")))
+    (state-set "t.was_me" (if (is-null (state-get "sessions.site.me.id")) "" (str (state-get "sessions.site.me.id"))))
+    (state-set "sessions.site.state" "in")
+    (state-set "sessions.site.me.id" "1")
+    (state-set "calls_ui.want" "")
+    (sl-hub-pick "c" "t.crows" "login")
+    (assert (= (state-get "view.c.picked.nmdc_guest") ""))
+    (assert (sl-hub-call-picked "c" #f))
+    (assert (= (state-get "calls_ui.want") "call 5"))
+  a_relay_rows_account_may_be_called_with_video: |
+    (sl-hub-pick "c" "t.crows" "app")
+    (assert (sl-hub-call-picked "c" #t))
+    (assert (= (state-get "calls_ui.want") "video 12"))
+    (state-set "calls_ui.want" "")
+  never_an_nmdc_guest_nor_no_account_nor_you: |
+    (sl-hub-pick "c" "t.crows" "nguest")
+    (assert (= (state-get "view.c.picked.nmdc_guest") "1"))
+    (sl-hub-call-picked "c" #f)
+    (assert (= (state-get "calls_ui.want") ""))
+    (assert (= (state-get "view.c.op_result") "nguest is an NMDC guest: calls need the app."))
+    (sl-hub-pick "c" "t.crows" "nobody")
+    (sl-hub-call-picked "c" #f)
+    (assert (= (state-get "view.c.op_result") "nobody has no account to call."))
+    (sl-hub-pick "c" "t.crows" "me")
+    (sl-hub-call-picked "c" #f)
+    (assert (= (state-get "view.c.op_result") "That's you."))
+  a_guest_in_may_call_and_out_no_one: |
+    (state-set "sessions.site.state" "guest-in")
+    (sl-hub-pick "c" "t.crows" "login")
+    (assert (sl-hub-call-picked "c" #f))
+    (assert (= (state-get "calls_ui.want") "call 5"))
+    (state-set "calls_ui.want" "")
+    (state-set "sessions.site.state" "out")
+    (sl-hub-call-picked "c" #f)
+    (assert (= (state-get "calls_ui.want") ""))
+    (assert (= (state-get "view.c.op_result") "Sign in to call them."))
+    ; the session as the document's own Messages had it
+    (state-set "sessions.site.state" (state-get "t.was_state"))
+    (state-set "sessions.site.me.id" (state-get "t.was_me"))
   a_txwtf_guest_is_named_by_its_hub_row: |
     ; a TX.WTF guest's username (guest-ab12), and the nick the hub lists it by: an NMDC guest's on
     ; an NMDC row (DM3b), an app guest's on its client's row (DM3c)

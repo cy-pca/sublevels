@@ -66,7 +66,9 @@ A two-pane split, resizable, with the chat on one side and the users on the othe
   - the hub's own menu items (`$UserCommand`, P6 §5);
   - **[sl]** open the TX.WTF profile; and for operators, P6's kick, redirect, ban and info.
 - **[sl] The header:** the hub's name and topic, users and share, TLS and keyprint, and buttons for
-  the message of the day and the rules. For a hub bridged to a conference room: the room's people,
+  the message of the day and the rules. It says what the hub is: a sublevels hub, with the site
+  its TX.WTF is at, or an NMDC hub, with the software its lock names, and then a line naming the
+  TX.WTF features that are off there (docs/CLIENT_MULTIHUB.md §3). For a hub bridged to a conference room: the room's people,
   and "join the room".
 
 ## 3. A private conversation
@@ -127,7 +129,8 @@ transferred, elapsed time, speed). Actions: open, open the folder, remove, and c
 
 - **Favorite hubs:** a table with columns autoconnect, name, description, address, nick, password
   (masked), the description used there, and the encoding. Add, edit (a form with those fields), remove,
-  and connect.
+  and connect. **[sl]** the password is never kept: the column says "asks for a password", and the
+  client asks for it at each connect (docs/CLIENT_MULTIHUB.md §5).
 - **Public hubs:**
   - the list chosen from the configured lists (**[sl]** sublevels' own hublist mode among them, P10);
   - a filter, and a column to filter on;
@@ -136,6 +139,8 @@ transferred, elapsed time, speed). Actions: open, open the folder, remove, and c
   - actions: connect, and add to favorites. Editing which lists to load is in the same view.
 - **Favorite users:** nick, hub, last seen and description, with grant slot, remove, and browse.
 - **Quick connect:** an address field accepting `dchub://`, `nmdcs://` (with `?kp=`) and `adc(s)://`.
+  **[sl]** and `https://`, a sublevels hub's site; `adc(s)://` is refused, with a line, until ADC
+  (roadmap M5).
 
 ## 10. Other tools (later)
 

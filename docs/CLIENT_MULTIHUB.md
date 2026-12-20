@@ -1,0 +1,222 @@
+# The client on any hub, and on many hubs at once
+
+Status: designed 2026-12-19, nothing built. It builds on [CLIENT_UI.md](CLIENT_UI.md) §3's two adapters, [ROADMAP.md](ROADMAP.md) D2, and the vanilla root of [spec/client/STATE.md](../spec/client/STATE.md).
+
+The sublevels client should be an ordinary multi-hub Direct Connect client as well as a sublevels one (Joe, 2026-12-19):
+
+1. **Any hub works.** "use the native sublevels client as a regular NMDC client. If the hub it is connecting to isn't a sublevels hub with the txwtf backend, it should still work and just have those features disabled."
+2. **Hub lists and favorites.** "list hubs in the common hub lists and our own on thistledown and connect to them, with hub favorites management etc."
+3. **Many hubs at once.** "connect to multiple hubs at once like other clients."
+4. **One sublevels instance, a nicotina per site.** "For each sublevels hub connection, lets have a separate nicotina instance. The sublevels client component itself can just be one instance connected to many nmdc hubs."
+5. **The browser.** It "should auto connect to the server it's launched from … however the user may also connect to other hubs".
+6. **The command line.** Native "should also support auto connecting to a hub (or hubs) specified on the command line."
+7. **Hub counts.** "The client should report how many hubs it is connected to like other clients do."
+
+**Decided (Joe, 2026-12-19):**
+- **Where the NMDC client lives: "Keep D2: in libcvc".** It is written in the document, on generic libcvc host features, and no program runs beside the host.
+- **The browser's way to other hubs: "Off by default, later (Recommended)".** That is D2's WebSocket-to-TCP gateway in the sublevels service, built after the native client works (§9).
+
+## 1. The shape
+
+- **One document holds every hub.** The sublevels app keeps each hub's connection under `hubs`, and each hub records how it is reached (`hubs.<h>.via`):
+  - **`nmdc`: a plain NMDC hub**, through the vanilla adapter (`components/sublevels/nmdc.ari`). It speaks NMDC over libcvc's `net-*` sockets and writes `sublevels.client.hubs.<h>`.
+  - **`relay`: a sublevels hub**, through the native adapter over its relay, as today. It binds `sublevels.hubs.<id>`.
+  - Both roots have one shape (`users.rows`, `users.names`, `chat.lines` …), so the hub view (`sl_hub_view`) binds either, and no view knows which adapter it has.
+- **One `on_tick` loop** polls every hub's socket and works through a share of each one's frames a tick (§10).
+- **The transport is picked by `(has? "net-connect")`:**
+  - natively, `net-connect tcp://host:port`, or `tcps://` with a keyprint pin;
+  - in the browser, where there are no raw sockets, the gateway (§9).
+- **One client in both builds.** Everything above the transport is the same DSL client in both: the framing, the code page, the login and `$Key`, the user list, chat, private messages, passive search, redirects and the hub counts. Its protocol is P13 in [spec/nmdc/](../spec/nmdc/), the hub protocol from the client's side (to be written, from the public protocol documentation and P1-P8).
+- **Text.** Frames arrive as bytes. Each is decoded with the hub's code page, and what is sent is encoded with it:
+  - the code page comes from the favorite's encoding, else the hub list's `Encoding`, else cp1252 ([D8](ROADMAP.md));
+  - each hub can override it.
+- **Passive mode first** (`M:P`): no listening sockets, no `ZPipe0` in the client's `$Supports`, and no share.
+  - A hub that requires a minimum share or slots refuses the client, and its reason is shown as it sends it.
+  - Downloads and file lists on plain hubs come with libcvc's X2-X7 (ROADMAP).
+
+## 2. What libcvc adds
+
+These are generic host features, each a transfix/libcvc issue.
+
+**For the first chat line on a plain hub:**
+- **transfix/libcvc#1980** (in transfix/libcvc#1986): code pages in `bytes.decode` and `string.encode` (latin-1, cp1250, cp1251, cp1252), `bytes.from-list` and `bytes.to-list`, and the integer bit operations. Without `bytes.from-list` no document can send a byte above 127.
+- **transfix/libcvc#1981, N4:** client connections in the net engine. TCP, and TLS with SNI, verification and a keyprint pin.
+- **transfix/libcvc#1982, N5:** `net-connect`, `net-poll`, `net-recv`, `net-send`, `net-close`, `net-status` and `net-set-framing` for documents, in the shape of the `ws-*` verbs.
+  - The policy is `tcp://` and `tcps://` origins.
+  - `allow tcp://*` allows public addresses only. A private one, a LAN hub, is allowed only by naming its host and port.
+  - The verbs are absent in wasm.
+
+**Later:**
+- **transfix/libcvc#1983, L1:** relay links that mirror a server namespace and carry `room-call`, so one document can be a client of several sublevels hubs' relays.
+- **transfix/libcvc#1984, LW:** binary messages from `ws-send`, for the gateway.
+
+## 3. Is it a sublevels hub with TX.WTF?
+
+1. **The probe.** The client connects and reads `$Lock`, which every hub sends first.
+   - sublevels sends `Pk=sublevels <version>` (P1 §4).
+   - With any other `Pk`, the client logs in on that connection.
+2. **Discovery.** With `Pk=sublevels`, the client reads `https://<hub host>/.well-known/sublevels`. It answers:
+
+   ```json
+   {"sublevels": "0.3.17",
+    "hub": {"name": "...", "nmdc": "dchub://host:411", "nmdcs": "nmdcs://host:411/?kp=SHA256/...",
+            "keyprint": "SHA256/..."},
+    "relay": {"urls": ["grpcs://host:7700", "wss://host/relay-ws"], "room": "thistledown"},
+    "txwtf": "https://host"}
+   ```
+
+   - `relay` is null without public relay URLs (`SUBLEVELS_RELAY_PUBLIC`, else the calls' relay URL), and `txwtf` is null without a TX.WTF clients can reach.
+   - It is public, cached for five minutes, and readable from any origin ([SERVER_SETUP.md](SERVER_SETUP.md) §8).
+3. **A relay the client can use.** The client closes the probe before `$ValidateNick`, so the user is never listed twice, and joins the relay.
+   - Until L1, only one sublevels hub can be on a relay. A second one stays on NMDC, and says which of its features wait: room DMs, Files through the hub's proxy, and Hub admin.
+4. **Favorites remember the verdict.**
+5. **No sublevels, or no TX.WTF.** Each TX.WTF feature is hidden or greyed, with one plain line: Messages from accounts, calls, and TX.WTF storage.
+   - For example: "hub.example is an NMDC hub with no TX.WTF site: Messages from accounts, calls and TX.WTF storage are off there."
+   - Chat, private messages, the user list and search work on every hub.
+6. **The policy.** Natively, the policy must allow the hub's site for the discovery request.
+   - The launcher allows the sites it is given and thistledown's.
+   - A sublevels hub found on another site stays on NMDC, with a line saying how to start the client with its site.
+
+## 4. The views
+
+- **Hubs:**
+  - Quick connect, taking `dchub://`, `nmdc://`, `nmdcs://…?kp=` and `https://` (a sublevels hub's site);
+  - the connected hubs: name, address, kind (sublevels, or NMDC with `Pk`'s software), state, users, your class there (normal, registered or op), and the TX.WTF site;
+  - actions: open, disconnect, reconnect, add to favorites.
+- **One hub view per hub,** in the views panel (LAYOUT §1), with unread marks. The header says what the hub is.
+- **Messages:** one list across hubs, with each conversation's source and hub.
+  - A plain hub's private messages are kept in memory only.
+  - A local log, off by default, is later.
+- **Files:** per hub. On a plain hub, search only until X2-X7.
+- **The status bar:** "Hubs: 3 (2 normal, 1 registered, 0 op)", from `status.hubs_*`.
+
+## 5. Hub lists, favorites and passwords
+
+**Hub lists.** They come from a sublevels hub, as JSON, until the DSL can read `hublist.xml.bz2` itself (X3 and X4):
+- `GET /hublists` gives the configured lists, and `GET /hublists/<name>.json?q=` their hubs.
+- Both are public, by name only, cached, and limited to 60 requests a minute from one address ([api.py](../server/src/sublevels/api.py), [SERVER_SETUP.md](SERVER_SETUP.md) §9).
+- Natively, they come from thistledown by default, and a setting changes it. In the browser, from the page's own hub.
+
+**The default lists** were each fetched once on 2026-12-19 and found in the expected format:
+- thistledown's own;
+- te-home.net;
+- DCNF's;
+- dchublist.org (its bare name; `www.` has a self-signed certificate);
+- dchublist.ru;
+- hublist.pwiam.com.
+- dchublist.biz answered 403.
+
+**Favorites:**
+- **Columns:** STATE.md's, plus how the hub was last reached.
+- **Actions:** add, edit, remove, and connect. Autoconnect runs at start.
+- **Where they're kept:** natively, with the app's settings; in the browser, per device as today.
+
+**Passwords are never stored.**
+- libcvc keeps only bearer tokens captured from HTTP replies, and its settings are plain text. So there is no safe place for a hub password.
+- A favorite that needs one shows "asks for a password", and the client asks when the hub sends `$GetPass`.
+- What is typed sits in state only while it is typed, as nicotina's sign-in does, and is cleared when `$MyPass` goes out.
+- A host-held secret field, with credential values in `net-send`, would let a password be remembered. That is a later libcvc issue.
+
+## 6. A nicotina per sublevels hub
+
+- **One nicotina application per sublevels hub's site.** The app mounts `nicotina/main.ari` once per site, from its own `mounts:` slot, as `nic_<site>`, with `--instance https://<site>` as its argv and `catalog: 1`.
+  - Two hubs on one TX.WTF site share it, since a credential is a site's.
+  - A spike on libcvc 4.0.16 showed one document mounted twice from a slot, with different ids and argv, as two separate applications, each with its own arguments.
+- **The app's own session per site.** It keeps one `session.ari` per site, at `sessions.<h>`, for Messages, Files and the account link.
+- **In the browser:** the launch site's nicotina only.
+
+## 7. The command line
+
+```
+sublevels-client [app] [ADDRESS ...] [options]
+  ADDRESS  dchub://host[:port]   nmdc://host[:port]   nmdcs://host[:port][/?kp=SHA256/…]
+           https://host          a sublevels hub's site: its relay and TX.WTF from discovery (§3)
+  --hub ADDRESS                  the same as a positional address; repeats
+  --nick NAME                    the nick for hubs without a favorite
+  --no-autoconnect               leave the favorites' autoconnect off for this run
+  (as today) --txwtf URL --relay URL --room NAME  a sublevels hub given directly; --window, --sign-in, …
+```
+
+- **Bare addresses mean `app`.**
+- **The order:** the launch sublevels hub, then the addresses in the order given, then the favorites, each once.
+- **`adc://` and `adcs://`** are refused, with a plain line.
+- **No password** goes on the command line.
+- **The policy.** The launcher's policy allows `tcp://*` (public addresses only) for the addresses users type.
+
+## 8. Hub counts (the tag's H:)
+
+- **The classes:**
+  - **op:** after `$LogedIn`, or once your nick is in `$OpList`;
+  - **registered:** after a `$GetPass` answered and accepted;
+  - **normal:** otherwise.
+  - On a sublevels hub's relay: op or admin roles count as op, an account as registered, and a guest as normal.
+- **A hub counts from its `$Hello`,** so the first `$MyINFO` sent there counts that hub too. Every hub counts, those on a relay included.
+- **The tag:** `<sublevels V:<version>,M:P,H:<normal>/<registered>/<op>,S:<slots>>`.
+- **When the counts change,** `$MyINFO` is sent again to every online NMDC hub, at most once every 10 seconds a hub (P2 §5).
+- **A sublevels hub's relay** learns the counts from the app's `sublevels.hello`, and writes them into the tag it gives the app's user. Today it writes a fixed `H:1/0/0`.
+
+## 9. The browser: the gateway (off by default, later)
+
+- **Auto-connect:** the page joins its own hub's relay, as today.
+- **Other hubs:** only through that hub's gateway, built after the native client works. The page runs the same DSL client, over `ws-open` to the gateway.
+- **The gateway is a byte tunnel.** It doesn't read NMDC, but it decides where the bytes go and how many:
+  - **Who:** signed-in accounts only. The page sends the TX.WTF credential in its first message, filled in by the host, so the page never holds the token.
+  - **Where:** only addresses in the hub's configured public lists. Each is resolved and checked public, as `public.fetch_checked` does.
+    - For `nmdcs://`, the gateway does the TLS, pinned to the list's keyprint.
+  - **Caps:** 5 sessions per user, 50 on the hub, and 3 per remote hub.
+  - **Rates:**
+    - 6 new sessions a minute per user;
+    - 64 KiB/s from the remote hub and 8 KiB/s to it, per session;
+    - a budget for the whole hub;
+    - an idle timeout.
+  - **Counted** in D14's analytics.
+  - **Off by default.** An operator turns it on for accounts.
+- **What it costs the operator:**
+  - each session's bytes, including the remote hub's whole broadcast stream;
+  - their address on every remote hub, where clone limits and bans apply to everyone behind it.
+- **What the browser gets on plain hubs:** chat, private messages, the user list and passive search. No transfers: the gateway reaches listed hubs, never peers.
+
+## 10. What a big login costs
+
+Measured on libcvc 4.0.16 natively. 3000 synthetic `$MyINFO` lines (264 KB) were parsed in an `on_tick` resident, a chunk a tick, each read from state and written as a row with one `state-set-tree`:
+
+| Parser | Steps a line | CPU for 3000 | Longest tick, at 10 / 25 / 100 lines a tick |
+|---|---|---|---|
+| all fields, the tag split | 485 | 1.10-1.16 s | 5-8 / 12-14 / 40-52 ms |
+| lean: the tag kept as text | 155 | 0.47-0.52 s | 2 / 5-7 / 18-20 ms |
+
+**What follows:**
+- **Not in an action.** An action (5,000 steps) parses about 11 lines.
+- **The plan:**
+  - the lean parse at about 60 lines a tick (about 10 ms of a frame), so a 3000-user login is rows in about 50 ticks;
+  - the derived fields filled in during idle ticks;
+  - hubs started a second apart, with the per-tick allowance shared between them.
+- **`$Key`** costs 11,257 steps once a connection with the bit operations, against 61,367 with arithmetic XOR.
+- **Not measured yet:** the browser.
+
+## 11. Tests
+
+- **The client against P13**, with `ari test` and the network on:
+  - scripted fake hubs, one per scenario, started by the test runner: plain and TLS with a pin, passwords, refusals, redirects, cp1252, a 3000-user burst under the tick budget, and the hub counts across three hubs;
+  - and this repository's hub with TX.WTF off.
+  - Third-party hubs, as black boxes, come later.
+- **The views:** `ari snapshot` in FTXUI, tvision and `arigl`, from fixtures: two hubs, the "no TX.WTF" lines, Public hubs and favorites.
+- **The launcher:** its addresses and autoconnect (`client/tests/app.sh`).
+- **The server:** the discovery document and the public lists (`server/tests/test_discovery.py`), and `sublevels.hello`'s counts.
+- **The gateway:** its refusals, caps and rates, and a page through it to a fake hub.
+
+## 12. Order
+
+The libcvc parts (§2) come first, then the sublevels parts, then the gateway.
+
+**Can go at once:**
+- P13, the client-side spec;
+- this document;
+- the server's public lists and discovery document;
+- libcvc's LA and N4.
+
+**Then:**
+- N5, then a libcvc release with LA, N4 and N5;
+- the client (`nmdc.ari`, which also waits for P13), the multi-hub views, detection, and the hub counts on relays;
+- later, L1, for several sublevels hubs on their relays with a nicotina per site;
+- last, LW and the gateway.

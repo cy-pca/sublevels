@@ -64,6 +64,7 @@ class Service:
 
         self.guest_settings = GuestSettings()  # given the hub's database when it has one
         self.txwtf = {"mode": "off", "url": ""}  # where TX.WTF is (sublevels.txwtf)
+        self.calls = None  # txwtf_calls.CallsPlan: whether the relay is TX.WTF's call relay
 
     @property
     def server_path(self) -> str:
@@ -89,7 +90,8 @@ class Service:
     def health(self) -> dict:
         """The answer to ``GET /healthz``."""
         return {"status": "ok", "version": self.version, "uptime": round(self.uptime(), 3),
-                "txwtf": self.txwtf["mode"]}
+                "txwtf": self.txwtf["mode"],
+                "calls": "on" if self.calls is not None and self.calls.on else "off"}
 
     def public_stats(self) -> dict:
         """What anyone may read: the live user count (D14), and the NMDCS address and keyprint."""
@@ -98,6 +100,33 @@ class Service:
         out = {"users": len(self.hub.users)}
         if self.hub.keyprint:  # P7 §1: published beside the address, for clients to pin
             out["nmdcs"] = {"address": self.hub.nmdcs_url(), "keyprint": self.hub.keyprint}
+        return out
+
+    def discovery(self) -> dict:
+        """``GET /.well-known/sublevels``: what a client that found this hub by its ``$Lock``
+        (``Pk=sublevels``) needs for the hub's own features (docs/CLIENT_MULTIHUB.md §3): the
+        version, the hub's NMDC addresses, its relay's public URLs and room, and its TX.WTF site.
+        ``relay`` is null without public relay URLs, and ``txwtf`` without a TX.WTF clients can
+        reach; a client then takes the hub for a plain NMDC hub. All of it is public."""
+        hub = self.hub
+        out: dict = {"sublevels": self.version, "hub": None, "relay": None, "txwtf": None}
+        if hub is None:
+            return out
+        plain = hub.listed_address()
+        out["hub"] = {"name": hub.config.name,
+                      "nmdc": f"dchub://{plain}" if plain else None,
+                      "nmdcs": hub.nmdcs_url() or None,
+                      "keyprint": hub.keyprint or None}
+        urls = list(hub.config.relay_public)
+        if not urls and self.calls is not None and self.calls.on and self.calls.url:
+            urls = [self.calls.url]  # the relay's public WebSocket URL (txwtf_calls.py)
+        if urls:
+            out["relay"] = {"urls": urls, "room": hub.config.room}
+        txwtf = self.txwtf
+        if txwtf.get("mode") == "external" and txwtf.get("url") and not _loopback_url(txwtf["url"]):
+            out["txwtf"] = txwtf["url"].rstrip("/")
+        elif txwtf.get("mode") in ("embedded", "external") and getattr(hub, "txwtf_host", ""):
+            out["txwtf"] = "https://" + hub.txwtf_host
         return out
 
     def public_live(self) -> dict:

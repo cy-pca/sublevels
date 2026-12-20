@@ -287,6 +287,25 @@ def follow_hub_in_txwtf(hub, plan, txwtf_db: str, loop, media=None):
     return None
 
 
+def follow_calls(calls, plan, txwtf_db: str, loop):
+    """An embedded TX.WTF's calls set to the hub's relay, its call keys kept in the relay's file
+    (txwtf_calls.HubCalls); or, with calls off, its relay_url cleared. TX.WTF elsewhere or off:
+    nothing to set, and said."""
+    if plan.mode != "embedded":
+        log.info("calls: off (%s)", calls.why)
+        return None
+    if not txwtf_db:
+        calls.on, calls.why = False, "no TX.WTF database URL (TXWTF_API_DB_URL) to set calls in"
+        log.warning("calls: off (%s)", calls.why)
+        return None
+    from .identity import local_url
+    from .txwtf_calls import HubCalls
+
+    hub_calls = HubCalls(calls, txwtf_db, ready_url=local_url(plan.url))
+    hub_calls.start(loop.call_later, loop)
+    return hub_calls
+
+
 def use_txwtf_accounts(hub, plan, reserved, env=None, transport=None) -> None:
     """With TX.WTF, its accounts are the hub's (P2 §4, #112): every username a registered nick, the
     password checked by logging in to TX.WTF over HTTP (loopback when embedded). Hub-local accounts
@@ -366,9 +385,14 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
     if plan.mode != "off":
         use_txwtf_accounts(server.hub, plan, reserved)
     server.service.txwtf = plan.as_tree()
+    from . import txwtf_calls
+
+    # Calls (docs/CALLS.md §9, C4): the relay as the embedded TX.WTF's call relay, as
+    # bin/sublevels gave it the call flags
+    server.service.calls = txwtf_calls.plan(txwtf_mode=plan.mode)
     authenticate(server, plan)
     host = server.host
-    listeners = dc = None
+    listeners = dc = calls = None
     if not getattr(host, "checking", False):  # arisrvx check binds nothing
         # The loop is not running yet (host.run() runs it), so this binds before the relay listens,
         # and a port that cannot be bound stops the program here, with its traceback.
@@ -398,6 +422,7 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
             server.hub.txwtf_dms.start()
         server.hub.site_sync = follow_hub_in_txwtf(server.hub, plan, txwtf_db, host.loop,
                                                    media=server.service.media)
+        calls = follow_calls(server.service.calls, plan, txwtf_db, host.loop)
         if server.service.hublist is not None:
             host.loop.run_until_complete(server.service.hublist.start())
     server.service.start()
@@ -413,6 +438,8 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
             host.loop.run_until_complete(listeners.close(server.hub))
             if dc is not None:
                 host.loop.run_until_complete(dc.close())
+            if calls is not None:
+                host.loop.run_until_complete(calls.close())
         server.hub.analytics.stop()
         if server.service.media is not None and not host.loop.is_closed():
             host.loop.run_until_complete(server.service.media.aclose())

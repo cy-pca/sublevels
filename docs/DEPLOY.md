@@ -55,8 +55,10 @@ SUBLEVELS_DB_SCHEMA=main
 Any `SUBLEVELS_*` setting can go here (server/src/sublevels/nmdc/config.py lists them). The media
 relay's (`SUBLEVELS_MEDIA_RELAY*`: the browser app's pictures and videos from other sites, through
 the hub, for signed-in TX.WTF users) are in [SERVER_SETUP.md](SERVER_SETUP.md) §7b; it is on by
-default and answers at the `--http` address under `/media/`, which the site's Apache proxies. The
-admin token is one line, mode 0640, owner root, group `sublevels`:
+default and answers at the `--http` address under `/media/`, which the site's Apache proxies.
+Calls are in §7d there. With TX.WTF embedded, the relay is its call relay, at
+`SUBLEVELS_CALLS_URL` (default `wss://$TXWTF_LOCAL_DOMAIN/relay-ws`), and `--no-calls` turns
+that off. The admin token is one line, mode 0640, owner root, group `sublevels`:
 
 ```sh
 head -c 32 /dev/urandom | base64 | tr -d '=+/' | sudo tee /etc/sublevels/main.admin-token >/dev/null
@@ -125,4 +127,6 @@ sudo -u sublevels env $(sudo grep -E '^SUBLEVELS_DB_' /etc/sublevels/main.env | 
 
 Each instance needs its own ports: the relay's three, `--nmdc`, `--nmdcs` and `--http`. It also
 needs its own env file and data directory, which the unit gives it per instance, and its own schema
-on the shared database server (`SUBLEVELS_DB_SCHEMA`, or a database each on MySQL).
+on the shared database server (`SUBLEVELS_DB_SCHEMA`, or a database each on MySQL). With calls, each
+needs its own `SUBLEVELS_CALLS_URL` too, a WebSocket route to its own relay's `--ws-listen` port:
+a call link must reach the relay whose key file holds its TX.WTF's keys.

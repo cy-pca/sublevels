@@ -412,6 +412,40 @@ def test_a_client_id_several_connections_share_shows_no_account():
     assert accounts(tree) == {"dev": ""}
 
 
+def test_a_call_link_never_becomes_replaces_or_changes_a_row():
+    """C4 (docs/CALLS.md §9): a call link is a second relay connection from the same device,
+    admitted by a TX.WTF call token into ``call-<id>``. The registry names its call on the
+    connection (libcvc's client_registry: ``connections.<n>.call``, ``sub``, ``guest``). The row
+    keeps its pid and its account, and nothing new is listed; when the call ends, the same."""
+    w, r, sync, tree = relay(("cADA", "ada", ["ari_1"], True))
+    w.hub.note_client(seen("cADA"), {"id": "txwtf:7", "account": "7", "name": "ada"})
+    w.hub.publish()
+    before = rows_of(tree)
+    assert accounts(tree) == {"ada": "7"}
+    pid = {p.name: p.pid for p in w.hub.participants.values()}["ada"]
+    # the call link: the newest connection, on ws, naming its call
+    call = {"pid": "call_x1", "transport": "ws", "call": "M7MUEyGCJ0tFcMJyI1DsZQ", "sub": "7",
+            "guest": "0"}
+    r.client("cADA", "ada", conns=[{"pid": "ari_1"}, call], verified=True)
+    sync.step()
+    w.hub.publish()
+    assert {p.name: p.pid for p in w.hub.participants.values()}["ada"] == pid == "ari_1"
+    assert accounts(tree) == {"ada": "7"}
+    assert rows_of(tree) == before
+    # another device's record with a call link alone (a guest's, say): never listed
+    r.client("cCALL", "guest-9f00", conns=[{**call, "pid": "call_x2", "sub": "guest:ab",
+                                           "guest": "1"}], verified=True)
+    sync.step()
+    w.hub.publish()
+    assert set(rows_of(tree)) == set(before)
+    # the call over: its connection closed, the row as it was
+    r.client("cADA", "ada", conns=[{"pid": "ari_1"}, {**call, "active": "0"}], verified=True)
+    r.client("cCALL", "guest-9f00", active=False, conns=[{**call, "active": "0"}])
+    sync.step()
+    w.hub.publish()
+    assert accounts(tree) == {"ada": "7"} and rows_of(tree) == before
+
+
 def test_a_connection_that_never_asked_inherits_nothing():
     """The account belongs to the connection that asked: a later connection on the same record
     (a cyprty client, say, which never calls whoami) doesn't show it, within the TTL or after."""

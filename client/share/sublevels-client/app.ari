@@ -13,6 +13,9 @@
 #     settings read-only); the hub refuses everyone else's calls itself;
 #   - a conference application (cyprty's, once it is componentized), mounted when --conference
 #     names one;
+#   - Hubs (components/sublevels/hubs.ari): the relay's hub and the plain NMDC hubs of the vanilla
+#     adapter (sublevels.client.hubs.<h>, docs/CLIENT_MULTIHUB.md), the hub counts, and each plain
+#     hub's view in the Hub tab, picked with Open (ui.hub: "" is the relay's);
 #   - Messages (components/sublevels/messages.ari): the signed-in user's TX.WTF DMs (DM1), from the
 #     session below, and NMDC users' private messages for everyone (DM2, over room DMs:
 #     components/sublevels/dm_nmdc.ari), the one set of conversations (CALLS.md §4); Message in
@@ -41,10 +44,19 @@
 # Files beside it: components/sublevels/ (this repo's client/components/sublevels) and nicotina/
 # (nicotina's share/nicotina), as client/web/stage.sh lays them out.
 
-meta: { name: sublevels, min_libcvc: 4.0.14 }
+meta: { name: sublevels, min_libcvc: 4.0.21 }
 
 requires: [room-call, net, net.auth, json-parse, state-set-tree, {name: notify, optional: true},
-           {name: notify-read, optional: true}]
+           {name: notify-read, optional: true},
+           # calls (nicotina's components/calls.ari, libcvc 4.0.21's call components): a call's link,
+           # its device key and roster, and the media verbs, each optional; without relay-open and
+           # relay-device-key there is no Call, and the app runs on
+           {name: relay-open, optional: true}, {name: relay-close, optional: true},
+           {name: relay-device-key, optional: true}, {name: room-roster, optional: true},
+           {name: stream-open, optional: true}, {name: stream-close, optional: true},
+           {name: stream-capture-audio, optional: true}, {name: stream-capture-camera, optional: true},
+           {name: stream-set-muted, optional: true}, {name: stream_view, optional: true},
+           {name: audio-tone, optional: true}, {name: audio-tone-stop, optional: true}]
 
 import:
   - components/sublevels/hub.ari
@@ -54,6 +66,7 @@ import:
   - components/sublevels/hublists.ari
   - components/sublevels/files.ari
   - components/sublevels/messages.ari
+  - nicotina/components/calls.ari    # calls: TX.WTF's signalling, libcvc's dialog and call window (C4)
 
 relay: { room: standup, subscribe: [sublevels] }
 
@@ -109,6 +122,9 @@ init: |
   (state-set "edit.name" "")
   (state-set "ui.signin_open" "")
   (state-set "ui.view" "Hub")
+  ; Hubs (hubs.ari, which hub.ari imports): the hubs' table, the counts and ui.hub, the hub the
+  ; Hub tab shows
+  (sl-hubs-init)
   (state-set "me.next_whoami" "0")
   (state-set "me.linked" "")
   (state-set "me.link_error" "")
@@ -125,6 +141,11 @@ init: |
                               "nmdc_off" ""))
   ; Files (files.ari): what the hub lets this user do, where downloads go, and the sub-tabs' tables
   (sl-files-init)
+  ; Calls (nicotina's components/calls.ari, C4): one instance, callctl, on the site's session,
+  ; its dialog callin and window callon (below), its status line calls_ui.msg; the user list's
+  ; Call and Video call ask for one at calls_ui.want (hub.ari)
+  (calls-init "callctl" (dict "session" "sessions.site" "ui" "calls_ui" "missed" "" "shown" "" "lines" ""))
+  (state-set-tree "calls_ui" (dict "msg" "" "err" "" "want" ""))
   ; the admin console's state (components/sublevels/admin.ari, over room-call: admin_rpc.ari)
   (state-set "ui.admin_open" "")
   (state-set "rpc.link" "")
@@ -192,12 +213,24 @@ on_tick: |
     (sl-files-prefs-load) #f)
   ; Files: a fresh search's results, and the download queue, while the view is open.
   (sl-files-tick)
+  ; Hubs: the table, the counts (the tag's H:) and each plain hub's kind line, once a second
+  (sl-hubs-tick)
   ; Messages: the session's conversations, what's new, and what its widgets asked for. A
   ; notification for a new DM only alone: in the shell nicotina's app posts the same one.
   (sl-dm-tick "sessions.site" (= (state-get "ui.view") "Messages") (!= (state-get "cfg.shell") "1"))
   ; Joined the room for NMDC users' private messages (dm_nmdc.ari): say so in a hello now (DM2)
   (if (and (= (state-get "dms.nmdc_ready") "1") (!= (state-get "me.said_dm") "1"))
     (begin (state-set "me.said_dm" "1") (state-set "me.next_whoami" "0")) #f)
+  ; Calls (components/calls.ari): whether the site has them (GET /calls/config, once a site),
+  ; the session's call events and the call's dialog and window, a call the user list asked for,
+  ; and what the call asks for (accept, decline, hang up...), at once
+  (if (and (calls-host?) (calls-signed? "callctl")
+           (!= (state-get "callctl.config_site") (state-get "sessions.site.site")))
+    (calls-config "callctl") #f)
+  (calls-tick "callctl")
+  (if (and (!= (state-get "calls_ui.want") "") (= (state-get "callctl.role") ""))
+    (begin (calls-want "callctl" (state-get "calls_ui.want")) (state-set "calls_ui.want" "")) #f)
+  (calls-run "callctl")
 
 # The layout (CLIENT_UI §8.5, LAYOUT §1): one central window shows one view at a time. The views
 # (the hub, Public hubs, Files, Messages) are tabs at ui.view, switched there, from the header's buttons,
@@ -213,6 +246,8 @@ menubar:
     items:
       - menu_item: Hub
         on: (state-set "ui.view" "Hub")
+      - menu_item: Hubs
+        on: (state-set "ui.view" "Hubs")
       - menu_item: Public hubs
         on: (begin (state-set "ui.view" "Public hubs") (sl-lists-load))
       - menu_item: Files
@@ -258,6 +293,10 @@ windows:
         visible_when: (= (state-get "sessions.site.state") "in")
         bind: '(if (or (is-null (state-get "sessions.site.host")) (= (state-get "sessions.site.host") "")) (string.join (list "Signed in as" (state-get "sessions.site.me.username")) " ") (string.join (list "Signed in to" (state-get "sessions.site.host") "as" (state-get "sessions.site.me.username")) " "))'
       - { text: "Hub connection", bind: relay.status }
+      # a call's status line (components/calls.ari): calling, ended, refused ...
+      - text: ""
+        bind: calls_ui.msg
+        visible_when: (and (state-exists "calls_ui.msg") (!= (state-get "calls_ui.msg") ""))
       - { text: "You are", bind: me.name }
       - type: group
         layout: { kind: horizontal }
@@ -277,6 +316,7 @@ windows:
       - { text: "", bind: me.link_error, visible_when: (!= (state-get "me.link_error") "") }
       - { text: "Your roles on the hub", bind: me.roles, visible_when: (!= (state-get "me.roles") "") }
       - include: sl_files_summary    # "Files: 2 downloading, 38 % · 1 finished", outside the tabs
+      - include: sl_hubs_status      # "Hubs: 3 (2 normal, 1 registered, 0 op)"
       - type: tabs
         id: views
         bind: ui.view
@@ -286,8 +326,26 @@ windows:
           - type: group
             tab: Hub
             children:
-              - include: sl_hub_view     # the relay's hub, `main` (a unit's args are fixed at load)
-                args: { hub: "main", id: hub, root: sublevels.hubs.main }
+              - type: group
+                visible_when: (= (state-get "ui.hub") "")
+                children:
+                  - include: sl_hub_view     # the relay's hub, `main` (a unit's args are fixed at load)
+                    args: { hub: "main", id: hub, root: sublevels.hubs.main }
+              # a plain NMDC hub (hubs.ari's Open): one view a hub, each over its own subtree, the
+              # one picked shown, with its kind line above it
+              - type: group
+                repeat: { children: sublevels.client.hubs }
+                visible_when: (= (state-get "ui.hub") "{key}")
+                children:
+                  - include: sl_hub_kind
+                    args: { hub: "{key}", id: "kind_{key}" }
+                  - include: sl_hub_view
+                    args: { hub: "{key}", id: "n_{key}", root: "sublevels.client.hubs.{key}" }
+          - type: group
+            tab: Hubs
+            children:
+              - include: sl_hubs_view
+                args: { id: hubs }
           - type: group
             tab: Public hubs
             children:
@@ -330,6 +388,13 @@ windows:
     children:
       - include: sl_admin_view
         args: { h: hub, id: admin }
+  # A call (nicotina's components/calls.ari, its instance callctl): the incoming-call dialog,
+  # shown while one rings, and the call window, open while in a call (tree.callon_window.open)
+  - include: call_incoming
+    args: {id: callin, title: Incoming call}
+    size: [auto, auto]
+  - include: call_window
+    args: {id: callon, title: Call}
 
 root:
   - mounts: apps

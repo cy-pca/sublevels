@@ -119,6 +119,19 @@ The HTTP API and TX.WTF:
   --txwtf-listen ADDR:PORT where an embedded TX.WTF listens (default 127.0.0.1:8086)
   --no-txwtf               the same as --txwtf off
 
+Calls (docs/CALLS.md §9): the relay is the embedded TX.WTF's call relay, and admits the call
+tokens it mints (arisrvx --call-keys, --call-issuer, --call-audience; the hub keeps TX.WTF's call
+keys in <data-dir>/call-keys.json and sets its calls.relay_url):
+  --calls / --no-calls     calls on (the default) or off (SUBLEVELS_CALLS=on|off). They need
+                           the embedded TX.WTF and a data directory; --no-calls gives the relay
+                           no call flags and clears TX.WTF's calls.relay_url, so its calls are off
+  --calls-url URL          the relay's public WebSocket URL, where callers' links go and the
+                           tokens' audience (default wss://$TXWTF_LOCAL_DOMAIN/relay-ws, the
+                           route SERVER_SETUP §8 gives Apache) (SUBLEVELS_CALLS_URL)
+  --calls-issuer URL       TX.WTF's issuer, as its OIDC discovery names it (default
+                           https://$TXWTF_LOCAL_DOMAIN, else https://localhost: TX.WTF's own);
+                           the hub turns calls off if TX.WTF's differs (SUBLEVELS_CALLS_ISSUER)
+
 Who connects (docs/IDENTITY.md §3): with a TX.WTF, the relay's connections are judged by the hub.
 A TX.WTF session token is checked with that TX.WTF (GET /user/) and gets its roles (a site admin
 is admin; SUBLEVELS_TXWTF_ROLES=group=op,group=admin maps groups); no token is a guest, or, with
@@ -248,6 +261,10 @@ while [[ $# -gt 0 ]]; do
     --txwtf) need "$@"; envs+=("SUBLEVELS_TXWTF=$2"); shift 2 ;;
     --txwtf-listen) need "$@"; envs+=("SUBLEVELS_TXWTF_LISTEN=$2"); shift 2 ;;
     --no-txwtf) envs+=("SUBLEVELS_TXWTF=off"); shift ;;
+    --calls) envs+=("SUBLEVELS_CALLS=on"); shift ;;
+    --no-calls) envs+=("SUBLEVELS_CALLS=off"); shift ;;
+    --calls-url) need "$@"; envs+=("SUBLEVELS_CALLS_URL=$2"); shift 2 ;;
+    --calls-issuer) need "$@"; envs+=("SUBLEVELS_CALLS_ISSUER=$2"); shift 2 ;;
     --) shift; extra+=("$@"); break ;;
     *) echo "sublevels: unknown option $1 (see sublevels help)" >&2; exit 2 ;;
   esac
@@ -265,6 +282,42 @@ fi
 envs+=("SUBLEVELS_ROOM=$room")
 if [[ -z "${SUBLEVELS_DATA_DIR+set}" ]] && ! printf '%s\n' "${envs[@]}" | grep -q '^SUBLEVELS_DATA_DIR='; then
   envs+=("SUBLEVELS_DATA_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/sublevels")
+fi
+
+# Calls (docs/CALLS.md §9, C4): the relay admits the embedded TX.WTF's call tokens. The hub
+# writes TX.WTF's key set into the file once TX.WTF has started (txwtf_calls.py), and the relay
+# reads it again every 10 s; arisrvx won't start on a missing file, so an empty set comes first.
+setting() { # NAME's value: the last option given for it, else the environment's
+  local v=${!1-} e
+  for e in "${envs[@]}"; do [[ "$e" == "$1="* ]] && v=${e#*=}; done
+  printf '%s' "$v"
+}
+calls_off="" calls_url=$(setting SUBLEVELS_CALLS_URL) calls_issuer=$(setting SUBLEVELS_CALLS_ISSUER)
+domain=$(setting TXWTF_LOCAL_DOMAIN) data_dir=$(setting SUBLEVELS_DATA_DIR)
+txwtf_mode=$(setting SUBLEVELS_TXWTF)
+case "$(setting SUBLEVELS_CALLS | tr '[:upper:]' '[:lower:]')" in
+  0|false|no|off) calls_off="--no-calls" ;;
+esac
+if [[ -z "$calls_off" ]]; then
+  if [[ "${txwtf_mode:-embedded}" != embedded ]]; then
+    calls_off="calls need the hub's own TX.WTF (--txwtf embedded)"
+  elif [[ -z "$data_dir" ]]; then
+    calls_off="no data directory for the relay's call keys (--data-dir)"
+  elif [[ -z "$calls_url" && -z "$domain" ]]; then
+    calls_off="no --calls-url (the relay's public WebSocket URL), nor TXWTF_LOCAL_DOMAIN for wss://<domain>/relay-ws"
+  fi
+fi
+if [[ -z "$calls_off" ]]; then
+  [[ -n "$calls_url" ]] || calls_url="wss://$domain/relay-ws"
+  [[ -n "$calls_issuer" ]] || calls_issuer="https://${domain:-localhost}"
+  call_keys=$data_dir/call-keys.json
+  mkdir -p "$data_dir"
+  [[ -f "$call_keys" ]] || (umask 022 && printf '{"keys": []}\n' >"$call_keys")
+  relay+=(--call-keys "$call_keys" --call-issuer "$calls_issuer" --call-audience "$calls_url")
+  envs+=("SUBLEVELS_CALLS=on" "SUBLEVELS_CALLS_URL=$calls_url" "SUBLEVELS_CALLS_ISSUER=$calls_issuer"
+         "SUBLEVELS_CALL_KEYS_FILE=$call_keys")
+else
+  envs+=("SUBLEVELS_CALLS=off" "SUBLEVELS_CALLS_OFF=$calls_off")
 fi
 
 if [[ "$cmd" == check ]]; then

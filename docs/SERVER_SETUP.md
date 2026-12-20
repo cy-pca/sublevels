@@ -16,7 +16,7 @@ examples. [DEPLOY.md](DEPLOY.md) is the reference for the unit and the hub's set
 | `https://HOST/` | The sublevels app (arigl-web), with TX.WTF sign-in |
 | `https://HOST/app` | TX.WTF's own pages: sign-up, sign-in, admin |
 | `https://HOST/hublist.xml.bz2` | The hub list, in hublist mode |
-| `wss://HOST/relay-ws` | The relay's WebSocket for the browser app |
+| `wss://HOST/relay-ws` | The relay's WebSocket for the browser app, and the call links (§7d) |
 | `https://HOST/media/` | The media relay: other sites' pictures and videos for the browser app, for signed-in users (§7b) |
 
 Behind Apache, on loopback only: the relay (7700-7702), the hub's HTTP API (8411), TX.WTF (8086)
@@ -308,6 +308,11 @@ Follow [DEPLOY.md](DEPLOY.md) §2, §3 and §5: `sublevels unit` writes the temp
   - `SUBLEVELS_HUB_NAME`, `SUBLEVELS_HUB_DESCRIPTION`;
   - `SUBLEVELS_HUB_OWNER` (a contact address: it's the list entry's Email);
   - `SUBLEVELS_HUB_COUNTRY` (when there's no GeoIP database);
+- the GeoIP database, `--geoip-db FILE` (`SUBLEVELS_GEOIP_DB`): a GeoLite2 City file from your
+  own MaxMind account (ROADMAP D11). The embedded TX.WTF uses the same file
+  (`GEOIP_DATABASE_PATH`, unless that's set) for its users' country rules on calls. It places
+  an app user by the address Apache adds to `X-Forwarded-For` (§8). Without a database, TX.WTF
+  takes every caller's country for unknown (`ZZ`);
 - the addresses: `SUBLEVELS_PUBLIC_ADDRESS=HOST:411`, `SUBLEVELS_NMDCS_ADDRESS=nmdcs://HOST:411`;
 - the hub's texts: `SUBLEVELS_MOTD_FILE`, `SUBLEVELS_RULES_FILE`;
 - passwords (P2 §4): a TX.WTF account's password is taken over TLS only, always; on plain NMDC
@@ -320,6 +325,9 @@ Follow [DEPLOY.md](DEPLOY.md) §2, §3 and §5: `sublevels unit` writes the temp
   restart;
 - `SUBLEVELS_HUBLISTS`, the push targets (§9), and `SUBLEVELS_HUBLIST_NAME`, `SUBLEVELS_HUBLIST_URL`
   for its own list;
+- `SUBLEVELS_PUBLIC_LISTS`, the public lists the hub fetches and serves to clients (§9), and
+  `SUBLEVELS_RELAY_PUBLIC`, the relay's public URLs for clients that find the hub by its NMDC
+  address (§8's `/.well-known/sublevels`): `grpcs://HOST:7700,wss://HOST/relay-ws`;
 - `SUBLEVELS_ADMIN_TOKEN_FILE`.
 
 `systemctl enable --now sublevels@<hub>`. The data directory is `/var/lib/sublevels/<hub>`.
@@ -428,6 +436,36 @@ These are read at start only.
 | `SUBLEVELS_TXWTF_HUB_PASSWORD_FILE` | none | a file only the hub can read, the password its first line (or `SUBLEVELS_TXWTF_HUB_PASSWORD`). It's sent over `https://`, or plain `http://` to loopback only (an embedded TX.WTF): to another `http://` TX.WTF the account doesn't log in, and the hub says so once |
 | `SUBLEVELS_TXWTF_GUESTS_MAX` | `200` | TX.WTF guest sessions at once. Each is a TX.WTF session, an event socket and its looks, on TX.WTF's per-address budgets. Past it a new guest stays NMDC's (logged once each time it's first reached), and a freed slot goes to the next guest who logs in |
 
+### 7d. Calls (D21 C4, docs/CALLS.md)
+
+The hub's relay is the embedded TX.WTF's call relay. TX.WTF rings and mints each member's call
+token; the relay admits a link that brings one into the call's room (`call-<id>`). It's on by
+default and needs nothing more than §5 and §8 already give:
+
+- **The URL.** The call links go to `wss://HOST/relay-ws`, the route §8 gives the browser app, so
+  no new Apache route is needed. bin/sublevels takes it from `TXWTF_LOCAL_DOMAIN` (§5). Give
+  `--calls-url URL` (`SUBLEVELS_CALLS_URL`) when the relay is reached another way. It's also the
+  tokens' audience, and the hub sets TX.WTF's `calls.relay_url` to it at start.
+- **The issuer.** The tokens' issuer is TX.WTF's, `https://` and its local domain, so set
+  `TXWTF_LOCAL_DOMAIN`, or give `--calls-issuer URL`. If TX.WTF's differs (its
+  `federation.local_domain` setting wins over the variable), the hub turns calls off and logs
+  `calls: off: TX.WTF's issuer is ...` with the flag to give.
+- **The keys.** The hub writes TX.WTF's call key set to `<data-dir>/call-keys.json` at start and
+  checks it every 30 s, and the relay reads the file again on the hub's SIGHUP. A rotation needs no
+  restart. Run it as the hub's user with the hub's TX.WTF environment:
+  `txwtf rotate-call-key --grace-hours 48 --prune`. The new key is published at once and signs an
+  hour later.
+- **Guests.** With `--no-guests` the hub also turns TX.WTF's `calls.allow_anonymous` off at
+  start. Otherwise it's TX.WTF's admin's, on by default. Dropping `--no-guests` later doesn't
+  turn it back on: set it back in TX.WTF's admin (`/admin/calls/settings`).
+- **Off.** `--no-calls` gives the relay no call flags and clears `calls.relay_url`, so TX.WTF's
+  calls are off. They're off as well when TX.WTF is elsewhere or off, or with no data directory.
+- **The journal says** `calls: on, at wss://HOST/relay-ws`, then the relay's
+  `[arisrv] calls: SIGHUP: N key(s) from .../call-keys.json`. `/healthz` gives `"calls": "on"`.
+
+Who may call whom is TX.WTF's: its `/admin/calls/settings` for the site, and each user's
+`/calls/policy` (the app's Calls tab).
+
 ## 8. Apache and the browser app
 
 In the HTTPS vhost, in this order (the first match wins):
@@ -447,6 +485,8 @@ ProxyPass        /media/ http://127.0.0.1:8411/media/
 ProxyPassReverse /media/ http://127.0.0.1:8411/media/
 ProxyPass        /relay-ws ws://127.0.0.1:7702/ upgrade=websocket
 ProxyPassReverse /relay-ws ws://127.0.0.1:7702/
+ProxyPass        /hublists http://127.0.0.1:8411/hublists
+ProxyPass        /.well-known/sublevels http://127.0.0.1:8411/.well-known/sublevels
 ProxyPass        / http://127.0.0.1:8086/ upgrade=websocket
 ProxyPassReverse / http://127.0.0.1:8086/
 ```
@@ -461,7 +501,12 @@ ProxyPassReverse / http://127.0.0.1:8086/
   - `/media/` goes to the hub's HTTP API too, the media relay (§7b): only that prefix. Leave it
     out of `mod_deflate` and `mod_cache` if the site turns them on: it streams, and passes `Range`;
   - `/relay-ws` goes to the relay, and passes `Sec-WebSocket-Protocol` through, which carries the
-    sign-in token;
+    sign-in token, and a call link's call token (§7d);
+  - `/hublists` and `/.well-known/sublevels` go to the hub's HTTP API: public, read-only JSON for
+    clients elsewhere (docs/CLIENT_MULTIHUB.md §3, §5.1). The first is the public lists of §9 by
+    name; the second says where the hub's relay and TX.WTF are. Both must come before the last
+    rule, and `/.well-known/sublevels` before any `/.well-known/` rule sending the rest to TX.WTF.
+    Without them a native client takes the hub for a plain NMDC hub, and reads no lists from it;
   - everything else goes to TX.WTF.
 - **`ProxyPass` matches whole path segments.** `ProxyPass /arigl !` doesn't cover `/arigl.wasm`, so
   prefixes like that need `ProxyPassMatch`.
@@ -503,6 +548,17 @@ ProxyPassReverse / http://127.0.0.1:8086/
 - **DCNF's list** takes a GitHub issue ("Submit a Hub"), and also merges te-home and dchublist.org.
 - **In hublist mode**, the site's own list lists the hub itself, at `dchub://` and at `nmdcs://` with
   the keyprint.
+- **Public lists for clients** (`SUBLEVELS_PUBLIC_LISTS`, `name=url` entries, comma-separated): the
+  hub fetches these itself, every 15 minutes at most, and serves them by name to the app (Public
+  hubs) and to native clients (`GET /hublists`, §8). A client never names a URL. Each of these
+  answered with a list in the expected format when fetched on 2026-12-19:
+
+  ```sh
+  SUBLEVELS_PUBLIC_LISTS=te-home=https://www.te-home.net/?do=hublist&get=hublist.xml.bz2,dcnf=https://dcnf.github.io/Hublist/hublist.xml.bz2,dchublist=https://dchublist.org/hublist.xml.bz2,dchublist-ru=https://dchublist.ru/hublist.xml.bz2,pwiam=https://hublist.pwiam.com/hublist.xml.bz2
+  ```
+
+  dchublist.org's `www.` host has a self-signed certificate (the bare name doesn't), and
+  dchublist.biz's list answered 403. In hublist mode the hub's own list is added by itself.
 
 ## 10. Mail for TX.WTF
 
@@ -539,6 +595,9 @@ trusting it.
   (from the hub, not TX.WTF's 404), and `GET /media/fetch/x.y` answers 410.
   `https://HOST/app.policy` has the line `media-relay https://HOST/media/ txwtf.HOST`.
 - TX.WTF's `/user/` refuses a bogus token (401). That's the call the relay's hook makes.
+- Calls (§7d): `https://HOST/calls/config` gives `"enabled": true` and
+  `"relay_url": "wss://HOST/relay-ws"`, and `https://HOST/calls/keys` lists the keys in
+  `<data-dir>/call-keys.json`.
 - The operator's account is admin (§6), and nothing else exists that you didn't create.
 
 ## Running commands against a live hub (planned)
@@ -578,7 +637,13 @@ Migrations run at start.
 
 ### What changes on upgrade
 
-- **0.3.17: TX.WTF 0.7.5, and the hub's prefix on libcvc 4.0.21.** Install `txwtf-cp312==0.7.5` with libcvc
+- **Next release: two vhost lines for clients elsewhere** (§8). `/hublists` and
+  `/.well-known/sublevels` go to the hub's HTTP API: the public lists by name, and where the hub's
+  relay and TX.WTF are. Add them, after a backup of the vhost, then `configtest` and a graceful
+  reload; the hub needs no restart for them. Set `SUBLEVELS_RELAY_PUBLIC` (§7) so the discovery
+  document names the relay; without it, it names the calls' relay URL when calls are on.
+  Without the lines nothing breaks: native clients reach the hub as a plain NMDC hub.
+- **Next release (0.3.17): TX.WTF 0.7.5, and the hub's prefix on libcvc 4.0.21.** Install `txwtf-cp312==0.7.5` with libcvc
   4.0.21+cvc.2, arisrvx and pycvc-cp312 4.0.21+cvc.1 and the new version (§3). txwtf-full and txwtf-spa stay at 0.7.4,
   whose range admits 0.7.5.
   - No migrations: TX.WTF 0.7.5 adds none (its head stays `dm3c4a`), and the hub's database stays at 0009.
@@ -588,7 +653,6 @@ Migrations run at start.
     (cy-pca/txwtf#102).
   - libcvc 4.0.21 carries calls' end-to-end encrypted media and call components (CR3, CR4), which calls on the hub
     (C4) build on. Relay streams stay refused (0.3.16).
-  - The client and the page stay on libcvc 4.0.17 (§8); their prefix is their own.
 - **0.3.16: back up first.** TX.WTF 0.7.4 migrates its own database at the upgrade: `lc2b` -> `dm3c4a` adds
   `conversation.bridged_at`, null for every existing conversation (cy-pca/txwtf#94). The hub's database stays at
   0009.

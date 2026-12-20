@@ -65,14 +65,15 @@ class GuestStub(DmStub):
         return [r for r in self.requests if r.url.path == "/guest/login/hub"]
 
 
-def guests(password="svc-pw-1", max_guests=200, **cfg):
-    """A hub on the stub with the bridge and the service account (``hubsvc``); its client ids'
-    random parts count up (0000…, 0000…1, …)."""
-    stub = GuestStub()
+def guests(password="svc-pw-1", max_guests=200, connect=None, stub=None, **cfg):
+    """A hub on the stub (a GuestStub, by default) with the bridge and the service account
+    (``hubsvc``); its client ids' random parts count up (0000…, 0000…1, …). Event sockets through
+    ``connect`` (a FakeConnect), none by default."""
+    stub = stub or GuestStub()
     w, acc, stub = hub(stub, **cfg)
     w.hub.reserved = acc.names
     clock = Clock()
-    w.hub.txwtf_dms = TxwtfDms(w.hub, acc, clock=clock, sleep=clock.sleep, connect=None)
+    w.hub.txwtf_dms = TxwtfDms(w.hub, acc, clock=clock, sleep=clock.sleep, connect=connect)
     n = itertools.count()
     w.hub.txwtf_guests = HubGuests(w.hub, acc, "hubsvc", password, max_guests=max_guests,
                                    rand=lambda k: f"{next(n):0{2 * k}x}")

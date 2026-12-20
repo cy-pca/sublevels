@@ -127,6 +127,25 @@ def web_env(env=None, prefix: str | None = None) -> dict[str, str]:
     return {}
 
 
+def geo_env(env=None) -> dict[str, str]:
+    """``GEOIP_DATABASE_PATH`` for an embedded TX.WTF: the hub's own GeoIP database
+    (``SUBLEVELS_GEOIP_DB``, bin/sublevels' ``--geoip-db``), unless set. TX.WTF places a caller
+    by it for its users' country rules on calls (CALLS.md C-D7, §9's C4). Without it TX.WTF
+    looks only in a few fixed paths, and finding none, takes every caller for ``ZZ``, unknown.
+    The address it places is the one Apache appends to ``X-Forwarded-For`` (SERVER_SETUP §8),
+    which TX.WTF trusts from loopback. Nothing when the variable is set already or the hub has
+    no database."""
+    env = os.environ if env is None else env
+    if env.get("GEOIP_DATABASE_PATH"):
+        return {}
+    db = (env.get("SUBLEVELS_GEOIP_DB") or "").strip()
+    if not db:
+        return {}
+    log.info("TX.WTF: its GeoIP database is the hub's, %s, for its users' country rules on calls",
+             db)
+    return {"GEOIP_DATABASE_PATH": db}
+
+
 def _prefixes() -> list[Path]:
     """Where txwtf-full may be installed: this interpreter's prefix, and the prefix the txwtf
     package is installed in (<prefix>/lib/python3.12/site-packages/txwtf), in case an embedding
@@ -153,6 +172,7 @@ def start(asked: str | None, listen: str | None, serve_asgi, db_url: str = "",
         return p
     os.environ.update(database_env(db_url))
     os.environ.update(web_env())
+    os.environ.update(geo_env())
     try:
         app = load_app()
     except ImportError as e:
