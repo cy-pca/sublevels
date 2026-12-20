@@ -3,18 +3,20 @@
 # into ROOT/deps, as an operator installs them. ROOT/deps/bin/python3.12 is cvcpkg's CPython, the
 # one arisrvx embeds, and runs the tests with pycvc beside it.
 #
-# The pins: libcvc 4.0.17: the relay's byte streams with arisrvx's admission hooks
-# (transfix/libcvc#1796, #1803), which the hub refuses until FU5 (sublevels.streams), and the room
-# and chat verbs on a relay: document (#1805, #1807), besides 4.0.14's SH19 menus, 4.0.13's mounted
-# applications' relays for the shell (#1715), 4.0.11's native connection engine (N2, #1434) with
-# TLS (N3, #1552), the bridged-users API (#1302) and S2-S7. libcvc is pinned to the build arisrvx
-# and pycvc-cp312 4.0.17+cvc.1 are built against, 4.0.17+cvc.2; check every libcvc symbol they
-# import is defined there (nm) when they are published for linux x86_64. Every pin matters: arisrvx
-# and pycvc-cp312 depend on libcvc with no version, and a libcvc republished under the same
-# upstream version has dropped symbols before (3.7.13+cvc.4 broke arisrvx 3.7.13+cvc.2). Move all
-# three together, and with TX.WTF: an embedded TX.WTF runs in the hub's own Python, and txwtf-cp312
-# pins libcvc and pycvc-cp312 (0.7.4: ==4.0.17+cvc.2 and ==4.0.17+cvc.1), so cvcpkg refuses it in a
-# prefix of any other libcvc. Install with cvcpkg 2.5.18 or later, which keeps exact pins.
+# The pins: libcvc 4.0.21: calls' end-to-end encrypted media (CR3, transfix/libcvc#1865, #1925) and
+# the call components (CR4, #1949) that calls on the hub (C4) need, besides 4.0.17's relay byte
+# streams with arisrvx's admission hooks (#1796, #1803), which the hub refuses until FU5
+# (sublevels.streams), the room and chat verbs on a relay: document (#1805, #1807), 4.0.14's SH19
+# menus, 4.0.13's mounted applications' relays for the shell (#1715), 4.0.11's native connection
+# engine (N2, #1434) with TLS (N3, #1552), the bridged-users API (#1302) and S2-S7. libcvc is pinned
+# to the build arisrvx and pycvc-cp312 4.0.21+cvc.1 are built against, 4.0.21+cvc.2; check every
+# libcvc symbol they import is defined there (nm) when they are published for linux x86_64. Every
+# pin matters: arisrvx and pycvc-cp312 depend on libcvc with no version, and a libcvc republished
+# under the same upstream version has dropped symbols before (3.7.13+cvc.4 broke arisrvx
+# 3.7.13+cvc.2). Move all three together, and with TX.WTF: an embedded TX.WTF runs in the hub's own
+# Python, and txwtf-cp312 pins libcvc and pycvc-cp312 (0.7.5: ==4.0.21+cvc.2 and ==4.0.21+cvc.1),
+# so cvcpkg refuses it in a prefix of any other libcvc. Install with cvcpkg 2.5.18 or later, which
+# keeps exact pins.
 #
 # ARIGL=1 adds the client's tools, ari and arigl, with cvcpkg's Xvfb and Mesa, for the room bridge's
 # end-to-end test and the client's tests, in a prefix of their own, ROOT/client: they reach the hub
@@ -31,7 +33,7 @@ mkdir -p "$1"
 root=$(cd "$1" && pwd)
 deps=$root/deps
 
-LIBCVC=${LIBCVC:-4.0.17}
+LIBCVC=${LIBCVC:-4.0.21}
 LIBCVC_BUILD=${LIBCVC_BUILD:-cvc.2}
 ARISRVX_BUILD=${ARISRVX_BUILD:-cvc.1}
 CLIENT_LIBCVC=${CLIENT_LIBCVC:-4.0.21}
