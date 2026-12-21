@@ -644,7 +644,7 @@ units:
     children:
       # Kept across runs only where app.ari is the outermost document: a shell (natively, and the
       # web page) keeps a mounted application's answers and budget, not its saved: keys, until
-      # its host has saved.mounted (a libcvc issue). Where it hasn't, the line says so.
+      # its host has saved.mounted (transfix/libcvc#2030). Where it hasn't, the line says so.
       - text: "Favorite hubs (this device): never a password."
         visible_when: (not (and (= (state-get "cfg.shell") "1") (not (has? "saved.mounted"))))
       - text: "Favorite hubs: never a password."

@@ -119,7 +119,7 @@ These are generic host features, each a transfix/libcvc issue.
     - The copy at the hub is left as it is; removing it would be a server change.
     - **Mounted in a shell** (natively with a sublevels hub's relay, and the web page), they last one run. libcvc 4.0.21 keeps only the outermost document's `saved:` keys; a mounted application keeps its answers and budget, not its own keys. Checked with `ari run --settings-dir`: a document alone counts 1, then 2; mounted under a saving outer document, 1, then 1.
       - There the favorites say "Favorites last until you close the app, for now." in place of "(this device)", while `cfg.shell` is "1" and the host lacks `saved.mounted`.
-      - That capability is the libcvc issue's ask: a mounted application's own keys kept in its per-application record. The launcher stages in one place every run (§7) so that record's document URI holds.
+      - That capability is transfix/libcvc#2030's ask: a mounted application's own keys kept in its per-application record. The launcher stages in one place every run (§7) so that record's document URI holds.
       - Run alone (the launcher with no relay), app.ari is the outermost document, and they are kept.
   - **Adding:** + on a Public hubs row, or Favorite on an open hub in the Hubs table. Each address is a favorite once.
   - **Editing:** Edit checks the address, the nick and the code page.
@@ -158,7 +158,7 @@ These are generic host features, each a transfix/libcvc issue.
   - else Hubs, when favorites connect at start;
   - else Public hubs.
   - Connecting at start never moves the user after that. The command line's addresses connect first, then the favorites, each once, one a second.
-- **The launcher** still requires `--relay`. Bare addresses and a run with no sublevels hub are its next change (§7).
+- **The launcher** takes bare addresses and runs with no sublevels hub (§7, as built).
   - On no sublevels hub, the public lists are asked by a process of their own (5 s at most), so nothing waits for them. The tab says "Loading lists from thistledown.sublevels.net…" meanwhile.
 
 **Passwords are never stored.**
@@ -192,6 +192,26 @@ sublevels-client [app] [ADDRESS ...] [options]
 - **`adc://` and `adcs://`** are refused, with a plain line.
 - **No password** goes on the command line.
 - **The policy.** The launcher's policy allows `tcp://*` (public addresses only) for the addresses users type.
+
+**As built** (`client/bin/sublevels-client`, 2026-12-20):
+- **Addresses:**
+  - `dchub://`, `nmdc://`, `nmdcs://` or a bare `host[:port]`, positional or `--hub`, in the order given. They go to the app as `cfg.hubs`, so they connect at start before the favorites, and the run starts on the first.
+  - Refused, each with a line and exit 2:
+    - `adc://` and `adcs://`;
+    - `https://` (a sublevels hub's site), until discovery comes: give its `--txwtf` and `--relay`;
+    - a user or password in an address;
+    - a nick with a space, `$`, `|`, `<` or `>`.
+- **`--nick`** is the app's `me.nick`, a plain hub's nick where no favorite gives one. **`--no-autoconnect`** is `cfg.no_autoconnect`.
+- **A sublevels hub** is `--txwtf URL` and `--relay URL` together, one without the other refused. With them, it's the shell, as before; the app's arguments go in its `sublevels_entry.json`.
+- **With neither**, it's app.ari alone, as the outermost document, so its favorites are kept. A bare `sublevels-client` starts on Public hubs, over thistledown's public lists.
+  - **No relay block.** The staged copy leaves out app.ari's one `relay:` block: a host given no `--relay` refuses a block that names no URL. The launcher refuses an app.ari with none or more than one. This goes once a release has transfix/libcvc#2031 and app.ari's block says `optional: true`.
+  - **`--no_relay 1` tells the app.** Its host provides `room-call` either way, raising at once with no relay, so `has?` can't tell. The run starts on Public hubs or the command line's hub, not on the relay's.
+  - **What needs the relay is disabled, with the reason as its tooltip and a line saying so:** Change name, Sign in, Hub admin, NMDC users' private messages and Files' downloads.
+    - With no relay: "needs a sublevels hub's relay".
+    - Once a joined relay is lost: "the hub's relay isn't connected".
+    - Files searches the plain hubs alone. Messages says which messages need the relay.
+- **The policy:** thistledown's public lists, plus `allow tcp://host:port` for each address, written only where the host takes such a line (`ari check --net-policy` is asked first). libcvc 4.0.21 refuses one ("is not an http(s) URL"); N5 brings them (transfix/libcvc#1989).
+- **The stage:** `${XDG_CACHE_HOME:-~/.cache}/sublevels-client/stage`, replaced in place each run, so a shell finds an application's kept record by the same document URI (#2030). Its lock is a directory holding the launch's pid. A stale lock is taken over; a launch beside a live one stages privately and removes it.
 
 ## 8. Hub counts (the tag's H:)
 

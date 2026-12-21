@@ -200,7 +200,8 @@ case "$app" in
       stage
       for f in "$docs"/*.ari; do cp "$f" "$work/"; done
       # its relay: block left out of this copy: a host given no --relay refuses to start a
-      # document whose block names no URL ("relay: names no url", libcvc 4.0.21)
+      # document whose block names no URL ("relay: names no url", libcvc 4.0.21). It goes once a
+      # release has transfix/libcvc#2031 and app.ari's block says optional: true.
       strip_relay "$work/app.ari" || exit 2
       ln -s "$components/components" "$work/components"
       cp -R "$(cd "$nicotina" && pwd)" "$work/nicotina"
