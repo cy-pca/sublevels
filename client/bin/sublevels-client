@@ -9,11 +9,27 @@
 #         --admin-token-file) is handed to the host as credential `sublevels-admin`, bound to that
 #         origin only: the document never holds it, and no other origin can be sent it.
 #
-#   sublevels-client app --txwtf URL --relay URL [--room NAME] --nicotina DIR [--window]
-#                        [--sign-in] [--conference DOC] [--credential-store S] [--e2ee-store S]
-#                        [--snapshot FRAMES] [-- host flags...]
+#   sublevels-client [app] [ADDRESS ...] [--hub ADDRESS]... [--nick NAME] [--no-autoconnect]
+#                    --nicotina DIR [--window] [--snapshot FRAMES]
+#                    [--txwtf URL --relay URL [--room NAME] [--sign-in] [--conference DOC]
+#                     [--credential-store S] [--e2ee-store S]] [-- host flags...]
 #
-# app     libcvc's shell (shell.ari) with two applications side by side, as the web page has them
+# ADDRESS  a plain NMDC hub: dchub://host[:port], nmdc://host[:port], nmdcs://host[:port][/?kp=…],
+#          or host[:port]; --hub ADDRESS is the same, and repeats. They connect at start, in the
+#          order given, then the favorites marked to connect (not with --no-autoconnect); the app
+#          starts on the first (docs/CLIENT_MULTIHUB.md §7). --nick is the nick for a hub that has
+#          no favorite. No password goes on the command line: a hub that asks for one asks in the
+#          app. ADC hubs (adc://, adcs://) are refused, and so, until discovery comes, is a
+#          sublevels hub's site (https://): give its --txwtf and --relay.
+#
+# app     With no --relay, the sublevels app alone (share/sublevels-client/app.ari), in a terminal
+#         or a window: plain NMDC hubs, and Public hubs from thistledown's public lists
+#         (https://thistledown.sublevels.net/hublists), with what needs a sublevels hub's relay
+#         off. A bare `sublevels-client` is this, on Public hubs. The hubs' TCP addresses go into
+#         its policy where the host takes TCP lines (libcvc's net-* verbs, N5).
+#
+#         With --txwtf and --relay (a sublevels hub, given directly):
+#         libcvc's shell (shell.ari) with two applications side by side, as the web page has them
 #         (docs/CLIENT_UI.md §8.5): the sublevels app (share/sublevels-client/app.ari), the hub's
 #         chat and users through the relay at --relay (grpc://host:port, grpcs://, or ws://),
 #         joined at once as a guest who picks a name; and nicotina's full app (its main.ari), the
@@ -53,20 +69,50 @@ else
 fi
 docs=$root/share/sublevels-client
 
-usage() { sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { awk 'NR > 1 && /^set -euo/ { exit } NR > 1' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
+# Bare addresses (and options), or nothing at all, mean app
 app=${1:-}
-[[ -n "$app" ]] || { usage; exit 2; }
-shift
+case "$app" in
+  admin|web|app|help|-h|--help) shift ;;
+  *) app=app ;;
+esac
+# A plain NMDC hub's address, as the app takes it (hubs.ari's sl-hub-address), or why not
+check_address() {
+  local a=$1 rest auth
+  case "$a" in
+    adc://*|adcs://*) echo "sublevels-client: $a: ADC hubs aren't supported; this client speaks NMDC (dchub://, nmdc://, nmdcs://)" >&2; return 1 ;;
+    https://*|http://*) echo "sublevels-client: $a: a sublevels hub's site isn't taken yet (discovery comes later); give its --txwtf and --relay" >&2; return 1 ;;
+    dchub://*|nmdc://*|nmdcs://*) rest=${a#*://} ;;
+    *://*) echo "sublevels-client: $a isn't a hub's address (dchub://, nmdc://, nmdcs://host[:port])" >&2; return 1 ;;
+    *) rest=$a ;;
+  esac
+  auth=${rest%%/*}
+  if [[ "$auth" == *@* ]]; then
+    echo "sublevels-client: $a: no user or password on the command line; a hub that asks for a password asks in the app" >&2; return 1
+  fi
+  if [[ "$a" =~ [[:space:]] || ! "$auth" =~ ^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$ ]]; then
+    echo "sublevels-client: $a isn't a hub's address (dchub://, nmdc://, nmdcs://host[:port])" >&2; return 1
+  fi
+}
+# ADDRESS's host:port, for its policy line (411 when none is given)
+address_hostport() {
+  local auth=${1#*://}; auth=${auth%%/*}
+  if [[ "$auth" =~ :[0-9]+$ ]]; then printf '%s' "$auth"; else printf '%s:411' "$auth"; fi
+}
 if [[ -d "$root/share/sublevels-client/web" ]]; then webdir=$root/share/sublevels-client/web; else webdir=$root/web; fi
 case "$app" in
   admin) ;;
   web) exec bash "$webdir/build.sh" "$@" ;;
   app)
     txwtf="" relay="" room=standup nicotina="" window="" conference="" store=sublevels signin="" snapshot="" shell_doc="" extra=()
-    e2ee=default
+    e2ee=default addresses=() nick="" no_auto=""
     while [[ $# -gt 0 ]]; do
       case "$1" in
+        --hub) [[ -n "${2:-}" && "${2:-}" != -* ]] || { echo "sublevels-client: --hub needs an address" >&2; exit 2; }
+               addresses+=("$2"); shift 2 ;;
+        --nick) nick=${2:?--nick needs a name}; shift 2 ;;
+        --no-autoconnect) no_auto=1; shift ;;
         --txwtf) txwtf=${2:?--txwtf needs a URL}; shift 2 ;;
         --relay) relay=${2:?--relay needs a URL}; shift 2 ;;
         --room) room=${2:?}; shift 2 ;;
@@ -79,21 +125,62 @@ case "$app" in
         --e2ee-store) e2ee=${2?}; shift 2 ;;
         --shell-doc) shell_doc=${2:?}; shift 2 ;;
         --) shift; extra+=("$@"); break ;;
-        *) echo "sublevels-client: unknown option $1" >&2; exit 2 ;;
+        -*) echo "sublevels-client: unknown option $1" >&2; exit 2 ;;
+        *) addresses+=("$1"); shift ;;
       esac
     done
+    for a in "${addresses[@]}"; do check_address "$a" || exit 2; done
+    if [[ -n "$nick" && "$nick" =~ [[:space:]\$\|\<\>] ]]; then
+      echo "sublevels-client: --nick: a nick has no spaces, \$, |, < or >" >&2; exit 2
+    fi
+    if [[ -n "$txwtf" && -z "$relay" ]] || [[ -z "$txwtf" && -n "$relay" ]]; then
+      echo "sublevels-client: a sublevels hub is --txwtf URL and --relay URL together" >&2; exit 2
+    fi
+    [[ -f "$nicotina/components/session.ari" ]] || { echo "sublevels-client: --nicotina DIR must be nicotina's share/nicotina" >&2; exit 2; }
+    host=(ari run); [[ -n "$window" ]] && host=(arigl run)
+    [[ -n "$snapshot" ]] && host=(ari snapshot --frames "$snapshot" --width 200 --height 50)
+    hubs=${addresses[*]}
+    command -v "${host[0]}" >/dev/null || { echo "sublevels-client: no ${host[0]} on PATH" >&2; exit 2; }
+    # The hubs' TCP addresses, where the host takes a TCP policy line (an older one refuses the
+    # whole policy for one, so it is asked first, with a policy of that line alone)
+    tcp_lines=""
+    if [[ ${#addresses[@]} -gt 0 ]]; then
+      probe=$(mktemp -d)
+      printf 'allow tcp://%s\n' "$(address_hostport "${addresses[0]}")" >"$probe/policy"
+      printf 'meta: { name: probe, min_libcvc: 4.0.12 }\nroot:\n  - text: probe\n' >"$probe/probe.ari"
+      if "${host[0]}" check --net-policy "$probe/policy" "$probe/probe.ari" >/dev/null 2>&1; then
+        for a in "${addresses[@]}"; do tcp_lines+="allow tcp://$(address_hostport "$a")"$'\n'; done
+      fi
+      rm -rf "$probe"
+    fi
+    # No sublevels hub given: the app alone, its own outermost document (so its saved: favorites
+    # are kept), the hubs and the public lists its only network
+    if [[ -z "$relay" ]]; then
+      work=$(mktemp -d)  # the documents and the policy (no secret); removed on exit
+      for f in "$docs"/*.ari; do cp "$f" "$work/"; done
+      # its relay: block left out of this copy: a host given no --relay refuses to start a
+      # document whose block names no URL ("relay: names no url", libcvc 4.0.21)
+      sed -i.orig '/^relay:/d' "$work/app.ari" && rm -f "$work/app.ari.orig"
+      ln -s "$components/components" "$work/components"
+      cp -R "$(cd "$nicotina" && pwd)" "$work/nicotina"
+      { printf 'allow https://thistledown.sublevels.net\n'; printf '%s' "$tcp_lines"; } >"$work/policy"
+      # no_relay: what needs a sublevels hub's relay is off, and says so (the host provides
+      # room-call either way, and it refuses at once with no relay)
+      args=(--no_relay 1 --hubs "$hubs"); [[ -n "$no_auto" ]] && args+=(--no_autoconnect 1); [[ -n "$nick" ]] && args+=(--nick "$nick")
+      rc=0
+      (cd "$work" && "${host[@]}" --net-policy policy "${extra[@]}" app.ari "${args[@]}") || rc=$?
+      rm -rf "$work"
+      exit $rc
+    fi
     [[ "$txwtf" =~ ^https?://[^/]+$ ]] || { echo "sublevels-client: --txwtf must be http(s)://host[:port]" >&2; exit 2; }
     [[ "$relay" =~ ^(grpcs?|ws)://([^/]+)$ ]] || { echo "sublevels-client: --relay must be grpc://, grpcs:// or ws://host:port" >&2; exit 2; }
     case "${BASH_REMATCH[1]}" in grpcs) relay_origin=https://${BASH_REMATCH[2]} ;; *) relay_origin=http://${BASH_REMATCH[2]} ;; esac
-    [[ -f "$nicotina/components/session.ari" ]] || { echo "sublevels-client: --nicotina DIR must be nicotina's share/nicotina" >&2; exit 2; }
     # nicotina keeps the session as txwtf.<host>, every character but A-Z a-z 0-9 . _ - made "-"
     # (txwtf.localhost-8765), and the hub app's session copy watches the same name.
     hostpart=${txwtf#*://}
     cred=txwtf.$(printf '%s' "$hostpart" | sed 's/[^A-Za-z0-9._-]/-/g')
-    host=(ari run); [[ -n "$window" ]] && host=(arigl run)
-    [[ -n "$snapshot" ]] && host=(ari snapshot --frames "$snapshot" --width 200 --height 50)
     if [[ -z "$shell_doc" ]]; then
-      hostbin=$(command -v "${host[0]}") || { echo "sublevels-client: no ${host[0]} on PATH" >&2; exit 2; }
+      hostbin=$(command -v "${host[0]}")
       shell_doc=$(cd "$(dirname "$hostbin")/.." && pwd)/share/libcvc/ariadne/components/shell.ari
     fi
     [[ -f "$shell_doc" ]] || { echo "sublevels-client: no shell.ari at $shell_doc (--shell-doc FILE)" >&2; exit 2; }
@@ -124,14 +211,17 @@ case "$app" in
     title=$(printf '%s' "${txwtf#*://}" | tr 'A-Z' 'a-z')
     [[ "$txwtf" == https://* ]] && title=${title%:443}
     [[ "$txwtf" == http://* ]] && title=${title%:80}
-    "${PYTHON:-python3}" -c 'import json, sys; json.dump({"instance": sys.argv[1], "shell": "1", "conference": sys.argv[2]}, open(sys.argv[3], "w")); json.dump({"instance": sys.argv[1]}, open(sys.argv[4], "w")); json.dump({"demos": [{"slug": "sublevels", "title": "sublevels", "desc": "the hub", "doc": "app.ari"}, {"slug": "nicotina", "title": sys.argv[6] or "nicotina", "desc": "nicotina", "doc": "nicotina/main.ari"}]}, open(sys.argv[5], "w"), indent=1)' \
-      "$txwtf" "$conference" "$work/sublevels_entry.json" "$work/nicotina/shell_entry.json" "$work/apps.json" "$title"
+    # The app's arguments, which a shell's catalog gives it no argv for (app.ari reads them from
+    # sublevels_entry.json beside it): the hubs, --no-autoconnect and --nick among them
+    "${PYTHON:-python3}" -c 'import json, sys; json.dump({"instance": sys.argv[1], "shell": "1", "conference": sys.argv[2], "hubs": sys.argv[7], "no_autoconnect": sys.argv[8], "nick": sys.argv[9]}, open(sys.argv[3], "w")); json.dump({"instance": sys.argv[1]}, open(sys.argv[4], "w")); json.dump({"demos": [{"slug": "sublevels", "title": "sublevels", "desc": "the hub", "doc": "app.ari"}, {"slug": "nicotina", "title": sys.argv[6] or "nicotina", "desc": "nicotina", "doc": "nicotina/main.ari"}]}, open(sys.argv[5], "w"), indent=1)' \
+      "$txwtf" "$conference" "$work/sublevels_entry.json" "$work/nicotina/shell_entry.json" "$work/apps.json" "$title" \
+      "$hubs" "$no_auto" "$nick"
     printf 'allow %s
 allow %s
 credential %s %s
 credential %s %s
-' "$txwtf" "$relay_origin" \
-      "$cred" "$txwtf" "$cred" "$relay_origin" >"$work/policy"
+%s' "$txwtf" "$relay_origin" \
+      "$cred" "$txwtf" "$cred" "$relay_origin" "$tcp_lines" >"$work/policy"
     join=(--relay "$relay" --relay-room "$room"); [[ -n "$signin" ]] && join+=(--relay-credential "$cred")
     rc=0
     (cd "$work" && "${host[@]}" --net-policy policy --credential-store "$store" "${keys[@]}" \
