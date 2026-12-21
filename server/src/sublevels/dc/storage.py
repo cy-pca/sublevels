@@ -36,6 +36,7 @@ import re
 import shutil
 
 from . import tth as T
+from .peer import ACCOUNT_SOURCE
 
 log = logging.getLogger("sublevels.dc")
 
@@ -453,7 +454,6 @@ async def fetch_into_txwtf(proxy, store: TxwtfStore, user_id: int, *, tth: str, 
     try:
         out = await proxy.download(root, size, part, sources, progress=progress, live=live)
         if not out.complete:
-            from .peer import ACCOUNT_SOURCE
             # every source another sublevels account's (a download queued before the hub refused
             # them): say so, as files.queue add does
             whose = set(out.failed.values())
