@@ -32,8 +32,9 @@ fail() { echo "client: FAIL $*"; fails=$((fails + 1)); }
 # optional, and a host without them warns)
 if "$ari" test --net --e2ee-store "$work/e2ee-test" --component-path "$client" "$here/core.ari" \
      "$here/admin_actions.ari" "$here/files_view.ari" "$here/messages_view.ari" "$here/hubs_view.ari" \
-     "$here/public_hubs_view.ari" "$here/app_hello_counts.ari" "$here/nav_view.ari" >"$work/test.log" 2>&1; then
-  pass "ari test (core, admin actions, files, messages, hubs, public hubs and favorites, the hello's hub counts, the view bar)"
+     "$here/public_hubs_view.ari" "$here/app_hello_counts.ari" "$here/nav_view.ari" "$here/me_signin.ari" \
+     >"$work/test.log" 2>&1; then
+  pass "ari test (core, admin actions, files, messages, hubs, public hubs and favorites, the hello's hub counts, the view bar, a refused name's Sign in)"
 else
   fail "ari test"; cat "$work/test.log"
 fi
@@ -208,6 +209,36 @@ for backend in ftxui tvision; do
     if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
     if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: hubs, $name"
     else fail "$backend: hubs, $name: missing ${missing[*]}"; cat "$out"; fi
+  done
+done
+# A name the hub refuses for want of a sign-in (me.ari's sl_me_name_line), at 80x24: the hub's words
+# with Sign in under them; none for any other refusal. In the shell (nicotina's app signs in there),
+# which window, by the site's host as the catalog titles it, and the Windows menu's path to it.
+# NAME|ARGS|what must show|...; a !TEXT must not.
+signin_why="The nick HubAdmin belongs to a registered account. Choose another nick, or sign in on the sublevels app."
+signin_checks=(
+  "offer|--signin 1|[ Sign in ]|!Sign in in the|!(Windows ›"
+  "other||![ Sign in ]|!Sign in in the"
+  "shell|--signin 1 --shell 1|Sign in in the thistledown.sublevels.net window, then try the name again.|(Windows › nicotina › thistledown.sublevels.net › Sign in to TX.WTF)|![ Sign in"
+  "shell, another site|--signin 1 --shell 1 --instance https://Hub.Example.ORG:443|Sign in in the hub.example.org window, then try the name again.|(Windows › nicotina › hub.example.org › Sign in to TX.WTF)"
+  "shell, another refusal|--shell 1|!Sign in in the|!(Windows ›|![ Sign in"
+)
+for backend in ftxui tvision; do
+  for c in "${signin_checks[@]}"; do
+    IFS='|' read -r name args want <<<"$c"
+    out=$work/signin-$backend-$(printf '%s' "$name" | tr -c 'A-Za-z0-9' _).txt
+    # shellcheck disable=SC2086 # ARGS are words
+    "$ari" snapshot --net --backend "$backend" --component-path "$client" --frames 4 --width 80 \
+      --height 24 "$here/me_signin.ari" --error "$signin_why" $args >"$out" 2>&1
+    missing=()
+    IFS='|' read -ra wants <<<"$want"
+    for w in "The nick HubAdmin belongs to a registered account" "${wants[@]}"; do
+      if [[ $w == '!'* ]]; then grep -qF -- "${w#!}" "$out" && missing+=("(not) ${w#!}")
+      else grep -qF -- "$w" "$out" || missing+=("$w"); fi
+    done
+    if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
+    if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: a refused name, $name"
+    else fail "$backend: a refused name, $name: missing ${missing[*]}"; cat "$out"; fi
   done
 done
 

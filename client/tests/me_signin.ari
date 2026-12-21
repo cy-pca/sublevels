@@ -1,0 +1,105 @@
+# A name the hub refuses for want of a sign-in (components/sublevels/me.ari; Joe, 2026-12-20): the
+# refusal says why, and Sign in opens the app's sign-in window (ui.signin_open); in the shell, where
+# nicotina's app signs in, it says which window (titled by the site's host) and where the Windows
+# menu has it. The hub is a fake (room-call, defined again below) that answers sublevels.nick with
+# the hub's own words (hub.py's native_name, reserved.py's refusal). run.sh also draws the root at
+# 80x24 (args error, signin, shell, instance).
+meta: { name: sublevels me sign-in test, min_libcvc: 4.0.11 }
+requires: [room-call]
+import: [cvc://components/sublevels/me.ari]
+args:
+  error: { type: string, default: "", help: "the refusal shown" }
+  signin: { type: string, default: "", help: "1: it asks for a sign-in" }
+  shell: { type: string, default: "", help: "1: in the shell" }
+  instance: { type: string, default: "https://thistledown.sublevels.net", help: "the site (cfg.instance)" }
+init: |
+  (state-set "me.name_error" (state-get "args.error"))
+  (state-set "me.name_signin" (state-get "args.signin"))
+  (state-set "cfg.shell" (state-get "args.shell"))
+  (state-set "cfg.instance" (state-get "args.instance"))
+  (sl-me-signin-where)
+  (state-set "ui.signin_open" "")
+functions: |
+  ; the hub's answer to sublevels.nick is test.nick (a refusal's words, or "" to take the name);
+  ; server.set and the rest answer ok
+  (defun room-call (&rest a)
+    (set why (if (is-null (state-get "test.nick")) "" (state-get "test.nick")))
+    (if (= (nth a 0) "server.whoami") (return (dict "username" "guest-1a2b" "client_id" "c1")))
+    (if (and (= (nth a 0) "sublevels.nick") (!= why ""))
+      (return (dict "ok" #f "error" why)))
+    (if (= (nth a 0) "sublevels.nick") (return (dict "ok" #t "name" (nth a 1))))
+    (dict "ok" #t))
+  (defun event (kind)
+    (state-set "sessions.site.event.seq" (str (+ 1 (int (if (is-null (state-get "sessions.site.event.seq")) "0" (state-get "sessions.site.event.seq"))))))
+    (state-set "sessions.site.event.kind" kind)
+    (sl-me-on-event))
+root:
+  - text: me sign-in
+  - include: sl_me_name_line
+  - text: ""
+    bind: '(if (= (state-get "ui.signin_open") "1") "the sign-in window is open" "")'
+tests:
+  the_hubs_words_that_ask_for_a_sign_in: |
+    (assert (sl-me-asks-signin "'joe' can't be used (registered: sign in to use it)") "a hub account's")
+    (assert (sl-me-asks-signin "The nick HubAdmin belongs to a registered account. Choose another nick, or sign in on the sublevels app.") "a TX.WTF account's")
+    (assert (sl-me-asks-signin "this hub is for registered users only: sign in to chat") "a hub for registered users only")
+    (assert (not (sl-me-asks-signin "'ncuser' can't be used (taken by a user online)")))
+    (assert (not (sl-me-asks-signin "Nicks with @ are for accounts from federated servers. Choose another nick.")))
+    (assert (not (sl-me-asks-signin "choose a name first")))
+    (assert (not (sl-me-asks-signin #f)) "nothing")
+  an_accounts_name_offers_sign_in: |
+    (state-set "me.name" "guest-1a2b")
+    (state-set "test.nick" "'joe' can't be used (registered: sign in to use it)")
+    (assert (not (sl-me-rename "joe")))
+    (assert (= (state-get "me.name_error") "'joe' can't be used (registered: sign in to use it)"))
+    (assert (= (state-get "me.name_signin") "1"))
+    ; a name taken by someone online: no sign-in helps
+    (state-set "test.nick" "'ncuser' can't be used (taken by a user online)")
+    (assert (not (sl-me-rename "ncuser")))
+    (assert (= (state-get "me.name_signin") "") "taken: no Sign in")
+    ; a TX.WTF account's username, in reserved.py's words
+    (state-set "test.nick" "The nick HubAdmin belongs to a registered account. Choose another nick, or sign in on the sublevels app.")
+    (assert (not (sl-me-rename "HubAdmin")))
+    (assert (= (state-get "me.name_signin") "1"))
+    ; a name the hub takes clears both
+    (state-set "test.nick" "")
+    (assert (sl-me-rename "visitor42") (state-get "me.name_error"))
+    (assert (= (list (state-get "me.name") (state-get "me.name_error") (state-get "me.name_signin")) (list "visitor42" "" "")))
+  a_registered_only_hub_offers_it_at_once: |
+    (state-set "me.name" "")
+    (state-set "test.nick" "this hub is for registered users only: sign in to chat")
+    (assert (sl-me-name))
+    (assert (= (state-get "me.name_signin") "1") (sl-me-text (state-get "me.name_error")))
+  signing_in_clears_it: |
+    (state-set "me.name" "guest-1a2b")
+    (state-set "test.nick" "'joe' can't be used (registered: sign in to use it)")
+    (sl-me-rename "joe")
+    ; a TX.WTF guest (guest_in) is no account: the line stays
+    (assert (= (event "guest_in") "guest_in"))
+    (assert (= (state-get "me.name_signin") "1"))
+    (assert (= (event "signed_in") "signed_in"))
+    (assert (= (list (state-get "me.name_error") (state-get "me.name_signin")) (list "" "")))
+    (assert (= (state-get "me.want_link") "1") "the link gives the account's own name")
+    ; any other refusal stays, signed in or not
+    (state-set "test.nick" "'ncuser' can't be used (taken by a user online)")
+    (sl-me-rename "ncuser")
+    (event "switched")
+    (assert (!= (state-get "me.name_error") ""))
+  in_the_shell_it_says_which_window: |
+    ; nicotina's app is titled by its site's host, as the catalog titles it (lower case, no default
+    ; port), and the Windows menu has its sign-in under nicotina › <host>
+    (assert (= (sl-me-site-host "https://thistledown.sublevels.net") "thistledown.sublevels.net"))
+    (assert (= (sl-me-site-host "https://Thistledown.Sublevels.NET:443/") "thistledown.sublevels.net"))
+    (assert (= (sl-me-site-host "http://127.0.0.1:8080") "127.0.0.1:8080"))
+    (assert (= (sl-me-site-host "http://hub.example:80/x") "hub.example"))
+    (assert (= (sl-me-site-host "") ""))
+    (state-set "cfg.instance" "https://hub.example.org")
+    (state-set "test.nick" "'joe' can't be used (registered: sign in to use it)")
+    (sl-me-rename "joe")
+    (assert (= (state-get "me.signin_where") "Sign in in the hub.example.org window, then try the name again.") (state-get "me.signin_where"))
+    (assert (= (state-get "me.signin_menu") "(Windows › nicotina › hub.example.org › Sign in to TX.WTF)") (state-get "me.signin_menu"))
+    ; no site: nicotina's window, by its app's name
+    (state-set "cfg.instance" "")
+    (sl-me-rename "joe")
+    (assert (= (state-get "me.signin_where") "Sign in in nicotina's window, then try the name again."))
+    (assert (= (state-get "me.signin_menu") "(Windows › nicotina)"))
