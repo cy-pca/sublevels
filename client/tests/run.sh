@@ -125,7 +125,8 @@ public_checks=(
   "with the adapter's pump: Connect leads|--ready 1||[ Connect ][ Copy address ][ Add to favorites ]|!This client can't connect"
   "on no sublevels hub: the public lists|--nohub 1||Lists from thistledown.sublevels.net, fetched|You're on no sublevels hub, so these are its public lists.|3 of 3 hubs"
   "a hub with no lists|--empty 1||Example Hub (the hub you're on) has no public lists configured.|!List: <"
-  "wide, with the favorites|--ready 1|220x40|nmdcs://paladin.example.net:4111|Favorite hubs (this device): never a password.|[ Connect ] [ Edit ] [ Remove ]|wintermute|connects|asks for a pass"
+  "wide, with the favorites|--ready 1|220x40|nmdcs://paladin.example.net:4111|Favorite hubs (this device): never a password.|[ Connect ] [ Edit ] [ Remove ]|wintermute|connects|asks for a pass|!Favorites last until you close the app"
+  "in a shell, the favorites for this run|--ready 1 --shell 1|220x40|Favorite hubs: never a password.|Favorites last until you close the app, for now.|!(this device)"
 )
 for backend in ftxui tvision; do
   for c in "${public_checks[@]}"; do
