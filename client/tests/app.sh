@@ -205,7 +205,7 @@ if [[ -x "$arigl" && -n "${DISPLAY:-}" ]]; then
         --png "$work/alone.png" app.ari --no_relay 1 >"$work/alone-arigl.txt" 2>&1) \
      && [[ -s "$work/alone.png" ]] && clean "$work/alone-arigl.txt"; then
     pass "no relay, arigl: the app alone draws in a window"
-    if [[ -n "${APP_OUT:-}" ]]; then cp "$work/alone.png" "$APP_OUT/alone-arigl.png"; fi
+    if [[ -n "${APP_OUT:-}" ]]; then mkdir -p "$APP_OUT" && cp "$work/alone.png" "$APP_OUT/alone-arigl.png"; fi
   else fail "no relay, arigl"; cat "$work/alone-arigl.txt"; fi
 else echo "app: SKIP no relay in arigl (no arigl beside ari, or no DISPLAY)"; fi
 
