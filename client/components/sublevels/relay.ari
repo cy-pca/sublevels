@@ -11,7 +11,19 @@ meta: { name: sublevels relay call, min_libcvc: 4.0.12 }
 
 requires: [room-call]
 
+# room-call is called directly, one branch an argument count (a name and up to six arguments, as
+# the callers pass), as the wrappers before it did, never through apply. Through apply the page
+# (arigl-web 4.0.21) never got an answer: its tick stalled at the first call, though natively it
+# worked. A direct call is how every room-call on main reaches the page's relay.
 functions: |
   (defun sl-relay-call (&rest a)
     (if (= (state-get "cfg.no_relay") "1") (error "needs a sublevels hub's relay") #f)
-    (apply room-call a))
+    (set n (length a))
+    (if (= n 1) (room-call (nth a 0))
+      (if (= n 2) (room-call (nth a 0) (nth a 1))
+        (if (= n 3) (room-call (nth a 0) (nth a 1) (nth a 2))
+          (if (= n 4) (room-call (nth a 0) (nth a 1) (nth a 2) (nth a 3))
+            (if (= n 5) (room-call (nth a 0) (nth a 1) (nth a 2) (nth a 3) (nth a 4))
+              (if (= n 6) (room-call (nth a 0) (nth a 1) (nth a 2) (nth a 3) (nth a 4) (nth a 5))
+                (if (= n 7) (room-call (nth a 0) (nth a 1) (nth a 2) (nth a 3) (nth a 4) (nth a 5) (nth a 6))
+                  (error (str-concat "sl-relay-call: " (str (- n 1)) " arguments, more than six"))))))))))
