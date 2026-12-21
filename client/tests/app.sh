@@ -158,6 +158,57 @@ if [[ -n "$private" && "$private" != "$staged" && ! -e "$private" ]]; then
   pass "a launch while another holds the stage stages privately, and removes it"
 else fail "a launch beside another ($private)"; cat "$work/launch-held.txt"; fi
 
+# The app run with no relay and no TX.WTF, as the launcher runs it (app.ari alone): every view at
+# 80x24 in both terminal backends, and arigl, with nothing in the log but the host's optional
+# requirements; the view a run starts on (Public hubs, or the command line's hub); what needs a
+# relay off, saying why; and Connect reaching the interim line (no plain NMDC hub until the
+# release's adapter). CASE|ARGS|what it must show|...
+clean() {  # clean OUT: no warning or error of the host's or the document's but optional requirements
+  ! grep -v "optional requirement .* is not available on this host" "$1" \
+      | grep -qiE "warning|error|could not be resolved|unknown unit|unknown option"
+}
+alone_checks=(
+  "the start, nothing given||[>Public hubs<]|No sublevels hub here: plain NMDC hubs only.|Change name, Sign in, direct messages and Files' downloads need its relay.|Filter (name, description, address)"
+  "the start, a hub given|dchub://hub.example.net|[>Hub<]|dchub://hub.example.net:411 isn't connected.|This client can't connect to NMDC hubs until its libcvc update.|[ Hubs ]"
+  "Hub, none open|-- --click [ Hub ]|[>Hub<]|No hub open yet.|[ Hubs ][ Public hubs ]|!Waiting for the hub"
+  "Hubs|-- --click [ Hubs ]|[>Hubs<]|No other hubs yet.|This client can't connect to NMDC hubs until its libcvc update."
+  "Files|-- --click [ Files ]|[>Files<]|Search asks the plain NMDC hubs you're on; downloads need a sublevels hub.|[ Search ]|!Waiting for the hub"
+  "Messages|-- --click [ Messages ]|[>Messages<]|Direct messages, and NMDC users' messages, need a sublevels hub's relay.|Plain NMDC hubs' private messages are here.|!Sign in for your direct messages"
+)
+for backend in ftxui tvision; do
+  for c in "${alone_checks[@]}"; do
+    IFS='|' read -r what args want <<<"$c"
+    out=$work/alone-$backend-$(printf '%s' "$what" | tr -c 'A-Za-z0-9' _).txt
+    # the click's text is one word ("[ Hubs ]"), the rest the launcher's words
+    hostargs=(--width 80 --height 24 --backend "$backend")
+    if [[ "$args" == "-- --click "* ]]; then launch "$out" -- "${hostargs[@]}" --click "${args#-- --click }" || true
+    else
+      # shellcheck disable=SC2086 # ARGS are words
+      launch "$out" $args -- "${hostargs[@]}" || true
+    fi
+    missing=()
+    IFS='|' read -ra wants <<<"$want"
+    for w in "${wants[@]}"; do
+      if [[ "$w" == !* ]]; then grep -qF -- "${w#!}" "$out" && missing+=("(not) ${w#!}")
+      else grep -qF -- "$w" "$out" || missing+=("$w"); fi
+    done
+    clean "$out" || missing+=("(a warning or an error)")
+    if [[ ${#missing[@]} -eq 0 ]]; then pass "no relay, $backend 80x24: $what"
+    else fail "no relay, $backend 80x24: $what: missing ${missing[*]}"; cat "$out"; fi
+  done
+done
+arigl=$(dirname "$ari")/arigl
+if [[ -x "$arigl" && -n "${DISPLAY:-}" ]]; then
+  # the stage the launcher left (the same every run), drawn in a window
+  launch "$work/alone-stage.txt" || true
+  if (cd "$work/cache/sublevels-client/stage" && "$arigl" snapshot --net-policy policy --frames 60 \
+        --png "$work/alone.png" app.ari --no_relay 1 >"$work/alone-arigl.txt" 2>&1) \
+     && [[ -s "$work/alone.png" ]] && clean "$work/alone-arigl.txt"; then
+    pass "no relay, arigl: the app alone draws in a window"
+    if [[ -n "${APP_OUT:-}" ]]; then cp "$work/alone.png" "$APP_OUT/alone-arigl.png"; fi
+  else fail "no relay, arigl"; cat "$work/alone-arigl.txt"; fi
+else echo "app: SKIP no relay in arigl (no arigl beside ari, or no DISPLAY)"; fi
+
 # --- 2. a real hub with TX.WTF embedded -------------------------------------------------------------
 if [[ -z "${ARISRVX:-}" ]] || ! "$py" -c "import txwtf.api" 2>/dev/null; then
   echo "app: SKIP the real hub (set ARISRVX, and install txwtf-full in $prefix)"

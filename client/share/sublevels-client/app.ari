@@ -84,6 +84,8 @@ args:
   hubs: { type: string, default: "", help: "NMDC hubs to connect at start, space-separated (the launcher's addresses, docs/CLIENT_MULTIHUB.md §7)" }
   no_autoconnect: { type: string, default: "", help: "1: the favorites marked Connect at start don't, this run" }
   page: { type: string, default: "", help: "1: a browser's page (else sublevels_entry.json's): no NMDC hub can be reached from it" }
+  nick: { type: string, default: "", help: "the nick for a plain NMDC hub with no favorite (the launcher's --nick)" }
+  no_relay: { type: string, default: "", help: "1: no sublevels hub's relay is joined (the launcher with no --relay): what needs one is off, and says so" }
 
 # sublevels_entry.json beside this file, when there is one (above): the arguments a shell's catalog
 # application gets no argv for.
@@ -93,7 +95,7 @@ data:
 functions: |
   ; cfg.<k>: argument K, or, left empty, sublevels_entry.json's value (a mount's args are read-only).
   (defun sl-app-args ()
-    (for k (list "instance" "shell" "open_admin" "conference" "hubs" "no_autoconnect" "page")
+    (for k (list "instance" "shell" "open_admin" "conference" "hubs" "no_autoconnect" "page" "nick" "no_relay")
       (set v (sl-me-text (state-get (str-concat "args." k))))
       (state-set (str-concat "cfg." k)
                  (if (!= v "") v
@@ -132,6 +134,11 @@ init: |
   (state-set "ui.view" "Hub")
   ; the view switcher's form: emoji where the window draws them, else words (nav.ari)
   (sl-nav-init)
+  ; a plain hub's nick where no favorite gives one (nmdc.ari reads me.nick, then me.name)
+  (if (!= (state-get "cfg.nick") "") (state-set "me.nick" (state-get "cfg.nick")) #f)
+  ; why what needs the relay is off (on_tick keeps them): "" while it's joined or coming
+  (state-set "ui.relay_why" "")
+  (state-set "ui.relay_line" "")
   ; Public hubs' keys, and the favorite hubs from the client's own copy (hubs.ari's)
   (sl-lists-init)
   (sl-fav-load)
@@ -154,6 +161,10 @@ init: |
                               "nmdc_off" ""))
   ; Files (files.ari): what the hub lets this user do, where downloads go, and the sub-tabs' tables
   (sl-files-init)
+  ; with no relay there is no hub to ask (sublevels.whoami): Search asks the plain hubs alone
+  (if (= (state-get "cfg.no_relay") "1")
+    (begin (state-set "files.can_search" "1") (state-set "files.can_download" "")
+           (state-set "files.why" "Search asks the plain NMDC hubs you're on; downloads need a sublevels hub.")) #f)
   ; Calls (nicotina's components/calls.ari, C4): one instance, callctl, on the site's session,
   ; its dialog callin and window callon (below), its status line calls_ui.msg; the user list's
   ; Call and Video call ask for one at calls_ui.want (hub.ari)
@@ -223,14 +234,31 @@ on_tick: |
   (sl-app-say "hub" (sl-me-text (state-get "sublevels.hubs.main.name")))
   (sl-app-say "you are" (str-concat (sl-me-text (state-get "me.name"))
                                     (if (= (state-get "me.linked") "1") " (linked)" "")))
+  ; What needs the relay (rename, Sign in, Hub admin, NMDC users' private messages, Files'
+  ; downloads) is off with a reason: with no relay at all (the launcher's run with no --relay), or
+  ; once a joined relay is lost. ui.relay_why is the reason, for tooltips; ui.relay_line says it
+  ; in words, as a terminal shows no tooltips.
+  (if (= (sl-me-text (state-get "relay.status")) "joined") (state-set "me.was_joined" "1") #f)
+  (set why (if (= (state-get "cfg.no_relay") "1") "needs a sublevels hub's relay"
+             (if (and (= (state-get "me.was_joined") "1") (!= (sl-me-text (state-get "relay.status")) "joined"))
+               "the hub's relay isn't connected" "")))
+  (if (!= why (sl-me-text (state-get "ui.relay_why")))
+    (begin
+      (state-set "ui.relay_why" why)
+      (state-set "ui.relay_line"
+        (if (= why "") ""
+          (if (= (state-get "cfg.no_relay") "1")
+            "No sublevels hub here: plain NMDC hubs only.\nChange name, Sign in, direct messages and Files' downloads need its relay."
+            "The hub's relay isn't connected.\nChange name, Hub admin, NMDC users' messages and downloads wait for it.")))) #f)
   ; The view a run starts on, once (hubs.ari's sl-hubs-start-view): the launch sublevels hub's
-  ; (a relay is being joined: the host has one, though its status may come a tick later), else the
-  ; command line's first hub, else Hubs when favorites connect at start, else Public hubs.
-  ; Connecting at start never moves the user after this.
+  ; (a relay is being joined: any run but the launcher's with no --relay, cfg.no_relay, since the
+  ; relay's status comes a tick or more later and a host provides room-call with no relay too),
+  ; else the command line's first hub, else Hubs when favorites connect at start, else Public
+  ; hubs. Connecting at start never moves the user after this.
   (if (is-null (state-get "view.started"))
     (begin
       (state-set "view.started" "1")
-      (set v (sl-hubs-start-view (or (has? "room-call") (not (is-null (state-get "relay.status"))))
+      (set v (sl-hubs-start-view (!= (state-get "cfg.no_relay") "1")
                                  (sl-hubs-start-addresses)
                                  (if (= (state-get "cfg.no_autoconnect") "1") 0
                                    (length (collections.filter (sl-fav-rows) (lambda (f) (= (get-attr f "autoconnect") "1")))))))
@@ -330,20 +358,31 @@ windows:
       - text: ""
         visible_when: (= (state-get "sessions.site.state") "in")
         bind: '(if (or (is-null (state-get "sessions.site.host")) (= (state-get "sessions.site.host") "")) (string.join (list "Signed in as" (state-get "sessions.site.me.username")) " ") (string.join (list "Signed in to" (state-get "sessions.site.host") "as" (state-get "sessions.site.me.username")) " "))'
-      - { text: "Hub connection", bind: relay.status }
+      - { text: "Hub connection", bind: relay.status, visible_when: (!= (state-get "cfg.no_relay") "1") }
+      # why what needs the relay is off, in words (ui.relay_why is the controls' tooltip)
+      - text: ""
+        bind: ui.relay_line
+        visible_when: (!= (state-get "ui.relay_line") "")
       # a call's status line (components/calls.ari): calling, ended, refused ...
       - text: ""
         bind: calls_ui.msg
         visible_when: (and (state-exists "calls_ui.msg") (!= (state-get "calls_ui.msg") ""))
-      - { text: "You are", bind: me.name }
+      - { text: "You are", bind: me.name, visible_when: (!= (state-get "cfg.no_relay") "1") }
       - type: group
         layout: { kind: horizontal }
         children:
-          - { input_text: "New name", bind: edit.name }
+          - input_text: "New name"
+            bind: edit.name
+            disabled_when: (!= (state-get "ui.relay_why") "")
           - button: Change name
+            disabled_when: (!= (state-get "ui.relay_why") "")
+            tooltip: '(if (= (state-get "ui.relay_why") "") "" (string.join (list "Change name: " (state-get "ui.relay_why")) ""))'
             on: (sl-me-rename (state-get "edit.name"))
+          # with no relay there's no site to sign in to (its TX.WTF comes with its relay)
           - button: Sign in
             visible_when: (and (!= (state-get "cfg.shell") "1") (!= (state-get "sessions.site.state") "in"))
+            disabled_when: (= (state-get "cfg.no_relay") "1")
+            tooltip: '(if (= (state-get "cfg.no_relay") "1") "Sign in: needs a sublevels hub''s relay" "")'
             on: (state-set "ui.signin_open" (if (= (state-get "ui.signin_open") "1") "" "1"))
       - include: sl_me_name_line     # why a name was refused, with Sign in when that would give it
       - { text: "", bind: me.link_error, visible_when: (!= (state-get "me.link_error") "") }
@@ -358,10 +397,33 @@ windows:
         visible_when: (= (state-get "ui.view") "Hub")
         children:
           - type: group
-            visible_when: (= (state-get "ui.hub") "")
+            visible_when: (and (= (state-get "ui.hub") "") (!= (state-get "cfg.no_relay") "1"))
             children:
               - include: sl_hub_view     # the relay's hub, `main` (a unit's args are fixed at load)
                 args: { hub: "main", id: hub, root: sublevels.hubs.main }
+          # with no relay, no hub open yet: what to do
+          - type: group
+            id: hub_none
+            visible_when: (and (= (state-get "ui.hub") "") (= (state-get "cfg.no_relay") "1"))
+            children:
+              - text: "No hub open yet."
+              - text: "Connect to one from Hubs or Public hubs, or name it to sublevels-client."
+              - type: group
+                layout: { kind: horizontal }
+                children:
+                  - button: Hubs
+                    on: (sl-nav-go "Hubs")
+                  - button: Public hubs
+                    on: (sl-nav-go "Public hubs")
+          # a hub picked that isn't open (a command line's, refused before it connected): why
+          - type: group
+            id: hub_gone
+            visible_when: (and (!= (state-get "ui.hub") "") (is-null (state-get (string.join (list "sublevels.client.hubs." (state-get "ui.hub") ".address") ""))))
+            children:
+              - { text: "This hub isn't open.", visible_when: (= (state-get "view.hubs.note") "") }
+              - { text: "", bind: view.hubs.note, visible_when: (!= (state-get "view.hubs.note") "") }
+              - button: Hubs
+                on: (sl-nav-go "Hubs")
           # a plain NMDC hub (hubs.ari's Open): one view a hub, each over its own subtree, the
           # one picked shown, with its kind line above it
           - type: group

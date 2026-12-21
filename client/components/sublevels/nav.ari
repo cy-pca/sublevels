@@ -74,10 +74,12 @@ units:
             bind: dms.count
             color: [0.95, 0.75, 0.3]
             visible_when: (not (or (is-null (state-get "dms.count")) (= (state-get "dms.count") "")))
+          # off with a reason while the hub's relay isn't there (the app's ui.relay_why)
           - button: "🛠"
-            tooltip: Hub admin
+            tooltip: '(if (or (is-null (state-get "ui.relay_why")) (= (state-get "ui.relay_why") "")) "Hub admin" (string.join (list "Hub admin: " (state-get "ui.relay_why")) ""))'
             selected: (= (state-get "ui.admin_open") "1")
             visible_when: (= (state-get "me.admin") "1")
+            disabled_when: (not (or (is-null (state-get "ui.relay_why")) (= (state-get "ui.relay_why") "")))
             on: (sl-nav-go "Hub admin")
       # words, where a host draws no emoji: the same buttons, the shown one pressed in; the counts
       # follow their button. All of it fits 80 columns (76 inside the window's frame) with an
@@ -113,6 +115,7 @@ units:
           - button: Admin
             selected: (= (state-get "ui.admin_open") "1")
             visible_when: (= (state-get "me.admin") "1")
+            disabled_when: (not (or (is-null (state-get "ui.relay_why")) (= (state-get "ui.relay_why") "")))
             on: (sl-nav-go "Hub admin")
   sl_nav_hub_tabs:
     args: { hub: main }

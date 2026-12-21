@@ -137,7 +137,7 @@ functions: |
              (return #f))
       #f)
     (set why (sl-hubs-interim))
-    (if (!= why "") (return (begin (state-set "view.hubs.note" (str-concat address ": " why)) #f)))
+    (if (!= why "") (return (begin (state-set "view.hubs.note" (str-concat address " isn't connected.\n" why)) #f)))
     (sl-hubs-cmd "connect" h address (if (is-null opts) "" (json-encode opts)))
     (state-set "view.hubs.address" "")
     (state-set "view.hubs.note" (str-concat "Connecting to " address "…"))
