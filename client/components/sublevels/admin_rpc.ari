@@ -13,7 +13,7 @@ meta: { name: sublevels admin room-call adapter, min_libcvc: 4.0.11 }
 
 requires: [room-call]
 
-import: [core.ari, admin_common.ari]
+import: [core.ari, admin_common.ari, relay.ari]
 
 functions: |
   ; room-call with ARGS (a list of up to three), so each verb below can pass its own.
@@ -23,11 +23,11 @@ functions: |
     (set args (slice a 0 (length a)))
     (if (or (is-null key) (= key "")) #f (append args (dict "__link" key)))
     (set n (length args))
-    (if (= n 0) (room-call name)
-      (if (= n 1) (room-call name (nth args 0))
-        (if (= n 2) (room-call name (nth args 0) (nth args 1))
-          (if (= n 3) (room-call name (nth args 0) (nth args 1) (nth args 2))
-            (room-call name (nth args 0) (nth args 1) (nth args 2) (nth args 3)))))))
+    (if (= n 0) (sl-relay-call name)
+      (if (= n 1) (sl-relay-call name (nth args 0))
+        (if (= n 2) (sl-relay-call name (nth args 0) (nth args 1))
+          (if (= n 3) (sl-relay-call name (nth args 0) (nth args 1) (nth args 2))
+            (sl-relay-call name (nth args 0) (nth args 1) (nth args 2) (nth args 3)))))))
   ; A call's answer, or #f with the error in events (forbidden, unavailable, ...).
   (defun sl-rpc (what name args)
     (try (sl-rpc-call name args)
@@ -42,7 +42,7 @@ functions: |
         (if r (sl-event "error" (str-concat what ": " (sl-text (get-attr r "error"))) "admin") #f)
         #f)))
   (defun sl-rpc-whoami ()
-    (try (room-call "sublevels.whoami") (catch (e) #f)))
+    (try (sl-relay-call "sublevels.whoami") (catch (e) #f)))
   (defun sl-admin-rpc-refresh (h) (sl-admin-rpc-get h #f))
   (defun sl-admin-rpc-load (h) (sl-admin-rpc-get h #t))
   (defun sl-admin-rpc-get (h fill)

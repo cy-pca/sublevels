@@ -63,7 +63,7 @@ meta: { name: sublevels hubs, min_libcvc: 4.0.12 }
 
 requires: [state-set-tree, json-parse, room-call]
 
-import: [core.ari]
+import: [core.ari, relay.ari]
 
 functions: |
   (defun sl-hubs-get (h field)
@@ -137,7 +137,7 @@ functions: |
              (return #f))
       #f)
     (set why (sl-hubs-interim))
-    (if (!= why "") (return (begin (state-set "view.hubs.note" (str-concat address ": " why)) #f)))
+    (if (!= why "") (return (begin (state-set "view.hubs.note" (str-concat address " isn't connected.\n" why)) #f)))
     (sl-hubs-cmd "connect" h address (if (is-null opts) "" (json-encode opts)))
     (state-set "view.hubs.address" "")
     (state-set "view.hubs.note" (str-concat "Connecting to " address "…"))
@@ -337,7 +337,7 @@ functions: |
   ; and nothing is written back there
   (defun sl-fav-migrate ()
     (if (or (!= (sl-text (state-get "favorites.kept")) "") (= (sl-text (state-get "me.client_id")) "")) (return #f))
-    (set r (try (room-call "sublevels.guest_settings" (state-get "me.client_id")) (catch (e) #f)))
+    (set r (try (sl-relay-call "sublevels.guest_settings" (state-get "me.client_id")) (catch (e) #f)))
     (set favs (if (and r (get-attr r "ok")) (try (get-attr (get-attr r "settings") "favorites") (catch (e) nil)) nil))
     (sl-fav-write (collections.map (if (is-list favs) (sl-fav-merge favs) (sl-fav-rows)) sl-fav-norm))
     (state-set "favorites.loaded" "1")
@@ -644,7 +644,7 @@ units:
     children:
       # Kept across runs only where app.ari is the outermost document: a shell (natively, and the
       # web page) keeps a mounted application's answers and budget, not its saved: keys, until
-      # its host has saved.mounted (a libcvc issue). Where it hasn't, the line says so.
+      # its host has saved.mounted (transfix/libcvc#2030). Where it hasn't, the line says so.
       - text: "Favorite hubs (this device): never a password."
         visible_when: (not (and (= (state-get "cfg.shell") "1") (not (has? "saved.mounted"))))
       - text: "Favorite hubs: never a password."

@@ -53,6 +53,18 @@ sublevels-client app --txwtf https://thistledown.sublevels.net --relay grpcs://t
   --room thistledown --nicotina ~/src/nicotina/share/nicotina
 ```
 
+Plain NMDC hubs, with no sublevels hub, are bare addresses (docs/CLIENT_MULTIHUB.md §7):
+
+```sh
+sublevels-client dchub://hub.example.net nmdcs://tls.example.org:4111 --nick joe --nicotina ~/src/nicotina/share/nicotina
+```
+
+That runs the app alone. The hubs connect at start, then the favorites marked to connect (not
+with `--no-autoconnect`), and the run starts on the first hub. With no address, it starts on
+Public hubs. What needs a sublevels hub's relay (Change name, Sign in, Hub admin, NMDC users'
+private messages, Files' downloads) is off, and the app says so. ADC addresses, a sublevels hub's
+`https://` site (until discovery) and a password in an address are refused.
+
 1. **Guests first** (Joe, 2026-11-30). The app joins the relay at once, with no sign-in. The relay
    names it `guest-<first 4 hex of its client id>`, and a returning client id keeps its last name,
    so a guest's name survives a reload or a new run. **Change name** asks the hub

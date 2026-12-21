@@ -208,6 +208,8 @@ Actions: `fetch_lists`, `connect_listed i`, `favorite_listed i`, `favorite_save 
 | `view.<hub>.tab` | a hub view's own: `Chat` (also when unset), `Users`, `Message of the day` or `Rules` |
 | `ui.icons` | `"1"` where the window draws emoji and isn't a terminal: the bars and some actions are emoji with their words as tooltips. Elsewhere they are words |
 | `ui.admin_want` | the bar's Hub admin, for the app to open its console (an op's or an admin's only) |
+| `cfg.no_relay`, `ui.relay_why`, `ui.relay_line`, `me.was_joined` | no sublevels hub's relay this run (the launcher's `--no_relay 1`); why what needs the relay is off ("needs a sublevels hub's relay", or "the hub's relay isn't connected" once a joined one is lost), for the controls' tooltips; the same in words; whether the relay was ever joined |
+| `cfg.nick`, `me.nick` | the launcher's `--nick`: a plain hub's nick where no favorite gives one |
 
 The lists come from a sublevels hub (`GET /hublists`, `/hublists/<name>.json`: by name, never a
 URL), the page's own in a browser and a setting natively (thistledown by default), until the DSL

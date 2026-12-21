@@ -1,0 +1,45 @@
+# Public hubs on no sublevels hub (components/sublevels/hublists.ari): the public site's lists are
+# asked by a process of the fetch's own, so nothing waits for them. The site here is
+# https://hub.example.net, which the run's policy allows and nothing answers for (run.sh: no
+# network), so the answer is the failure's line. `ari test --net-allow https://hub.example.net`.
+meta: { name: sublevels public lists fetch test, min_libcvc: 4.0.14 }
+requires: [json-parse, state-set-tree, {name: http-get-async, optional: true}]
+import: [cvc://components/sublevels/hublists.ari]
+functions: |
+  (defun sl-lists-public-site () "https://hub.example.net")
+init: |
+  (sl-hubs-init)
+  (sl-lists-init)
+on_tick: |
+  (sl-lists-tick)
+tests:
+  the_load_returns_at_once: |
+    (if (not (has? "http-get-async")) (return #t))
+    (set t0 (time-now))
+    (sl-lists-load)
+    (assert (< (- (time-now) t0) 1.0) "the load didn't wait for the site")
+    (assert (= (state-get "hublists.loading") "Loading lists from hub.example.net…") (state-get "hublists.loading"))
+    ; the process's answer, made into the line by the tick
+    (set n 0)
+    (while (and (< n 140) (= (state-get "hublists.error") "")) (sleep 0.05) (set n (+ n 1)))
+    (assert (= (state-get "hublists.loading") "") "the loading line comes off")
+    (assert (string.starts-with (state-get "hublists.error") "hub.example.net didn't answer (it couldn't be reached, or took over 5 s)")
+            (state-get "hublists.error"))
+  a_later_ask_wins: |
+    (if (not (has? "http-get-async")) (return #t))
+    (sl-lists-load)
+    (set first (state-get "hublists.seq"))
+    (sl-lists-load)
+    (assert (!= (state-get "hublists.seq") first))
+    (set n 0)
+    (while (and (< n 140) (!= (state-get "hublists.ans_seq") (state-get "hublists.seq"))) (sleep 0.05) (set n (+ n 1)))
+    (assert (= (state-get "hublists.ans_seq") (state-get "hublists.seq")) "the second ask's answer is the one kept")
+  a_site_the_policy_refuses: |
+    ; net-allowed? says no before anything is asked
+    (if (not (has? "net-allowed?")) (return #t))
+    (defun sl-lists-public-site () "https://elsewhere.example.org")
+    (sl-lists-load)
+    (set n 0)
+    (while (and (< n 40) (= (state-get "hublists.error") "")) (sleep 0.05) (set n (+ n 1)))
+    (assert (string.contains (state-get "hublists.error") "this client may not reach https://elsewhere.example.org")
+            (state-get "hublists.error"))

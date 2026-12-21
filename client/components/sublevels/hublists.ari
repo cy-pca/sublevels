@@ -21,15 +21,15 @@
 #   (sl-lists-show NAME TEXT)  ask for list NAME's hubs whose name, description or address holds TEXT
 #   (sl-lists-tick)            from the app's on_tick: an answer made into the rows. A list may be
 #                              2000 hubs, more than an action's 5000 steps can make rows of, so an
-#                              action only asks (sl-lists-fetch), and the tick builds. A site's
-#                              https waits in the program that asks, at most 5 s: on no
-#                              sublevels hub only (a process of its own can't call this file's
-#                              functions).
+#                              action only asks (sl-lists-fetch), and the tick builds. On no
+#                              sublevels hub a process of its own asks the site (5 s at most), so
+#                              nothing waits for it: "Loading lists from …" meanwhile.
 #   (sl-lists-pick TITLE)      the list picked by its title
 #   (sl-lists-select KEY)      the hub selected (its link): its details
 #   (sl-lists-connect-sel) (sl-lists-copy-sel) (sl-lists-fav-sel)  the selected hub's actions
 #   (sl-lists-ago ISO NOW)     "12 min ago"
-#   (sl-lists-relay NAME ARGS) (sl-lists-http PATH)  the two ways to the lists (a test's fakes)
+#   (sl-lists-relay NAME ARGS) (sl-lists-http-start PATH SEQ)  the two ways to the lists (a
+#                              test's fakes: the second writes hublists.http as its process does)
 
 meta: { name: sublevels public hubs, min_libcvc: 4.0.14 }
 
@@ -37,7 +37,7 @@ requires: [room-call, json-parse, state-set-tree, {name: http-get-async, optiona
            {name: "net-allowed?", optional: true}]
 
 # Quick connect and the favorites; the hubs' table a page at a time
-import: [hubs.ari, cvc://components/paged_table.ari]
+import: [hubs.ari, relay.ari, cvc://components/paged_table.ari]
 
 functions: |
   (defun sl-lists-text (v) (if (is-null v) "" (if (is-string v) v (json-encode v))))
@@ -53,6 +53,7 @@ functions: |
     (state-set "hublists.count_line" "")
     (state-set "hublists.error" "")
     (state-set "hublists.note" "")
+    (state-set "hublists.loading" "")
     (state-set "hublists.sel" "")
     (state-set "hublists.shown" "")
     (state-set "edit.hublists.filter" "")
@@ -60,21 +61,40 @@ functions: |
   ; The two ways to the lists, each {ok …} or {ok #f error}: the relay's hub, or a site's public
   ; /hublists over https (5 s at most)
   (defun sl-lists-relay (name args)
-    (try (if (= (length args) 0) (room-call name) (room-call name (nth args 0) (nth args 1)))
+    (try (if (= (length args) 0) (sl-relay-call name) (sl-relay-call name (nth args 0) (nth args 1)))
       (catch (e) (dict "ok" #f "error" (sl-lists-text (get-attr e "message"))))))
-  (defun sl-lists-http (path)
+  ; A site's public /hublists over https, without waiting: a process of its own asks (5 s at
+  ; most) and writes what came to hublists.http (status, body, error, then seq), which the tick
+  ; reads (sl-lists-http-answer). It runs program text, so it has the verbs but none of this
+  ; file's functions.
+  (defun sl-lists-http-start (path seq)
     (set url (str-concat (sl-lists-public-site) path))
-    (if (not (has? "http-get-async")) (return (dict "ok" #f "error" "this host makes no https requests")))
+    (if (not (has? "http-get-async")) (return (sl-lists-http-done seq "this host makes no https requests")))
     (if (and (has? "net-allowed?") (not (net-allowed? url)))
-      (return (dict "ok" #f "error" (str-concat "this client may not reach " (sl-lists-public-site)))))
-    (set r (try (await (http-get-async url (dict "headers" (dict "Accept" "application/json"))) 5)
-             (catch (e) (dict "ok" #f "status" 0 "error" "no answer within 5 s"))))
-    (if (not (and (get-attr r "ok") (= (int (get-attr r "status")) 200)))
-      (return (dict "ok" #f "error" (str-concat "the site answered " (sl-lists-text (try (get-attr r "status") (catch (e) "nothing")))))))
-    (set d (try (json-parse (get-attr r "body")) (catch (e) nil)))
-    (if (is-null d) (return (dict "ok" #f "error" "the site's answer isn't the lists'")))
-    (set-attr d "ok" #t)
-    d)
+      (return (sl-lists-http-done seq (str-concat "this client may not reach " (sl-lists-public-site)))))
+    (state-set "hublists.http.error" "")
+    (spawn (string.join (list
+             "(begin (set r (try (await (http-get-async " (json-encode url)
+             " (dict \"headers\" (dict \"Accept\" \"application/json\"))) 5) (catch (e) nil)))"
+             " (state-set \"hublists.http.status\" (if (is-null r) \"0\" (str (try (get-attr r \"status\") (catch (e) 0)))))"
+             " (state-set \"hublists.http.body\" (if (is-null r) \"\" (try (get-attr r \"body\") (catch (e) \"\"))))"
+             " (state-set \"hublists.http.seq\" " (json-encode (str seq)) "))") "")
+           "sublevels-hublists")
+    #t)
+  (defun sl-lists-http-done (seq error)
+    (state-set "hublists.http.status" "0")
+    (state-set "hublists.http.body" "")
+    (state-set "hublists.http.error" error)
+    (state-set "hublists.http.seq" (str seq))
+    #t)
+  ; What came, as the answer's JSON for the tick: the site's own (its body), or {ok #f error}
+  (defun sl-lists-http-answer ()
+    (set err (sl-lists-text (state-get "hublists.http.error")))
+    (set status (sl-lists-text (state-get "hublists.http.status")))
+    (set body (sl-lists-text (state-get "hublists.http.body")))
+    (if (and (= err "") (= status "200") (!= body "")) (return body))
+    (json-encode (dict "ok" #f "error" (if (!= err "") err (if (= status "0") "it couldn't be reached, or took over 5 s"
+                                                             (str-concat "the site answered " status))))))
   ; Where the lists come from: the relay's hub once joined, else the public site
   (defun sl-lists-on-hub? () (= (sl-lists-text (state-get "relay.status")) "joined"))
   (defun sl-lists-from ()
@@ -93,28 +113,45 @@ functions: |
     (state-set-tree "hublists.req" (dict "kind" kind "name" (sl-lists-text name) "text" (sl-lists-text text) "seq" (str seq)))
     (sl-lists-fetch seq))
   ; The ask SEQ answered, kept as JSON for the tick (unless a later ask came meanwhile)
+  ; On no sublevels hub the public site is asked without waiting (sl-lists-http-start), and the
+  ; line says so meanwhile
   (defun sl-lists-fetch (seq)
     (set kind (sl-lists-text (state-get "hublists.req.kind")))
     (set name (sl-lists-text (state-get "hublists.req.name")))
     (set text (sl-lists-text (state-get "hublists.req.text")))
-    (set r (if (= kind "sources")
-             (if (sl-lists-on-hub?) (sl-lists-relay "sublevels.public_lists" (list)) (sl-lists-http "/hublists"))
-             (if (sl-lists-on-hub?) (sl-lists-relay "sublevels.public_hubs" (list name text))
-               (sl-lists-http (str-concat "/hublists/" (url-encode name) ".json?q=" (url-encode text))))))
-    (if (!= (sl-lists-text (state-get "hublists.seq")) (str seq)) (return #f))
-    (state-set "hublists.ans" (try (json-encode r) (catch (e) "{}")))
-    (state-set "hublists.ans_kind" kind)
-    (state-set "hublists.ans_name" name)
-    (state-set "hublists.ans_text" text)
-    (state-set "hublists.ans_seq" (str seq))
+    (if (not (sl-lists-on-hub?))
+      (begin
+        (state-set "hublists.loading" (str-concat "Loading lists from " (sl-lists-from) "…"))
+        (return (sl-lists-http-start (if (= kind "sources") "/hublists"
+                                       (str-concat "/hublists/" (url-encode name) ".json?q=" (url-encode text)))
+                                     seq))) #f)
+    (set r (if (= kind "sources") (sl-lists-relay "sublevels.public_lists" (list))
+             (sl-lists-relay "sublevels.public_hubs" (list name text))))
+    (sl-lists-answered seq (try (json-encode r) (catch (e) "{}"))))
+  ; The ask SEQ's answer (its JSON) kept for the tick, unless a later ask came meanwhile
+  (defun sl-lists-answered (seq ans)
+    (set seq (sl-lists-text seq))   ; an ask's number, or the process's text of it
+    (if (!= (sl-lists-text (state-get "hublists.seq")) seq) (return #f))
+    (state-set "hublists.ans" ans)
+    (state-set "hublists.ans_kind" (sl-lists-text (state-get "hublists.req.kind")))
+    (state-set "hublists.ans_name" (sl-lists-text (state-get "hublists.req.name")))
+    (state-set "hublists.ans_text" (sl-lists-text (state-get "hublists.req.text")))
+    (state-set "hublists.ans_seq" seq)
     #t)
   (defun sl-lists-load () (state-set "hublists.error" "") (sl-lists-ask "sources" "" ""))
   (defun sl-lists-show (name text) (sl-lists-ask "hubs" name text))
   (defun sl-lists-tick ()
+    ; the public site's answer, once its process has written it
+    (set hseq (sl-lists-text (state-get "hublists.http.seq")))
+    (if (and (!= hseq "") (!= hseq (sl-lists-text (state-get "hublists.http.done"))))
+      (begin (state-set "hublists.http.done" hseq)
+             (if (= hseq (sl-lists-text (state-get "hublists.seq")))
+               (begin (state-set "hublists.loading" "") (sl-lists-answered hseq (sl-lists-http-answer))) #f)) #f)
     (set seq (sl-lists-text (state-get "hublists.ans_seq")))
     (if (or (= seq "") (= seq (sl-lists-text (state-get "hublists.done_seq")))) (return #f))
     (state-set "hublists.done_seq" seq)
-    (set r (try (json-parse (sl-lists-text (state-get "hublists.ans"))) (catch (e) nil)))
+    (set r (try (json-parse (sl-lists-text (state-get "hublists.ans")))
+             (catch (e) (dict "ok" #f "error" "its answer isn't the lists'"))))
     (if (= (state-get "hublists.ans_kind") "sources") (sl-lists-got-sources r)
       (sl-lists-got-hubs r (state-get "hublists.ans_name") (state-get "hublists.ans_text"))))
   (defun sl-lists-got-sources (r)
@@ -246,6 +283,9 @@ units:
       - text: ""
         bind: hublists.line
         visible_when: (!= (state-get "hublists.line") "")
+      - text: ""
+        bind: hublists.loading
+        visible_when: (!= (state-get "hublists.loading") "")
       - text: ""
         bind: hublists.error
         visible_when: (!= (state-get "hublists.error") "")

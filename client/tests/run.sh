@@ -48,6 +48,15 @@ else
   fail "ari test (discovery)"; cat "$work/discovery.log"
 fi
 
+# Public hubs on no sublevels hub: the public site asked by a process of its own, so nothing waits
+# for it (the site a test host the policy allows and nothing answers for)
+if "$ari" test --net-allow https://hub.example.net --component-path "$client" "$here/public_fetch.ari" \
+     >"$work/public-fetch.log" 2>&1; then
+  pass "ari test (the public lists, not waited for)"
+else
+  fail "ari test (the public lists, not waited for)"; cat "$work/public-fetch.log"
+fi
+
 # The vanilla adapter (components/sublevels/nmdc.ari, P13) against scripted hubs, with no network.
 # It needs libcvc's code pages and bit operations (LA, transfix/libcvc#1986): an older ari is skipped.
 printf 'meta: { name: has LA, min_libcvc: 4.0.12 }\nrequires: [bit-xor, bytes.from-list]\nroot:\n  - text: LA\n' \
@@ -372,7 +381,7 @@ cp -r "$client/components" "$work/page/"
 cp "$work/page/components/sublevels/dm_e2ee_web.ari" "$work/page/components/sublevels/dm_e2ee.ari"
 dm_checks=(
   "the list, one unread|ada|--unread 900|4 conversations, 1 unread|● grace (Grace Hopper)|Group: Engine crew (grace, charles)|charles (Charles Babbage)|mary (Mary Somerville)|· encrypted|Messages (1)|read here, with this device's keys"
-  "no conversations|ivy||No conversations yet: Message someone from the hub's Users tab."
+  "no conversations|ivy||No conversations yet.|Open a conversation, or Message someone|from a hub's Users tab."
   "a thread, read|ada|--unread 900 --open 900|grace (Grace Hopper)|Not encrypted: the server can read these messages.|2026-10-31 08:58  grace|Ada, did you see Charles's engine post?|2026-10-31 09:02  you|Message:|!1 unread|!Messages (1)"
   "a group, as a group|ada|--open 905|Group: Engine crew (grace, charles)|2026-10-30 17:00  charles|The mill turns again.|2026-10-30 17:05  grace"
   "encrypted, no keys on this device|ada|--open 901|End-to-end encrypted: the server sees ciphertext only.|This device has no encryption keys|nicotina (127.0.0.1) makes them|!Message:"
