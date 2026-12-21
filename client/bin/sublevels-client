@@ -100,6 +100,47 @@ address_hostport() {
   local auth=${1#*://}; auth=${auth%%/*}
   if [[ "$auth" =~ :[0-9]+$ ]]; then printf '%s' "$auth"; else printf '%s:411' "$auth"; fi
 }
+# FILE's relay: block left out: the one block, exactly (its line and the lines indented under it),
+# and anything else refused, so a later edit to the block can't leave a broken copy unnoticed
+strip_relay() {
+  local n; n=$(grep -c '^relay:' "$1" || true)
+  if [[ "$n" != 1 ]]; then
+    echo "sublevels-client: $1 has $n relay: blocks, not one: it can't be run without its relay" >&2; return 1
+  fi
+  awk 'skip && /^[ \t]/ { next } { skip = 0 } /^relay:/ { skip = 1; next } { print }' "$1" >"$1.new"
+  mv "$1.new" "$1"
+}
+# The stage, $work: the documents, the policy and the entry files (no secret), in one directory
+# under the user's cache, replaced in place each run, so a shell finds an application's kept
+# record again by the same absolute document URI (ARIADNE.md's saved:). Its lock is a directory
+# holding the launch's pid; a launch while another live one holds it stages privately, in a
+# directory removed on exit.
+stage() {
+  local cache=${XDG_CACHE_HOME:-} held
+  case $cache in /*) ;; *) cache=${HOME:+$HOME/.cache} ;; esac
+  work="" lock="" private=""
+  if [[ -n "$cache" ]] && mkdir -p "$cache/sublevels-client" 2>/dev/null; then
+    lock=$cache/sublevels-client/stage.lock
+    if ! mkdir "$lock" 2>/dev/null; then
+      held=$(cat "$lock/pid" 2>/dev/null || true)
+      if [[ -n "$held" ]] && kill -0 "$held" 2>/dev/null; then lock=""
+      else rm -rf "$lock"; mkdir "$lock" 2>/dev/null || lock=""; fi
+    fi
+  fi
+  if [[ -n "$lock" ]]; then
+    echo $$ >"$lock/pid"
+    work=$cache/sublevels-client/stage
+    rm -rf "$work"; mkdir -p "$work"
+  else
+    work=$(mktemp -d); private=1
+  fi
+  trap unstage EXIT
+  if [[ -n "${snapshot:-}" ]]; then echo "sublevels-client: staged in $work" >&2; fi
+}
+unstage() {
+  if [[ -n "$private" ]]; then rm -rf "$work"; fi
+  if [[ -n "$lock" ]]; then rm -rf "$lock"; fi
+}
 if [[ -d "$root/share/sublevels-client/web" ]]; then webdir=$root/share/sublevels-client/web; else webdir=$root/web; fi
 case "$app" in
   admin) ;;
@@ -156,11 +197,11 @@ case "$app" in
     # No sublevels hub given: the app alone, its own outermost document (so its saved: favorites
     # are kept), the hubs and the public lists its only network
     if [[ -z "$relay" ]]; then
-      work=$(mktemp -d)  # the documents and the policy (no secret); removed on exit
+      stage
       for f in "$docs"/*.ari; do cp "$f" "$work/"; done
       # its relay: block left out of this copy: a host given no --relay refuses to start a
       # document whose block names no URL ("relay: names no url", libcvc 4.0.21)
-      sed -i.orig '/^relay:/d' "$work/app.ari" && rm -f "$work/app.ari.orig"
+      strip_relay "$work/app.ari" || exit 2
       ln -s "$components/components" "$work/components"
       cp -R "$(cd "$nicotina" && pwd)" "$work/nicotina"
       { printf 'allow https://thistledown.sublevels.net\n'; printf '%s' "$tcp_lines"; } >"$work/policy"
@@ -169,7 +210,6 @@ case "$app" in
       args=(--no_relay 1 --hubs "$hubs"); [[ -n "$no_auto" ]] && args+=(--no_autoconnect 1); [[ -n "$nick" ]] && args+=(--nick "$nick")
       rc=0
       (cd "$work" && "${host[@]}" --net-policy policy "${extra[@]}" app.ari "${args[@]}") || rc=$?
-      rm -rf "$work"
       exit $rc
     fi
     [[ "$txwtf" =~ ^https?://[^/]+$ ]] || { echo "sublevels-client: --txwtf must be http(s)://host[:port]" >&2; exit 2; }
@@ -198,7 +238,7 @@ case "$app" in
       fi
     fi
     keys=(); [[ -n "$e2ee" ]] && keys=(--e2ee-store "$e2ee")
-    work=$(mktemp -d)  # the shell's tree (no secret) and its policy; removed on exit
+    stage
     # The documents are copied, not linked: a host resolves a document's imports, and its data:
     # files, beside its real path. nicotina is copied too: its main.ari reads shell_entry.json
     # beside itself (the catalog gives an application no argv), written here.
@@ -226,7 +266,6 @@ credential %s %s
     rc=0
     (cd "$work" && "${host[@]}" --net-policy policy --credential-store "$store" "${keys[@]}" \
        "${join[@]}" "${extra[@]}" shell.ari --catalog apps.json --open sublevels,nicotina) || rc=$?
-    rm -rf "$work"
     exit $rc ;;
   help|-h|--help) usage; exit 0 ;;
   *) echo "sublevels-client: no app '$app' (see sublevels-client help)" >&2; exit 2 ;;

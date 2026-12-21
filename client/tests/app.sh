@@ -115,6 +115,49 @@ for backend in ftxui tvision; do
   else fail "Messages, signed in ($backend)"; cat "$msgs"; fi
 done
 
+# --- the launcher with no sublevels hub (docs/CLIENT_MULTIHUB.md §7) --------------------------------
+# bin/sublevels-client with bare hub addresses and no --relay: what it refuses, with a line each;
+# its stage, the same directory every run (so a shell finds an application's kept record by the
+# same document URI), a private one while another live launch holds it; and the staged app.ari,
+# which differs from app.ari by its relay: block alone
+launch() {  # launch OUT ARGS...: the launcher as a snapshot, its cache under $work/cache
+  local out=$1; shift
+  XDG_CACHE_HOME=$work/cache PATH="$(dirname "$ari"):$PATH" bash "$client/bin/sublevels-client" \
+    --nicotina "$nicotina/share/nicotina" --snapshot 60 "$@" >"$out" 2>&1
+}
+refused=0
+for c in "adc://hub.example.net|ADC hubs aren't supported" \
+         "https://thistledown.sublevels.net|a sublevels hub's site isn't taken yet" \
+         "dchub://joe:pw@hub.example.net|no user or password on the command line" \
+         "--nick a|b|a nick has no spaces" \
+         "--txwtf https://hub.example.net|--txwtf URL and --relay URL together"; do
+  args=${c%|*} want=${c##*|} rc=0
+  # shellcheck disable=SC2086 # ARGS are words
+  launch "$work/launch-refused.txt" $args || rc=$?
+  if [[ $rc == 2 ]] && has "$work/launch-refused.txt" "$want"; then refused=$((refused + 1))
+  else echo "  ($args: exit $rc)"; cat "$work/launch-refused.txt"; fi
+done
+[[ $refused == 5 ]] && pass "the launcher refuses ADC, a site (until discovery), a password, a bad nick, and half a sublevels hub, each with a line" \
+  || fail "the launcher's refusals ($refused of 5)"
+launch "$work/launch-1.txt" dchub://hub.example.net || true
+launch "$work/launch-2.txt" dchub://hub.example.net || true
+staged=$(sed -n 's/^sublevels-client: staged in //p' "$work/launch-1.txt")
+removed=$(diff "$client/share/sublevels-client/app.ari" "$staged/app.ari" | grep '^[<>]' || true)
+if [[ "$staged" == "$work/cache/sublevels-client/stage" ]] && has "$work/launch-2.txt" "staged in $staged" \
+   && [[ "$removed" == "< $(grep '^relay:' "$client/share/sublevels-client/app.ari")" ]] \
+   && [[ ! -e "$work/cache/sublevels-client/stage.lock" ]]; then
+  pass "the launcher stages in the same place every run, its app.ari without the relay: block alone"
+else fail "the launcher's stage ($staged)"; echo "  removed: $removed"; cat "$work/launch-1.txt"; fi
+sleep 60 & holder=$!
+mkdir -p "$work/cache/sublevels-client/stage.lock"; echo "$holder" >"$work/cache/sublevels-client/stage.lock/pid"
+launch "$work/launch-held.txt" dchub://hub.example.net || true
+private=$(sed -n 's/^sublevels-client: staged in //p' "$work/launch-held.txt")
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null || true
+rm -rf "$work/cache/sublevels-client/stage.lock"
+if [[ -n "$private" && "$private" != "$staged" && ! -e "$private" ]]; then
+  pass "a launch while another holds the stage stages privately, and removes it"
+else fail "a launch beside another ($private)"; cat "$work/launch-held.txt"; fi
+
 # --- 2. a real hub with TX.WTF embedded -------------------------------------------------------------
 if [[ -z "${ARISRVX:-}" ]] || ! "$py" -c "import txwtf.api" 2>/dev/null; then
   echo "app: SKIP the real hub (set ARISRVX, and install txwtf-full in $prefix)"
@@ -682,7 +725,7 @@ else fail "sublevels client ($w $b $f $n)"; cat "$work"/cli-*.txt; fi
 if [[ $shell_old == 1 ]]; then
   echo "app: SKIP sublevels-client app (the shell's ari predates libcvc#1715: set SHELL_ARI)"
 else
-  PATH="$(dirname "$shell_ari"):$prefix/bin:$PATH" bash "$client/bin/sublevels-client" app --txwtf "$txwtf" \
+  XDG_CACHE_HOME=$work/cache PATH="$(dirname "$shell_ari"):$prefix/bin:$PATH" bash "$client/bin/sublevels-client" app --txwtf "$txwtf" \
     --relay "grpc://127.0.0.1:$st" --room standup --nicotina "$nicotina/share/nicotina" \
     ${SHELL_DOC:+--shell-doc "$SHELL_DOC"} --credential-store "$work/launcher-store" --snapshot 600 \
     --e2ee-store "$work/launcher-e2ee" \
@@ -699,7 +742,7 @@ else
   # a submenu of Apps. The Views menu is role: app, so Apps › sublevels holds its items straight in
   # it, then the shell's commands for the hub app, with no Views submenu and no Quit but the
   # shell's. The shell's Launcher and Settings windows closed, as nicotina's tests/shell.sh has them.
-  PATH="$(dirname "$shell_ari"):$prefix/bin:$PATH" bash "$client/bin/sublevels-client" app --txwtf "$txwtf" \
+  XDG_CACHE_HOME=$work/cache PATH="$(dirname "$shell_ari"):$prefix/bin:$PATH" bash "$client/bin/sublevels-client" app --txwtf "$txwtf" \
     --relay "grpc://127.0.0.1:$st" --room standup --nicotina "$nicotina/share/nicotina" \
     ${SHELL_DOC:+--shell-doc "$SHELL_DOC"} --credential-store "$work/launcher-store" --snapshot 300 \
     --e2ee-store "" -- --set tree.launcher.open=0 --set tree.settings.open=0 --click Apps --click "sublevels ▸" \
