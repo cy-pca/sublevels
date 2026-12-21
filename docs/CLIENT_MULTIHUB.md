@@ -211,7 +211,7 @@ sublevels-client [app] [ADDRESS ...] [options]
     - Once a joined relay is lost: "the hub's relay isn't connected".
     - Files searches the plain hubs alone. Messages says which messages need the relay.
 - **The policy:** thistledown's public lists, plus `allow tcp://host:port` for each address, written only where the host takes such a line (`ari check --net-policy` is asked first). libcvc 4.0.21 refuses one ("is not an http(s) URL"); N5 brings them (transfix/libcvc#1989).
-- **The stage:** `${XDG_CACHE_HOME:-~/.cache}/sublevels-client/stage`, replaced in place each run, so a shell finds an application's kept record by the same document URI (#2030). Its lock is a directory holding the launch's pid. A stale lock is taken over; a launch beside a live one stages privately and removes it.
+- **The stage:** `${XDG_CACHE_HOME:-~/.cache}/sublevels-client/stage`, replaced in place each run, so a shell finds an application's kept record by the same document URI (#2030). Its lock is a kernel lock, `flock` on `stage.flock` beside it, held while the launcher or the host it runs lives. The host inherits the descriptor, so a killed launcher doesn't free a stage still in use, and a crash leaves nothing stale. A launch that finds it held stages privately and removes that copy; so does every launch where there is no `flock` (macOS, some Git Bash builds).
 
 ## 8. Hub counts (the tag's H:)
 

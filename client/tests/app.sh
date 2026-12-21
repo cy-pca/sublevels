@@ -118,7 +118,7 @@ done
 # --- the launcher with no sublevels hub (docs/CLIENT_MULTIHUB.md §7) --------------------------------
 # bin/sublevels-client with bare hub addresses and no --relay: what it refuses, with a line each;
 # its stage, the same directory every run (so a shell finds an application's kept record by the
-# same document URI), a private one while another live launch holds it; and the staged app.ari,
+# same document URI), a private one while another launch holds it; and the staged app.ari,
 # which differs from app.ari by its relay: block alone
 launch() {  # launch OUT ARGS...: the launcher as a snapshot, its cache under $work/cache
   local out=$1; shift
@@ -144,19 +144,38 @@ launch "$work/launch-2.txt" dchub://hub.example.net || true
 staged=$(sed -n 's/^sublevels-client: staged in //p' "$work/launch-1.txt")
 removed=$(diff "$client/share/sublevels-client/app.ari" "$staged/app.ari" | grep '^[<>]' || true)
 if [[ "$staged" == "$work/cache/sublevels-client/stage" ]] && has "$work/launch-2.txt" "staged in $staged" \
-   && [[ "$removed" == "< $(grep '^relay:' "$client/share/sublevels-client/app.ari")" ]] \
-   && [[ ! -e "$work/cache/sublevels-client/stage.lock" ]]; then
+   && [[ "$removed" == "< $(grep '^relay:' "$client/share/sublevels-client/app.ari")" ]]; then
   pass "the launcher stages in the same place every run, its app.ari without the relay: block alone"
 else fail "the launcher's stage ($staged)"; echo "  removed: $removed"; cat "$work/launch-1.txt"; fi
-sleep 60 & holder=$!
-mkdir -p "$work/cache/sublevels-client/stage.lock"; echo "$holder" >"$work/cache/sublevels-client/stage.lock/pid"
-launch "$work/launch-held.txt" dchub://hub.example.net || true
-private=$(sed -n 's/^sublevels-client: staged in //p' "$work/launch-held.txt")
-kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null || true
-rm -rf "$work/cache/sublevels-client/stage.lock"
-if [[ -n "$private" && "$private" != "$staged" && ! -e "$private" ]]; then
-  pass "a launch while another holds the stage stages privately, and removes it"
-else fail "a launch beside another ($private)"; cat "$work/launch-held.txt"; fi
+# Two launches started together: the first holds the stage (flock, while it or its host lives),
+# the second stages privately and removes that, and the first's stage is untouched meanwhile
+if command -v flock >/dev/null; then
+  XDG_CACHE_HOME=$work/cache PATH="$(dirname "$ari"):$PATH" bash "$client/bin/sublevels-client" \
+    --nicotina "$nicotina/share/nicotina" --snapshot 3000 dchub://hub.example.net >"$work/launch-first.txt" 2>&1 &
+  first=$!
+  for _ in $(seq 200); do grep -q "staged in" "$work/launch-first.txt" 2>/dev/null && break; sleep 0.05; done
+  launch "$work/launch-second.txt" dchub://hub.example.net || true
+  private=$(sed -n 's/^sublevels-client: staged in //p' "$work/launch-second.txt")
+  alive=0; kill -0 "$first" 2>/dev/null && alive=1
+  intact=0; cmp -s "$staged/app.ari" <(grep -v '^relay:' "$client/share/sublevels-client/app.ari") && intact=1
+  wait "$first" 2>/dev/null || true
+  if has "$work/launch-first.txt" "staged in $staged" && [[ $alive == 1 && $intact == 1 ]] \
+     && [[ -n "$private" && "$private" != "$staged" && ! -e "$private" ]]; then
+    pass "two launches at once: the second stages privately and removes it, the first's stage untouched"
+  else fail "two launches at once (second: $private, first alive: $alive, its stage intact: $intact)"
+    cat "$work/launch-first.txt" "$work/launch-second.txt"; fi
+else echo "app: SKIP two launches at once (no flock: every launch stages privately)"; fi
+# The relay: block's removal, exactly: a block with a blank line inside goes whole; a blank line
+# after a one-line block stays; two blocks are refused
+eval "$(sed -n '/^strip_relay() {/,/^}/p' "$client/bin/sublevels-client")"
+printf 'a: 1\nrelay:\n  room: x\n\n  subscribe: [s]\n\nb: 2\n' >"$work/strip-block.ari"
+printf 'a: 1\nrelay: { room: x }\n\nb: 2\n' >"$work/strip-flow.ari"
+printf 'relay: { room: x }\nrelay: { room: y }\n' >"$work/strip-two.ari"
+two=0; strip_relay "$work/strip-two.ari" 2>/dev/null || two=$?
+if strip_relay "$work/strip-block.ari" && strip_relay "$work/strip-flow.ari" && [[ $two == 1 ]] \
+   && [[ "$(cat "$work/strip-block.ari")" == $'a: 1\n\nb: 2' && "$(cat "$work/strip-flow.ari")" == $'a: 1\n\nb: 2' ]]; then
+  pass "the launcher removes exactly one relay: block, blank lines inside it too, and refuses two"
+else fail "the relay: block's removal"; cat "$work/strip-block.ari" "$work/strip-flow.ari"; fi
 
 # The app run with no relay and no TX.WTF, as the launcher runs it (app.ari alone): every view at
 # 80x24 in both terminal backends, and arigl, with nothing in the log but the host's optional
