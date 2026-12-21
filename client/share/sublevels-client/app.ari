@@ -47,8 +47,6 @@
 meta: { name: sublevels, min_libcvc: 4.0.21 }
 
 requires: [room-call, net, net.auth, json-parse, state-set-tree, {name: notify, optional: true},
-           # the shell's: Sign in with nicotina on a name refused for want of a sign-in (me.ari)
-           {name: request.open, optional: true},
            {name: notify-read, optional: true},
            # calls (nicotina's components/calls.ari, libcvc 4.0.21's call components): a call's link,
            # its device key and roster, and the media verbs, each optional; without relay-open and

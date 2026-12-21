@@ -12,8 +12,8 @@
 #                         a hub account's ("registered: sign in to use it") or a TX.WTF account's
 #                         (reserved.py's "belongs to a registered account"), or the hub is for
 #                         registered users only ("sign in to chat")
-#   (sl-me-signin-nicotina)  in the shell, ask it to open nicotina (its catalog's nicotina/main.ari)
-#                         for the sign-in: me.nicotina_open, "1" when it did, else why not
+#   (sl-me-site-host URL)  URL's host as nicotina's app is titled by it (lower case, no default port:
+#                         bin/sublevels-client's and web/build.sh's catalog title), "" for none
 #   (sl-me-hello)         say this is the sublevels app, for its label in NMDC (D18), that it
 #                         reads room DMs once Messages has joined the room (DM2), and its hub
 #                         counts for its tag's H: (docs/CLIENT_MULTIHUB.md §8)
@@ -40,8 +40,7 @@
 # Units:
 #   sl_me_name_line       why the hub refused a name, and Sign in when signing in would give it (Joe,
 #                         2026-12-20): the app's sign-in window (ui.signin_open); in the shell,
-#                         where nicotina signs in, a line saying so, with Sign in with nicotina
-#                         when the shell can open it (request.open)
+#                         where nicotina signs in, which window, and where the Windows menu has it
 #
 # Two interims, until libcvc can (1) re-authenticate a joined relay connection once a credential
 # holds a token, and (2) keep a document's settings across runs: the link, and the guest settings
@@ -49,8 +48,7 @@
 
 meta: { name: sublevels me, min_libcvc: 4.0.11 }
 
-requires: [room-call, {name: request.open, optional: true}]  # http-request is optional: only
-# sl-me-link needs it; request.open (the shell's): only Sign in with nicotina, shown with it
+requires: [room-call]  # http-request is optional: only sl-me-link needs it
 
 functions: |
   ; Bytes have no JSON form: an HTTP reply's body (http-request's is bytes) is decoded instead, so
@@ -66,21 +64,34 @@ functions: |
   ; reserved.py's refusal), so the app offers Sign in beside them. Those refusals must keep saying
   ; "sign in"; a stable error code from the hub would be the better key, later.
   (defun sl-me-asks-signin (text) (string.contains (string.lower (sl-me-text text)) "sign in"))
-  ; In the shell nicotina signs in. The shell opens it again if it was closed; one already open
-  ; stays where it is (a document can't bring another application's windows forward), so the line
-  ; beside the button says where to sign in either way. The URI is the catalog's (apps.json in
-  ; bin/sublevels-client and web/build.sh), beside this app: a running one on it is the answer.
-  (defun sl-me-signin-nicotina ()
-    (set r (try (app-open "nicotina/main.ari" (dict "from" "to sign in, for a name on the hub"))
-             (catch (e) (dict "opened" #f "error" (sl-me-text (get-attr e "message"))))))
-    (state-set "me.nicotina_open"
-      (if (get-attr r "opened") "1"
-        (if (= (sl-me-text (get-attr r "error")) "") "nicotina could not be opened here"
-          (sl-me-text (get-attr r "error")))))
-    (= (state-get "me.nicotina_open") "1"))
+  ; In the shell nicotina's app signs in, in its own window, titled by the site's host. The app can't
+  ; bring it forward (libcvc's request.open answers an already-open entry without raising it), nor
+  ; tell whether it is open (app-info says what a document is, not whether it runs; the shell opens
+  ; nicotina beside the app at start), so the refusal says where it is:
+  ; me.signin_where and me.signin_menu, from the site (cfg.instance), and the Windows menu's own
+  ; path to nicotina's sign-in (its group, nicotina › <host>, then the window's title).
+  (defun sl-me-site-host (url)
+    (set v (string.lower (string.trim (sl-me-text url))))
+    (set https (string.starts-with v "https://"))
+    (set v (if (string.contains v "://") (nth (string.split v "://") 1) v))
+    (set v (nth (string.split v "/") 0))
+    (if (string.contains v "@") (set v (nth (string.split v "@") (- (length (string.split v "@")) 1))) #f)
+    (if (and https (string.ends-with v ":443")) (set v (string.substring v 0 (- (length v) 4))) #f)
+    (if (and (not https) (string.ends-with v ":80")) (set v (string.substring v 0 (- (length v) 3))) #f)
+    v)
+  (defun sl-me-signin-where ()
+    (set host (sl-me-site-host (state-get "cfg.instance")))
+    (state-set "me.signin_where"
+      (if (= host "") "Sign in in nicotina's window, then try the name again."
+        (str-concat "Sign in in the " host " window, then try the name again.")))
+    (state-set "me.signin_menu"
+      (if (= host "") "(Windows › nicotina)"
+        (str-concat "(Windows › nicotina › " host " › Sign in to TX.WTF)")))
+    #t)
   (defun sl-me-refused (text)
     (state-set "me.name_error" text)
     (state-set "me.name_signin" (if (sl-me-asks-signin text) "1" ""))
+    (if (= (state-get "me.name_signin") "1") (sl-me-signin-where) #f)
     #f)
   ; The name this client chats as: the relay's for it (guest-<hex>, or its last), held at the hub.
   (defun sl-me-name ()
@@ -199,7 +210,6 @@ functions: |
   (defun sl-me-rename (name)
     (state-set "me.name_error" "")
     (state-set "me.name_signin" "")
-    (state-set "me.nicotina_open" "")
     (if (= name "") (return #f))
     (set old (sl-me-text (state-get "me.name")))
     (set r (try (room-call "sublevels.nick" name)
@@ -224,9 +234,9 @@ functions: |
 units:
   # Why the hub refused a name, and Sign in when signing in would give it. Outside the shell, the
   # header's own Sign in window (app.ari's ui.signin_open, nicotina's sign-in component). In the
-  # shell (the native launcher and the web page), nicotina's app signs in: the line says so, and
-  # Sign in with nicotina asks the shell to open it, where the shell can (request.open). A sign-in
-  # there clears the refusal as one here does (sl-me-on-event).
+  # shell (the native launcher and the web page) nicotina's app signs in: which window, and where
+  # the Windows menu has it (sl-me-signin-where). A sign-in there clears the refusal as one here
+  # does (sl-me-on-event).
   sl_me_name_line:
     type: group
     id: me_name_line
@@ -240,11 +250,5 @@ units:
       - type: group
         visible_when: (and (= (state-get "me.name_signin") "1") (= (state-get "cfg.shell") "1") (!= (state-get "sessions.site.state") "in"))
         children:
-          - text: "Sign in in the nicotina window, then try the name again."
-          - button: Sign in with nicotina
-            tooltip: Opens nicotina, if it isn't open, to sign in to TX.WTF
-            visible_when: (has? "request.open")
-            on: (sl-me-signin-nicotina)
-          - text: ""
-            bind: '(string.join (list "nicotina did not open: " (state-get "me.nicotina_open")) "")'
-            visible_when: (and (not (is-null (state-get "me.nicotina_open"))) (!= (state-get "me.nicotina_open") "") (!= (state-get "me.nicotina_open") "1"))
+          - { text: "", bind: me.signin_where }
+          - { text: "", bind: me.signin_menu }

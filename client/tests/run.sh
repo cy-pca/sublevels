@@ -211,15 +211,15 @@ for backend in ftxui tvision; do
 done
 # A name the hub refuses for want of a sign-in (me.ari's sl_me_name_line), at 80x24: the hub's words
 # with Sign in under them; none for any other refusal. In the shell (nicotina's app signs in there),
-# a line saying where, and why nicotina didn't open when the shell refused it; a plain host has no
-# request.open, so Sign in with nicotina isn't drawn. NAME|ARGS|what must show|...; a !TEXT must not.
+# which window, by the site's host as the catalog titles it, and the Windows menu's path to it.
+# NAME|ARGS|what must show|...; a !TEXT must not.
 signin_why="The nick HubAdmin belongs to a registered account. Choose another nick, or sign in on the sublevels app."
 signin_checks=(
-  "offer|--signin 1|[ Sign in ]|!Sign in in the nicotina window"
-  "other||![ Sign in ]|!Sign in in the nicotina window"
-  "shell|--signin 1 --shell 1|Sign in in the nicotina window, then try the name again.|![ Sign in ]|![ Sign in with nicotina ]|!nicotina did not open"
-  "shell, refused|--signin 1 --shell 1 --nicotina dropped|Sign in in the nicotina window, then try the name again.|nicotina did not open: dropped"
-  "shell, another refusal|--shell 1|!Sign in in the nicotina window|![ Sign in"
+  "offer|--signin 1|[ Sign in ]|!Sign in in the|!(Windows ›"
+  "other||![ Sign in ]|!Sign in in the"
+  "shell|--signin 1 --shell 1|Sign in in the thistledown.sublevels.net window, then try the name again.|(Windows › nicotina › thistledown.sublevels.net › Sign in to TX.WTF)|![ Sign in"
+  "shell, another site|--signin 1 --shell 1 --instance https://Hub.Example.ORG:443|Sign in in the hub.example.org window, then try the name again.|(Windows › nicotina › hub.example.org › Sign in to TX.WTF)"
+  "shell, another refusal|--shell 1|!Sign in in the|!(Windows ›|![ Sign in"
 )
 for backend in ftxui tvision; do
   for c in "${signin_checks[@]}"; do
