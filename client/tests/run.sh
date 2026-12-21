@@ -381,7 +381,7 @@ cp -r "$client/components" "$work/page/"
 cp "$work/page/components/sublevels/dm_e2ee_web.ari" "$work/page/components/sublevels/dm_e2ee.ari"
 dm_checks=(
   "the list, one unread|ada|--unread 900|4 conversations, 1 unread|● grace (Grace Hopper)|Group: Engine crew (grace, charles)|charles (Charles Babbage)|mary (Mary Somerville)|· encrypted|Messages (1)|read here, with this device's keys"
-  "no conversations|ivy||No conversations yet: Message someone from the hub's Users tab."
+  "no conversations|ivy||No conversations yet.|Open a conversation, or Message someone|from a hub's Users tab."
   "a thread, read|ada|--unread 900 --open 900|grace (Grace Hopper)|Not encrypted: the server can read these messages.|2026-10-31 08:58  grace|Ada, did you see Charles's engine post?|2026-10-31 09:02  you|Message:|!1 unread|!Messages (1)"
   "a group, as a group|ada|--open 905|Group: Engine crew (grace, charles)|2026-10-30 17:00  charles|The mill turns again.|2026-10-30 17:05  grace"
   "encrypted, no keys on this device|ada|--open 901|End-to-end encrypted: the server sees ciphertext only.|This device has no encryption keys|nicotina (127.0.0.1) makes them|!Message:"

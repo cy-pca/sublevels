@@ -245,7 +245,7 @@ functions: |
     (set unread (+ unread (get-attr p "unread")))
     (state-set-tree "dms.rows" rows)
     (state-set "dms.head"
-      (if (= (length rows) 0) "No conversations yet: Message someone from the hub's Users tab."
+      (if (= (length rows) 0) "No conversations yet."
         (str-concat (str (length rows)) (if (= (length rows) 1) " conversation" " conversations")
                     (if (> unread 0) (str-concat ", " (str unread) " unread") ""))))
     (state-set "dms.count" (if (> unread 0) (str unread) ""))
@@ -578,7 +578,11 @@ units:
       # (DM2) need no sign-in
       - text: ""
         bind: '(string.join (list (if (or (is-null (state-get "{session}.host")) (= (state-get "{session}.host") "")) "Sign in for your direct messages." (string.join (list "Sign in to " (state-get "{session}.host") " for your direct messages there.") "")) (if (= (state-get "dms.nmdc_off") "1") "" " NMDC users'' private messages are here either way.")) "")'
-        visible_when: (and (!= (state-get "{session}.state") "in") (!= (state-get "{session}.state") "guest-in"))
+        visible_when: (and (!= (state-get "cfg.no_relay") "1") (!= (state-get "{session}.state") "in") (!= (state-get "{session}.state") "guest-in"))
+      # with no sublevels hub's relay (the launcher's run with no --relay): no site to sign in to,
+      # and no room for NMDC users' private messages; plain hubs' own are here
+      - text: "Direct messages, and NMDC users' messages, need a sublevels hub's relay.\nPlain NMDC hubs' private messages are here."
+        visible_when: (= (state-get "cfg.no_relay") "1")
       # DM3c: the site's own guest (its conversations stay with this device), or why there's none
       - text: ""
         bind: '(string.join (list "You''re a guest here (" (state-get "{session}.me.username") "): your direct messages stay with this device. Sign in for your account''s.") "")'
@@ -620,7 +624,8 @@ units:
           - type: group
             id: "{id}_thread"
             children:
-              - text: "Open a conversation, or Message someone from the hub's Users tab."
+              # in two lines: beside the list, at 80 columns, this pane is 45 wide
+              - text: "Open a conversation, or Message someone\nfrom a hub's Users tab."
                 visible_when: (or (is-null (state-get "dms.conv.id")) (= (state-get "dms.conv.id") ""))
               - type: group
                 visible_when: (and (not (is-null (state-get "dms.conv.id"))) (!= (state-get "dms.conv.id") ""))
