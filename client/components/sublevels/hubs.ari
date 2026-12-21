@@ -63,7 +63,7 @@ meta: { name: sublevels hubs, min_libcvc: 4.0.12 }
 
 requires: [state-set-tree, json-parse, room-call]
 
-import: [core.ari]
+import: [core.ari, relay.ari]
 
 functions: |
   (defun sl-hubs-get (h field)
@@ -337,7 +337,7 @@ functions: |
   ; and nothing is written back there
   (defun sl-fav-migrate ()
     (if (or (!= (sl-text (state-get "favorites.kept")) "") (= (sl-text (state-get "me.client_id")) "")) (return #f))
-    (set r (try (room-call "sublevels.guest_settings" (state-get "me.client_id")) (catch (e) #f)))
+    (set r (try (sl-relay-call "sublevels.guest_settings" (state-get "me.client_id")) (catch (e) #f)))
     (set favs (if (and r (get-attr r "ok")) (try (get-attr (get-attr r "settings") "favorites") (catch (e) nil)) nil))
     (sl-fav-write (collections.map (if (is-list favs) (sl-fav-merge favs) (sl-fav-rows)) sl-fav-norm))
     (state-set "favorites.loaded" "1")

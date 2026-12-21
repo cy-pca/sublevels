@@ -37,7 +37,7 @@ requires: [room-call, json-parse, state-set-tree, {name: http-get-async, optiona
            {name: "net-allowed?", optional: true}]
 
 # Quick connect and the favorites; the hubs' table a page at a time
-import: [hubs.ari, cvc://components/paged_table.ari]
+import: [hubs.ari, relay.ari, cvc://components/paged_table.ari]
 
 functions: |
   (defun sl-lists-text (v) (if (is-null v) "" (if (is-string v) v (json-encode v))))
@@ -61,7 +61,7 @@ functions: |
   ; The two ways to the lists, each {ok …} or {ok #f error}: the relay's hub, or a site's public
   ; /hublists over https (5 s at most)
   (defun sl-lists-relay (name args)
-    (try (if (= (length args) 0) (room-call name) (room-call name (nth args 0) (nth args 1)))
+    (try (if (= (length args) 0) (sl-relay-call name) (sl-relay-call name (nth args 0) (nth args 1)))
       (catch (e) (dict "ok" #f "error" (sl-lists-text (get-attr e "message"))))))
   ; A site's public /hublists over https, without waiting: a process of its own asks (5 s at
   ; most) and writes what came to hublists.http (status, body, error, then seq), which the tick

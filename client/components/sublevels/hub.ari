@@ -42,7 +42,7 @@ meta: { name: sublevels hub view, min_libcvc: 4.0.11 }
 requires: [room-call]
 
 # a plain NMDC hub's actions (sl-hub-nmdc?, below) are hubs.ari's; the view's tab buttons nav.ari's
-import: [hubs.ari, nav.ari]
+import: [hubs.ari, nav.ari, relay.ari]
 
 functions: |
   ; Whether HUB is a plain NMDC hub of the vanilla adapter's (sublevels.client.hubs.<hub>), whose
@@ -55,8 +55,8 @@ functions: |
     (if (= text "") (return #f))
     (set me (if (is-null (state-get "me.name")) "" (state-get "me.name")))
     (set key (state-get "me.link_secret"))
-    (set r (try (if (or (is-null key) (= key "")) (room-call "sublevels.say" text me)
-                  (room-call "sublevels.say" text me (dict "__link" key)))
+    (set r (try (if (or (is-null key) (= key "")) (sl-relay-call "sublevels.say" text me)
+                  (sl-relay-call "sublevels.say" text me (dict "__link" key)))
              (catch (e) (dict "ok" #f "error" (str-concat (str (get-attr e "code")) ": "
                                                          (str (get-attr e "message")))))))
     (if (get-attr r "ok") #t
@@ -69,11 +69,11 @@ functions: |
     (if (not (or (is-null key) (= key ""))) (append args (dict "__link" key)) #f)
     (set n (length args))
     (set name (str-concat "sublevels." verb))
-    (if (= n 0) (room-call name)
-      (if (= n 1) (room-call name (nth args 0))
-        (if (= n 2) (room-call name (nth args 0) (nth args 1))
-          (if (= n 3) (room-call name (nth args 0) (nth args 1) (nth args 2))
-            (room-call name (nth args 0) (nth args 1) (nth args 2) (nth args 3)))))))
+    (if (= n 0) (sl-relay-call name)
+      (if (= n 1) (sl-relay-call name (nth args 0))
+        (if (= n 2) (sl-relay-call name (nth args 0) (nth args 1))
+          (if (= n 3) (sl-relay-call name (nth args 0) (nth args 1) (nth args 2))
+            (sl-relay-call name (nth args 0) (nth args 1) (nth args 2) (nth args 3)))))))
   ; Pick NICK in ROWS (the hub's users.rows): its row's fields into view.<hub>.picked, for the
   ; picked-user pane (LAYOUT §2); for an op or admin, the hub's Info too, which adds the address.
   (defun sl-hub-pick (hub rows nick)

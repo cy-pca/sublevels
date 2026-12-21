@@ -1,0 +1,17 @@
+# relay.ari: how this client's documents call the sublevels hub over its relay (room-call), in
+# one place, so a run with no relay (the launcher's with no --relay: cfg.no_relay) never asks a
+# host that has joined none. There it raises "needs a sublevels hub's relay" at once, without the
+# call; otherwise it is room-call. Either way a failure is raised, as room-call's own are (a lost
+# relay's, a refusal's), so every caller's try makes its own line of it, as before.
+#
+# Functions:
+#   (sl-relay-call NAME ARGS...)   room-call NAME ARGS..., or that error with no relay
+
+meta: { name: sublevels relay call, min_libcvc: 4.0.12 }
+
+requires: [room-call]
+
+functions: |
+  (defun sl-relay-call (&rest a)
+    (if (= (state-get "cfg.no_relay") "1") (error "needs a sublevels hub's relay") #f)
+    (apply room-call a))

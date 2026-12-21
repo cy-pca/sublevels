@@ -50,6 +50,9 @@ meta: { name: sublevels me, min_libcvc: 4.0.11 }
 
 requires: [room-call]  # http-request is optional: only sl-me-link needs it
 
+# the hub's calls over its relay (sl-relay-call), none with no relay
+import: [relay.ari]
+
 functions: |
   ; Bytes have no JSON form: an HTTP reply's body (http-request's is bytes) is decoded instead, so
   ; a link TX.WTF refuses (a 429 when its budget for the address is spent) is an error to try
@@ -95,16 +98,16 @@ functions: |
     #f)
   ; The name this client chats as: the relay's for it (guest-<hex>, or its last), held at the hub.
   (defun sl-me-name ()
-    (set me (try (room-call "server.whoami") (catch (e) #f)))
+    (set me (try (sl-relay-call "server.whoami") (catch (e) #f)))
     (if (not me) (return #f))
     (set want (sl-me-text (get-attr me "username")))
     (state-set "me.client_id" (sl-me-text (get-attr me "client_id")))
-    (set r (try (if (sl-me-key) (room-call "sublevels.nick" want (sl-me-key)) (room-call "sublevels.nick" want))
+    (set r (try (if (sl-me-key) (sl-relay-call "sublevels.nick" want (sl-me-key)) (sl-relay-call "sublevels.nick" want))
              (catch (e) #f)))
     (if (and r (get-attr r "ok")) (state-set "me.name" (get-attr r "name"))
       (sl-me-refused (if r (sl-me-text (get-attr r "error")) "the hub did not answer")))
     ; What the hub kept for this client id: its chosen nick, when the relay no longer has it.
-    (set kept (try (room-call "sublevels.guest_settings" (state-get "me.client_id")) (catch (e) #f)))
+    (set kept (try (sl-relay-call "sublevels.guest_settings" (state-get "me.client_id")) (catch (e) #f)))
     (set nick (if (and kept (get-attr kept "ok"))
                 (try (sl-me-text (get-attr (get-attr kept "settings") "nick")) (catch (e) ""))
                 ""))
@@ -128,8 +131,8 @@ functions: |
   ; sublevels.hello (rpc.py): the label, the version, what it reads, the hub counts, and a linked
   ; connection's key last
   (defun sl-me-hello-call (reads hubs)
-    (if (sl-me-key) (room-call "sublevels.hello" "sublevels" "" reads hubs (sl-me-key))
-      (room-call "sublevels.hello" "sublevels" "" reads hubs)))
+    (if (sl-me-key) (sl-relay-call "sublevels.hello" "sublevels" "" reads hubs (sl-me-key))
+      (sl-relay-call "sublevels.hello" "sublevels" "" reads hubs)))
   ; The tag's H: as the hub takes it ("2/1/0"), "" before hubs.ari has counted
   (defun sl-me-counts ()
     (set n (sl-me-text (state-get "sublevels.client.status.hubs_normal")))
@@ -147,7 +150,7 @@ functions: |
     (state-set "me.hello_at" (str now))
     #t)
   (defun sl-me-link (site cred)
-    (set r (try (room-call "sublevels.link_begin") (catch (e) #f)))
+    (set r (try (sl-relay-call "sublevels.link_begin") (catch (e) #f)))
     (if (not (and r (get-attr r "ok")))
       (begin (state-set "me.link_error" (if r (sl-me-text (get-attr r "error")) "the hub did not answer"))
              (return #f)))
@@ -165,7 +168,7 @@ functions: |
                                                     " " (sl-me-text (get-attr h "body"))))
              #f)))
   (defun sl-me-linked? ()
-    (set who (try (if (sl-me-key) (room-call "sublevels.whoami" (sl-me-key)) (room-call "sublevels.whoami"))
+    (set who (try (if (sl-me-key) (sl-relay-call "sublevels.whoami" (sl-me-key)) (sl-relay-call "sublevels.whoami"))
                (catch (e) #f)))
     (and who (get-attr who "linked")))
   (defun sl-me-on-event ()
@@ -201,7 +204,7 @@ functions: |
     (state-set "me.next_whoami" "0")
     #t)
   (defun sl-me-unlink ()
-    (try (room-call "sublevels.unlink") (catch (e) #f))
+    (try (sl-relay-call "sublevels.unlink") (catch (e) #f))
     (state-set "me.linked" "")
     (state-set "me.link_secret" "")
     #t)
@@ -212,20 +215,20 @@ functions: |
     (state-set "me.name_signin" "")
     (if (= name "") (return #f))
     (set old (sl-me-text (state-get "me.name")))
-    (set r (try (room-call "sublevels.nick" name)
+    (set r (try (sl-relay-call "sublevels.nick" name)
              (catch (e) (dict "ok" #f "error" (sl-me-text (get-attr e "message"))))))
     (if (not (get-attr r "ok")) (return (sl-me-refused (sl-me-text (get-attr r "error")))))
-    (set why (try (begin (room-call "server.set" (dict "username" (get-attr r "name"))) "")
+    (set why (try (begin (sl-relay-call "server.set" (dict "username" (get-attr r "name"))) "")
                (catch (e) (sl-me-text (get-attr e "message")))))
     (if (!= why "")
       (begin
-        (if (!= old "") (try (room-call "sublevels.nick" old) (catch (e) #f)) #f)
+        (if (!= old "") (try (sl-relay-call "sublevels.nick" old) (catch (e) #f)) #f)
         (return (sl-me-refused (str-concat name ": " why)))))
     (state-set "me.name" (get-attr r "name"))
     (state-set "edit.name" "")
     (sl-me-hello)
     (if (!= (sl-me-text (state-get "me.client_id")) "")
-      (try (room-call "sublevels.guest_settings_set" (state-get "me.client_id")
+      (try (sl-relay-call "sublevels.guest_settings_set" (state-get "me.client_id")
                       (dict "nick" (get-attr r "name")))
            (catch (e) #f))
       #f)

@@ -63,6 +63,7 @@ requires: [room-call, net, net.auth, json-parse, state-set-tree, {name: notify, 
 saved: [favorites.kept]
 
 import:
+  - components/sublevels/relay.ari   # the hub's calls over its relay, none with no relay
   - components/sublevels/hub.ari
   - components/sublevels/act.ari
   - components/sublevels/admin.ari
@@ -189,7 +190,7 @@ on_tick: |
   (if (and (= (state-get "args.fake_roles") "") (= (state-get "relay.status") "joined")
            (> (time-now) (float (state-get "me.next_whoami"))))
     (begin
-      (set who (try (if (sl-me-key) (room-call "sublevels.whoami" (sl-me-key)) (room-call "sublevels.whoami"))
+      (set who (try (if (sl-me-key) (sl-relay-call "sublevels.whoami" (sl-me-key)) (sl-relay-call "sublevels.whoami"))
                  (catch (e) #f)))
       (state-set "me.next_whoami" (str (+ (time-now) (if who 30.0 3.0))))
       (if who
