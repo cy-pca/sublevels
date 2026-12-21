@@ -117,6 +117,10 @@ These are generic host features, each a transfix/libcvc issue.
   - **Where:** they are the app's `saved:` `favorites.kept`: a file in the user's config directory natively, the page's storage in a browser. Nothing is written to a hub.
     - An older client kept a copy with this device's guest settings at the relay's hub. It is read once, into `favorites.kept`, when there is none here yet, and never read again after that.
     - The copy at the hub is left as it is; removing it would be a server change.
+    - **Mounted in a shell** (natively with a sublevels hub's relay, and the web page), they last one run. libcvc 4.0.21 keeps only the outermost document's `saved:` keys; a mounted application keeps its answers and budget, not its own keys. Checked with `ari run --settings-dir`: a document alone counts 1, then 2; mounted under a saving outer document, 1, then 1.
+      - There the favorites say "Favorites last until you close the app, for now." in place of "(this device)", while `cfg.shell` is "1" and the host lacks `saved.mounted`.
+      - That capability is the libcvc issue's ask: a mounted application's own keys kept in its per-application record. The launcher stages in one place every run (§7) so that record's document URI holds.
+      - Run alone (the launcher with no relay), app.ari is the outermost document, and they are kept.
   - **Adding:** + on a Public hubs row, or Favorite on an open hub in the Hubs table. Each address is a favorite once.
   - **Editing:** Edit checks the address, the nick and the code page.
   - **Connect:** a favorite's Connect gives the adapter its nick and code page.
