@@ -9,6 +9,7 @@
 #   --ready 1     the vanilla adapter's pump running (sublevels.client.nmdc_ready)
 #   --nohub 1     on no sublevels hub: thistledown's public lists
 #   --empty 1     a hub with no public lists
+#   --shell 1     mounted in a shell: the favorites last until the app closes, and say so
 meta: { name: sublevels public hubs view test, min_libcvc: 4.0.14 }
 requires: [json-parse, state-set-tree, room-call]
 import: [cvc://components/sublevels/hublists.ari, cvc://components/sublevels/nav.ari]
@@ -16,6 +17,7 @@ args:
   ready: { type: string, default: "", help: "1: the vanilla adapter's pump running" }
   nohub: { type: string, default: "", help: "1: on no sublevels hub (the public lists)" }
   empty: { type: string, default: "", help: "1: no lists" }
+  shell: { type: string, default: "", help: "1: mounted in a shell (cfg.shell), whose host keeps no favorites across runs" }
 functions: |
   (defun room-call (&rest a)
     (set calls (if (is-null (state-get "test.calls")) "" (state-get "test.calls")))
@@ -65,6 +67,7 @@ init: |
   (sl-hubs-init)
   (sl-lists-init)
   (sl-nav-init)   ; emoji actions where the window draws them (arigl), as the app has
+  (state-set "cfg.shell" (state-get "args.shell"))
   (if (!= (state-get "args.nohub") "1") (state-set "relay.status" "joined") #f)
   (state-set "sublevels.hubs.main.name" "Example Hub")
   (if (= (state-get "args.ready") "1") (state-set "sublevels.client.nmdc_ready" "1") #f)
