@@ -1,8 +1,11 @@
 # A name the hub refuses for want of a sign-in (components/sublevels/me.ari; Joe, 2026-12-20): the
-# refusal says why, and Sign in opens the app's sign-in window (ui.signin_open). The hub is a fake
-# (room-call, defined again below) that answers sublevels.nick with the hub's own words (hub.py's
-# native_name, reserved.py's refusal). run.sh also draws the root at 80x24 (args error, signin,
-# shell).
+# refusal says why, and Sign in opens the app's sign-in window (ui.signin_open); in the shell, a
+# line says to sign in in nicotina's window, and Sign in with nicotina asks the shell to open it
+# (app-open, under request.open). The hub is a fake (room-call, defined again below) that answers
+# sublevels.nick with the hub's own words (hub.py's native_name, reserved.py's refusal), and so is
+# the shell's answer to app-open (test.open: opened, refused, or raise). run.sh also draws the
+# root at 80x24 (args error, signin, shell, nicotina); a plain host has no request.open, so the
+# shell's button isn't drawn there.
 meta: { name: sublevels me sign-in test, min_libcvc: 4.0.11 }
 requires: [room-call]
 import: [cvc://components/sublevels/me.ari]
@@ -10,10 +13,12 @@ args:
   error: { type: string, default: "", help: "the refusal shown" }
   signin: { type: string, default: "", help: "1: it asks for a sign-in" }
   shell: { type: string, default: "", help: "1: in the shell" }
+  nicotina: { type: string, default: "", help: "what asking the shell for nicotina answered (me.nicotina_open)" }
 init: |
   (state-set "me.name_error" (state-get "args.error"))
   (state-set "me.name_signin" (state-get "args.signin"))
   (state-set "cfg.shell" (state-get "args.shell"))
+  (state-set "me.nicotina_open" (state-get "args.nicotina"))
   (state-set "ui.signin_open" "")
 functions: |
   ; the hub's answer to sublevels.nick is test.nick (a refusal's words, or "" to take the name);
@@ -25,6 +30,14 @@ functions: |
       (return (dict "ok" #f "error" why)))
     (if (= (nth a 0) "sublevels.nick") (return (dict "ok" #t "name" (nth a 1))))
     (dict "ok" #t))
+  ; the shell's answer to app-open, as request.open gives it ({opened kind error}), each call kept
+  (defun app-open (&rest a)
+    (state-set "test.opens" (str-concat (if (is-null (state-get "test.opens")) "" (state-get "test.opens"))
+                                        (nth a 0) " from " (get-attr (nth a 1) "from") ";"))
+    (set how (if (is-null (state-get "test.open")) "opened" (state-get "test.open")))
+    (if (= how "raise") (error "app-open needs request.open"))
+    (if (= how "opened") (dict "opened" #t "kind" "ari" "error" "")
+      (dict "opened" #f "kind" "" "error" "dropped: no input from it in the last second")))
   (defun event (kind)
     (state-set "sessions.site.event.seq" (str (+ 1 (int (if (is-null (state-get "sessions.site.event.seq")) "0" (state-get "sessions.site.event.seq"))))))
     (state-set "sessions.site.event.kind" kind)
@@ -81,3 +94,22 @@ tests:
     (sl-me-rename "ncuser")
     (event "switched")
     (assert (!= (state-get "me.name_error") ""))
+  in_the_shell_nicotina_signs_in: |
+    (state-set "test.opens" "")
+    (state-set "test.open" "opened")
+    (assert (sl-me-signin-nicotina))
+    ; the catalog's nicotina, beside this app, and why it was asked for
+    (assert (= (state-get "test.opens") "nicotina/main.ari from to sign in, for a name on the hub;") (state-get "test.opens"))
+    (assert (= (state-get "me.nicotina_open") "1"))
+    ; the shell refused it (no input in the last second): why, for the line under the button
+    (state-set "test.open" "refused")
+    (assert (not (sl-me-signin-nicotina)))
+    (assert (= (state-get "me.nicotina_open") "dropped: no input from it in the last second") (state-get "me.nicotina_open"))
+    ; no request.open after all: the verb raises, and that is why
+    (state-set "test.open" "raise")
+    (assert (not (sl-me-signin-nicotina)))
+    (assert (string.contains (state-get "me.nicotina_open") "request.open") (state-get "me.nicotina_open"))
+    ; a new name to try clears it
+    (state-set "test.nick" "")
+    (sl-me-rename "visitor43")
+    (assert (= (state-get "me.nicotina_open") ""))

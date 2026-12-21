@@ -210,20 +210,33 @@ for backend in ftxui tvision; do
   done
 done
 # A name the hub refuses for want of a sign-in (me.ari's sl_me_name_line), at 80x24: the hub's words
-# with Sign in under them; no Sign in for any other refusal, nor in the shell (nicotina's app signs
-# in there).
+# with Sign in under them; none for any other refusal. In the shell (nicotina's app signs in there),
+# a line saying where, and why nicotina didn't open when the shell refused it; a plain host has no
+# request.open, so Sign in with nicotina isn't drawn. NAME|ARGS|what must show|...; a !TEXT must not.
 signin_why="The nick HubAdmin belongs to a registered account. Choose another nick, or sign in on the sublevels app."
+signin_checks=(
+  "offer|--signin 1|[ Sign in ]|!Sign in in the nicotina window"
+  "other||![ Sign in ]|!Sign in in the nicotina window"
+  "shell|--signin 1 --shell 1|Sign in in the nicotina window, then try the name again.|![ Sign in ]|![ Sign in with nicotina ]|!nicotina did not open"
+  "shell, refused|--signin 1 --shell 1 --nicotina dropped|Sign in in the nicotina window, then try the name again.|nicotina did not open: dropped"
+  "shell, another refusal|--shell 1|!Sign in in the nicotina window|![ Sign in"
+)
 for backend in ftxui tvision; do
-  for c in "offer|--signin 1|1" "other||0" "shell|--signin 1 --shell 1|0"; do
+  for c in "${signin_checks[@]}"; do
     IFS='|' read -r name args want <<<"$c"
-    out=$work/signin-$backend-$name.txt
+    out=$work/signin-$backend-$(printf '%s' "$name" | tr -c 'A-Za-z0-9' _).txt
     # shellcheck disable=SC2086 # ARGS are words
     "$ari" snapshot --net --backend "$backend" --component-path "$client" --frames 4 --width 80 \
       --height 24 "$here/me_signin.ari" --error "$signin_why" $args >"$out" 2>&1
-    if grep -qF "The nick HubAdmin belongs to a registered account" "$out" \
-       && [[ $(grep -cF "[ Sign in ]" "$out") == "$want" ]] && ! grep -q "warning" "$out"; then
-      pass "$backend: a refused name, $name"
-    else fail "$backend: a refused name, $name"; cat "$out"; fi
+    missing=()
+    IFS='|' read -ra wants <<<"$want"
+    for w in "The nick HubAdmin belongs to a registered account" "${wants[@]}"; do
+      if [[ $w == '!'* ]]; then grep -qF -- "${w#!}" "$out" && missing+=("(not) ${w#!}")
+      else grep -qF -- "$w" "$out" || missing+=("$w"); fi
+    done
+    if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
+    if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: a refused name, $name"
+    else fail "$backend: a refused name, $name: missing ${missing[*]}"; cat "$out"; fi
   done
 done
 

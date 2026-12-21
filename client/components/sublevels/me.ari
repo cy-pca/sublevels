@@ -12,6 +12,8 @@
 #                         a hub account's ("registered: sign in to use it") or a TX.WTF account's
 #                         (reserved.py's "belongs to a registered account"), or the hub is for
 #                         registered users only ("sign in to chat")
+#   (sl-me-signin-nicotina)  in the shell, ask it to open nicotina (its catalog's nicotina/main.ari)
+#                         for the sign-in: me.nicotina_open, "1" when it did, else why not
 #   (sl-me-hello)         say this is the sublevels app, for its label in NMDC (D18), that it
 #                         reads room DMs once Messages has joined the room (DM2), and its hub
 #                         counts for its tag's H: (docs/CLIENT_MULTIHUB.md §8)
@@ -36,8 +38,10 @@
 #   (sl-me-text V)        V as text ("" for nil; bytes, an HTTP reply's body, decoded)
 #
 # Units:
-#   sl_me_name_line       why the hub refused a name, and Sign in (the app's sign-in window,
-#                         ui.signin_open) when signing in would give it (Joe, 2026-12-20)
+#   sl_me_name_line       why the hub refused a name, and Sign in when signing in would give it (Joe,
+#                         2026-12-20): the app's sign-in window (ui.signin_open); in the shell,
+#                         where nicotina signs in, a line saying so, with Sign in with nicotina
+#                         when the shell can open it (request.open)
 #
 # Two interims, until libcvc can (1) re-authenticate a joined relay connection once a credential
 # holds a token, and (2) keep a document's settings across runs: the link, and the guest settings
@@ -45,7 +49,8 @@
 
 meta: { name: sublevels me, min_libcvc: 4.0.11 }
 
-requires: [room-call]  # http-request is optional: only sl-me-link needs it
+requires: [room-call, {name: request.open, optional: true}]  # http-request is optional: only
+# sl-me-link needs it; request.open (the shell's): only Sign in with nicotina, shown with it
 
 functions: |
   ; Bytes have no JSON form: an HTTP reply's body (http-request's is bytes) is decoded instead, so
@@ -58,8 +63,21 @@ functions: |
     (if (= (sl-me-text (state-get "me.link_secret")) "") #f
       (dict "__link" (state-get "me.link_secret"))))
   ; The hub's words for a name it refuses say when signing in would give it (hub.py's native_name,
-  ; reserved.py's refusal), so the app offers Sign in beside them.
+  ; reserved.py's refusal), so the app offers Sign in beside them. Those refusals must keep saying
+  ; "sign in"; a stable error code from the hub would be the better key, later.
   (defun sl-me-asks-signin (text) (string.contains (string.lower (sl-me-text text)) "sign in"))
+  ; In the shell nicotina signs in. The shell opens it again if it was closed; one already open
+  ; stays where it is (a document can't bring another application's windows forward), so the line
+  ; beside the button says where to sign in either way. The URI is the catalog's (apps.json in
+  ; bin/sublevels-client and web/build.sh), beside this app: a running one on it is the answer.
+  (defun sl-me-signin-nicotina ()
+    (set r (try (app-open "nicotina/main.ari" (dict "from" "to sign in, for a name on the hub"))
+             (catch (e) (dict "opened" #f "error" (sl-me-text (get-attr e "message"))))))
+    (state-set "me.nicotina_open"
+      (if (get-attr r "opened") "1"
+        (if (= (sl-me-text (get-attr r "error")) "") "nicotina could not be opened here"
+          (sl-me-text (get-attr r "error")))))
+    (= (state-get "me.nicotina_open") "1"))
   (defun sl-me-refused (text)
     (state-set "me.name_error" text)
     (state-set "me.name_signin" (if (sl-me-asks-signin text) "1" ""))
@@ -181,6 +199,7 @@ functions: |
   (defun sl-me-rename (name)
     (state-set "me.name_error" "")
     (state-set "me.name_signin" "")
+    (state-set "me.nicotina_open" "")
     (if (= name "") (return #f))
     (set old (sl-me-text (state-get "me.name")))
     (set r (try (room-call "sublevels.nick" name)
@@ -203,9 +222,11 @@ functions: |
     #t)
 
 units:
-  # Why the hub refused a name, and Sign in when signing in would give it: the header's own Sign in
-  # window (app.ari's ui.signin_open, nicotina's sign-in). Not in the shell, where nicotina's app
-  # signs in, as the header's button isn't.
+  # Why the hub refused a name, and Sign in when signing in would give it. Outside the shell, the
+  # header's own Sign in window (app.ari's ui.signin_open, nicotina's sign-in component). In the
+  # shell (the native launcher and the web page), nicotina's app signs in: the line says so, and
+  # Sign in with nicotina asks the shell to open it, where the shell can (request.open). A sign-in
+  # there clears the refusal as one here does (sl-me-on-event).
   sl_me_name_line:
     type: group
     id: me_name_line
@@ -216,3 +237,14 @@ units:
         tooltip: Sign in to TX.WTF; an account chats under its own name
         visible_when: (and (= (state-get "me.name_signin") "1") (!= (state-get "cfg.shell") "1") (!= (state-get "sessions.site.state") "in"))
         on: (state-set "ui.signin_open" "1")
+      - type: group
+        visible_when: (and (= (state-get "me.name_signin") "1") (= (state-get "cfg.shell") "1") (!= (state-get "sessions.site.state") "in"))
+        children:
+          - text: "Sign in in the nicotina window, then try the name again."
+          - button: Sign in with nicotina
+            tooltip: Opens nicotina, if it isn't open, to sign in to TX.WTF
+            visible_when: (has? "request.open")
+            on: (sl-me-signin-nicotina)
+          - text: ""
+            bind: '(string.join (list "nicotina did not open: " (state-get "me.nicotina_open")) "")'
+            visible_when: (and (not (is-null (state-get "me.nicotina_open"))) (!= (state-get "me.nicotina_open") "") (!= (state-get "me.nicotina_open") "1"))
