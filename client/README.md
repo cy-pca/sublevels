@@ -65,6 +65,12 @@ Public hubs. What needs a sublevels hub's relay (Change name, Sign in, Hub admin
 private messages, Files' downloads) is off, and the app says so. ADC addresses, a sublevels hub's
 `https://` site (until discovery) and a password in an address are refused.
 
+The launcher stages the documents in `${XDG_CACHE_HOME:-~/.cache}/sublevels-client/stage`, the
+same place every run, under a `flock` lock. A second launch while one runs stages privately. Where
+there is no `flock` (macOS, some Git Bash builds), every launch stages privately: it runs the same,
+but a shell can't find an application's kept record by the same document URI there
+(transfix/libcvc#2030).
+
 1. **Guests first** (Joe, 2026-11-30). The app joins the relay at once, with no sign-in. The relay
    names it `guest-<first 4 hex of its client id>`, and a returning client id keeps its last name,
    so a guest's name survives a reload or a new run. **Change name** asks the hub

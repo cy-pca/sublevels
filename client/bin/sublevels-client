@@ -100,46 +100,52 @@ address_hostport() {
   local auth=${1#*://}; auth=${auth%%/*}
   if [[ "$auth" =~ :[0-9]+$ ]]; then printf '%s' "$auth"; else printf '%s:411' "$auth"; fi
 }
-# FILE's relay: block left out: the one block, exactly (its line and the lines indented under it),
-# and anything else refused, so a later edit to the block can't leave a broken copy unnoticed
+# FILE's relay: block left out: the one block, exactly (its line and the lines indented under it,
+# blank lines among them), and anything else refused, so a later edit to the block can't leave a
+# broken copy unnoticed
 strip_relay() {
   local n; n=$(grep -c '^relay:' "$1" || true)
   if [[ "$n" != 1 ]]; then
     echo "sublevels-client: $1 has $n relay: blocks, not one: it can't be run without its relay" >&2; return 1
   fi
-  awk 'skip && /^[ \t]/ { next } { skip = 0 } /^relay:/ { skip = 1; next } { print }' "$1" >"$1.new"
+  # blank lines in the block are held until the next line says whether the block goes on
+  awk 'skip && /^[ \t]*$/ { held = held $0 "\n"; next }
+       skip && /^[ \t]/ { held = ""; next }
+       { if (held != "") printf "%s", held; held = ""; skip = 0 }
+       /^relay:/ { skip = 1; next }
+       { print }
+       END { if (held != "") printf "%s", held }' "$1" >"$1.new"
   mv "$1.new" "$1"
 }
 # The stage, $work: the documents, the policy and the entry files (no secret), in one directory
 # under the user's cache, replaced in place each run, so a shell finds an application's kept
-# record again by the same absolute document URI (ARIADNE.md's saved:). Its lock is a directory
-# holding the launch's pid; a launch while another live one holds it stages privately, in a
-# directory removed on exit.
+# record again by the same absolute document URI (ARIADNE.md's saved:). It is a kernel lock's
+# (flock on fd 9, stage.flock beside it), held while this launcher or the host it runs lives:
+# the host inherits the fd, so a launcher killed under a running host doesn't free a stage still
+# in use, and a crash frees it, leaving nothing stale. A launch that finds it held stages
+# privately, in a directory removed on exit; so does every launch where there is no flock.
 stage() {
-  local cache=${XDG_CACHE_HOME:-} held
+  local cache=${XDG_CACHE_HOME:-} lockfile
   case $cache in /*) ;; *) cache=${HOME:+$HOME/.cache} ;; esac
-  work="" lock="" private=""
-  if [[ -n "$cache" ]] && mkdir -p "$cache/sublevels-client" 2>/dev/null; then
-    lock=$cache/sublevels-client/stage.lock
-    if ! mkdir "$lock" 2>/dev/null; then
-      held=$(cat "$lock/pid" 2>/dev/null || true)
-      if [[ -n "$held" ]] && kill -0 "$held" 2>/dev/null; then lock=""
-      else rm -rf "$lock"; mkdir "$lock" 2>/dev/null || lock=""; fi
+  work="" private=1
+  if [[ -n "$cache" ]] && command -v flock >/dev/null && mkdir -p "$cache/sublevels-client" 2>/dev/null; then
+    lockfile=$cache/sublevels-client/stage.flock
+    if { : >>"$lockfile"; } 2>/dev/null; then
+      exec 9>>"$lockfile"
+      if flock -n 9; then private=""; else exec 9>&-; fi
     fi
   fi
-  if [[ -n "$lock" ]]; then
-    echo $$ >"$lock/pid"
+  if [[ -z "$private" ]]; then
     work=$cache/sublevels-client/stage
     rm -rf "$work"; mkdir -p "$work"
   else
-    work=$(mktemp -d); private=1
+    work=$(mktemp -d)
   fi
   trap unstage EXIT
   if [[ -n "${snapshot:-}" ]]; then echo "sublevels-client: staged in $work" >&2; fi
 }
 unstage() {
   if [[ -n "$private" ]]; then rm -rf "$work"; fi
-  if [[ -n "$lock" ]]; then rm -rf "$lock"; fi
 }
 if [[ -d "$root/share/sublevels-client/web" ]]; then webdir=$root/share/sublevels-client/web; else webdir=$root/web; fi
 case "$app" in
