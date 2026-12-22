@@ -12,6 +12,9 @@ init: |
   (sl-lists-init)
 on_tick: |
   (sl-lists-tick)
+# The waits below are bounded by time, not by a count: an iteration (a state read, a compare, a
+# sleep) costs about 40 of a test's 5000 steps, so each sleeps a quarter second, a few dozen at
+# most, whatever the runner's speed.
 tests:
   the_load_returns_at_once: |
     (if (not (has? "http-get-async")) (return #t))
@@ -20,8 +23,8 @@ tests:
     (assert (< (- (time-now) t0) 1.0) "the load didn't wait for the site")
     (assert (= (state-get "hublists.loading") "Loading lists from hub.example.net…") (state-get "hublists.loading"))
     ; the process's answer, made into the line by the tick
-    (set n 0)
-    (while (and (< n 140) (= (state-get "hublists.error") "")) (sleep 0.05) (set n (+ n 1)))
+    (set until (+ (time-now) 8.0))
+    (while (and (= (state-get "hublists.error") "") (< (time-now) until)) (sleep 0.25))
     (assert (= (state-get "hublists.loading") "") "the loading line comes off")
     (assert (string.starts-with (state-get "hublists.error") "hub.example.net didn't answer (it couldn't be reached, or took over 5 s)")
             (state-get "hublists.error"))
@@ -30,16 +33,32 @@ tests:
     (sl-lists-load)
     (set first (state-get "hublists.seq"))
     (sl-lists-load)
-    (assert (!= (state-get "hublists.seq") first))
-    (set n 0)
-    (while (and (< n 140) (!= (state-get "hublists.ans_seq") (state-get "hublists.seq"))) (sleep 0.05) (set n (+ n 1)))
-    (assert (= (state-get "hublists.ans_seq") (state-get "hublists.seq")) "the second ask's answer is the one kept")
+    (set want (state-get "hublists.seq"))
+    (assert (!= want first))
+    (set until (+ (time-now) 12.0))
+    (while (and (!= (state-get "hublists.ans_seq") want) (< (time-now) until)) (sleep 0.25))
+    (assert (= (state-get "hublists.ans_seq") want) "the second ask's answer is the one kept")
+  an_earlier_asks_late_answer_is_dropped: |
+    ; two asks: the later one answered first, the earlier one's answer after it. The tick keeps
+    ; the later's (each ask its own slot: one shared slot let the late answer overwrite it, and
+    ; the tab waited for ever)
+    (state-set-tree "hublists.req" (dict "kind" "sources" "name" "" "text" "" "seq" "8"))
+    (state-set "hublists.seq" "8")
+    (state-set "hublists.error" "")
+    (sl-lists-http-done 8 "the later ask's answer")
+    (sl-lists-http-done 7 "the earlier ask's answer")
+    (set until (+ (time-now) 4.0))
+    (while (and (!= (state-get "hublists.ans_seq") "8") (< (time-now) until)) (sleep 0.25))
+    (assert (= (state-get "hublists.ans_seq") "8") "the later ask was answered")
+    (set until (+ (time-now) 4.0))
+    (while (and (= (state-get "hublists.error") "") (< (time-now) until)) (sleep 0.25))
+    (assert (string.contains (state-get "hublists.error") "the later ask's answer") (state-get "hublists.error"))
   a_site_the_policy_refuses: |
     ; net-allowed? says no before anything is asked
     (if (not (has? "net-allowed?")) (return #t))
     (defun sl-lists-public-site () "https://elsewhere.example.org")
     (sl-lists-load)
-    (set n 0)
-    (while (and (< n 40) (= (state-get "hublists.error") "")) (sleep 0.05) (set n (+ n 1)))
+    (set until (+ (time-now) 4.0))
+    (while (and (= (state-get "hublists.error") "") (< (time-now) until)) (sleep 0.25))
     (assert (string.contains (state-get "hublists.error") "this client may not reach https://elsewhere.example.org")
             (state-get "hublists.error"))

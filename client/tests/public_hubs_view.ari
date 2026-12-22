@@ -58,11 +58,12 @@ functions: |
   ; the public site's answer, written as sl-lists-http-start's process writes it
   (defun sl-lists-http-start (path seq)
     (pv-note (str-concat "https" path))
-    (state-set "hublists.http.error" "")
-    (state-set "hublists.http.status" "200")
-    (state-set "hublists.http.body" (json-encode (if (= path "/hublists") (dict "sources" (pv-sources))
+    (set p (sl-lists-http-slot seq))
+    (state-set (str-concat p ".error") "")
+    (state-set (str-concat p ".status") "200")
+    (state-set (str-concat p ".body") (json-encode (if (= path "/hublists") (dict "sources" (pv-sources))
                                                    (pv-list (nth (string.split path "?q=") 1)))))
-    (state-set "hublists.http.seq" (str seq)))
+    (state-set (str-concat p ".done") "1"))
 init: |
   (sl-hubs-init)
   (sl-lists-init)
