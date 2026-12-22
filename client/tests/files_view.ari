@@ -284,10 +284,11 @@ functions: |
     (if (and (!= (sl-files-text (state-get "fv.http_fail")) "") (string.ends-with path (state-get "fv.http_fail")))
       (dict "ok" #t "status" 404 "body" "")
       (dict "ok" #t "status" 200 "body" "{}")))
+  ; Until K holds V, bounded by time, not a count: a poll costs about 40 of a test's 5000 steps
   (defun fv-wait (k v)
-    (set n 0)
-    (while (and (< n 200) (!= (sl-files-text (state-get k)) v)) (sleep 0.05) (set n (+ n 1)))
-    (assert (< n 200) (list "waited on" k "for" v "and read" (state-get k))))
+    (set until (+ (time-now) 8.0))
+    (while (and (!= (sl-files-text (state-get k)) v) (< (time-now) until)) (sleep 0.1))
+    (assert (= (sl-files-text (state-get k)) v) (list "waited on" k "for" v "and read" (state-get k))))
 init: |
   (sl-files-init)
   (sl-nav-init)

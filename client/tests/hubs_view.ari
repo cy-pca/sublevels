@@ -378,8 +378,8 @@ tests:
     (state-set "ui.view" "Hub")
     (state-set "ui.hub" "l")
     (state-set "view.hubs.next" "0")
-    (set n 0)
-    (while (and (< n 40) (!= (state-get "view.hubs.waiting") "0")) (sleep 0.05) (set n (+ n 1)))
+    (set until (+ (time-now) 4.0))
+    (while (and (!= (state-get "view.hubs.waiting") "0") (< (time-now) until)) (sleep 0.1))
     (assert (= (state-get "view.hubs.waiting") "0"))
   the_hubs_empty_state_and_the_selection: |
     (sl-hubs-init)

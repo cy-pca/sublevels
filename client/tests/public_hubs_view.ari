@@ -48,13 +48,13 @@ functions: |
   (defun sl-lists-relay (name args)
     (pv-note "relay")
     (if (= name "sublevels.public_lists") (dict "ok" #t "sources" (pv-sources)) (pv-list (nth args 1))))
-  ; Until the tick has made the answers into rows
+  ; Until the tick has made the latest ask's answer into rows (done_seq is the ask the tick last
+  ; built from), bounded by time, not a count: a poll costs about 40 of a test's 5000 steps
   (defun pv-wait ()
-    (set n 0)
-    (while (and (< n 100) (or (!= (sl-text (state-get "hublists.ans_seq")) (sl-text (state-get "hublists.seq")))
-                              (!= (sl-text (state-get "hublists.done_seq")) (sl-text (state-get "hublists.seq")))))
-      (sleep 0.05) (set n (+ n 1)))
-    (assert (< n 100) "the tick made the rows"))
+    (set until (+ (time-now) 5.0))
+    (while (and (!= (state-get "hublists.done_seq") (state-get "hublists.seq")) (< (time-now) until))
+      (sleep 0.1))
+    (assert (= (state-get "hublists.done_seq") (state-get "hublists.seq")) "the tick made the rows"))
   ; the public site's answer, written as sl-lists-http-start's process writes it
   (defun sl-lists-http-start (path seq)
     (pv-note (str-concat "https" path))
