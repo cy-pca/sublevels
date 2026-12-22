@@ -29,7 +29,8 @@
 #   (sl-lists-connect-sel) (sl-lists-copy-sel) (sl-lists-fav-sel)  the selected hub's actions
 #   (sl-lists-ago ISO NOW)     "12 min ago"
 #   (sl-lists-relay NAME ARGS) (sl-lists-http-start PATH SEQ)  the two ways to the lists (a
-#                              test's fakes: the second writes hublists.http as its process does)
+#                              test's fakes: the second writes the ask's slot, hublists.http.s<seq>,
+#                              as its process does)
 
 meta: { name: sublevels public hubs, min_libcvc: 4.0.14 }
 
@@ -64,34 +65,40 @@ functions: |
     (try (if (= (length args) 0) (sl-relay-call name) (sl-relay-call name (nth args 0) (nth args 1)))
       (catch (e) (dict "ok" #f "error" (sl-lists-text (get-attr e "message"))))))
   ; A site's public /hublists over https, without waiting: a process of its own asks (5 s at
-  ; most) and writes what came to hublists.http (status, body, error, then seq), which the tick
-  ; reads (sl-lists-http-answer). It runs program text, so it has the verbs but none of this
-  ; file's functions.
+  ; most) and writes what came to the ask's own slot, hublists.http.s<seq> (status, body, error,
+  ; then done), which the tick reads (sl-lists-http-answer) for the latest ask only. Each ask has
+  ; a slot of its own, so an earlier ask's answer coming late never overwrites a later one's. The
+  ; process runs program text, so it has the verbs but none of this file's functions.
+  (defun sl-lists-http-slot (seq) (str-concat "hublists.http.s" (sl-lists-text seq)))
   (defun sl-lists-http-start (path seq)
     (set url (str-concat (sl-lists-public-site) path))
     (if (not (has? "http-get-async")) (return (sl-lists-http-done seq "this host makes no https requests")))
     (if (and (has? "net-allowed?") (not (net-allowed? url)))
       (return (sl-lists-http-done seq (str-concat "this client may not reach " (sl-lists-public-site)))))
-    (state-set "hublists.http.error" "")
+    (set slot (json-encode (sl-lists-http-slot seq)))
     (spawn (string.join (list
              "(begin (set r (try (await (http-get-async " (json-encode url)
              " (dict \"headers\" (dict \"Accept\" \"application/json\"))) 5) (catch (e) nil)))"
-             " (state-set \"hublists.http.status\" (if (is-null r) \"0\" (str (try (get-attr r \"status\") (catch (e) 0)))))"
-             " (state-set \"hublists.http.body\" (if (is-null r) \"\" (try (get-attr r \"body\") (catch (e) \"\"))))"
-             " (state-set \"hublists.http.seq\" " (json-encode (str seq)) "))") "")
+             " (set p " slot ")"
+             " (state-set (str-concat p \".status\") (if (is-null r) \"0\" (str (try (get-attr r \"status\") (catch (e) 0)))))"
+             " (state-set (str-concat p \".body\") (if (is-null r) \"\" (try (get-attr r \"body\") (catch (e) \"\"))))"
+             " (state-set (str-concat p \".done\") \"1\"))") "")
            "sublevels-hublists")
     #t)
   (defun sl-lists-http-done (seq error)
-    (state-set "hublists.http.status" "0")
-    (state-set "hublists.http.body" "")
-    (state-set "hublists.http.error" error)
-    (state-set "hublists.http.seq" (str seq))
+    (set p (sl-lists-http-slot seq))
+    (state-set (str-concat p ".status") "0")
+    (state-set (str-concat p ".body") "")
+    (state-set (str-concat p ".error") error)
+    (state-set (str-concat p ".done") "1")
     #t)
-  ; What came, as the answer's JSON for the tick: the site's own (its body), or {ok #f error}
-  (defun sl-lists-http-answer ()
-    (set err (sl-lists-text (state-get "hublists.http.error")))
-    (set status (sl-lists-text (state-get "hublists.http.status")))
-    (set body (sl-lists-text (state-get "hublists.http.body")))
+  ; What came for ask SEQ, as the answer's JSON for the tick: the site's own (its body), or
+  ; {ok #f error}
+  (defun sl-lists-http-answer (seq)
+    (set p (sl-lists-http-slot seq))
+    (set err (sl-lists-text (state-get (str-concat p ".error"))))
+    (set status (sl-lists-text (state-get (str-concat p ".status"))))
+    (set body (sl-lists-text (state-get (str-concat p ".body"))))
     (if (and (= err "") (= status "200") (!= body "")) (return body))
     (json-encode (dict "ok" #f "error" (if (!= err "") err (if (= status "0") "it couldn't be reached, or took over 5 s"
                                                              (str-concat "the site answered " status))))))
@@ -141,12 +148,13 @@ functions: |
   (defun sl-lists-load () (state-set "hublists.error" "") (sl-lists-ask "sources" "" ""))
   (defun sl-lists-show (name text) (sl-lists-ask "hubs" name text))
   (defun sl-lists-tick ()
-    ; the public site's answer, once its process has written it
-    (set hseq (sl-lists-text (state-get "hublists.http.seq")))
-    (if (and (!= hseq "") (!= hseq (sl-lists-text (state-get "hublists.http.done"))))
-      (begin (state-set "hublists.http.done" hseq)
-             (if (= hseq (sl-lists-text (state-get "hublists.seq")))
-               (begin (state-set "hublists.loading" "") (sl-lists-answered hseq (sl-lists-http-answer))) #f)) #f)
+    ; the public site's answer to the latest ask, once its process has written it; the slots
+    ; then go, an earlier ask's with them
+    (set hseq (sl-lists-text (state-get "hublists.seq")))
+    (if (and (!= hseq "") (= (state-get (str-concat (sl-lists-http-slot hseq) ".done")) "1"))
+      (begin (state-set "hublists.loading" "")
+             (sl-lists-answered hseq (sl-lists-http-answer hseq))
+             (state-set-tree "hublists.http" (dict))) #f)
     (set seq (sl-lists-text (state-get "hublists.ans_seq")))
     (if (or (= seq "") (= seq (sl-lists-text (state-get "hublists.done_seq")))) (return #f))
     (state-set "hublists.done_seq" seq)
