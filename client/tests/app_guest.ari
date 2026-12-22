@@ -44,8 +44,9 @@ tests:
     ; The hub's own answer, never thistledown's public lists (those are for no sublevels hub at
     ; all), so the relay is joined first. An action only asks; the tick (the app's on_tick, which
     ; this document has none of) makes the answer into the lines.
-    (set n 0)
-    (while (and (< n 100) (!= (state-get "relay.status") "joined")) (sleep 0.05) (set n (+ n 1)))
+    ; bounded by time, not a count: a poll costs about 40 of a test's 5000 steps
+    (set until (+ (time-now) 10.0))
+    (while (and (!= (state-get "relay.status") "joined") (< (time-now) until)) (sleep 0.25))
     (assert (= (state-get "relay.status") "joined") "joined the hub's relay")
     (assert (sl-lists-load))
     (sl-lists-tick)
