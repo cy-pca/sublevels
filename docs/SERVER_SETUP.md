@@ -17,16 +17,18 @@ examples. [DEPLOY.md](DEPLOY.md) is the reference for the unit and the hub's set
 | `https://HOST/app` | TX.WTF's own pages: sign-up, sign-in, admin |
 | `https://HOST/hublist.xml.bz2` | The hub list, in hublist mode |
 | `wss://HOST/relay-ws` | The relay's WebSocket for the browser app, and the call links (§7d) |
+| `grpcs://HOST:7700` | The relay's gRPC state plane over TLS, for native clients (§7e), when it's published |
 | `https://HOST/media/` | The media relay: other sites' pictures and videos for the browser app, for signed-in users (§7b) |
 
-Behind Apache, on loopback only: the relay (7700-7702), the hub's HTTP API (8411), TX.WTF (8086)
-and PostgreSQL (5432).
+Behind Apache, on loopback only: the relay (7700-7702; 7700 is public instead when §7e publishes
+grpcs://), the hub's HTTP API (8411), TX.WTF (8086) and PostgreSQL (5432).
 
 ## 1. The host
 
 - **A VM with a public address.** Ubuntu 24.04 works; 2 vCPU and 2 GB is enough to start. Inbound
   411, 4111, 2501, 80 and 443 must reach it, and 412 over **both TCP and UDP** for the DC proxy
-  (§7a). Check each from outside with a throwaway listener
+  (§7a), and 7700 over TCP to publish the relay as grpcs:// (§7e). Check each from outside with a
+  throwaway listener
   before installing anything: a closed port can time out instead of refusing, so silence proves
   nothing.
 - **A name**, as an A record, for example `thistledown.sublevels.net → 38.57.161.74`. TX.WTF needs a
@@ -325,9 +327,10 @@ Follow [DEPLOY.md](DEPLOY.md) §2, §3 and §5: `sublevels unit` writes the temp
   restart;
 - `SUBLEVELS_HUBLISTS`, the push targets (§9), and `SUBLEVELS_HUBLIST_NAME`, `SUBLEVELS_HUBLIST_URL`
   for its own list;
-- `SUBLEVELS_PUBLIC_LISTS`, the public lists the hub fetches and serves to clients (§9), and
-  `SUBLEVELS_RELAY_PUBLIC`, the relay's public URLs for clients that find the hub by its NMDC
-  address (§8's `/.well-known/sublevels`): `grpcs://HOST:7700,wss://HOST/relay-ws`;
+- `SUBLEVELS_PUBLIC_LISTS`, the public lists the hub fetches and serves to clients (§9);
+- the relay's public URLs for clients that find the hub by its NMDC address (§8's
+  `/.well-known/sublevels`): §7e. Unset, it lists `wss://HOST/relay-ws`, and grpcs:// as well
+  once the relay serves TLS on a public port;
 - `SUBLEVELS_ADMIN_TOKEN_FILE`.
 
 `systemctl enable --now sublevels@<hub>`. The data directory is `/var/lib/sublevels/<hub>`.
@@ -465,6 +468,64 @@ default and needs nothing more than §5 and §8 already give:
 
 Who may call whom is TX.WTF's: its `/admin/calls/settings` for the site, and each user's
 `/calls/policy` (the app's Calls tab).
+
+### 7e. The relay for native clients: grpcs://, wss:// or both
+
+A client that finds the hub by its NMDC address reads `/.well-known/sublevels` (§8), which lists
+the relay's public URLs (docs/CLIENT_MULTIHUB.md §3). A browser joins the wss:// one. A native
+client (sublevels-client, ari) dials grpcs://. It can't dial wss:// yet (transfix/libcvc#2093),
+so without a grpcs:// URL it stays on NMDC.
+
+**To publish grpcs://,** serve the relay's gRPC planes over TLS on a public state port:
+
+- in `SUBLEVELS_SERVE_ARGS`: `--relay-tls` and `--state-listen 0.0.0.0:7700`.
+  - The relay uses NMDCS's certificate (`--tls-cert`/`--tls-key`, else `SUBLEVELS_TLS_CERT` and
+    `SUBLEVELS_TLS_KEY`), the copy §2's hook installs. It's the site's own, so clients verify it
+    against their CA roots and the host name.
+  - The media plane stays on loopback (`--media-listen 127.0.0.1:7701`). A document's relay link
+    (ari, sublevels-client) carries its media on the state port.
+  - The WebSocket plane stays plain on loopback, behind Apache's `/relay-ws`.
+  - Once the state plane is TLS, nothing can dial it in the clear. A local client that dialed
+    `grpc://127.0.0.1:7700` must dial `grpcs://HOST:7700` instead, the name the certificate
+    carries.
+- **7700/tcp open from outside**, through the host's firewall and any proxy or port forward in
+  front of it (§1).
+- **Nothing else:** the hub then lists `grpcs://<TXWTF_LOCAL_DOMAIN>:7700` first, with
+  `wss://HOST/relay-ws` after it, and logs `discovery: the relay at grpcs://HOST:7700,
+  wss://HOST/relay-ws`. Without TLS, or with the state plane on loopback, the line says why
+  grpcs:// is missing.
+- **The renewal needs a restart.** arisrv reads `--tls-cert` once, at start, until
+  transfix/libcvc#1656 reloads it in place. When certbot renews, NMDCS takes the new copy at once,
+  and the relay's gRPC planes keep the old certificate until the hub restarts.
+  - thistledown's deploy hook (§2) ends with `systemctl try-restart sublevels@<hub>`. That drops
+    connected users at each renewal, about every 60 days.
+  - Without that line, restart the hub (an upgrade will do) within the 30 days Let's Encrypt
+    leaves before expiry.
+  - Check what the relay serves with
+    `openssl s_client -connect HOST:7700 -servername HOST </dev/null | openssl x509 -noout -enddate`.
+
+**The settings:**
+
+- **`SUBLEVELS_RELAY_PUBLISH`:** which transports the document lists.
+  - `auto` (the default): every TLS one the hub has a URL for, grpcs:// and wss://.
+    - The plain ones (grpc://, ws://) carry sign-ins and tokens in the clear. `auto` lists them
+      only when `SUBLEVELS_PUBLIC_ADDRESS` is a loopback or private address, a development hub.
+    - On a public hub it leaves them out, and the start line names what it left out.
+  - `grpcs` or `wss`: only that one.
+  - `both`: grpcs:// and wss://.
+  - `off`: none, so clients take the hub for a plain NMDC hub.
+  - `grpc` and `ws`: the plain ones, named only for a LAN or test hub.
+  - Any value but `auto` must have a URL for each transport it names, or the hub stops at start
+    with a line saying which is missing.
+  - The list is always TLS first, grpcs:// first: the order clients try them. Native clients
+    use grpcs://, the default, and browsers use wss://. To send native clients to wss:// once
+    libcvc#2093 ships, set `wss`.
+- **`SUBLEVELS_RELAY_PUBLIC`:** the URLs themselves, comma-separated, when the hub can't derive
+  them. Each one wins for its scheme. For example, give `grpcs://relay.HOST:443` when a proxy or
+  NAT puts the state plane on another port. Otherwise:
+  - grpcs:// is derived from `--relay-tls` and `--state-listen`, on `TXWTF_LOCAL_DOMAIN` (else
+    `SUBLEVELS_PUBLIC_ADDRESS`'s host): the name the certificate must carry;
+  - wss:// is the calls' relay URL while calls are on (§7d).
 
 ## 8. Apache and the browser app
 
@@ -637,6 +698,17 @@ Migrations run at start.
 
 ### What changes on upgrade
 
+- **Next release: which relay URLs `/.well-known/sublevels` lists** (§7e).
+  - `SUBLEVELS_RELAY_PUBLISH` is new, and defaults to `auto`. With `--relay-tls` and a public
+    `--state-listen`, the hub now lists grpcs:// for native clients without being told.
+  - `auto` lists plain grpc:// and ws:// URLs only on a hub at a loopback or private address. A
+    public hub that listed a ws:// calls URL, or a plain URL in `SUBLEVELS_RELAY_PUBLIC`, lists it
+    only when `SUBLEVELS_RELAY_PUBLISH` names it.
+  - `SUBLEVELS_RELAY_PUBLIC` keeps its syntax. Each URL now wins only for its own scheme, so the
+    calls' wss:// is listed beside a grpcs:// one given there.
+  - `--relay-tls` takes `SUBLEVELS_TLS_CERT` and `SUBLEVELS_TLS_KEY` from the environment file when
+    no flags give them.
+  - A public hub with neither setting and a wss:// calls URL lists what it listed before.
 - **0.3.18: back up first.** No migrations: the hub's database stays at 0009, and TX.WTF 0.7.5 adds none, so its
   database stays at `dm3c4a`.
 - **0.3.18: TX.WTF 0.7.5, and the hub's prefix on libcvc 4.0.21** (#247). Install `txwtf-cp312==0.7.5` with libcvc
@@ -721,7 +793,7 @@ Migrations run at start.
 - **0.3.17: two vhost lines for clients elsewhere** (#238, §8). `/hublists` and
   `/.well-known/sublevels` go to the hub's HTTP API: the public lists by name, and where the hub's
   relay and TX.WTF are. Add them, after a backup of the vhost, then `configtest` and a graceful
-  reload; the hub needs no restart for them. Set `SUBLEVELS_RELAY_PUBLIC` (§7) so the discovery
+  reload; the hub needs no restart for them. Set `SUBLEVELS_RELAY_PUBLIC` (§7e) so the discovery
   document names the relay; without it, it names the calls' relay URL when calls are on.
   Without the lines nothing breaks: native clients reach the hub as a plain NMDC hub.
 - **0.3.16: back up first.** TX.WTF 0.7.4 migrates its own database at the upgrade: `lc2b` -> `dm3c4a` adds
