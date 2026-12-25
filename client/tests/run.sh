@@ -530,14 +530,16 @@ print(*[s.getsockname()[1] for s in ss])")
   token=$(head -c 24 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 32)  # this run's only
   server=$(cd "$client/../server" && pwd)
   # exec: $! is the hub itself, so the kill below stops it
-  (cd "$server" && exec env SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
+  (cd "$server" && exec env -u PYTHONDONTWRITEBYTECODE PYTHONNOUSERSITE=1 SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
      SUBLEVELS_NMDCS_LISTEN=off SUBLEVELS_ADMIN_TOKEN="$token" SUBLEVELS_DATA_DIR="$work/data" \
      SUBLEVELS_PUBLIC_ADDRESS=127.0.0.1:$nm SUBLEVELS_DC_PROXY_LISTEN=127.0.0.1:$dc \
      SUBLEVELS_TXWTF=off SUBLEVELS_HUBLISTS=off "$ARISRVX" --python main.py \
      --doc share/sublevels/server.ari --state-listen 127.0.0.1:$st --media-listen 127.0.0.1:$me \
      --ws-listen 127.0.0.1:$ws --shutdown-timeout 5 >"$work/hub.log" 2>&1) &
   hub=$!
-  for _ in $(seq 120); do curl -fsS -o /dev/null "http://127.0.0.1:$ht/healthz" 2>/dev/null && break; sleep 0.5; done
+  # shellcheck source=hub_wait.sh
+  . "$here/hub_wait.sh"
+  wait_hub "$hub" "http://127.0.0.1:$ht/healthz" "/healthz" "$work/hub.log" || fail "the hub's start"
   printf 'allow http://127.0.0.1:%s\ncredential sublevels-admin http://127.0.0.1:%s\n' "$ht" "$ht" >"$work/policy"
   sed "s#@HUB@#http://127.0.0.1:$ht#" "$here/admin_native.ari" >"$work/admin_native.ari"
   if SUBLEVELS_CLIENT_TOKEN=$token "$ari" test --net-policy "$work/policy" \
@@ -681,6 +683,33 @@ PY
 else
   echo "client: SKIP the native adapter (no ARISRVX)"
 fi
+
+# The hub's wait (tests/hub_wait.sh), with stand-ins for a hub: one that exits fails at once with
+# its log's end; one that serves only after 3 s is waited for; one that never serves fails at the
+# deadline (APP_HUB_START_SECONDS) with its log's last line
+(
+  # shellcheck source=hub_wait.sh
+  . "$here/hub_wait.sh"
+  read -r wp < <(python3 -c "import socket; s=socket.socket(); s.bind(('127.0.0.1', 0)); print(s.getsockname()[1])")
+  printf 'importing txwtf.api\nboom\n' >"$work/wait-dead.log"
+  sh -c 'exit 3' & dead=$!
+  t0=$SECONDS; out1=$(wait_hub "$dead" "http://127.0.0.1:$wp/" "/healthz" "$work/wait-dead.log"); r1=$?; t1=$((SECONDS - t0))
+  echo "still importing" >"$work/wait-slow.log"
+  (sleep 3; exec python3 -m http.server --bind 127.0.0.1 "$wp") >/dev/null 2>&1 & slow=$!
+  out2=$(wait_hub "$slow" "http://127.0.0.1:$wp/" "/healthz" "$work/wait-slow.log"); r2=$?
+  kill "$slow" 2>/dev/null; wait "$slow" 2>/dev/null
+  sleep 30 & stuck=$!
+  out3=$(APP_HUB_START_SECONDS=2 wait_hub "$stuck" "http://127.0.0.1:$wp/" "/healthz" "$work/wait-slow.log"); r3=$?
+  kill "$stuck" 2>/dev/null
+  if [[ $r1 == 1 && $t1 -le 2 && "$out1" == *"exited before it served /healthz"* && "$out1" == *boom* \
+        && $r2 == 0 && -z "$out2" \
+        && $r3 == 1 && "$out3" == *"didn't serve /healthz in 2 s"*"its log's last line: still importing"* ]]; then
+    exit 0
+  fi
+  printf '  exited: %s (%s, %s s)\n  slow: %s (%s)\n  stuck: %s (%s)\n' "$out1" "$r1" "$t1" "$out2" "$r2" "$out3" "$r3"
+  exit 1
+) && pass "the hub's wait: an exited hub fails at once with its log, a slow one is waited for, a stuck one fails at its deadline with its last line" \
+  || fail "the hub's wait (tests/hub_wait.sh)"
 
 # The launcher refuses what it cannot use, before it starts anything.
 if ! "$client/bin/sublevels-client" admin --hub ftp://x >/dev/null 2>&1 \

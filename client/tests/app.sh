@@ -24,6 +24,11 @@ client=$(cd "$here/.." && pwd)
 server=$(cd "$client/../server" && pwd)
 ari=${ARI:-$prefix/bin/ari}  # ARI: another ari, a local libcvc build's (its relay: documents' room verbs)
 py=$prefix/bin/python3.12
+# The prefix's packages only (a hermetic prefix): with the user's site-packages first on sys.path,
+# TX.WTF's imports came half from ~/.local at versions the prefix doesn't pin
+export PYTHONNOUSERSITE=1
+# shellcheck source=hub_wait.sh
+. "$(dirname "${BASH_SOURCE[0]}")/hub_wait.sh"
 work=$(mktemp -d)
 # Never the user's own data: every hub here keeps its data under $work (SUBLEVELS_DATA_DIR), and so
 # does anything else that would default to the user's data directory; checked at the end
@@ -340,7 +345,8 @@ pw="Aa1#$(head -c 12 /dev/urandom | base64 | tr -dc A-Za-z0-9)"   # this run's o
 # later case failed on 429s meant for one abusive address (the shell's link, on CI). The 429
 # paths stay tested in the server suite (a post refused, messages read again at the next look, a
 # +dms read tried again) and app_events.ari (a refused link).
-(cd "$server" && exec env SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
+# -u PYTHONDONTWRITEBYTECODE: the hub writes its bytecode, so the next start reads it
+(cd "$server" && exec env -u PYTHONDONTWRITEBYTECODE SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
    TXWTF_RATE_LIMIT_EXEMPT_IPS=127.0.0.1 \
    SUBLEVELS_NMDCS_LISTEN=127.0.0.1:$ns SUBLEVELS_NMDCS_ADDRESS=nmdcs://127.0.0.1:$ns \
    SUBLEVELS_TLS_CERT="$work/hub.crt" \
@@ -354,7 +360,7 @@ pw="Aa1#$(head -c 12 /dev/urandom | base64 | tr -dc A-Za-z0-9)"   # this run's o
    >"$work/hub.log" 2>&1) &
 pids+=($!)
 txwtf=http://127.0.0.1:$tp
-for _ in $(seq 120); do curl -fsS -o /dev/null "$txwtf/docs" 2>/dev/null && break; sleep 0.5; done
+wait_hub "${pids[-1]}" "$txwtf/docs" "TX.WTF's /docs" "$work/hub.log" || { fail "the hub's start"; exit 1; }
 body=$(printf '{"username":"hubadmin","password":"%s","verify_password":"%s","name":"Hub Admin","email":"hubadmin@example.org"}' "$pw" "$pw")
 curl -fsS -o /dev/null -X POST "$txwtf/user/register" -H 'Content-Type: application/json' -d "$body" \
   || { fail "TX.WTF: register the admin"; exit 1; }
