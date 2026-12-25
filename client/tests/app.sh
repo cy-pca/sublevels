@@ -143,8 +143,9 @@ done
 # /.well-known/sublevels before anything starts, from tests/fake_discovery.py, an HTTPS site whose
 # certificate the launcher's curl trusts through CURL_CA_BUNDLE. What it refuses, each with a line
 # and exit 2: not a sublevels hub, a 404, a redirect, an answer that isn't JSON, a malformed relay,
-# a site that doesn't answer, two sites, a site beside --relay. And with no relay it can dial
-# (wss:// alone, or plaintext grpc:// off this machine) or no https TX.WTF: the hub's own address,
+# a site that doesn't answer, two sites, a site beside --relay, and a relay, TX.WTF site or hub on
+# another host than the site's. And with no relay it can dial (wss:// alone, or no scheme it knows)
+# or no https TX.WTF: the hub's own address,
 # nmdcs:// with its keyprint, as a plain hub, the line saying why, the site's origin in the policy.
 # The relay it does take is tried end to end against the real hub, below.
 disc=$work/disc
@@ -174,7 +175,10 @@ for c in "200|{\"name\": \"a site\"}||$dsite|isn't a sublevels hub: its /.well-k
          "200|{\"sublevels\": \"0.3.17\", \"relay\": \"grpcs://x:1\"}||$dsite|is malformed" \
          "200|||https://127.0.0.1:1|couldn't reach it" \
          "200|||$dsite https://other.example|one sublevels hub's site a run" \
-         "200|||$dsite --relay grpcs://x:1|not both"; do
+         "200|||$dsite --relay grpcs://x:1|not both" \
+         "200|{\"sublevels\": \"0.3.17\", \"relay\": {\"urls\": [\"grpcs://other.example:7700\"], \"room\": \"x\"}, \"txwtf\": \"https://localhost\"}||$dsite|its discovery names a relay on another host, other.example; this client joins only the site's own" \
+         "200|{\"sublevels\": \"0.3.17\", \"relay\": {\"urls\": [\"grpcs://localhost:7700\"], \"room\": \"x\"}, \"txwtf\": \"https://login.other.example\"}||$dsite|its discovery names a TX.WTF site on another host, login.other.example" \
+         "200|{\"sublevels\": \"0.3.17\", \"hub\": {\"nmdcs\": \"nmdcs://hub.other.example:411\"}, \"relay\": null, \"txwtf\": null}||$dsite|its discovery names a hub address on another host, hub.other.example"; do
   IFS='|' read -r st body loc args want <<<"$c"
   answer "$st" "$body" "$loc"; dcases=$((dcases + 1)); rc=0
   # shellcheck disable=SC2086 # ARGS are words
@@ -182,13 +186,13 @@ for c in "200|{\"name\": \"a site\"}||$dsite|isn't a sublevels hub: its /.well-k
   if [[ $rc == 2 ]] && has "$work/disc-refused.txt" "$want"; then drefused=$((drefused + 1))
   else echo "  ($st $args: exit $rc, wanted '$want')"; cat "$work/disc-refused.txt"; fi
 done
-[[ $drefused == "$dcases" ]] && pass "a sublevels hub's site: not a hub, a 404, a redirect, not JSON, malformed, unreachable, two sites, beside --relay: each refused with a line" \
+[[ $drefused == "$dcases" ]] && pass "a sublevels hub's site: not a hub, a 404, a redirect, not JSON, malformed, unreachable, two sites, beside --relay, a relay, TX.WTF or hub on another host: each refused with a line" \
   || fail "a sublevels hub's site's refusals ($drefused of $dcases)"
 dplain=0
 for c in "{\"urls\": [\"wss://localhost/relay-ws\"], \"room\": \"fake\"}|\"https://localhost\"|its relay is only reachable from a browser (wss://)" \
-         "{\"urls\": [\"grpc://hub.example.net:7700\"], \"room\": \"fake\"}|\"https://localhost\"|it publishes no relay this client can join (grpcs://host:port)" \
+         "{\"urls\": [\"quic://localhost:7700\"], \"room\": \"fake\"}|\"https://localhost\"|it publishes no relay this client can join (grpcs://host:port)" \
          "null|\"https://localhost\"|it publishes no relay" \
-         "{\"urls\": [\"grpcs://localhost:7700\"], \"room\": \"fake\"}|\"http://hub.example.net\"|its TX.WTF site isn't https://"; do
+         "{\"urls\": [\"grpcs://localhost:7700\"], \"room\": \"fake\"}|\"http://login.localhost\"|its TX.WTF site isn't https://"; do
   IFS='|' read -r relay tx why <<<"$c"
   answer 200 "{\"sublevels\": \"0.3.17\", $hubpart, \"relay\": $relay, \"txwtf\": $tx}"
   dlaunch "$work/disc-plain.txt" "$dsite" || true
@@ -196,7 +200,7 @@ for c in "{\"urls\": [\"wss://localhost/relay-ws\"], \"room\": \"fake\"}|\"https
      && grep -qxF "allow $dsite" "$work/cache/sublevels-client/stage/policy" 2>/dev/null; then dplain=$((dplain + 1))
   else echo "  (relay $relay, txwtf $tx)"; cat "$work/disc-plain.txt"; fi
 done
-[[ $dplain == 4 ]] && pass "a sublevels hub's site with no relay this host can dial (wss:// alone, plaintext elsewhere, none) or no https TX.WTF: its nmdcs:// address, keyprint and all, as a plain hub, with the line why" \
+[[ $dplain == 4 ]] && pass "a sublevels hub's site with no relay this host can dial (wss:// alone, none it knows, none) or no https TX.WTF: its nmdcs:// address, keyprint and all, as a plain hub, with the line why" \
   || fail "a sublevels hub's site, connected as a plain hub ($dplain of 4)"
 # A host that dials wss:// natively (its --help's --relay entry names it, transfix/libcvc#2093)
 # takes the site's wss:// relay, ahead of a plaintext one: a stand-in host, which prints what it

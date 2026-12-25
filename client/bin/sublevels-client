@@ -153,6 +153,27 @@ if (hub is not None and not isinstance(hub, dict)) or (relay is not None and not
 hub = hub or {}
 host = r"(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:\d{1,5})?"
 loop = re.compile(r"^[a-z]+://(localhost|\[::1\]|127\.\d+\.\d+\.\d+)(:\d+)?$")
+# Everything it names is on the site's own host, or a subdomain of it (this machine's addresses
+# count as one host): the relay is handed the sign-in, and a plain hub may ask for a password, so a
+# wrong or tampered answer must not send either elsewhere
+def host_of(u):
+    m = re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)", u)
+    return m.group(1).lower().rstrip(".") if m else ""
+def local(h):
+    return h in ("localhost", "[::1]") or bool(re.match(r"^127\.\d+\.\d+\.\d+$", h))
+site_host = host_of(site)
+def own(u):
+    h = host_of(u)
+    return bool(h) and (h == site_host or (local(h) and local(site_host))
+                        or (re.search(r"[a-z]", site_host) and h.endswith("." + site_host)))
+named = [("a relay", u) for u in ((relay or {}).get("urls") or []) if isinstance(u, str)]
+named += [("a TX.WTF site", txwtf)] if isinstance(txwtf, str) else []
+named += [("a hub address", hub.get(k)) for k in ("nmdcs", "nmdc") if isinstance(hub.get(k), str)]
+for what, u in named:
+    if not own(u):
+        other = re.sub(r"[^A-Za-z0-9.:\[\]-]", "?", host_of(u) or u)[:80]
+        say("foreign", f"its discovery names {what} on another host, {other}; this client joins only the site's own")
+        sys.exit()
 name = hub.get("name") if isinstance(hub.get("name"), str) else ""
 say("name", re.sub(r"[^ -~]", "?", name)[:80] or "no name")
 say("version", re.sub(r"[^0-9A-Za-z.+-]", "", d["sublevels"])[:20])
@@ -204,6 +225,7 @@ EOF
     case "$k" in
       bad) echo "sublevels-client: $site: $v" >&2; return 1 ;;
       nothub) echo "sublevels-client: $site isn't a sublevels hub: $v" >&2; return 1 ;;
+      foreign) echo "sublevels-client: $site: $v" >&2; return 1 ;;
       name) disc_name=$v ;; version) ver=$v ;; hub) disc_hub=$v ;; why) disc_why=$v ;;
       relay) disc_relay=$v ;; room) disc_room=$v ;; txwtf) disc_txwtf=$v ;;
     esac
