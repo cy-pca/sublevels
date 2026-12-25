@@ -127,7 +127,7 @@ launch() {  # launch OUT ARGS...: the launcher as a snapshot, its cache under $w
 }
 refused=0
 for c in "adc://hub.example.net|ADC hubs aren't supported" \
-         "https://thistledown.sublevels.net|a sublevels hub's site isn't taken yet" \
+         "http://thistledown.sublevels.net|a sublevels hub's site is https:// only" \
          "dchub://joe:pw@hub.example.net|no user or password on the command line" \
          "--nick a|b|a nick has no spaces" \
          "--txwtf https://hub.example.net|--txwtf URL and --relay URL together"; do
@@ -137,8 +137,85 @@ for c in "adc://hub.example.net|ADC hubs aren't supported" \
   if [[ $rc == 2 ]] && has "$work/launch-refused.txt" "$want"; then refused=$((refused + 1))
   else echo "  ($args: exit $rc)"; cat "$work/launch-refused.txt"; fi
 done
-[[ $refused == 5 ]] && pass "the launcher refuses ADC, a site (until discovery), a password, a bad nick, and half a sublevels hub, each with a line" \
+[[ $refused == 5 ]] && pass "the launcher refuses ADC, an http:// site, a password, a bad nick, and half a sublevels hub, each with a line" \
   || fail "the launcher's refusals ($refused of 5)"
+# A sublevels hub's site (https://SITE, docs/CLIENT_MULTIHUB.md §3, §7): the launcher reads its
+# /.well-known/sublevels before anything starts, from tests/fake_discovery.py, an HTTPS site whose
+# certificate the launcher's curl trusts through CURL_CA_BUNDLE. What it refuses, each with a line
+# and exit 2: not a sublevels hub, a 404, a redirect, an answer that isn't JSON, a malformed relay,
+# a site that doesn't answer, two sites, a site beside --relay. And with no relay it can dial
+# (wss:// alone, or plaintext grpc:// off this machine) or no https TX.WTF: the hub's own address,
+# nmdcs:// with its keyprint, as a plain hub, the line saying why, the site's origin in the policy.
+# The relay it does take is tried end to end against the real hub, below.
+disc=$work/disc
+mkdir -p "$disc"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost \
+  -keyout "$disc/key.pem" -out "$disc/cert.pem" >/dev/null 2>&1
+python3 -I "$here/fake_discovery.py" --cert "$disc/cert.pem" --key "$disc/key.pem" --dir "$disc" \
+  --port-file "$disc/port" &
+pids+=($!)
+for _ in $(seq 100); do [[ -s "$disc/port" ]] && break; sleep 0.1; done
+dsite=https://localhost:$(cat "$disc/port")
+dlaunch() {  # dlaunch OUT ARGS...: launch, its curl trusting the fake site
+  local out=$1; shift
+  CURL_CA_BUNDLE=$disc/cert.pem XDG_CACHE_HOME=$work/cache PATH="$(dirname "$ari"):$PATH" \
+    bash "$client/bin/sublevels-client" --nicotina "$nicotina/share/nicotina" --snapshot 60 "$@" >"$out" 2>&1
+}
+answer() {  # answer STATUS BODY [LOCATION]: what the fake site says next
+  printf '%s' "$1" >"$disc/status"; printf '%s' "$2" >"$disc/body"; printf '%s' "${3:-}" >"$disc/location"
+}
+kp=SHA256/4MYQYB6QB5QFJDCF5L5YGNQAFB6MUI7GHEVDHLZUMRJHUH4CWXTQ
+hubpart='"hub": {"name": "Fake Hub", "nmdc": "dchub://localhost:4110", "nmdcs": "nmdcs://localhost:4111/?kp='$kp'", "keyprint": "'$kp'"}'
+drefused=0 dcases=0
+for c in "200|{\"name\": \"a site\"}||$dsite|isn't a sublevels hub: its /.well-known/sublevels doesn't say it is one" \
+         "404|||$dsite|answered HTTP 404" \
+         "302||https://elsewhere.example/x|$dsite|answered HTTP 302" \
+         "200|<html>not json</html>||$dsite|its discovery document isn't JSON" \
+         "200|{\"sublevels\": \"0.3.17\", \"relay\": \"grpcs://x:1\"}||$dsite|is malformed" \
+         "200|||https://127.0.0.1:1|couldn't reach it" \
+         "200|||$dsite https://other.example|one sublevels hub's site a run" \
+         "200|||$dsite --relay grpcs://x:1|not both"; do
+  IFS='|' read -r st body loc args want <<<"$c"
+  answer "$st" "$body" "$loc"; dcases=$((dcases + 1)); rc=0
+  # shellcheck disable=SC2086 # ARGS are words
+  dlaunch "$work/disc-refused.txt" $args || rc=$?
+  if [[ $rc == 2 ]] && has "$work/disc-refused.txt" "$want"; then drefused=$((drefused + 1))
+  else echo "  ($st $args: exit $rc, wanted '$want')"; cat "$work/disc-refused.txt"; fi
+done
+[[ $drefused == "$dcases" ]] && pass "a sublevels hub's site: not a hub, a 404, a redirect, not JSON, malformed, unreachable, two sites, beside --relay: each refused with a line" \
+  || fail "a sublevels hub's site's refusals ($drefused of $dcases)"
+dplain=0
+for c in "{\"urls\": [\"wss://localhost/relay-ws\"], \"room\": \"fake\"}|\"https://localhost\"|its relay is only reachable from a browser (wss://)" \
+         "{\"urls\": [\"grpc://hub.example.net:7700\"], \"room\": \"fake\"}|\"https://localhost\"|it publishes no relay this client can join (grpcs://host:port)" \
+         "null|\"https://localhost\"|it publishes no relay" \
+         "{\"urls\": [\"grpcs://localhost:7700\"], \"room\": \"fake\"}|\"http://hub.example.net\"|its TX.WTF site isn't https://"; do
+  IFS='|' read -r relay tx why <<<"$c"
+  answer 200 "{\"sublevels\": \"0.3.17\", $hubpart, \"relay\": $relay, \"txwtf\": $tx}"
+  dlaunch "$work/disc-plain.txt" "$dsite" || true
+  if has "$work/disc-plain.txt" "${dsite#https://}: $why, so this client joins it over NMDC at nmdcs://localhost:4111, pinned to its keyprint; Change name, Sign in, direct messages and Files' downloads need its relay." \
+     && grep -qxF "allow $dsite" "$work/cache/sublevels-client/stage/policy" 2>/dev/null; then dplain=$((dplain + 1))
+  else echo "  (relay $relay, txwtf $tx)"; cat "$work/disc-plain.txt"; fi
+done
+[[ $dplain == 4 ]] && pass "a sublevels hub's site with no relay this host can dial (wss:// alone, plaintext elsewhere, none) or no https TX.WTF: its nmdcs:// address, keyprint and all, as a plain hub, with the line why" \
+  || fail "a sublevels hub's site, connected as a plain hub ($dplain of 4)"
+# A host that dials wss:// natively (its --help's --relay entry names it, transfix/libcvc#2093)
+# takes the site's wss:// relay, ahead of a plaintext one: a stand-in host, which prints what it
+# was given, and the relay's origin in the policy with the sign-in's credential
+fakehost=$disc/host
+mkdir -p "$fakehost/bin" "$fakehost/share/libcvc/ariadne/components"
+: >"$fakehost/share/libcvc/ariadne/components/shell.ari"
+printf '%s\n' '#!/bin/sh' \
+  'if [ "$1" = --help ]; then printf "  --relay URL            join the relay at URL (grpc://, grpcs://, ws:// or\n                         wss://)\n  --relay-room NAME      the room\n"; exit 0; fi' \
+  'echo "stand-in host: $*"' >"$fakehost/bin/ari"
+chmod +x "$fakehost/bin/ari"
+answer 200 "{\"sublevels\": \"0.3.17\", $hubpart, \"relay\": {\"urls\": [\"grpc://127.0.0.1:1\", \"wss://localhost/relay-ws\"], \"room\": \"fake\"}, \"txwtf\": \"https://localhost\"}"
+CURL_CA_BUNDLE=$disc/cert.pem XDG_CACHE_HOME=$work/cache PATH="$fakehost/bin:$PATH" bash "$client/bin/sublevels-client" \
+  "$dsite" --nicotina "$nicotina/share/nicotina" --snapshot 5 >"$work/disc-wss.txt" 2>&1 || true
+if has "$work/disc-wss.txt" "relay wss://localhost/relay-ws, room fake, TX.WTF https://localhost" \
+   && has "$work/disc-wss.txt" "--relay wss://localhost/relay-ws --relay-room fake shell.ari" \
+   && grep -qxF "credential txwtf.localhost https://localhost" "$work/cache/sublevels-client/stage/policy"; then
+  pass "a host that dials wss:// (its --help says so) takes the site's wss:// relay before a plaintext one, its origin given the sign-in"
+else fail "a sublevels hub's site's wss:// relay"; cat "$work/disc-wss.txt"; fi
 launch "$work/launch-1.txt" dchub://hub.example.net || true
 launch "$work/launch-2.txt" dchub://hub.example.net || true
 staged=$(sed -n 's/^sublevels-client: staged in //p' "$work/launch-1.txt")
@@ -808,6 +885,18 @@ else
      && ! grep -v "processes" "$work/launcher.txt" | grep -qF -e "could not be resolved" -e "unknown unit"; then
     pass "sublevels-client app from this checkout: the shell, the hub app as a guest beside nicotina's, every import resolved, the DMs' key store passed"
   else fail "sublevels-client app"; cat "$work/launcher.txt"; fi
+  # The same hub found by its site (https://SITE): the fake site's discovery names this relay
+  # (after a wss:// one it can't dial), its room and this TX.WTF, and the launch is the one above
+  answer 200 "{\"sublevels\": \"0.3.17\", $hubpart, \"relay\": {\"urls\": [\"wss://localhost/relay-ws\", \"grpc://127.0.0.1:$st\"], \"room\": \"standup\"}, \"txwtf\": \"$txwtf\"}"
+  CURL_CA_BUNDLE=$disc/cert.pem XDG_CACHE_HOME=$work/cache PATH="$(dirname "$shell_ari"):$prefix/bin:$PATH" \
+    bash "$client/bin/sublevels-client" app "$dsite" --nicotina "$nicotina/share/nicotina" \
+    ${SHELL_DOC:+--shell-doc "$SHELL_DOC"} --credential-store "$work/launcher-store" --snapshot 600 \
+    --e2ee-store "" ${SHELL_DOC:+-- --component-path "$(dirname "$SHELL_DOC")"} >"$work/launcher-site.txt" 2>&1 || true
+  if has "$work/launcher-site.txt" "$dsite (Fake Hub, sublevels 0.3.17): relay grpc://127.0.0.1:$st, room standup, TX.WTF $txwtf" \
+     && has "$work/launcher-site.txt" "sublevels: hub: App Test Hub" && has "$work/launcher-site.txt" "Site: < $txwtf >" \
+     && grep -qxF "allow $dsite" "$work/cache/sublevels-client/stage/policy"; then
+    pass "sublevels-client https://SITE: its discovery's relay, room and TX.WTF, the shell and the hub app joined as above, the site allowed and given no credential"
+  else fail "sublevels-client https://SITE"; cat "$work/launcher-site.txt"; fi
   # The shell's bar is Apps, Settings, Help, Windows (libcvc 4.0.14, SH19), each running application
   # a submenu of Apps. The Views menu is role: app, so Apps › sublevels holds its items straight in
   # it, then the shell's commands for the hub app, with no Views submenu and no Quit but the
