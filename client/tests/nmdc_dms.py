@@ -25,6 +25,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -91,8 +92,11 @@ def hub_log(out: str) -> int:
 async def run(prefix: str, ari: str, out: str) -> int:
     os.makedirs(out, exist_ok=True)
     state, media, ws, http, nmdc = free_ports(5)
-    env = dict(os.environ, PYTHONNOUSERSITE="1",
+    # the hub's data in this run's own directory, never the user's (~/.local/share/sublevels); its
+    # bytecode kept, so the next start reads it
+    env = dict(os.environ, PYTHONNOUSERSITE="1", SUBLEVELS_DATA_DIR=os.path.join(out, "data"),
                PATH=os.path.join(prefix, "bin") + os.pathsep + os.environ.get("PATH", ""))
+    env.pop("PYTHONDONTWRITEBYTECODE", None)
     srv_log = open(os.path.join(out, "hub.log"), "w")
     srv = subprocess.Popen(
         [os.path.join(SERVER, "bin", "sublevels"), "serve", "--room", ROOM,
@@ -102,7 +106,9 @@ async def run(prefix: str, ari: str, out: str) -> int:
         env=env, stdout=srv_log, stderr=subprocess.STDOUT)
     log: list[str] = []
     try:
-        for _ in range(600):
+        # a slow start isn't a stuck one (tests/hub_wait.sh): APP_HUB_START_SECONDS, 300 by default
+        deadline = time.monotonic() + float(os.environ.get("APP_HUB_START_SECONDS") or 300)
+        while True:
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{http}/healthz", timeout=1) as r:
                     json.load(r)
@@ -112,10 +118,11 @@ async def run(prefix: str, ari: str, out: str) -> int:
                     print(f"nmdc_dms: the hub exited ({srv.returncode}) before it served",
                           flush=True)
                     return hub_log(out)
+                if time.monotonic() >= deadline:
+                    print("nmdc_dms: the hub didn't serve /healthz in time "
+                          "(APP_HUB_START_SECONDS raises it)", flush=True)
+                    return hub_log(out)
                 await asyncio.sleep(0.1)
-        else:
-            print("nmdc_dms: the hub didn't serve /healthz in time", flush=True)
-            return hub_log(out)
         done = asyncio.Event()
         z = asyncio.create_task(zed(nmdc, log, done))
         await asyncio.sleep(1.0)

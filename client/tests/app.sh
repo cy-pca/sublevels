@@ -24,7 +24,16 @@ client=$(cd "$here/.." && pwd)
 server=$(cd "$client/../server" && pwd)
 ari=${ARI:-$prefix/bin/ari}  # ARI: another ari, a local libcvc build's (its relay: documents' room verbs)
 py=$prefix/bin/python3.12
+# The prefix's packages only (a hermetic prefix): with the user's site-packages first on sys.path,
+# TX.WTF's imports came half from ~/.local at versions the prefix doesn't pin
+export PYTHONNOUSERSITE=1
+# shellcheck source=hub_wait.sh
+. "$(dirname "${BASH_SOURCE[0]}")/hub_wait.sh"
 work=$(mktemp -d)
+# Never the user's own data: every hub here keeps its data under $work (SUBLEVELS_DATA_DIR), and so
+# does anything else that would default to the user's data directory; checked at the end
+realdata=${XDG_DATA_HOME:-$HOME/.local/share}
+export XDG_DATA_HOME=$work/xdg-data
 pids=()
 # APP_OUT=DIR keeps this run's logs there (CI uploads them with the client's snapshots): the hub's,
 # the cases', and the requests TX.WTF refused (its request log's rows with a status of 400 or more)
@@ -336,7 +345,8 @@ pw="Aa1#$(head -c 12 /dev/urandom | base64 | tr -dc A-Za-z0-9)"   # this run's o
 # later case failed on 429s meant for one abusive address (the shell's link, on CI). The 429
 # paths stay tested in the server suite (a post refused, messages read again at the next look, a
 # +dms read tried again) and app_events.ari (a refused link).
-(cd "$server" && exec env SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
+# -u PYTHONDONTWRITEBYTECODE: the hub writes its bytecode, so the next start reads it
+(cd "$server" && exec env -u PYTHONDONTWRITEBYTECODE SUBLEVELS_HTTP_LISTEN=127.0.0.1:$ht SUBLEVELS_NMDC_LISTEN=127.0.0.1:$nm \
    TXWTF_RATE_LIMIT_EXEMPT_IPS=127.0.0.1 \
    SUBLEVELS_NMDCS_LISTEN=127.0.0.1:$ns SUBLEVELS_NMDCS_ADDRESS=nmdcs://127.0.0.1:$ns \
    SUBLEVELS_TLS_CERT="$work/hub.crt" \
@@ -350,7 +360,7 @@ pw="Aa1#$(head -c 12 /dev/urandom | base64 | tr -dc A-Za-z0-9)"   # this run's o
    >"$work/hub.log" 2>&1) &
 pids+=($!)
 txwtf=http://127.0.0.1:$tp
-for _ in $(seq 120); do curl -fsS -o /dev/null "$txwtf/docs" 2>/dev/null && break; sleep 0.5; done
+wait_hub "${pids[-1]}" "$txwtf/docs" "TX.WTF's /docs" "$work/hub.log" || { fail "the hub's start"; exit 1; }
 body=$(printf '{"username":"hubadmin","password":"%s","verify_password":"%s","name":"Hub Admin","email":"hubadmin@example.org"}' "$pw" "$pw")
 curl -fsS -o /dev/null -X POST "$txwtf/user/register" -H 'Content-Type: application/json' -d "$body" \
   || { fail "TX.WTF: register the admin"; exit 1; }
@@ -917,6 +927,11 @@ else
     pass "the shell's Apps › sublevels: the Views menu's items straight in it (role: app), then the shell's Quit sublevels; nicotina's app titled by its site's host"
   else fail "the shell's Apps › sublevels"; cat "$work/launcher-menu.txt"; fi
 fi
+# No hub, nor anything else here, wrote to the user's own data directory (DM2's hub once did:
+# ~/.local/share/sublevels/sublevels.sqlite3): no log or output of this run names it
+if grep -rlF "$realdata/" "$work" --include="*.log" --include="*.txt" >"$work/realdata.lst" 2>/dev/null; then
+  fail "a hub or a case used the user's own data directory ($realdata)"; cat "$work/realdata.lst"
+else pass "no hub or case touched the user's own data directory, every hub's data under this run's own"; fi
 if grep -qF -e "$TXWTF_TOKEN" -e "$DM1_TOKEN" -e "$DM2_TOKEN" -e "$pw" "$out" "$work/hub.log" "$work"/cli-*.txt \
      "$work/dm3a.log" "$work/dm3b.log"; then fail "a session token or the service account's password was printed"; else
   pass "the session tokens and the service account's password appear in no output"; fi
