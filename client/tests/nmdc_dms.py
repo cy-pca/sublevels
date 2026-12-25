@@ -91,7 +91,8 @@ def hub_log(out: str) -> int:
 async def run(prefix: str, ari: str, out: str) -> int:
     os.makedirs(out, exist_ok=True)
     state, media, ws, http, nmdc = free_ports(5)
-    env = dict(os.environ, PYTHONNOUSERSITE="1",
+    # the hub's data in this run's own directory, never the user's (~/.local/share/sublevels)
+    env = dict(os.environ, PYTHONNOUSERSITE="1", SUBLEVELS_DATA_DIR=os.path.join(out, "data"),
                PATH=os.path.join(prefix, "bin") + os.pathsep + os.environ.get("PATH", ""))
     srv_log = open(os.path.join(out, "hub.log"), "w")
     srv = subprocess.Popen(

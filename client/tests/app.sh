@@ -25,6 +25,10 @@ server=$(cd "$client/../server" && pwd)
 ari=${ARI:-$prefix/bin/ari}  # ARI: another ari, a local libcvc build's (its relay: documents' room verbs)
 py=$prefix/bin/python3.12
 work=$(mktemp -d)
+# Never the user's own data: every hub here keeps its data under $work (SUBLEVELS_DATA_DIR), and so
+# does anything else that would default to the user's data directory; checked at the end
+realdata=${XDG_DATA_HOME:-$HOME/.local/share}
+export XDG_DATA_HOME=$work/xdg-data
 pids=()
 # APP_OUT=DIR keeps this run's logs there (CI uploads them with the client's snapshots): the hub's,
 # the cases', and the requests TX.WTF refused (its request log's rows with a status of 400 or more)
@@ -917,6 +921,11 @@ else
     pass "the shell's Apps › sublevels: the Views menu's items straight in it (role: app), then the shell's Quit sublevels; nicotina's app titled by its site's host"
   else fail "the shell's Apps › sublevels"; cat "$work/launcher-menu.txt"; fi
 fi
+# No hub, nor anything else here, wrote to the user's own data directory (DM2's hub once did:
+# ~/.local/share/sublevels/sublevels.sqlite3): no log or output of this run names it
+if grep -rlF "$realdata/" "$work" --include="*.log" --include="*.txt" >"$work/realdata.lst" 2>/dev/null; then
+  fail "a hub or a case used the user's own data directory ($realdata)"; cat "$work/realdata.lst"
+else pass "no hub or case touched the user's own data directory, every hub's data under this run's own"; fi
 if grep -qF -e "$TXWTF_TOKEN" -e "$DM1_TOKEN" -e "$DM2_TOKEN" -e "$pw" "$out" "$work/hub.log" "$work"/cli-*.txt \
      "$work/dm3a.log" "$work/dm3b.log"; then fail "a session token or the service account's password was printed"; else
   pass "the session tokens and the service account's password appear in no output"; fi
