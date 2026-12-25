@@ -202,24 +202,43 @@ for c in "{\"urls\": [\"wss://localhost/relay-ws\"], \"room\": \"fake\"}|\"https
 done
 [[ $dplain == 4 ]] && pass "a sublevels hub's site with no relay this host can dial (wss:// alone, none it knows, none) or no https TX.WTF: its nmdcs:// address, keyprint and all, as a plain hub, with the line why" \
   || fail "a sublevels hub's site, connected as a plain hub ($dplain of 4)"
-# A host that dials wss:// natively (its --help's --relay entry names it, transfix/libcvc#2093)
-# takes the site's wss:// relay, ahead of a plaintext one: a stand-in host, which prints what it
-# was given, and the relay's origin in the policy with the sign-in's credential
-fakehost=$disc/host
-mkdir -p "$fakehost/bin" "$fakehost/share/libcvc/ariadne/components"
-: >"$fakehost/share/libcvc/ariadne/components/shell.ari"
-printf '%s\n' '#!/bin/sh' \
-  'if [ "$1" = --help ]; then printf "  --relay URL            join the relay at URL (grpc://, grpcs://, ws:// or\n                         wss://)\n  --relay-room NAME      the room\n"; exit 0; fi' \
-  'echo "stand-in host: $*"' >"$fakehost/bin/ari"
-chmod +x "$fakehost/bin/ari"
+# wss:// where the host dials it natively (transfix/libcvc#2093): the capability relay.wss in its
+# `host-info --json`, the --help's --relay entry read only where there is no host-info. Stand-in
+# hosts, each printing what it was given: one whose host-info has relay.wss (its --help naming no
+# wss://) takes the site's wss:// relay ahead of a plaintext one, its origin given the sign-in; one
+# whose host-info lacks it takes the plaintext one, though its --help names wss://; one with no
+# host-info, whose --help names wss://, takes wss://.
+standin() {  # standin NAME INFO HELP_WSS: a stand-in host in $disc/NAME (INFO "" for no host-info)
+  local d=$disc/$1
+  mkdir -p "$d/bin" "$d/share/libcvc/ariadne/components"
+  : >"$d/share/libcvc/ariadne/components/shell.ari"
+  local list="grpc://, grpcs:// or ws://"; [[ $3 == 1 ]] && list="grpc://, grpcs://, ws:// or\n                         wss://"
+  {
+    echo '#!/bin/sh'
+    if [[ -n "$2" ]]; then echo "if [ \"\$1\" = host-info ]; then echo '$2'; exit 0; fi"
+    else echo 'if [ "$1" = host-info ]; then echo "ari: no document given" >&2; exit 2; fi'; fi
+    echo "if [ \"\$1\" = --help ]; then printf \"  --relay URL            join the relay at URL ($list)\\n  --relay-room NAME      the room\\n\"; exit 0; fi"
+    echo 'echo "stand-in host: $*"'
+  } >"$d/bin/ari"
+  chmod +x "$d/bin/ari"
+}
+standin wss-info '{"capabilities": ["net.tcp", "relay.wss"]}' 0
+standin no-wss-info '{"capabilities": ["net.tcp"]}' 1
+standin help-only "" 1
 answer 200 "{\"sublevels\": \"0.3.17\", $hubpart, \"relay\": {\"urls\": [\"grpc://127.0.0.1:1\", \"wss://localhost/relay-ws\"], \"room\": \"fake\"}, \"txwtf\": \"https://localhost\"}"
-CURL_CA_BUNDLE=$disc/cert.pem XDG_CACHE_HOME=$work/cache PATH="$fakehost/bin:$PATH" bash "$client/bin/sublevels-client" \
-  "$dsite" --nicotina "$nicotina/share/nicotina" --snapshot 5 >"$work/disc-wss.txt" 2>&1 || true
-if has "$work/disc-wss.txt" "relay wss://localhost/relay-ws, room fake, TX.WTF https://localhost" \
-   && has "$work/disc-wss.txt" "--relay wss://localhost/relay-ws --relay-room fake shell.ari" \
-   && grep -qxF "credential txwtf.localhost https://localhost" "$work/cache/sublevels-client/stage/policy"; then
-  pass "a host that dials wss:// (its --help says so) takes the site's wss:// relay before a plaintext one, its origin given the sign-in"
-else fail "a sublevels hub's site's wss:// relay"; cat "$work/disc-wss.txt"; fi
+dwss=0
+for c in "wss-info|wss://localhost/relay-ws" "no-wss-info|grpc://127.0.0.1:1" "help-only|wss://localhost/relay-ws"; do
+  IFS='|' read -r which want <<<"$c"
+  CURL_CA_BUNDLE=$disc/cert.pem XDG_CACHE_HOME=$work/cache PATH="$disc/$which/bin:$PATH" bash "$client/bin/sublevels-client" \
+    "$dsite" --nicotina "$nicotina/share/nicotina" --snapshot 5 >"$work/disc-wss.txt" 2>&1 || true
+  if has "$work/disc-wss.txt" "relay $want, room fake, TX.WTF https://localhost" \
+     && has "$work/disc-wss.txt" "--relay $want --relay-room fake shell.ari" \
+     && { [[ $want != wss://* ]] || grep -qxF "credential txwtf.localhost https://localhost" "$work/cache/sublevels-client/stage/policy"; }; then
+    dwss=$((dwss + 1))
+  else echo "  ($which: wanted $want)"; cat "$work/disc-wss.txt"; fi
+done
+[[ $dwss == 3 ]] && pass "wss:// by the host's host-info (relay.wss), its --help only where it has none: a site's wss:// relay taken ahead of a plaintext one where the host has it, not where host-info says no, its origin given the sign-in" \
+  || fail "a sublevels hub's site's wss:// relay by the host's capability ($dwss of 3)"
 launch "$work/launch-1.txt" dchub://hub.example.net || true
 launch "$work/launch-2.txt" dchub://hub.example.net || true
 staged=$(sed -n 's/^sublevels-client: staged in //p' "$work/launch-1.txt")

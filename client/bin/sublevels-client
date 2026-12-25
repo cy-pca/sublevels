@@ -343,14 +343,27 @@ case "$app" in
     site=""
     if [[ ${#sites[@]} == 1 ]]; then
       site=${sites[0]}
-      # wss:// where the host dials it natively (transfix/libcvc#2093): its --help's --relay entry
-      # (the option's lines, to the next option) names wss:// then, as it names grpc://, grpcs://
-      # and ws:// now. The help is read whole, then matched (no pipe for SIGPIPE to cut short).
+      # wss:// where the host really dials it natively (transfix/libcvc#2093): the capability
+      # relay.wss in `HOST host-info --json` (natively with libcurl 7.77+ and TLS, never without
+      # CVC_ENABLE_WS). Only a host with no host-info (before it) is read by its --help's --relay
+      # entry (the option's lines, to the next option), which names wss:// there; help text can list
+      # it on a build that still refuses, so it is the weaker reading. Each is read whole, then
+      # matched (no pipe for SIGPIPE to cut short).
       wss="" hostbin=ari; [[ -n "$window" ]] && hostbin=arigl
       if command -v "$hostbin" >/dev/null; then
-        hosthelp=$("$hostbin" --help 2>&1 || true)
-        relayhelp=$(awk '/^ *--relay URL/ { on = 1; print; next } on && /^ *--/ { exit } on { print }' <<<"$hosthelp")
-        [[ "$relayhelp" == *wss://* ]] && wss=1
+        hostinfo=$("$hostbin" host-info --json 2>/dev/null || true)
+        has=$("${PYTHON:-python3}" -I -c 'import json, sys
+try:
+    caps = json.loads(sys.stdin.read()).get("capabilities")
+except (ValueError, AttributeError):
+    print("none"); sys.exit()
+print("yes" if (isinstance(caps, (list, dict)) and "relay.wss" in caps) else "no")' <<<"$hostinfo")
+        if [[ "$has" == yes ]]; then wss=1
+        elif [[ "$has" == none ]]; then
+          hosthelp=$("$hostbin" --help 2>&1 || true)
+          relayhelp=$(awk '/^ *--relay URL/ { on = 1; print; next } on && /^ *--/ { exit } on { print }' <<<"$hosthelp")
+          [[ "$relayhelp" == *wss://* ]] && wss=1
+        fi
       fi
       discover "$site" "$wss" || exit 2
       if [[ -n "$disc_relay" ]]; then
