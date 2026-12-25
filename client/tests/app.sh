@@ -595,6 +595,15 @@ export DM1_TOKEN DM2_TOKEN
 import asyncio, json, os, sys, urllib.request
 sys.path.insert(0, "tools")
 from nmdc_client import Client
+async def poll(get, ok, seconds=10.0):
+    """get() again until ok(its value), for up to SECONDS (tests/hub_wait.sh's deadline): TX.WTF keeps
+    a message, a conversation or a count a moment after the call that makes it"""
+    end = asyncio.get_running_loop().time() + seconds
+    while True:
+        v = get()
+        if ok(v) or asyncio.get_running_loop().time() >= end:
+            return v
+        await asyncio.sleep(0.25)
 def api(method, path, token, body=None):
     req = urllib.request.Request(os.environ["TXWTF"] + path, method=method,
                                  data=None if body is None else json.dumps(body).encode(),
@@ -622,14 +631,12 @@ async def go():
         print("no first look" if in_log(first) == before[0] else "no event socket")
     c.send("$To: dmone From: hubadmin $<hubadmin> hello dmone from NMDC|")
     tok = os.environ["DM1_TOKEN"]
-    conv = None
-    for _ in range(20):
-        await asyncio.sleep(0.5)
-        convs = api("GET", "/social/dm/conversations?limit=50&offset=0", tok)
-        if convs:
-            conv = convs[0]
-            break
-    msgs = api("GET", f"/social/dm/conversations/{conv['id']}/messages?limit=20", tok) if conv else []
+    # the conversation, then its message: each kept a moment after the $To:, the message after the
+    # conversation it is in, so both are waited for
+    convs = await poll(lambda: api("GET", "/social/dm/conversations?limit=50&offset=0", tok), bool)
+    conv = convs[0] if convs else None
+    msgs = await poll(lambda: api("GET", f"/social/dm/conversations/{conv['id']}/messages?limit=20", tok),
+                      lambda ms: any(m.get("content") == "hello dmone from NMDC" for m in ms)) if conv else []
     print("kept", [m["content"] for m in msgs])
     lines = []  # everything hubadmin's client got, the bot's lines included, for a failure's log
     async def read(n):
@@ -745,23 +752,35 @@ def api(method, path, token, body=None):
 def in_log(what):
     with open(sys.argv[2], errors="replace") as f:
         return f.read().count(what)
+async def poll(get, ok, seconds=10.0):
+    """get() again until ok(its value), for up to SECONDS (tests/hub_wait.sh's deadline): TX.WTF keeps
+    a message, a conversation or a count a moment after the call that makes it"""
+    end = asyncio.get_running_loop().time() + seconds
+    while True:
+        v = get()
+        if ok(v) or asyncio.get_running_loop().time() >= end:
+            return v
+        await asyncio.sleep(0.25)
 def mine(conv_id):  # hubadmin's own row for the conversation in its list
     return next((cv for cv in api("GET", "/social/dm/conversations?limit=50&offset=0",
                                   os.environ["TXWTF_TOKEN"]) if cv["id"] == conv_id), {})
 first = "txwtf dms: hubadmin's conversations taken as they are"
 async def go():
     tok = os.environ["DM1_TOKEN"]
-    conv = None  # DM3a's conversation, dmone's with hubadmin
-    for cv in api("GET", "/social/dm/conversations?limit=50&offset=0", tok):
-        ms = api("GET", f"/social/dm/conversations/{cv['id']}/messages?limit=20", tok)
-        if any(m.get("content") == "hello dmone from NMDC" for m in ms):
-            conv = cv
+    def with_hubadmin():  # DM3a's conversation, dmone's with hubadmin
+        for cv in api("GET", "/social/dm/conversations?limit=50&offset=0", tok):
+            ms = api("GET", f"/social/dm/conversations/{cv['id']}/messages?limit=20", tok)
+            if any(m.get("content") == "hello dmone from NMDC" for m in ms):
+                return cv
+        return None
+    conv = await poll(with_hubadmin, lambda cv: cv is not None)
     if conv is None:
         print("no conversation with hubadmin")
         return
     for text in ("away one", "away two"):
         api("POST", f"/social/dm/conversations/{conv['id']}/messages", tok, {"content": text})
-    row = mine(conv["id"])
+    # hubadmin's unread count, once it has counted both (a TX.WTF without counts has no field)
+    row = await poll(lambda: mine(conv["id"]), lambda r: "unread_count" not in r or (r.get("unread_count") or 0) >= 2)
     print("fields", "unread_count" in row, "unread", row.get("unread_count"))
     before = in_log(first)
     c = Client("hubadmin")
@@ -789,8 +808,8 @@ async def go():
     c.send("$To: sublevels From: hubadmin $<hubadmin> +dms|")
     await read(40, lambda m: m.startswith("$To: hubadmin From: sublevels ")
                              and ("unread message" in m or "needs a newer" in m))
-    await asyncio.sleep(0.5)  # the read is posted after the summary line's send
-    print("after", mine(conv["id"]).get("unread_count"))
+    # the read is posted after the summary line's send: the count, once it is 0
+    print("after", (await poll(lambda: mine(conv["id"]), lambda r: r.get("unread_count") in (0, None))).get("unread_count"))
     for m in lines:
         print("got" if m.startswith("$To: hubadmin From: ") else "line", m[:300])
     await c.close()
