@@ -637,16 +637,52 @@ Migrations run at start.
 
 ### What changes on upgrade
 
-- **Next release: TX.WTF 0.7.5, and the hub's prefix on libcvc 4.0.21.** Install `txwtf-cp312==0.7.5` with libcvc
+- **0.3.18: back up first.** No migrations: the hub's database stays at 0009, and TX.WTF 0.7.5 adds none, so its
+  database stays at `dm3c4a`.
+- **0.3.18: TX.WTF 0.7.5, and the hub's prefix on libcvc 4.0.21** (#247). Install `txwtf-cp312==0.7.5` with libcvc
   4.0.21+cvc.2, arisrvx and pycvc-cp312 4.0.21+cvc.1 and the new version (§3). txwtf-full and txwtf-spa stay at 0.7.4,
   whose range admits 0.7.5.
-  - No migrations: TX.WTF 0.7.5 adds none (its head stays `dm3c4a`), and the hub's database stays at 0009.
   - The recipe asks for txwtf-cp312 0.7.5 or later, and arisrvx and pycvc-cp312 4.0.21 or later. TX.WTF 0.7.5 pins
     those three libcvc builds exactly (cy-pca/txwtf#105).
   - TX.WTF 0.7.5 also gives calls' member brief the caller's username, and sends `blocked_present` on a late join too
     (cy-pca/txwtf#102).
   - libcvc 4.0.21 carries calls' end-to-end encrypted media and call components (CR3, CR4). With it the hub's relay is
     on the libcvc the app and the page have used since 0.3.17. Relay streams stay refused (0.3.16).
+  - The hub's code is otherwise unchanged: #260 only moves an import.
+- **0.3.18: the page.** Build it with this release's build.sh: its `sublevels_entry.json` now says `"page": "1"`,
+  which the app reads to say a browser can't connect to NMDC hubs (#256). arigl-web stays 4.0.21+cvc.1 and nicotina
+  stays at 0deb408 (`NICOTINA_REF`). The `--shell-doc` (§8) can come from the hub's own prefix again, which is on
+  4.0.21 now.
+- **0.3.18: the app and plain NMDC hubs** (CLIENT_MULTIHUB S3, S4: #248, #249, #250, #251, #252, #253, #256).
+  - The app speaks NMDC to any hub (`nmdc.ari`, spec P13): the login, a password asked for and never kept, redirects,
+    private messages in memory only, and passive search, which Files' Search also sends to each plain hub online.
+  - It can't reach one yet: its sockets wait for libcvc's `net-*` release (N5). Until then Connect says "This client
+    can't connect to NMDC hubs until its libcvc update." natively, and "A browser can't connect to NMDC hubs." in the
+    page, and Copy address leads.
+  - Public hubs is a table sorted by users, with each hub's details, Connect, Copy address and Add to favorites. The
+    app's views are a bar of buttons.
+- **0.3.18: favorites stay on the device** (#255, #259). Older apps saved their favorite hubs with the device's guest
+  settings at the hub (`guest:<client id>` in the `meta` table). This app reads that copy once and never writes one.
+  The hub keeps the old copies; nothing removes them.
+  - In the page, and natively in a shell with the hub's relay, favorites last until the app closes: libcvc 4.0.21
+    keeps only the outermost document's `saved:` keys (transfix/libcvc#2030). The app says so.
+- **0.3.18: the app sends its hub counts** (#254). Each `sublevels.hello` carries them, and the app sends it again when
+  they change, at most once every 10 s, so the tag the hub gives an app user (`H:`, #241) counts that user's hubs.
+- **0.3.18: a name refused for want of a sign-in offers Sign in** (#258). In the page and the shell, the line names
+  nicotina's window by the site's host instead. Nothing to set.
+- **0.3.18: the native launcher, with no sublevels hub or by a hub's site** (#261, #262, #263, #265,
+  CLIENT_MULTIHUB §7).
+  - `sublevels-client ADDRESS ...` runs the app alone on plain NMDC hubs, with no relay. With no address it opens
+    Public hubs, from thistledown's public lists (`https://thistledown.sublevels.net/hublists`).
+  - `sublevels-client https://HOST` reads the hub's `/.well-known/sublevels` (§8) and joins its relay and TX.WTF:
+    - The relay must be a `grpcs://` URL: native libcvc 4.0.21 can't dial `wss://`. Name one in
+      `SUBLEVELS_RELAY_PUBLIC` (§7) with the relay's public port open.
+    - With only `wss://`, or no relay or TX.WTF named, the launcher joins the hub as a plain NMDC hub (`nmdcs://`
+      pinned to its keyprint, else `dchub://`) and says what needs the relay.
+  - Every relay URL, the TX.WTF site and the NMDC addresses the document names must be on the site's own host or a
+    subdomain of it, or the launcher refuses the site. So give `SUBLEVELS_PUBLIC_ADDRESS`, `SUBLEVELS_NMDCS_ADDRESS`
+    and `SUBLEVELS_RELAY_PUBLIC` the site's host name, not an IP address.
+  - The launcher needs curl to read a site. Without `flock` (macOS), each launch stages its documents privately.
 - **0.3.17: back up first.** No migrations: the hub's database stays at 0009, and TX.WTF stays at 0.7.4, whose
   database stays at `dm3c4a`. The hub's prefix stays on libcvc 4.0.17.
 - **0.3.17: calls** (D21 C4: #236, #243, #244, #245; cy-pca/nicotina#94, #95). Upgrading turns them on (§7d).
