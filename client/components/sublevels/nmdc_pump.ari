@@ -1,0 +1,136 @@
+# nmdc_pump.ari: the app's pump for the vanilla adapter (nmdc.ari; docs/CLIENT_MULTIHUB.md §1):
+# libcvc's net-* verbs (N5) between nmdc.ari and the plain hubs' sockets, natively. A browser has
+# no sockets, so there it never runs, and the Hubs view keeps its line saying so.
+#
+# Each frame (sl-pump-tick NOW):
+#   1. every hub's socket's events, as net-poll gives them, to the adapter's three: connected,
+#      frames (bytes, each ending in |, by the delimiter framing sl-nmdc-target asks for) and
+#      closed;
+#   2. each discovery fetch that has come back, read by discovery.ari's sl-disc-parse, to
+#      sl-nmdc-discovered;
+#   3. the adapter's tick, and its EFFECTS carried out in nmdc.ari's order: close, connect, send,
+#      discover, relay.
+# A discovery fetch never holds up a frame: a spawned program awaits it (5 s at most, after
+# sl-disc-check's rules) and writes the reply where the next tick finds it. The relay effect waits
+# for libcvc's L1: before it a running document can't join a sublevels hub's relay (only its
+# relay: block, at load), so the adapter is told it can't (CAN_RELAY #f) and a sublevels hub stays
+# on NMDC, saying so.
+#
+# State, the pump's alone: sublevels.client.pump.<h>.{handle url} (a socket's handle and what it
+# dialled), sublevels.client.pump.disc.<h>.{url status body done} (a fetch's reply).
+# sublevels.client.nmdc_ready is "1" once the pump runs, which turns off the Hubs view's line that
+# plain hubs wait for the release.
+#
+#   (sl-pump-init)          once, before the first tick: the adapter's own init, and nmdc_ready
+#   (sl-pump-tick NOW)      once a frame, natively (has? "net-connect")
+#   (sl-pump-do EFFECTS NOW)  carry out the adapter's EFFECTS (a list of its per-hub dicts)
+
+meta: { name: sublevels nmdc pump, min_libcvc: 4.0.12 }
+
+requires: [state-set-tree, json-parse, {name: net-connect, optional: true}, {name: net-poll, optional: true},
+           {name: net-send, optional: true}, {name: net-close, optional: true},
+           {name: http-get-async, optional: true}]
+
+import: [nmdc.ari, discovery.ari]
+
+functions: |
+  (defun sl-pump-key (h f) (str-concat "sublevels.client.pump." h "." f))
+  (defun sl-pump-get (h f) (sl-text (state-get (sl-pump-key h f))))
+  (defun sl-pump-init ()
+    (sl-nmdc-init)
+    (state-set "sublevels.client.nmdc_ready" (if (has? "net-connect") "1" ""))
+    #t)
+  ; a hub's socket closed: its handle forgotten, the adapter told once
+  (defun sl-pump-forget (h)
+    (state-set (sl-pump-key h "handle") "")
+    #t)
+  (defun sl-pump-events (h now)
+    (set handle (sl-pump-get h "handle"))
+    (if (= handle "") (return #f))
+    (set evs (try (net-poll handle 0) (catch (e) (list (dict "type" "closed" "reason" "gone" "message" (sl-text (get-attr e "message")))))))
+    (for e evs
+      (set ty (sl-text (get-attr e "type")))
+      (if (= ty "connected") (sl-nmdc-connected h (get-attr e "info") now) #f)
+      (if (= ty "frames") (sl-nmdc-received h (get-attr e "data") now) #f)
+      (if (= ty "closed")
+        (begin (sl-pump-forget h)
+               (sl-nmdc-closed h (sl-text (get-attr e "reason")) (sl-text (get-attr e "message")) now)) #f))
+    #t)
+  ; The one URL the pump fetches for hub H: https://<its address's host>/.well-known/sublevels,
+  ; exactly (discovery.ari's sl-disc-url of the hub's own address). The policy's https://* is only
+  ; the floor; anything else is refused here, before any fetch.
+  (defun sl-pump-disc-url (h) (sl-disc-url (sl-nmdc-rget h "address")))
+  (defun sl-pump-disc-ok (h url)
+    (set want (sl-pump-disc-url h))
+    (if (or (= want "") (!= (sl-text url) want))
+      (dict "ok" #f "error" (str-concat "this client asks a hub's own site alone ("
+                                        (if (= want "") "this hub names none" want) ")"))
+      (dict "ok" #t "error" "")))
+  ; a hub's /.well-known/sublevels, fetched in the background (64 KiB, 5 s, no redirect: discovery.ari's
+  ; rules): its reply to the slot, for the tick
+  (defun sl-pump-discover (h url now)
+    (set ok (sl-pump-disc-ok h url))
+    (if (not (get-attr ok "ok")) (return (sl-pump-do (list (sl-nmdc-discovered h ok #f now)) now)))
+    (set d (str-concat "sublevels.client.pump.disc." h))
+    (state-set-tree d (dict "url" url "status" "" "body" "" "done" ""))
+    (set c (sl-disc-check url))
+    (if (not (get-attr c "ok"))
+      (return (sl-pump-do (list (sl-nmdc-discovered h c #f now)) now)))
+    (spawn (string.join (list
+             "(begin (set r (try (await (http-get-async " (json-encode url)
+             " (dict \"headers\" (dict \"Accept\" \"application/json\") \"max_bytes\" 65536)) 5) (catch (e) nil)))"
+             " (set p " (json-encode d) ")"
+             " (state-set (str-concat p \".status\") (if (is-null r) \"0\" (str (try (get-attr r \"status\") (catch (e) 0)))))"
+             " (state-set (str-concat p \".body\") (if (is-null r) \"\" (try (bytes.decode (get-attr r \"body\") \"utf-8\")"
+             " (catch (e) (try (str (get-attr r \"body\")) (catch (e2) \"\"))))))"
+             " (state-set (str-concat p \".done\") \"1\"))") "")
+           (str-concat "sublevels-discovery-" h))
+    #t)
+  ; the fetches come back: each read as discovery.ari reads one, then the adapter's
+  (defun sl-pump-discovered (now)
+    (if (is-null (state-get "sublevels.client.pump.disc")) (return #f))
+    (for h (state-child-names "sublevels.client.pump.disc")
+      (set d (str-concat "sublevels.client.pump.disc." h))
+      (if (= (sl-text (state-get (str-concat d ".done"))) "1")
+        (begin
+          (set status (int (sl-num (str-concat d ".status") 0)))
+          (set url (sl-text (state-get (str-concat d ".url"))))
+          (set reply (dict "ok" (= status 200) "status" status "url" url
+                           "body" (sl-text (state-get (str-concat d ".body")))
+                           "error" (if (= status 0) "the site couldn't be reached, or took over 5 s" "")))
+          (state-set (str-concat d ".done") "")
+          (sl-pump-do (list (sl-nmdc-discovered h (sl-disc-parse reply url) #f now)) now)) #f))
+    #t)
+  (defun sl-pump-do (effects now)
+    (for fx effects
+      (set h (get-attr fx "hub"))
+      (if (!= (sl-text (get-attr fx "close")) "")
+        (begin
+          (set handle (sl-pump-get h "handle"))
+          (if (!= handle "") (try (net-close handle) (catch (e) #f)) #f)
+          (sl-pump-forget h)) #f)
+      (set c (get-attr fx "connect"))
+      (if (not (is-null c))
+        (begin
+          (set old (sl-pump-get h "handle"))
+          (if (!= old "") (try (net-close old) (catch (e) #f)) #f)
+          (set r (try (dict "ok" #t "handle" (net-connect (get-attr c "url") (get-attr c "opts")))
+                   (catch (e) (dict "ok" #f "error" (sl-text (get-attr e "message"))))))
+          (if (get-attr r "ok")
+            (begin (state-set (sl-pump-key h "handle") (get-attr r "handle"))
+                   (state-set (sl-pump-key h "url") (sl-text (get-attr c "url"))))
+            ; refused before it dialled (the policy, a bad address): the hub's line says why
+            (begin (sl-pump-forget h)
+                   (sl-nmdc-closed h "address_refused" (get-attr r "error") now)))) #f)
+      (set handle (sl-pump-get h "handle"))
+      (if (!= handle "")
+        (for b (get-attr fx "send") (try (net-send handle b) (catch (e) #f))) #f)
+      (if (!= (sl-text (get-attr fx "discover")) "") (sl-pump-discover h (get-attr fx "discover") now) #f))
+    #t)
+  (defun sl-pump-tick (now)
+    (if (not (has? "net-connect")) (return #f))
+    (if (not (is-null (state-get "sublevels.client.pump")))
+      (for h (state-child-names "sublevels.client.pump")
+        (if (!= h "disc") (sl-pump-events h now) #f)) #f)
+    (sl-pump-discovered now)
+    (sl-pump-do (sl-nmdc-tick now) now))

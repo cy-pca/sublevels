@@ -1,0 +1,74 @@
+# The app's pump for the vanilla adapter (components/sublevels/nmdc_pump.ari), with no network:
+# the socket verbs and spawn are fakes (defined again below), which keep each call. It carries out
+# the adapter's effects in nmdc.ari's order; a socket's events reach the adapter's three; and a
+# discovery fetch is only ever the hub's own https://<host>/.well-known/sublevels, anything else
+# refused before any fetch. The pump against a real hub is client/tests/app.sh's.
+meta: { name: sublevels nmdc pump test, min_libcvc: 4.0.12 }
+requires: [state-set-tree, json-parse]
+import: [cvc://components/sublevels/nmdc_pump.ari]
+root:
+  - text: pump
+functions: |
+  (defun np-log (s)
+    (state-set "test.log" (str-concat (if (is-null (state-get "test.log")) "" (state-get "test.log")) s ";")))
+  (defun np-calls () (sl-text (state-get "test.log")))
+  (defun net-connect (url opts) (np-log (str-concat "connect " url)) "tcp:1")
+  (defun net-send (handle data) (np-log (str-concat "send " handle " " (bytes.decode data "latin-1"))) #t)
+  (defun net-close (handle) (np-log (str-concat "close " handle)) #t)
+  (defun net-poll (handle mx)
+    (set evs (if (is-null (state-get "test.events")) (list) (json-parse (state-get "test.events"))))
+    (state-set "test.events" "[]")
+    evs)
+  (defun spawn (program name) (np-log (str-concat "spawn " name)) #t)
+  (defun np-hub (h address)
+    (state-set (str-concat "sublevels.client.hubs." h ".address") address))
+tests:
+  the_effects_in_order: |
+    (state-set "test.log" "")
+    (sl-pump-do (list (dict "hub" "a" "close" "" "connect" (dict "url" "tcp://hub.example.net:411" "opts" (dict))
+                            "send" (list (string.encode "$Key x|" "latin-1")) "discover" "" "relay" nil)) 0)
+    (assert (= (np-calls) "connect tcp://hub.example.net:411;send tcp:1 $Key x|;") (np-calls))
+    (assert (= (state-get "sublevels.client.pump.a.handle") "tcp:1"))
+    ; a close goes first, and the handle with it: nothing is sent on a closed socket
+    (state-set "test.log" "")
+    (sl-pump-do (list (dict "hub" "a" "close" "Disconnected." "connect" nil "send" (list (string.encode "|" "latin-1"))
+                            "discover" "" "relay" nil)) 0)
+    (assert (= (np-calls) "close tcp:1;") (np-calls))
+    (assert (= (sl-text (state-get "sublevels.client.pump.a.handle")) ""))
+  a_refused_connect_is_the_hubs_line: |
+    (state-set "test.log" "")
+    (np-hub "b" "dchub://hub.example.net:411")
+    (state-set "sublevels.client.nmdc.b.phase" "connecting")
+    (defun net-connect (url opts) (error "the policy doesn't allow tcp://hub.example.net:411"))
+    (sl-pump-do (list (dict "hub" "b" "close" "" "connect" (dict "url" "tcp://hub.example.net:411" "opts" (dict))
+                            "send" (list) "discover" "" "relay" nil)) 0)
+    (assert (= (sl-text (state-get "sublevels.client.pump.b.handle")) "") "no handle")
+    (assert (!= (sl-text (state-get "sublevels.client.nmdc.b.phase")) "connecting") (sl-text (state-get "sublevels.client.nmdc.b.phase")))
+  discovery_asks_the_hubs_own_site_alone: |
+    (np-hub "c" "dchub://hub.example.net:411")
+    (assert (= (sl-pump-disc-url "c") "https://hub.example.net/.well-known/sublevels"))
+    (assert (get-attr (sl-pump-disc-ok "c" "https://hub.example.net/.well-known/sublevels") "ok"))
+    ; another host, a subdomain of it too, another path, a query, another port: refused
+    (for u (list "https://other.example/.well-known/sublevels" "https://evil.hub.example.net/.well-known/sublevels"
+                 "https://hub.example.net/admin" "https://hub.example.net/.well-known/sublevels?x=1"
+                 "https://hub.example.net:8443/.well-known/sublevels" "http://hub.example.net/.well-known/sublevels")
+      (assert (not (get-attr (sl-pump-disc-ok "c" u) "ok")) u))
+  discovery_refused_before_any_fetch: |
+    ; another host, another path: nothing spawned, no slot for it
+    (np-hub "c" "dchub://hub.example.net:411")
+    (state-set "test.log" "")
+    (state-set "sublevels.client.nmdc.c.phase" "discovery")
+    (sl-pump-discover "c" "https://other.example/.well-known/sublevels" 0)
+    (sl-pump-discover "c" "https://hub.example.net/admin" 0)
+    (assert (not (string.contains (np-calls) "spawn")) (np-calls))
+    (assert (is-null (state-get "sublevels.client.pump.disc.c.url")) "no fetch slot")
+  a_sockets_events_reach_the_adapter: |
+    (np-hub "d" "dchub://hub.example.net:411")
+    (state-set "sublevels.client.pump.d.handle" "tcp:4")
+    (state-set "sublevels.client.nmdc.d.phase" "connecting")
+    (state-set "test.events" (json-encode (list (dict "type" "connected" "info" (dict "peer" "203.0.113.5:411")))))
+    (sl-pump-events "d" 10)
+    (assert (= (sl-text (state-get "sublevels.client.nmdc.d.phase")) "lock") (sl-text (state-get "sublevels.client.nmdc.d.phase")))
+    (state-set "test.events" (json-encode (list (dict "type" "closed" "reason" "eof" "message" "the hub closed it"))))
+    (sl-pump-events "d" 11)
+    (assert (= (sl-text (state-get "sublevels.client.pump.d.handle")) "") "the handle forgotten")
