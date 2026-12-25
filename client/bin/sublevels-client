@@ -11,16 +11,22 @@
 #
 #   sublevels-client [app] [ADDRESS ...] [--hub ADDRESS]... [--nick NAME] [--no-autoconnect]
 #                    --nicotina DIR [--window] [--snapshot FRAMES]
-#                    [--txwtf URL --relay URL [--room NAME] [--sign-in] [--conference DOC]
-#                     [--credential-store S] [--e2ee-store S]] [-- host flags...]
+#                    [https://SITE | --txwtf URL --relay URL [--room NAME]] [--sign-in]
+#                    [--conference DOC] [--credential-store S] [--e2ee-store S] [-- host flags...]
 #
 # ADDRESS  a plain NMDC hub: dchub://host[:port], nmdc://host[:port], nmdcs://host[:port][/?kp=…],
 #          or host[:port]; --hub ADDRESS is the same, and repeats. They connect at start, in the
 #          order given, then the favorites marked to connect (not with --no-autoconnect); the app
 #          starts on the first (docs/CLIENT_MULTIHUB.md §7). --nick is the nick for a hub that has
 #          no favorite. No password goes on the command line: a hub that asks for one asks in the
-#          app. ADC hubs (adc://, adcs://) are refused, and so, until discovery comes, is a
-#          sublevels hub's site (https://): give its --txwtf and --relay.
+#          app. ADC hubs (adc://, adcs://) are refused.
+# SITE     a sublevels hub's site, https://host[:port], positional or --hub, one a run (one relay):
+#          the launcher reads https://SITE/.well-known/sublevels (§3's discovery) before anything
+#          starts and takes its relay, room and TX.WTF, as --relay, --room and --txwtf would. With
+#          no relay this client can join (wss://, which native libcvc can't dial yet), or no
+#          TX.WTF, the hub's own address (nmdcs://, pinned to its keyprint, else dchub://) connects
+#          as a plain hub, with a line saying why and what needs the relay. Not a sublevels hub, a malformed answer, or no answer: refused,
+#          with a line. The fetch sends no credentials, follows no redirect and reads no curlrc.
 #
 # app     With no --relay, the sublevels app alone (share/sublevels-client/app.ari), in a terminal
 #         or a window: plain NMDC hubs, and Public hubs from thistledown's public lists
@@ -82,7 +88,7 @@ check_address() {
   local a=$1 rest auth
   case "$a" in
     adc://*|adcs://*) echo "sublevels-client: $a: ADC hubs aren't supported; this client speaks NMDC (dchub://, nmdc://, nmdcs://)" >&2; return 1 ;;
-    https://*|http://*) echo "sublevels-client: $a: a sublevels hub's site isn't taken yet (discovery comes later); give its --txwtf and --relay" >&2; return 1 ;;
+    http://*) echo "sublevels-client: $a: a sublevels hub's site is https:// only" >&2; return 1 ;;
     dchub://*|nmdc://*|nmdcs://*) rest=${a#*://} ;;
     *://*) echo "sublevels-client: $a isn't a hub's address (dchub://, nmdc://, nmdcs://host[:port])" >&2; return 1 ;;
     *) rest=$a ;;
@@ -99,6 +105,143 @@ check_address() {
 address_hostport() {
   local auth=${1#*://}; auth=${auth%%/*}
   if [[ "$auth" =~ :[0-9]+$ ]]; then printf '%s' "$auth"; else printf '%s:411' "$auth"; fi
+}
+# https://SITE's discovery document (docs/CLIENT_MULTIHUB.md §3), fetched from that origin alone:
+# https only, no redirect, no credentials, no curlrc, at most 64 KiB in 10 s. Sets disc_relay,
+# disc_room and disc_txwtf for a relay this host can dial; or disc_hub, the hub's own NMDC address
+# to connect as a plain hub, and disc_why, the line saying why; or returns 1 with a line: not a
+# sublevels hub, a malformed answer, or no answer. The relay is the first grpcs://, then wss://
+# where this host dials it (WSS, "1": transfix/libcvc#2093), then grpc:// or ws:// on this
+# machine's own addresses (a test hub's); TX.WTF is https://, or http:// on them.
+discover() {
+  local site=$1 wss=${2:-} body code rc=0 out k v ver=""
+  disc_relay="" disc_room="" disc_txwtf="" disc_name="" disc_hub="" disc_why=""
+  if [[ ! "$site" =~ ^https://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$ ]]; then
+    echo "sublevels-client: $site isn't a sublevels hub's site (https://host[:port], with no path or user)" >&2; return 1
+  fi
+  command -v curl >/dev/null || { echo "sublevels-client: $site: reading its discovery needs curl" >&2; return 1; }
+  body=$(mktemp)
+  code=$(curl -q -sS --proto '=https' --max-redirs 0 --max-time 10 --max-filesize 65536 \
+           -H 'Accept: application/json' -o "$body" -w '%{http_code}' \
+           "$site/.well-known/sublevels" 2>"$body.err") || rc=$?
+  if [[ $rc != 0 ]]; then
+    echo "sublevels-client: $site: couldn't reach it ($(head -c 200 "$body.err" | tr '\n' ' ' | sed 's/^curl: ([0-9]*) //; s/ *$//'))" >&2
+    rm -f "$body" "$body.err"; return 1
+  fi
+  if [[ "$code" != 200 ]]; then
+    echo "sublevels-client: $site isn't a sublevels hub (its /.well-known/sublevels answered HTTP $code)" >&2
+    rm -f "$body" "$body.err"; return 1
+  fi
+  rc=0
+  out=$("${PYTHON:-python3}" -I - "$body" "$site" "$wss" <<'EOF'
+import json, re, sys
+body, site, wss = sys.argv[1:]
+def say(k, v): print(f"{k}={v}")
+try:
+    raw = open(body, "rb").read()
+    if len(raw) > 65536:
+        raise ValueError("longer than 64 KiB")
+    d = json.loads(raw.decode("utf-8"))
+except (ValueError, UnicodeDecodeError) as e:
+    say("bad", f"its discovery document isn't JSON ({str(e)[:80]})"); sys.exit()
+if not isinstance(d, dict) or not isinstance(d.get("sublevels"), str) or not d["sublevels"].strip():
+    say("nothub", "its /.well-known/sublevels doesn't say it is one"); sys.exit()
+hub, relay, txwtf = d.get("hub"), d.get("relay"), d.get("txwtf")
+if (hub is not None and not isinstance(hub, dict)) or (relay is not None and not isinstance(relay, dict)) \
+        or (txwtf is not None and not isinstance(txwtf, str)):
+    say("bad", "its discovery document is malformed (hub and relay are objects or null, txwtf a URL or null)"); sys.exit()
+hub = hub or {}
+host = r"(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:\d{1,5})?"
+loop = re.compile(r"^[a-z]+://(localhost|\[::1\]|127\.\d+\.\d+\.\d+)(:\d+)?$")
+# Everything it names is on the site's own host, or a subdomain of it (this machine's addresses
+# count as one host): the relay is handed the sign-in, and a plain hub may ask for a password, so a
+# wrong or tampered answer must not send either elsewhere
+def host_of(u):
+    m = re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)", u)
+    return m.group(1).lower().rstrip(".") if m else ""
+def local(h):
+    return h in ("localhost", "[::1]") or bool(re.match(r"^127\.\d+\.\d+\.\d+$", h))
+site_host = host_of(site)
+def own(u):
+    h = host_of(u)
+    return bool(h) and (h == site_host or (local(h) and local(site_host))
+                        or (re.search(r"[a-z]", site_host) and h.endswith("." + site_host)))
+named = [("a relay", u) for u in ((relay or {}).get("urls") or []) if isinstance(u, str)]
+named += [("a TX.WTF site", txwtf)] if isinstance(txwtf, str) else []
+named += [("a hub address", hub.get(k)) for k in ("nmdcs", "nmdc") if isinstance(hub.get(k), str)]
+for what, u in named:
+    if not own(u):
+        other = re.sub(r"[^A-Za-z0-9.:\[\]-]", "?", host_of(u) or u)[:80]
+        say("foreign", f"its discovery names {what} on another host, {other}; this client joins only the site's own")
+        sys.exit()
+name = hub.get("name") if isinstance(hub.get("name"), str) else ""
+say("name", re.sub(r"[^ -~]", "?", name)[:80] or "no name")
+say("version", re.sub(r"[^0-9A-Za-z.+-]", "", d["sublevels"])[:20])
+# the hub's own address, to connect as a plain hub: nmdcs:// (its keyprint in it), else dchub://
+plain = ""
+for k, pat in (("nmdcs", rf"^nmdcs://{host}(/\?kp=SHA256/[A-Z2-7]+)?$"), ("nmdc", rf"^(dchub|nmdc)://{host}$")):
+    v = hub.get(k)
+    if isinstance(v, str) and re.match(pat, v):
+        plain = v
+        break
+say("hub", plain)
+urls = relay.get("urls") if relay else None
+room = relay.get("room") if relay else None
+if relay is not None and (not isinstance(urls, list) or not all(isinstance(u, str) for u in urls)
+                          or not isinstance(room, str)):
+    say("bad", "its discovery document is malformed (relay is {urls: [URL, ...], room: NAME})"); sys.exit()
+why, pick = "", ""
+if relay is None:
+    why = "it publishes no relay"
+elif not re.match(r"^[A-Za-z0-9._-]{1,64}$", room):
+    why = "its relay's room isn't a room name"
+else:
+    # TLS anywhere (wss:// only where this host dials it); plaintext only on this machine
+    path = r"(/[A-Za-z0-9._~/-]*)?"
+    on_this_machine = lambda u: bool(loop.match(re.sub(r"(://[^/]+)/.*$", r"\1", u)))
+    for scheme, pat, ok in (("grpcs", "", lambda u: True), ("wss", path, lambda u: wss == "1"),
+                            ("grpc", "", on_this_machine), ("ws", path, on_this_machine)):
+        pick = next((u for u in urls if re.match(rf"^{scheme}://{host}{pat}$", u) and ok(u)), "")
+        if pick:
+            break
+    if not pick:
+        why = ("its relay is only reachable from a browser (wss://)" if any(u.startswith("wss://") for u in urls)
+               else "it publishes no relay this client can join (grpcs://host:port)")
+t = (txwtf or "").rstrip("/")
+if not why:
+    if txwtf is None:
+        why = "it publishes no TX.WTF site"
+    elif not (re.match(rf"^https://{host}$", t) or (re.match(rf"^http://{host}$", t) and loop.match(t))):
+        why = "its TX.WTF site isn't https://"
+if why:
+    say("why", why)
+else:
+    say("relay", pick); say("room", room); say("txwtf", t)
+EOF
+) || rc=$?
+  rm -f "$body" "$body.err"
+  if [[ $rc != 0 ]]; then echo "sublevels-client: $site: its discovery document couldn't be read" >&2; return 1; fi
+  while IFS='=' read -r k v; do
+    case "$k" in
+      bad) echo "sublevels-client: $site: $v" >&2; return 1 ;;
+      nothub) echo "sublevels-client: $site isn't a sublevels hub: $v" >&2; return 1 ;;
+      foreign) echo "sublevels-client: $site: $v" >&2; return 1 ;;
+      name) disc_name=$v ;; version) ver=$v ;; hub) disc_hub=$v ;; why) disc_why=$v ;;
+      relay) disc_relay=$v ;; room) disc_room=$v ;; txwtf) disc_txwtf=$v ;;
+    esac
+  done <<<"$out"
+  if [[ -n "$disc_why" && -z "$disc_hub" ]]; then
+    echo "sublevels-client: $site ($disc_name) is a sublevels hub, but $disc_why, and it gives no hub address to connect to instead" >&2
+    return 1
+  fi
+  if [[ -n "$disc_why" ]]; then
+    # what's off, in the no-relay views' own words (app.ari's ui.relay_line)
+    local at=${disc_hub%%/?kp=*} pin=""
+    [[ "$disc_hub" == *"/?kp="* ]] && pin=", pinned to its keyprint"
+    echo "sublevels-client: ${site#https://}: $disc_why, so this client joins it over NMDC at $at$pin; Change name, Sign in, direct messages and Files' downloads need its relay." >&2
+  else
+    echo "sublevels-client: $site ($disc_name, sublevels $ver): relay $disc_relay, room $disc_room, TX.WTF $disc_txwtf" >&2
+  fi
 }
 # FILE's relay: block left out: the one block, exactly (its line and the lines indented under it,
 # blank lines among them), and anything else refused, so a later edit to the block can't leave a
@@ -176,12 +319,46 @@ case "$app" in
         *) addresses+=("$1"); shift ;;
       esac
     done
-    for a in "${addresses[@]}"; do check_address "$a" || exit 2; done
+    # a sublevels hub's site (https://), one a run, apart from the plain hubs' addresses
+    sites=() plain=()
+    for a in ${addresses[@]+"${addresses[@]}"}; do
+      if [[ "$a" == https://* ]]; then sites+=("${a%/}"); else plain+=("$a"); fi
+    done
+    addresses=(${plain[@]+"${plain[@]}"})
+    for a in ${addresses[@]+"${addresses[@]}"}; do check_address "$a" || exit 2; done
     if [[ -n "$nick" && "$nick" =~ [[:space:]\$\|\<\>] ]]; then
       echo "sublevels-client: --nick: a nick has no spaces, \$, |, < or >" >&2; exit 2
     fi
+    if [[ ${#sites[@]} -gt 1 ]]; then
+      echo "sublevels-client: one sublevels hub's site a run (it has the run's one relay); give the others' hub addresses" >&2; exit 2
+    fi
+    if [[ ${#sites[@]} == 1 && ( -n "$txwtf" || -n "$relay" ) ]]; then
+      echo "sublevels-client: give a sublevels hub as https://SITE or as --txwtf and --relay, not both" >&2; exit 2
+    fi
     if [[ -n "$txwtf" && -z "$relay" ]] || [[ -z "$txwtf" && -n "$relay" ]]; then
       echo "sublevels-client: a sublevels hub is --txwtf URL and --relay URL together" >&2; exit 2
+    fi
+    # The site's discovery, before anything starts: its relay, room and TX.WTF, as --relay,
+    # --room and --txwtf; else its hub address first among the plain hubs, with the line why
+    site=""
+    if [[ ${#sites[@]} == 1 ]]; then
+      site=${sites[0]}
+      # wss:// where the host dials it natively (transfix/libcvc#2093): its --help's --relay entry
+      # (the option's lines, to the next option) names wss:// then, as it names grpc://, grpcs://
+      # and ws:// now. The help is read whole, then matched (no pipe for SIGPIPE to cut short).
+      wss="" hostbin=ari; [[ -n "$window" ]] && hostbin=arigl
+      if command -v "$hostbin" >/dev/null; then
+        hosthelp=$("$hostbin" --help 2>&1 || true)
+        relayhelp=$(awk '/^ *--relay URL/ { on = 1; print; next } on && /^ *--/ { exit } on { print }' <<<"$hosthelp")
+        [[ "$relayhelp" == *wss://* ]] && wss=1
+      fi
+      discover "$site" "$wss" || exit 2
+      if [[ -n "$disc_relay" ]]; then
+        txwtf=$disc_txwtf relay=$disc_relay room=$disc_room
+      else
+        check_address "$disc_hub" || exit 2
+        addresses=("$disc_hub" ${addresses[@]+"${addresses[@]}"})
+      fi
     fi
     [[ -f "$nicotina/components/session.ari" ]] || { echo "sublevels-client: --nicotina DIR must be nicotina's share/nicotina" >&2; exit 2; }
     host=(ari run); [[ -n "$window" ]] && host=(arigl run)
@@ -211,7 +388,10 @@ case "$app" in
       strip_relay "$work/app.ari" || exit 2
       ln -s "$components/components" "$work/components"
       cp -R "$(cd "$nicotina" && pwd)" "$work/nicotina"
-      { printf 'allow https://thistledown.sublevels.net\n'; printf '%s' "$tcp_lines"; } >"$work/policy"
+      # the public lists' site, the given site (the app's own discovery of it), and the hubs
+      { printf 'allow https://thistledown.sublevels.net\n'
+        if [[ -n "$site" && "$site" != https://thistledown.sublevels.net ]]; then printf 'allow %s\n' "$site"; fi
+        printf '%s' "$tcp_lines"; } >"$work/policy"
       # no_relay: what needs a sublevels hub's relay is off, and says so (the host provides
       # room-call either way, and it refuses at once with no relay)
       args=(--no_relay 1 --hubs "$hubs"); [[ -n "$no_auto" ]] && args+=(--no_autoconnect 1); [[ -n "$nick" ]] && args+=(--nick "$nick")
@@ -220,8 +400,10 @@ case "$app" in
       exit $rc
     fi
     [[ "$txwtf" =~ ^https?://[^/]+$ ]] || { echo "sublevels-client: --txwtf must be http(s)://host[:port]" >&2; exit 2; }
-    [[ "$relay" =~ ^(grpcs?|ws)://([^/]+)$ ]] || { echo "sublevels-client: --relay must be grpc://, grpcs:// or ws://host:port" >&2; exit 2; }
-    case "${BASH_REMATCH[1]}" in grpcs) relay_origin=https://${BASH_REMATCH[2]} ;; *) relay_origin=http://${BASH_REMATCH[2]} ;; esac
+    [[ "$relay" =~ ^(grpcs?|wss?)://([^/[:space:]]+)(/[^[:space:]]*)?$ ]] \
+      && [[ -z "${BASH_REMATCH[3]}" || "${BASH_REMATCH[1]}" == ws* ]] \
+      || { echo "sublevels-client: --relay must be grpc://, grpcs://host:port, or ws://, wss://host[:port][/path]" >&2; exit 2; }
+    case "${BASH_REMATCH[1]}" in grpcs|wss) relay_origin=https://${BASH_REMATCH[2]} ;; *) relay_origin=http://${BASH_REMATCH[2]} ;; esac
     # nicotina keeps the session as txwtf.<host>, every character but A-Z a-z 0-9 . _ - made "-"
     # (txwtf.localhost-8765), and the hub app's session copy watches the same name.
     hostpart=${txwtf#*://}
@@ -269,6 +451,10 @@ credential %s %s
 credential %s %s
 %s' "$txwtf" "$relay_origin" \
       "$cred" "$txwtf" "$cred" "$relay_origin" "$tcp_lines" >"$work/policy"
+    # the given site, where it is neither TX.WTF's origin nor the relay's: allowed, never a credential
+    if [[ -n "$site" && "$site" != "$txwtf" && "$site" != "$relay_origin" ]]; then
+      printf 'allow %s\n' "$site" >>"$work/policy"
+    fi
     join=(--relay "$relay" --relay-room "$room"); [[ -n "$signin" ]] && join+=(--relay-credential "$cred")
     rc=0
     (cd "$work" && "${host[@]}" --net-policy policy --credential-store "$store" "${keys[@]}" \
