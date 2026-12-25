@@ -1,0 +1,53 @@
+# The app's pump against a real hub (client/tests/app.sh): nmdc_pump.ari ticked as app.ari ticks it,
+# over libcvc's net-* verbs, to the hub's NMDC address at test.hub (--set). It connects and logs in
+# as pumpuser, says a line in the main chat and reads it back, and answers the private message an
+# NMDC user beside it (tests/nmdc_peer.py, as zed2) writes. Each milestone is a PUMP line.
+#
+# It runs as `ari run --net` (a tick is time-budgeted, and `ari test` counts a tick's steps against
+# its action's limit, which the pump's work spends): the steps in on_tick, after the pump's own,
+# as pl.phase (connect, said, read, answered, done), and the run quits 0 at done, or 1 with a
+# STOPPED line after 120 s.
+meta: { name: sublevels nmdc pump live test, min_libcvc: 4.0.12 }
+requires: [net-connect, state-set-tree, json-parse]
+import: [cvc://components/sublevels/nmdc_pump.ari]
+init: |
+  (state-set "me.nick" "pumpuser")
+  (sl-hubs-init)
+  (sl-pump-init)
+  (state-set "pl.phase" "")
+  (state-set "pl.t0" (str (time-now)))
+on_tick: |
+  (sl-pump-tick (time-now))
+  (pl-step (time-now))
+functions: |
+  (defun pl-get (h f) (sl-text (state-get (str-concat "sublevels.client.hubs." h "." f))))
+  (defun pl-to (phase) (state-set "pl.phase" phase) #t)
+  (defun pl-step (now)
+    (set addr (sl-text (state-get "test.hub")))
+    (if (= addr "") (return #f))
+    (set h (sl-key (get-attr (sl-hub-address addr) "address")))
+    (set phase (sl-text (state-get "pl.phase")))
+    (if (= phase "")
+      (begin (sl-hubs-cmd "connect" h addr "") (return (pl-to "connect"))))
+    (if (and (= phase "connect") (= (pl-get h "state") "online"))
+      (begin (print (str-concat "PUMP online at " addr " as pumpuser"))
+             (sl-hubs-cmd "say" h "hello from the pump" "")
+             (return (pl-to "said"))))
+    (if (and (= phase "said") (string.contains (pl-get h "chat.lines") "pumpuser: hello from the pump"))
+      (begin (print "PUMP said a line and read it back") (return (pl-to "read"))))
+    (if (and (= phase "read")
+             (string.contains (pl-get h (str-concat "pms.c." (sl-nmdc-ukey "zed2") ".lines")) "hello from zed2"))
+      (begin (print "PUMP got zed2's message")
+             (sl-hubs-cmd "pm" h "zed2" "hello back from the pump")
+             (state-set "pl.t_answered" (str now))
+             (return (pl-to "answered"))))
+    ; a few seconds for the answer to go out before the test ends
+    (if (and (= phase "answered") (> (- now (float (state-get "pl.t_answered"))) 3))
+      (begin (print "PUMP answered zed2") (pl-to "done") (quit 0)))
+    (if (> (- now (float (state-get "pl.t0"))) 120)
+      (begin (print (str-concat "PUMP STOPPED at " phase ": " (pl-get h "state") " " (pl-get h "last_status")
+                                "; the socket: " (json-encode (try (net-status (sl-pump-get h "handle")) (catch (e) nil)))))
+             (quit 1)))
+    #f)
+root:
+  - text: pump

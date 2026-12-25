@@ -540,6 +540,27 @@ if has "$work/linked.txt" "Signed in to ${txwtf#http://} as hubadmin" && has "$w
    && has "$work/linked.txt" "Name: App Test Hub" && grep -q "links: .* is now hubadmin" "$work/hub.log"; then
   pass "a guest that signs in is linked to its account, and the admin console mounts"
 else fail "a guest's link to its account"; cat "$work/linked.txt"; grep "links:" "$work/hub.log"; fi
+# The app's pump (components/sublevels/nmdc_pump.ari) against this hub's NMDC address, over the
+# net-* verbs (libcvc N5): tests/pump_live.ari logs in as pumpuser, says a line in the main chat
+# and reads it back, and answers the private message tests/nmdc_peer.py writes it as zed2. An ari
+# without the verbs (before libcvc 4.0.24) is skipped.
+printf 'meta: { name: has N5, min_libcvc: 4.0.12 }\nrequires: [net-connect]\nroot:\n  - text: N5\n' >"$work/has_n5.ari"
+if "$ari" check --net "$work/has_n5.ari" >/dev/null 2>&1; then
+  printf 'allow tcp://127.0.0.1:%s\n' "$nm" >"$work/pump.policy"
+  "$py" -I "$here/nmdc_peer.py" 127.0.0.1 "$nm" zed2 pumpuser 120 >"$work/pump-peer.log" 2>&1 &
+  peer=$!
+  # ari run, not ari test: a test's action counts the ticks' steps, which the pump's work spends;
+  # the document quits 0 once done, or 1 with a PUMP STOPPED line after 120 s
+  prc=0
+  "$ari" run --net --net-policy "$work/pump.policy" --set "test.hub=dchub://127.0.0.1:$nm" \
+    --component-path "$client" "$here/pump_live.ari" >"$work/pump.log" 2>&1 </dev/null || prc=$?
+  peerrc=0; wait "$peer" || peerrc=$?
+  if [[ $prc == 0 && $peerrc == 0 ]] && has "$work/pump.log" "PUMP online at dchub://127.0.0.1:$nm as pumpuser" \
+     && has "$work/pump.log" "PUMP said a line and read it back" && has "$work/pump.log" "PUMP got zed2's message" \
+     && has "$work/pump-peer.log" "got '\$To: zed2 From: pumpuser \$<pumpuser> hello back from the pump|'"; then
+    pass "the app's pump on a real hub over net-*: it logs in, says a line and reads it back, and answers an NMDC user's private message"
+  else fail "the app's pump on a real hub (test $prc, peer $peerrc)"; cat "$work/pump.log" "$work/pump-peer.log"; fi
+else echo "app: SKIP the app's pump on a real hub (this ari has no net-* verbs: libcvc N5, 4.0.24)"; fi
 # DM2: an NMDC user's private messages in the app's Messages, over room DMs through the hub's bridge,
 # both ways (tests/nmdc_dms.py: a hub of its own, an NMDC client, messages_nmdc.ari in this ari).
 # They need the room and chat verbs on a relay: document (transfix/libcvc#1807). An ari without

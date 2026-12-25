@@ -365,18 +365,26 @@ case "$app" in
     [[ -n "$snapshot" ]] && host=(ari snapshot --frames "$snapshot" --width 200 --height 50)
     hubs=${addresses[*]}
     command -v "${host[0]}" >/dev/null || { echo "sublevels-client: no ${host[0]} on PATH" >&2; exit 2; }
-    # The hubs' TCP addresses, where the host takes a TCP policy line (an older one refuses the
-    # whole policy for one, so it is asked first, with a policy of that line alone)
-    tcp_lines=""
-    if [[ ${#addresses[@]} -gt 0 ]]; then
-      probe=$(mktemp -d)
-      printf 'allow tcp://%s\n' "$(address_hostport "${addresses[0]}")" >"$probe/policy"
-      printf 'meta: { name: probe, min_libcvc: 4.0.12 }\nroot:\n  - text: probe\n' >"$probe/probe.ari"
-      if "${host[0]}" check --net-policy "$probe/policy" "$probe/probe.ari" >/dev/null 2>&1; then
-        for a in "${addresses[@]}"; do tcp_lines+="allow tcp://$(address_hostport "$a")"$'\n'; done
-      fi
-      rm -rf "$probe"
+    # The hubs' policy lines, where the host takes them (an older one refuses the whole policy for
+    # one, so each kind is asked first, with a policy of that line alone):
+    # - tcp://* and tcps://*, public addresses only (N5), so a hub picked in the app connects;
+    # - each address's own line (tcps:// for nmdcs://), which a private address needs;
+    # - https://*, public addresses only and never with a credential, for the app alone (below): the
+    #   floor for its discovery of a hub's own site, which itself asks only https://<that hub's
+    #   host>/.well-known/sublevels (nmdc_pump.ari). Not in the shell, where nicotina would get it.
+    probe=$(mktemp -d)
+    printf 'meta: { name: probe, min_libcvc: 4.0.12 }\nroot:\n  - text: probe\n' >"$probe/probe.ari"
+    takes() { printf '%s\n' "$1" >"$probe/policy"; "${host[0]}" check --net-policy "$probe/policy" "$probe/probe.ari" >/dev/null 2>&1; }
+    tcp_lines="" https_any=""
+    if takes 'allow tcp://*'; then
+      tcp_lines=$'allow tcp://*\nallow tcps://*\n'
+      for a in ${addresses[@]+"${addresses[@]}"}; do
+        case "$a" in nmdcs://*) scheme=tcps ;; *) scheme=tcp ;; esac
+        tcp_lines+="allow $scheme://$(address_hostport "$a")"$'\n'
+      done
     fi
+    takes 'allow https://*' && https_any=$'allow https://*\n'
+    rm -rf "$probe"
     # No sublevels hub given: the app alone, its own outermost document (so its saved: favorites
     # are kept), the hubs and the public lists its only network
     if [[ -z "$relay" ]]; then
@@ -391,7 +399,7 @@ case "$app" in
       # the public lists' site, the given site (the app's own discovery of it), and the hubs
       { printf 'allow https://thistledown.sublevels.net\n'
         if [[ -n "$site" && "$site" != https://thistledown.sublevels.net ]]; then printf 'allow %s\n' "$site"; fi
-        printf '%s' "$tcp_lines"; } >"$work/policy"
+        printf '%s%s' "$tcp_lines" "$https_any"; } >"$work/policy"
       # no_relay: what needs a sublevels hub's relay is off, and says so (the host provides
       # room-call either way, and it refuses at once with no relay)
       args=(--no_relay 1 --hubs "$hubs"); [[ -n "$no_auto" ]] && args+=(--no_autoconnect 1); [[ -n "$nick" ]] && args+=(--nick "$nick")
