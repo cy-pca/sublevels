@@ -50,7 +50,10 @@ The conference relay (cyprty's settings unless given):
   --media-listen ADDR:PORT gRPC media plane (default 0.0.0.0:7701)
   --ws-listen ADDR:PORT    WebSocket plane for browsers (default 0.0.0.0:7702)
   --room-token-file FILE   the room token (default: an open room)
-  --relay-tls              serve the gRPC planes over TLS with --tls-cert/--tls-key too
+  --relay-tls              serve the gRPC planes over TLS with --tls-cert/--tls-key too; with
+                           --state-listen beyond loopback, /.well-known/sublevels then lists
+                           grpcs://<TXWTF_LOCAL_DOMAIN>:<port> for native clients
+                           (SUBLEVELS_RELAY_PUBLISH: auto, grpcs, wss, both or off)
 
 The NMDC hub:
   --nmdc ADDR:PORT|off     plain NMDC (default 0.0.0.0:411; binding 411 needs the privilege)
@@ -275,11 +278,14 @@ relay=(--room "$room" --state-listen "$state" --media-listen "$media" --ws-liste
 [[ -n "$token_file" ]] && relay+=(--room-token-file "$token_file") \
   && envs+=("SUBLEVELS_ROOM_TOKEN_FILE=$token_file")  # a TX.WTF hook checks it (identity.py)
 if [[ -n "$relay_tls" ]]; then
-  [[ -n "$cert" && -n "$key" ]] || { echo "sublevels: --relay-tls needs --tls-cert and --tls-key" >&2; exit 2; }
+  # NMDCS's certificate: --tls-cert/--tls-key, else the environment file's SUBLEVELS_TLS_CERT/KEY
+  [[ -n "$cert" ]] || cert=${SUBLEVELS_TLS_CERT-}
+  [[ -n "$key" ]] || key=${SUBLEVELS_TLS_KEY-}
+  [[ -n "$cert" && -n "$key" ]] || { echo "sublevels: --relay-tls needs --tls-cert and --tls-key (or SUBLEVELS_TLS_CERT and SUBLEVELS_TLS_KEY)" >&2; exit 2; }
   relay+=(--tls-cert "$cert" --tls-key "$key")
   envs+=("SUBLEVELS_RELAY_TLS=1")  # the program knows: hub accounts may sign in on it (identity.py)
 fi
-envs+=("SUBLEVELS_ROOM=$room")
+envs+=("SUBLEVELS_ROOM=$room" "SUBLEVELS_RELAY_STATE_LISTEN=$state")  # the latter for discovery's grpcs://
 if [[ -z "${SUBLEVELS_DATA_DIR+set}" ]] && ! printf '%s\n' "${envs[@]}" | grep -q '^SUBLEVELS_DATA_DIR='; then
   envs+=("SUBLEVELS_DATA_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/sublevels")
 fi

@@ -106,8 +106,11 @@ class Service:
         """``GET /.well-known/sublevels``: what a client that found this hub by its ``$Lock``
         (``Pk=sublevels``) needs for the hub's own features (docs/CLIENT_MULTIHUB.md §3): the
         version, the hub's NMDC addresses, its relay's public URLs and room, and its TX.WTF site.
-        ``relay`` is null without public relay URLs, and ``txwtf`` without a TX.WTF clients can
-        reach; a client then takes the hub for a plain NMDC hub. All of it is public."""
+        ``relay`` is null without public relay URLs (the ones relay_publish.py lists, as
+        SUBLEVELS_RELAY_PUBLISH asks), and ``txwtf`` without a TX.WTF clients can reach; a client
+        then takes the hub for a plain NMDC hub. All of it is public."""
+        from . import relay_publish
+
         hub = self.hub
         out: dict = {"sublevels": self.version, "hub": None, "relay": None, "txwtf": None}
         if hub is None:
@@ -117,9 +120,7 @@ class Service:
                       "nmdc": f"dchub://{plain}" if plain else None,
                       "nmdcs": hub.nmdcs_url() or None,
                       "keyprint": hub.keyprint or None}
-        urls = list(hub.config.relay_public)
-        if not urls and self.calls is not None and self.calls.on and self.calls.url:
-            urls = [self.calls.url]  # the relay's public WebSocket URL (txwtf_calls.py)
+        urls = relay_publish.urls(hub.config, self.calls)
         if urls:
             out["relay"] = {"urls": urls, "room": hub.config.room}
         txwtf = self.txwtf
