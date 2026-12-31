@@ -72,7 +72,11 @@ functions: |
   ; tell whether it is open (app-info says what a document is, not whether it runs; the shell opens
   ; nicotina beside the app at start), so the refusal says where it is:
   ; me.signin_where and me.signin_menu, from the site (cfg.instance), and the Windows menu's own
-  ; path to nicotina's sign-in (its group, nicotina › <host>, then the window's title).
+  ; path to nicotina's sign-in: its group, nicotina › <host>, then the window. The menu lists that
+  ; window as "Sign in" (its label, nicotina#96, where libcvc lists labels: 4.0.24 and older) or as
+  ; its title, "Sign in to <site> (<host>)" (transfix/libcvc#2197); the path names "Sign in", which
+  ; both start with. me.signin_tip, the Sign in button's tooltip outside the shell, names the site
+  ; by its host too (Joe, 2026-12-12: the host, never "TX.WTF").
   (defun sl-me-site-host (url)
     (set v (string.lower (string.trim (sl-me-text url))))
     (set https (string.starts-with v "https://"))
@@ -89,7 +93,10 @@ functions: |
         (str-concat "Sign in in the " host " window, then try the name again.")))
     (state-set "me.signin_menu"
       (if (= host "") "(Windows › nicotina)"
-        (str-concat "(Windows › nicotina › " host " › Sign in to TX.WTF)")))
+        (str-concat "(Windows › nicotina › " host " › Sign in)")))
+    (state-set "me.signin_tip"
+      (if (= host "") "Sign in; an account chats under its own name"
+        (str-concat "Sign in to " host "; an account chats under its own name")))
     #t)
   (defun sl-me-refused (text)
     (state-set "me.name_error" text)
@@ -247,7 +254,7 @@ units:
     children:
       - { text: "", bind: me.name_error }
       - button: Sign in
-        tooltip: Sign in to TX.WTF; an account chats under its own name
+        tooltip: '(state-get "me.signin_tip")'
         visible_when: (and (= (state-get "me.name_signin") "1") (!= (state-get "cfg.shell") "1") (!= (state-get "sessions.site.state") "in"))
         on: (state-set "ui.signin_open" "1")
       - type: group
