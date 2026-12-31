@@ -709,6 +709,9 @@ Migrations run at start.
   - `--relay-tls` takes `SUBLEVELS_TLS_CERT` and `SUBLEVELS_TLS_KEY` from the environment file when
     no flags give them.
   - A public hub with neither setting and a wss:// calls URL lists what it listed before.
+- **Next release: the page on nicotina 61bb8d4** (`NICOTINA_REF`, cy-pca/nicotina#96). Build it with NICOTINA at that
+  commit: nicotina no longer draws "TX.WTF", only the site's name or host, and its sign-in window is "Sign in" in the
+  shell's Windows menu, where the app's line for a refused name points. Nothing to set.
 - **0.3.18: back up first.** No migrations: the hub's database stays at 0009, and TX.WTF 0.7.5 adds none, so its
   database stays at `dm3c4a`.
 - **0.3.18: TX.WTF 0.7.5, and the hub's prefix on libcvc 4.0.21** (#247). Install `txwtf-cp312==0.7.5` with libcvc

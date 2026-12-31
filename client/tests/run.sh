@@ -228,8 +228,8 @@ signin_why="The nick HubAdmin belongs to a registered account. Choose another ni
 signin_checks=(
   "offer|--signin 1|[ Sign in ]|!Sign in in the|!(Windows ›"
   "other||![ Sign in ]|!Sign in in the"
-  "shell|--signin 1 --shell 1|Sign in in the thistledown.sublevels.net window, then try the name again.|(Windows › nicotina › thistledown.sublevels.net › Sign in to TX.WTF)|![ Sign in"
-  "shell, another site|--signin 1 --shell 1 --instance https://Hub.Example.ORG:443|Sign in in the hub.example.org window, then try the name again.|(Windows › nicotina › hub.example.org › Sign in to TX.WTF)"
+  "shell|--signin 1 --shell 1|Sign in in the thistledown.sublevels.net window, then try the name again.|(Windows › nicotina › thistledown.sublevels.net › Sign in)|![ Sign in"
+  "shell, another site|--signin 1 --shell 1 --instance https://Hub.Example.ORG:443|Sign in in the hub.example.org window, then try the name again.|(Windows › nicotina › hub.example.org › Sign in)"
   "shell, another refusal|--shell 1|!Sign in in the|!(Windows ›|![ Sign in"
 )
 for backend in ftxui tvision; do

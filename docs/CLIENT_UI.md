@@ -503,7 +503,9 @@ the merge, master a576e4d, carries the same change, and master and the release w
     nicotina hides its own (nicotina#83).
   - The Windows menu groups windows per application, under a header: the shell's own, then
     sublevels (sublevels, Sign in, Hub admin), then nicotina's per site
-    (`nicotina › <site>`: nicotina, Sign in to TX.WTF, …).
+    (`nicotina › <site>`: nicotina, Sign in, Site, …: its windows' labels, nicotina#96; with
+    transfix/libcvc#2197 their titles, such as "Sign in to <site> (<host>)"). The hub app's line for
+    a name refused for want of a sign-in points at "Sign in", which both start with.
   - app.sh checks Apps › sublevels natively (FTXUI). web_smoke walks the Windows menu half a row
     at a time to reach nicotina's Sign in. arigl-web's page report of the menus it drew
     (`ariadneWeb.watchUi`, transfix/libcvc#1779) came after 4.0.14.
