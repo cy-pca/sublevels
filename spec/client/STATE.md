@@ -135,7 +135,7 @@ An NMDC conversation with a hub's user arrives over room DMs (P3 §5). The adapt
 source `nmdc`, with the NMDC nick that the bridge carries as `peer`, and no `[room]` prefix. Until
 DM3 the app keeps those messages itself; the hub keeps none.
 
-An NMDC hub reached by the vanilla adapter has no TX.WTF to keep its private messages: they are
+An NMDC hub reached by the vanilla adapter has no site to keep its private messages: they are
 conversations of source `nmdc` with their `hub`, kept in memory only (a local log, off by default,
 is later; docs/CLIENT_MULTIHUB.md §4).
 

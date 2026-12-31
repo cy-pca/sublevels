@@ -674,7 +674,7 @@ functions: |
     (set sender (nth (string.split after "> ") 0))
     (sl-nmdc-pm-add fx h sender sender (sl-nmdc-unescape (string.substring after (+ (string.length sender) 2))) #t))
   ; A private message in the conversation with PEER on hub H (kept in memory only: a plain hub has
-  ; no TX.WTF to keep it, STATE.md): hubs.<h>.pms.c.<k>.{nick lines unread}, and pms.rows
+  ; no site to keep it, STATE.md): hubs.<h>.pms.c.<k>.{nick lines unread}, and pms.rows
   (defun sl-nmdc-pm-add (fx h peer from txt incoming)
     (set c (str-concat "sublevels.client.hubs." h ".pms.c." (sl-nmdc-ukey peer)))
     (if (is-null (state-get (str-concat c ".nick")))

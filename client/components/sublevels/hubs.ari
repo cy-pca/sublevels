@@ -14,7 +14,7 @@
 #                   as H: (P13 §4)
 #   sl_hub_pms      a plain hub's private messages (args hub): its conversations, the one open and
 #                   a line to write in it. They are the adapter's (hubs.<h>.pms, in memory only:
-#                   a plain hub has no TX.WTF to keep them); Messages' one list across hubs comes later
+#                   a plain hub has no site to keep them); Messages' one list across hubs comes later
 #   sl_hubs_favorites  the favorite hubs (docs/CLIENT_MULTIHUB.md §5): Connect, Edit, Remove, and
 #                   the editor (args id); in the Hubs tab and in Public hubs
 #   sl_hub_kind     what hub HUB is, and which TX.WTF features are off there; and what the hub
@@ -198,10 +198,10 @@ functions: |
     (set software (sl-hubs-get h "software"))
     (if (!= (sl-hubs-get h "sublevels.version") "")
       (if (= (sl-hubs-get h "sublevels.txwtf") "")
-        (str-concat name " is a sublevels hub with no TX.WTF site, reached over NMDC here: Messages from accounts, calls and TX.WTF storage are off there.")
+        (str-concat name " is a sublevels hub with no site, reached over NMDC here: Messages from accounts, calls and storage are off there.")
         (str-concat name " is a sublevels hub, on NMDC here: room DMs, Files through the hub and Hub admin need its relay, which comes later."))
       (str-concat name " is an NMDC hub" (if (= software "") "" (str-concat " (" software ")"))
-                  " with no TX.WTF site: Messages from accounts, calls and TX.WTF storage are off there.")))
+                  " with no site: Messages from accounts, calls and storage are off there.")))
   (defun sl-hubs-tick ()
     (set why (sl-hubs-interim))
     (if (!= why (sl-text (state-get "view.hubs.interim"))) (state-set "view.hubs.interim" why) #f)
@@ -782,7 +782,7 @@ units:
     visible_when: (not (is-null (state-get "sublevels.client.hubs.{hub}.address")))
     children:
       - separator
-      - text: "Private messages, kept in this client only while it runs (the hub has no TX.WTF to keep them)"
+      - text: "Private messages, kept in this client only while it runs (the hub has no site to keep them)"
       # a conversation by nick: the user table that would pick one waits on transfix/libcvc#2016
       - type: group
         layout: { kind: horizontal }

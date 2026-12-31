@@ -20,7 +20,7 @@
 # messages sent and Message on an NMDC user's row are handed to it (dms.ncmd).
 #
 # Plain NMDC hubs' private messages (the vanilla adapter's, sublevels.client.hubs.<h>.pms, in memory
-# only: a plain hub has no TX.WTF to keep them; docs/CLIENT_MULTIHUB.md §4) are in the same list,
+# only: a plain hub has no site to keep them; docs/CLIENT_MULTIHUB.md §4) are in the same list,
 # each titled with its hub as a badge ("alice · Verli Example"), as "p:<hub>:<key>" conversations:
 # their lines are the adapter's, and what is written goes to it as its pm command
 # (sublevels.client.cmds). They need no sign-in.

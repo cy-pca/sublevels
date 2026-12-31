@@ -114,9 +114,9 @@ tests:
       (dict "v" (dict "name" "Verli" "software" "Verlihub 1.7.0.0")
             "s" (dict "name" "Two" "sublevels" (dict "version" "0.3.17" "txwtf" "https://two.example"))
             "n" (dict "name" "Bare" "sublevels" (dict "version" "0.3.17"))))
-    (assert (= (sl-hubs-kind "v") "Verli is an NMDC hub (Verlihub 1.7.0.0) with no TX.WTF site: Messages from accounts, calls and TX.WTF storage are off there.") (sl-hubs-kind "v"))
+    (assert (= (sl-hubs-kind "v") "Verli is an NMDC hub (Verlihub 1.7.0.0) with no site: Messages from accounts, calls and storage are off there.") (sl-hubs-kind "v"))
     (assert (= (sl-hubs-kind "s") "Two is a sublevels hub, on NMDC here: room DMs, Files through the hub and Hub admin need its relay, which comes later.") (sl-hubs-kind "s"))
-    (assert (string.starts-with (sl-hubs-kind "n") "Bare is a sublevels hub with no TX.WTF site"))
+    (assert (= (sl-hubs-kind "n") "Bare is a sublevels hub with no site, reached over NMDC here: Messages from accounts, calls and storage are off there.") (sl-hubs-kind "n"))
   commands: |
     (sl-hubs-init)
     (state-set "sublevels.client.nmdc_ready" "1")
