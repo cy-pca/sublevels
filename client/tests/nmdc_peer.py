@@ -23,14 +23,19 @@ async def main(host: str, port: int, nick: str, target: str, timeout: float) -> 
     print(f"{nick}: logged in", flush=True)
     loop = asyncio.get_running_loop()
     end = loop.time() + timeout
-    listed = wrote = False
+    # TARGET may be online first: its $MyINFO then came in the user list, which login() read
+    mine = f"$MyINFO $ALL {target} "
+    listed = any(m.startswith(mine) for m in c.received)
+    if listed:
+        print(f"{nick}: {target} is listed", flush=True)
+    wrote = False
     try:
         while loop.time() < end:
             try:
                 m = await c.read(timeout=1.0)
             except (TimeoutError, asyncio.TimeoutError):
                 m = ""
-            if m.startswith(f"$MyINFO $ALL {target} ") and not listed:
+            if m.startswith(mine) and not listed:
                 listed = True
                 print(f"{nick}: {target} is listed", flush=True)
             if listed and not wrote:

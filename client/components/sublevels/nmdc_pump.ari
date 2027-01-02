@@ -5,11 +5,15 @@
 # Each frame (sl-pump-tick NOW):
 #   1. every hub's socket's events, as net-poll gives them, to the adapter's three: connected,
 #      frames (bytes, each ending in |, by the delimiter framing sl-nmdc-target asks for) and
-#      closed;
+#      closed (the frames that came with a close are read before it: the adapter's sl-nmdc-closed
+#      waits for them). A closed socket is net-closed at once: libcvc keeps a socket's handle, one
+#      of 64, until then;
 #   2. each discovery fetch that has come back, read by discovery.ari's sl-disc-parse, to
 #      sl-nmdc-discovered;
 #   3. the adapter's tick, and its EFFECTS carried out in nmdc.ari's order: close, connect, send,
-#      discover, relay.
+#      discover, relay. A hub's effect that closes its socket sends nothing: what it holds was
+#      written for the socket closed (a redirect's new one gets its own login).
+# Each hub's events and effects are its own: one that fails ends that hub's part, not the tick's.
 # A discovery fetch never holds up a frame: a spawned program awaits it (5 s at most, after
 # sl-disc-check's rules) and writes the reply where the next tick finds it. The relay effect waits
 # for libcvc's L1: before it a running document can't join a sublevels hub's relay (only its
@@ -44,6 +48,10 @@ functions: |
   (defun sl-pump-forget (h)
     (state-set (sl-pump-key h "handle") "")
     #t)
+  ; HANDLE's slot back to libcvc (it keeps a closed socket's until net-close, 64 at most)
+  (defun sl-pump-release (handle)
+    (if (!= handle "") (try (net-close handle) (catch (e) #f)) #f)
+    #t)
   (defun sl-pump-events (h now)
     (set handle (sl-pump-get h "handle"))
     (if (= handle "") (return #f))
@@ -53,7 +61,8 @@ functions: |
       (if (= ty "connected") (sl-nmdc-connected h (get-attr e "info") now) #f)
       (if (= ty "frames") (sl-nmdc-received h (get-attr e "data") now) #f)
       (if (= ty "closed")
-        (begin (sl-pump-forget h)
+        (begin (sl-pump-release handle)
+               (sl-pump-forget h)
                (sl-nmdc-closed h (sl-text (get-attr e "reason")) (sl-text (get-attr e "message")) now)) #f))
     #t)
   ; The one URL the pump fetches for hub H: https://<its address's host>/.well-known/sublevels,
@@ -67,12 +76,12 @@ functions: |
                                         (if (= want "") "this hub names none" want) ")"))
       (dict "ok" #t "error" "")))
   ; a hub's /.well-known/sublevels, fetched in the background (64 KiB, 5 s, no redirect: discovery.ari's
-  ; rules): its reply to the slot, for the tick
+  ; rules): its reply to the slot, for the tick, with the URL it came from
   (defun sl-pump-discover (h url now)
     (set ok (sl-pump-disc-ok h url))
     (if (not (get-attr ok "ok")) (return (sl-pump-do (list (sl-nmdc-discovered h ok #f now)) now)))
     (set d (str-concat "sublevels.client.pump.disc." h))
-    (state-set-tree d (dict "url" url "status" "" "body" "" "done" ""))
+    (state-set-tree d (dict "url" url "final" "" "status" "" "body" "" "done" ""))
     (set c (sl-disc-check url))
     (if (not (get-attr c "ok"))
       (return (sl-pump-do (list (sl-nmdc-discovered h c #f now)) now)))
@@ -81,6 +90,7 @@ functions: |
              " (dict \"headers\" (dict \"Accept\" \"application/json\") \"max_bytes\" 65536)) 5) (catch (e) nil)))"
              " (set p " (json-encode d) ")"
              " (state-set (str-concat p \".status\") (if (is-null r) \"0\" (str (try (get-attr r \"status\") (catch (e) 0)))))"
+             " (state-set (str-concat p \".final\") (if (is-null r) \"\" (try (str (get-attr r \"url\")) (catch (e) \"\"))))"
              " (state-set (str-concat p \".body\") (if (is-null r) \"\" (try (bytes.decode (get-attr r \"body\") \"utf-8\")"
              " (catch (e) (try (str (get-attr r \"body\")) (catch (e2) \"\"))))))"
              " (state-set (str-concat p \".done\") \"1\"))") "")
@@ -95,7 +105,9 @@ functions: |
         (begin
           (set status (int (sl-num (str-concat d ".status") 0)))
           (set url (sl-text (state-get (str-concat d ".url"))))
-          (set reply (dict "ok" (= status 200) "status" status "url" url
+          ; the URL the reply came from: another than URL is a redirect, which sl-disc-parse refuses
+          (set final (sl-text (state-get (str-concat d ".final"))))
+          (set reply (dict "ok" (= status 200) "status" status "url" (if (= final "") url final)
                            "body" (sl-text (state-get (str-concat d ".body")))
                            "error" (if (= status 0) "the site couldn't be reached, or took over 5 s" "")))
           (state-set (str-concat d ".done") "")
@@ -103,34 +115,38 @@ functions: |
     #t)
   (defun sl-pump-do (effects now)
     (for fx effects
-      (set h (get-attr fx "hub"))
-      (if (!= (sl-text (get-attr fx "close")) "")
-        (begin
-          (set handle (sl-pump-get h "handle"))
-          (if (!= handle "") (try (net-close handle) (catch (e) #f)) #f)
-          (sl-pump-forget h)) #f)
-      (set c (get-attr fx "connect"))
-      (if (not (is-null c))
-        (begin
-          (set old (sl-pump-get h "handle"))
-          (if (!= old "") (try (net-close old) (catch (e) #f)) #f)
-          (set r (try (dict "ok" #t "handle" (net-connect (get-attr c "url") (get-attr c "opts")))
-                   (catch (e) (dict "ok" #f "error" (sl-text (get-attr e "message"))))))
-          (if (get-attr r "ok")
-            (begin (state-set (sl-pump-key h "handle") (get-attr r "handle"))
-                   (state-set (sl-pump-key h "url") (sl-text (get-attr c "url"))))
-            ; refused before it dialled (the policy, a bad address): the hub's line says why
-            (begin (sl-pump-forget h)
-                   (sl-nmdc-closed h "address_refused" (get-attr r "error") now)))) #f)
-      (set handle (sl-pump-get h "handle"))
-      (if (!= handle "")
-        (for b (get-attr fx "send") (try (net-send handle b) (catch (e) #f))) #f)
-      (if (!= (sl-text (get-attr fx "discover")) "") (sl-pump-discover h (get-attr fx "discover") now) #f))
+      (try (sl-pump-do-one fx now) (catch (e) (sl-nmdc-failed fx (get-attr fx "hub") "carrying out its effects" e))))
+    #t)
+  (defun sl-pump-do-one (fx now)
+    (set h (get-attr fx "hub"))
+    (set closing (!= (sl-text (get-attr fx "close")) ""))
+    (if closing
+      (begin
+        (sl-pump-release (sl-pump-get h "handle"))
+        (sl-pump-forget h)) #f)
+    (set c (get-attr fx "connect"))
+    (if (not (is-null c))
+      (begin
+        (sl-pump-release (sl-pump-get h "handle"))
+        (set r (try (dict "ok" #t "handle" (net-connect (get-attr c "url") (get-attr c "opts")))
+                 (catch (e) (dict "ok" #f "error" (sl-text (get-attr e "message"))))))
+        (if (get-attr r "ok")
+          (begin (state-set (sl-pump-key h "handle") (get-attr r "handle"))
+                 (state-set (sl-pump-key h "url") (sl-text (get-attr c "url"))))
+          ; refused before it dialled (the policy, a bad address): the hub's line says why
+          (begin (sl-pump-forget h)
+                 (sl-nmdc-closed h "address_refused" (get-attr r "error") now)))) #f)
+    (set handle (sl-pump-get h "handle"))
+    (if (and (!= handle "") (not closing))
+      (for b (get-attr fx "send") (try (net-send handle b) (catch (e) #f))) #f)
+    (if (!= (sl-text (get-attr fx "discover")) "") (sl-pump-discover h (get-attr fx "discover") now) #f)
     #t)
   (defun sl-pump-tick (now)
     (if (not (has? "net-connect")) (return #f))
     (if (not (is-null (state-get "sublevels.client.pump")))
       (for h (state-child-names "sublevels.client.pump")
-        (if (!= h "disc") (sl-pump-events h now) #f)) #f)
+        (if (!= h "disc")
+          (try (sl-pump-events h now)
+            (catch (e) (sl-nmdc-failed (sl-nmdc-fx h now (sl-nmdc-page h)) h "reading its socket" e))) #f)) #f)
     (sl-pump-discovered now)
     (sl-pump-do (sl-nmdc-tick now) now))

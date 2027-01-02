@@ -230,6 +230,20 @@ functions: |
     (sl-nmdc-closed h "peer_closed" "" 3601)
     (na-keep "refuse" "urban_phase" (sl-nmdc-get h "phase"))
     (na-forget h)
+    ; a guest refused in a line while logging in, with no $ValidateDenide (this project's hub for
+    ; registered users only): not tried again by itself
+    (set h (na-key "dchub://members.example.net"))
+    (sl-hubs-connect "dchub://members.example.net")
+    (na-tick 3650)
+    (sl-nmdc-connected h (dict) 3650)
+    (na-recv h "$Lock EXTENDEDPROTOCOLxyz Pk=Hub 1|" 3650)
+    (na-tick 3650)
+    (na-recv h "<Hub-Security> This hub is for registered users only.|" 3651)
+    (sl-nmdc-closed h "peer_closed" "" 3651)
+    (na-tick 3651)
+    (na-keep "refuse" "members_phase" (sl-nmdc-get h "phase"))
+    (na-keep "refuse" "members_status" (sl-nmdc-rget h "last_status"))
+    (na-forget h)
     ; a password asked for and never given
     (set h (na-key "dchub://slow.example.net"))
     (sl-hubs-connect "dchub://slow.example.net")
@@ -513,6 +527,8 @@ functions: |
 init: |
   (sl-hubs-init)
   (sl-nmdc-init)
+  ; as the pump says once it runs (nmdc_pump.ari's sl-pump-init): plain hubs can connect here
+  (state-set "sublevels.client.nmdc_ready" "1")
   ; every scenario's frames in its tick, whatever the machine (na-burst keeps the real budget)
   (state-set "sublevels.client.nmdc_budget_ms" "1000")
   (state-set "me.nick" "joe")
@@ -640,6 +656,9 @@ tests:
     (assert (= (r "ban_phase") "closed") "a ban isn't tried again")
     (assert (= (r "ban_status") "You are banned for 1 hour."))
     (assert (= (r "urban_phase") "wait") (r "urban_phase"))
+    ; the line came in the same poll as the close: read first, and taken as the refusal it is
+    (assert (= (r "members_phase") "closed") (r "members_phase"))
+    (assert (= (r "members_status") "This hub is for registered users only.") (r "members_status"))
     (assert (= (r "nopass_phase") "closed"))
     ; typed before any ask: dropped, never kept, never sent; the hub's ask still asks, with the line
     (assert (= (r "early_kept") "false"))

@@ -3,6 +3,9 @@
 # the adapter's effects in nmdc.ari's order; a socket's events reach the adapter's three; and a
 # discovery fetch is only ever the hub's own https://<host>/.well-known/sublevels, anything else
 # refused before any fetch. The pump against a real hub is client/tests/app.sh's.
+# Whole connections (a hub's refusal and its close in one poll, a redirect so, a count too big, a
+# frame the adapter fails on) run in init, whose steps aren't one action's 5000, with what they
+# showed kept at test.r.*, and their tests read it.
 meta: { name: sublevels nmdc pump test, min_libcvc: 4.0.12 }
 requires: [state-set-tree, json-parse]
 import: [cvc://components/sublevels/nmdc_pump.ari]
@@ -16,12 +19,107 @@ functions: |
   (defun net-send (handle data) (np-log (str-concat "send " handle " " (bytes.decode data "latin-1"))) #t)
   (defun net-close (handle) (np-log (str-concat "close " handle)) #t)
   (defun net-poll (handle mx)
+    (if (= (sl-text (state-get "test.p.on")) "1") (return (np-poll)))
     (set evs (if (is-null (state-get "test.events")) (list) (json-parse (state-get "test.events"))))
     (state-set "test.events" "[]")
     evs)
   (defun spawn (program name) (np-log (str-concat "spawn " name)) #t)
   (defun np-hub (h address)
     (state-set (str-concat "sublevels.client.hubs." h ".address") address))
+  ; net-poll for init's connections (test.p.on): test.p.connected, then test.p.frames (one frames
+  ; event, latin-1), then test.p.closed (the reason), each once
+  (defun np-poll ()
+    (set evs (list))
+    (if (= (sl-text (state-get "test.p.connected")) "1")
+      (begin (append evs (dict "type" "connected" "info" (dict))) (state-set "test.p.connected" "")) #f)
+    (set txt (sl-text (state-get "test.p.frames")))
+    (if (!= txt "")
+      (begin (append evs (dict "type" "frames" "data" (list (string.encode txt "latin-1")))) (state-set "test.p.frames" "")) #f)
+    (set why (sl-text (state-get "test.p.closed")))
+    (if (!= why "")
+      (begin (append evs (dict "type" "closed" "reason" why "message" "")) (state-set "test.p.closed" "")) #f)
+    evs)
+  ; the pump's part of a frame, for hub H at NOW: its socket's events, then the adapter's tick
+  (defun np-step (h now)
+    (sl-pump-events h now)
+    (sl-pump-do (sl-nmdc-tick now) now))
+  ; Hub ADDRESS from Quick connect to the nick sent: connected, its $Lock read, $ValidateNick out
+  (defun np-up (address now)
+    (set h (sl-key (get-attr (sl-hub-address address) "address")))
+    (sl-hubs-connect address)
+    (sl-pump-do (sl-nmdc-tick now) now)
+    (state-set "test.p.connected" "1")
+    (state-set "test.p.frames" "$Lock EXTENDEDPROTOCOLabc Pk=Hub 1|")
+    (np-step h (+ now 0.1))
+    h)
+  (defun np-keep (k v) (state-set (str-concat "test.r." k) (sl-text v)))
+  (defun np-r (k) (sl-text (state-get (str-concat "test.r." k))))
+  (defun np-hubget (h f) (sl-text (state-get (str-concat "sublevels.client.hubs." h "." f))))
+  (defun np-phase (h) (sl-text (state-get (str-concat "sublevels.client.nmdc." h ".phase"))))
+  ; init's connections, each to the point its test reads
+  (defun np-connections ()
+    (state-set "test.p.on" "1")
+    (sl-pump-init)
+    (state-set "sublevels.client.nmdc_ready" "1")
+    (state-set "me.nick" "joe")
+    ; a refusal and its close in one poll
+    (state-set "test.log" "")
+    (set h (np-up "dchub://taken.example.net" 100))
+    (np-keep "taken.login" (np-phase h))
+    (np-keep "taken.handle" (sl-pump-get h "handle"))
+    (state-set "test.p.frames" "<Hub-Security> That nick is taken.|$ValidateDenide joe|")
+    (state-set "test.p.closed" "peer_closed")
+    (np-step h 100.2)
+    (np-keep "taken.phase" (np-phase h))
+    (np-keep "taken.status" (np-hubget h "last_status"))
+    (np-keep "taken.calls" (np-calls))
+    ; a guest refused in a line, with no $ValidateDenide
+    (set h (np-up "dchub://members.example.net" 200))
+    (state-set "test.p.frames" "<Hub-Security> This hub is for registered users only.|")
+    (state-set "test.p.closed" "peer_closed")
+    (np-step h 200.2)
+    (np-keep "members.phase" (np-phase h))
+    (np-keep "members.status" (np-hubget h "last_status"))
+    ; a line that isn't a refusal, then the close
+    (set h (np-up "dchub://restart.example.net" 300))
+    (state-set "test.p.frames" "<Hub> Back in a minute.|")
+    (state-set "test.p.closed" "peer_closed")
+    (np-step h 300.2)
+    (np-keep "restart.phase" (np-phase h))
+    (np-keep "restart.status" (np-hubget h "last_status"))
+    ; $ForceMove, then the close
+    (set h (np-up "dchub://old.example.net" 400))
+    (state-set "test.p.frames" "$ForceMove dchub://new.example.net:411|")
+    (state-set "test.p.closed" "peer_closed")
+    (np-step h 400.2)
+    (np-keep "moved.phase" (np-phase h))
+    (np-keep "moved.to" (np-hubget h "redirect_to"))
+    ; a share past 18 digits
+    (set h (np-up "dchub://big.example.net" 500))
+    (state-set "test.p.frames" (str-concat "$MyINFO $ALL bob hi<++ V:1,M:A,H:1/0/0,S:2>$ $100" (bytes.decode (bytes.from-list (list 1)) "latin-1")
+                                           "$$99999999999999999999$|<bob> still here|"))
+    (np-step h 500.2)
+    (np-keep "big.lines" (np-hubget h "chat.lines"))
+    (np-keep "big.count" (np-hubget h "users.count"))
+    ; a frame the adapter fails on (its op list's state broken), and a hub whose step fails (its
+    ; held lines' state broken), beside a hub that is fine
+    (set h (np-up "dchub://odd.example.net" 700))
+    (set g (np-up "dchub://fine.example.net" 700))
+    (state-set (str-concat "sublevels.client.nmdc." h ".ops") "{not json")
+    (state-set "test.p.frames" "$OpList bob$$|<carol> after it|$Hello joe|")
+    (np-step h 700.2)
+    (np-keep "odd.lines" (np-hubget h "chat.lines"))
+    (np-keep "odd.phase" (np-phase h))
+    (state-set (str-concat "sublevels.client.nmdc." h ".held_chat") "{not json")
+    (state-set (str-concat "sublevels.client.nmdc." h ".t_timers") "0")
+    (state-set (str-concat "sublevels.client.nmdc." g ".pending") "<dave> on the other hub|")
+    (sl-nmdc-tick 701)
+    (np-keep "odd.status" (np-hubget h "last_status"))
+    (np-keep "fine.lines" (np-hubget g "chat.lines"))
+    (state-set "test.p.on" "")
+    #t)
+init: |
+  (np-connections)
 tests:
   the_effects_in_order: |
     (state-set "test.log" "")
@@ -72,3 +170,46 @@ tests:
     (state-set "test.events" (json-encode (list (dict "type" "closed" "reason" "eof" "message" "the hub closed it"))))
     (sl-pump-events "d" 11)
     (assert (= (sl-text (state-get "sublevels.client.pump.d.handle")) "") "the handle forgotten")
+    (assert (string.contains (np-calls) "close tcp:4") "and given back to libcvc (net-close)")
+  a_refusal_and_its_close_in_one_poll: |
+    ; a hub writes its refusal and closes at once, so one poll has both: the frames are read
+    ; first, the refusal is the hub's line, nothing connects again by itself, and the closed
+    ; socket's handle goes back to libcvc
+    (assert (= (list (np-r "taken.login") (np-r "taken.handle")) (list "login" "tcp:1")))
+    (assert (= (np-r "taken.phase") "closed") "not waiting to try again")
+    (assert (= (np-r "taken.status") "The hub refused the nick joe. It said: That nick is taken.") (np-r "taken.status"))
+    (assert (string.contains (np-r "taken.calls") "close tcp:1") (np-r "taken.calls"))
+  a_guest_refused_in_a_line: |
+    ; no $ValidateDenide (hub.py for registered users only): the same
+    (assert (= (list (np-r "members.phase") (np-r "members.status")) (list "closed" "This hub is for registered users only.")))
+    ; a line that isn't a refusal, then the close: tried again, with the line
+    (assert (= (np-r "restart.phase") "wait"))
+    (assert (string.starts-with (np-r "restart.status") "Back in a minute. Reconnecting in ") (np-r "restart.status"))
+  a_redirect_and_its_close_in_one_poll: |
+    ; the move asked about, not a reconnect to the old address
+    (assert (= (list (np-r "moved.phase") (np-r "moved.to")) (list "redirect" "dchub://new.example.net:411")))
+  a_big_count_is_no_number: |
+    ; a share or a size past 18 digits is 0, not an error (int holds 64 bits)
+    (assert (= (list (sl-nmdc-int "123") (sl-nmdc-int "99999999999999999999") (sl-nmdc-int "") (sl-nmdc-int "x1"))
+               (list 123 0 0 0)))
+    (assert (string.contains (np-r "big.lines") "bob: still here") (np-r "big.lines"))
+    (assert (= (np-r "big.count") "1"))
+  the_discovery_reply_from_another_url_is_refused: |
+    ; the fetch followed a redirect (libcvc's reply names the URL it came from): refused, as
+    ; discovery.ari refuses redirects
+    (np-hub "r" "dchub://site.example.net:411")
+    (state-set "sublevels.client.nmdc.r.phase" "discovery")
+    (state-set-tree "sublevels.client.pump.disc.r"
+                    (dict "url" "https://site.example.net/.well-known/sublevels" "final" "https://elsewhere.example/.well-known/sublevels"
+                          "status" "200" "body" "{}" "done" "1"))
+    (sl-pump-discovered 600)
+    (assert (= (state-get "sublevels.client.hubs.r.discovery_error") "the site redirected the request, which isn't followed")
+            (state-get "sublevels.client.hubs.r.discovery_error"))
+  one_hubs_failure_is_its_own: |
+    ; a frame the adapter fails on is skipped and said, and the frames after it read; a hub whose
+    ; step fails says so, and the other hubs and the tick go on
+    (assert (string.contains (np-r "odd.lines") "— A message from the hub couldn't be read, and was skipped: $OpList bob$$") (np-r "odd.lines"))
+    (assert (string.contains (np-r "odd.lines") "carol: after it"))
+    (assert (= (np-r "odd.phase") "online") "the frames after it read too")
+    (assert (string.starts-with (np-r "odd.status") "This client failed in its step: ") (np-r "odd.status"))
+    (assert (string.contains (np-r "fine.lines") "dave: on the other hub") (np-r "fine.lines"))
