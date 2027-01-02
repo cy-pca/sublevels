@@ -23,7 +23,7 @@ functions: |
   ; the hub's answer to sublevels.nick is test.nick (a refusal's words, or "" to take the name);
   ; server.set and the rest answer ok
   ; the shell's answer to app-open (request.open, libcvc 4.0.24's {opened kind error front}), by
-  ; test.open: front (an open nicotina raised), new (a closed one opened again), behind (nothing
+  ; test.open: front (an open nicotina raised), new (opened, nothing raised: a new entry, or one not running), behind (nothing
   ; raised, a sheet showing), raise (no request.open after all); each call kept
   (defun app-open (&rest a)
     (state-set "test.opens" (str-concat (if (is-null (state-get "test.opens")) "" (state-get "test.opens"))
@@ -124,7 +124,8 @@ tests:
     ; the catalog's nicotina, beside this app, and why it was asked for
     (assert (= (state-get "test.opens") "nicotina/main.ari from to sign in, for a name on the hub;") (state-get "test.opens"))
     (assert (= (state-get "me.nicotina") "front"))
-    ; a closed nicotina opened again: that is where to sign in too
+    ; opened, nothing raised: a new entry, or one in Apps whose app isn't running (4.0.24 answers
+    ; both so), and the line says where to open it
     (state-set "test.open" "new")
     (assert (sl-me-signin-nicotina))
     (assert (= (state-get "me.nicotina") "opened"))

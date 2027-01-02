@@ -22,7 +22,12 @@ The sublevels client should be an ordinary multi-hub Direct Connect client as we
   - **`nmdc`: a plain NMDC hub**, through the vanilla adapter (`components/sublevels/nmdc.ari`). It speaks NMDC over libcvc's `net-*` sockets and writes `sublevels.client.hubs.<h>`.
   - **`relay`: a sublevels hub**, through the native adapter over its relay, as today. It binds `sublevels.hubs.<id>`.
   - Both roots have one shape (`users.rows`, `users.names`, `chat.lines` …), so the hub view (`sl_hub_view`) binds either, and no view knows which adapter it has.
-- **One `on_tick` loop** polls every hub's socket and works through a share of each one's frames a tick (§10).
+- **One `on_tick` loop** polls every hub's socket and works through a share of each one's frames a tick (§10). The pump (`components/sublevels/nmdc_pump.ari`) moves the bytes:
+  - **A close after its frames.** A hub that refuses writes its refusal and closes at once, so one poll can hold both: the frames waiting are read first, and the close ends the connection after them.
+  - **Each closed socket is `net-close`d** at once: libcvc keeps a socket's handle, one of 64, until then.
+  - **Each hub on its own.** A frame the client can't read is skipped, with a line in that hub's chat; a hub whose part fails says so in its status; neither ends the tick or the other hubs.
+  - **What waits is capped** at 4 MiB a hub: one that sends faster than it is read is closed, with a line, and tried again later.
+  - **Each frame is decoded on its own**, so one outside the hub's code page doesn't garble the frames that came with it.
 - **The transport is picked by `(has? "net-connect")`:**
   - natively, `net-connect tcp://host:port`, or `tcps://` with a keyprint pin;
   - in the browser, where there are no raw sockets, the gateway (§9).
@@ -137,9 +142,10 @@ These are generic host features, each a transfix/libcvc issue.
   - **The table** shows name, users and description, sorted by users with the most first, a page at a time, the first hub selected. Its line says "Select a hub and press Enter, or Connect, to join it".
   - **Under the table:** the selected hub's details, and Connect, Copy address and Add to favorites.
 - **Connect** (Enter, a favorite's, or Quick connect) shows that hub's view at once, as DC clients open a hub window.
-  - The view says "Connecting to …", then "Logging in as …".
+  - The view says "Connecting as <nick>…", then "Logging in as <nick>…" (a command line's hub "Waiting to connect as <nick>…" first).
   - A password ask and a redirect are there.
   - After a refusal, it shows the hub's own words, whether it will try again, and Reconnect with Change nick, or Edit favorite.
+  - **Disconnect and Reconnect:** Disconnect on a hub still waiting in the start queue takes it out of the queue ("Taken out of the start queue."), and Reconnect connects it anew.
   - A hub already open is shown, not connected twice. This hub's own row shows the Hub tab.
 - **The Hubs tab** is the overview.
   - Every row shows its state and the hub's last line. A row is selected, and Enter or Open shows it.
@@ -211,10 +217,13 @@ sublevels-client [app] [ADDRESS ...] [options]
   - **The policy** allows the site's origin, so the app's own discovery of the hub can read it, and never gives it a credential.
   - **The keyprint** pins the hub's `nmdcs://` connection (§2), in the address the launcher passes on. ari has no keyprint pin for a relay, only `--relay-ca`.
 - **`--nick`** is the app's `me.nick`, a plain hub's nick where no favorite gives one. **`--no-autoconnect`** is `cfg.no_autoconnect`.
-- **A plain hub's nick,** where no favorite names one: `--nick`, else the relay's name for this client (`me.name`), else a kept nick, else a new one (the spec writer's decision, 2026-12-31).
-  - **The kept nick** is `guest-` and 4 random hex digits, picked once the first time one is needed and kept in the app's `saved:` (`me.nick_default`), so it is the same every run, in a shell too. It is random, not taken from the client id, so the hubs a user visits can't tie their visits together by it.
-  - **It is shown.** The hub's line reads "Connecting as guest-3f9a…", with Change nick beside it. The run it was picked, the line adds "(a name picked for you; change it any time)". Change nick keeps the new nick from then on.
-  - **A hub that refuses a nick** (taken, invalid, registered only) gets the refusal line with Change nick focused, and nothing connects again until the user acts.
+- **A plain hub's nick,** where no favorite names one: `--nick`; else a signed-in account's name (`me.name` once the relay connection is linked to the account, `me.linked`); else the kept nick; else a new one (the spec writer's decisions, 2026-12-31 and 2027-01-02).
+  - **Never the relay's name for a guest,** which is `guest-` and the first 4 hex digits of the client id: third-party hubs could tie a user's visits together by it.
+  - **In a relay run,** the start queue waits for `relay.status` to settle (joined, none, or failed), 10 s at most, so a signed-in account's name is there before any plain hub's nick is picked.
+  - **The kept nick** is `guest-` and 4 random hex digits, picked once, the first run without one, and kept in the app's `saved:` (`me.nick_default`), so it is the same every run. It is random, not taken from the client id, so the hubs a user visits can't tie their visits together by it. The app alone and a shell keep it in separate stores, so each picks its own.
+  - **It is shown.** The hub's line reads "Connecting as guest-3f9a…", with Change nick beside it. The run in which it is first used, the line adds "(a name picked for you; change it any time)" (`me.nick_picked`, kept in `saved:` until then).
+  - **Change nick** keeps the new nick from then on. While the hub is connecting, logging in or waiting to try again, it gives that attempt up and connects as the new nick.
+  - **A hub that refuses a nick** (taken, invalid, registered only) gets the refusal line with Change nick focused, and nothing connects again until the user acts. That holds for `$ValidateDenide`, and for a refusal the hub says in a line and then closes while the login is under way (this project's hub for registered users only: "This hub is for registered users only.").
 - **The command line's hubs are listed from the first frame,** "queued" ("Waiting to connect as …"), while the start queue connects them one a second; each connect then only changes that status.
 - **A sublevels hub** is `--txwtf URL` and `--relay URL` together, one without the other refused. With them, it's the shell, as before; the app's arguments go in its `sublevels_entry.json`.
 - **With neither**, it's app.ari alone, as the outermost document, so its favorites are kept. A bare `sublevels-client` starts on Public hubs, over thistledown's public lists.
@@ -224,7 +233,10 @@ sublevels-client [app] [ADDRESS ...] [options]
     - With no relay: "needs a sublevels hub's relay".
     - Once a joined relay is lost: "the hub's relay isn't connected".
     - Files searches the plain hubs alone. Messages says which messages need the relay.
-- **The policy:** thistledown's public lists, plus `allow tcp://host:port` for each address, written only where the host takes such a line (`ari check --net-policy` is asked first). libcvc 4.0.21 refuses one ("is not an http(s) URL"); N5 brings them (transfix/libcvc#1989).
+- **The policy:** thistledown's public lists, then, where the host takes each kind of line (`ari check --net-policy` asks it first; libcvc 4.0.24 does, with N5, transfix/libcvc#1989):
+  - `allow tcp://*` and `allow tcps://*`, so the app reaches any public hub, a favorite's or a list's: libcvc lets a wildcard reach public addresses only.
+  - A line for each address given, `tcp://host:port` (`tcps://` for an `nmdcs://` one), which allows a private one, a LAN hub.
+  - In a run of the app alone, `allow https://*` too, for a hub's own `https://<its host>/.well-known/sublevels` (§3): the pump fetches that URL alone (nmdc_pump.ari refuses any other before the fetch, and a reply from another URL, a redirect), with no credential. It isn't written in the shell, where nicotina would have it too.
 - **The stage:** `${XDG_CACHE_HOME:-~/.cache}/sublevels-client/stage`, replaced in place each run, so a shell finds an application's kept record by the same document URI (#2030). Its lock is a kernel lock, `flock` on `stage.flock` beside it, held while the launcher or the host it runs lives. The host inherits the descriptor, so a killed launcher doesn't free a stage still in use, and a crash leaves nothing stale. A launch that finds it held stages privately and removes that copy; so does every launch where there is no `flock` (macOS, some Git Bash builds).
 
 ## 8. Hub counts (the tag's H:)

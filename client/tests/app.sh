@@ -333,8 +333,8 @@ for i in 1 2; do
     --nicotina "$nicotina/share/nicotina" dchub://192.0.2.1:411 -- --settings-dir "$work/nick-settings" \
     --set test.quit_after=20 >"$work/nick-run$i.txt" 2>&1 </dev/null || true
 done
-n1=$(grep -ao "sublevels: plain hubs' nick: guest-[0-9a-f]\{4\}" "$work/nick-run1.txt" | head -1)
-n2=$(grep -ao "sublevels: plain hubs' nick: guest-[0-9a-f]\{4\}" "$work/nick-run2.txt" | head -1)
+n1=$(grep -ao "sublevels: plain hubs' nick: guest-[0-9a-f]\{4\}" "$work/nick-run1.txt" | head -1 || true)
+n2=$(grep -ao "sublevels: plain hubs' nick: guest-[0-9a-f]\{4\}" "$work/nick-run2.txt" | head -1 || true)
 if [[ -n "$n1" && "$n1" == "$n2" ]]; then pass "a plain hub's kept nick: guest-<4 hex>, picked once and the same the next run (${n1##* })"
 else fail "a plain hub's kept nick across runs ('$n1', '$n2')"; tail -5 "$work/nick-run1.txt" "$work/nick-run2.txt"; fi
 arigl=$(dirname "$ari")/arigl

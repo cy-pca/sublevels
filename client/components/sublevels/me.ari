@@ -100,8 +100,10 @@ functions: |
         (str-concat "Sign in to " host "; an account chats under its own name")))
     #t)
   ; Sign in with nicotina: the shell asked to bring the catalog's nicotina (beside this app) forward,
-  ; or open it again. me.nicotina: "front" once its windows came forward, "opened" when it opened
-  ; anew, else why neither (the line under the button)
+  ; or open it. me.nicotina: "front" once its windows came forward; "opened" when the shell says
+  ; opened and nothing came forward, which is a new entry but also one already in Apps whose app
+  ; isn't running (refused, or quit), so the line under the button says where to open it; else why
+  ; neither
   (defun sl-me-signin-nicotina ()
     (set r (try (app-open "nicotina/main.ari" (dict "from" "to sign in, for a name on the hub"))
              (catch (e) (dict "opened" #f "front" #f "error" (sl-me-text (get-attr e "message"))))))
@@ -284,3 +286,5 @@ units:
           - text: ""
             bind: '(string.join (list "nicotina did not come forward: " (state-get "me.nicotina")) "")'
             visible_when: (and (not (is-null (state-get "me.nicotina"))) (!= (state-get "me.nicotina") "") (!= (state-get "me.nicotina") "front") (!= (state-get "me.nicotina") "opened"))
+          - text: "If no nicotina window came up, it is in Apps but not running: open it from Apps › nicotina."
+            visible_when: (= (state-get "me.nicotina") "opened")

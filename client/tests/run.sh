@@ -143,7 +143,7 @@ public_checks=(
   "on no sublevels hub: the public lists|--nohub 1||Lists from thistledown.sublevels.net, fetched|You're on no sublevels hub, so these are its public lists.|3 of 3 hubs"
   "a hub with no lists|--empty 1||Example Hub (the hub you're on) has no public lists configured.|!List: <"
   "wide, with the favorites|--ready 1|220x40|nmdcs://paladin.example.net:4111|Favorite hubs (this device): never a password.|[ Connect ] [ Edit ] [ Remove ]|wintermute|connects|asks for a pass|!Favorites last until you close the app"
-  "in a shell, the favorites for this run|--ready 1 --shell 1||Favorite hubs: never a password.|Favorites last until you close the app, for now.|A hub that asks for one asks each time you connect.|!(this device)"
+  "in a shell, the favorites kept on this device too|--ready 1 --shell 1||Favorite hubs (this device): never a password.|A hub that asks for one asks each time you connect.|!Favorites last until you close the app"
   "alone, the favorites kept on this device|--ready 1||Favorite hubs (this device): never a password.|A hub that asks for one asks each time you connect.|!Favorites last until you close the app"
 )
 for backend in ftxui tvision; do
@@ -173,7 +173,7 @@ done
 hubs_ux_checks=(
   "no hubs yet|--view hubs --none 1|No other hubs yet.|Pick one from Public hubs, or type an address in Quick connect.|[ Public hubs ]|!name state status"
   "the interim at Quick connect|--view hubs --none 1|Quick connect (dchub://, nmdcs://, or host:port)|This client can't connect to NMDC hubs until its libcvc update.|Use Copy address to open a hub in another DC client."
-  "a hub connecting|--view hub --hub dchub___new_example_net_411 --prompts 1|Connecting to dchub://new.example.net:411…|!with no TX.WTF site"
+  "a hub connecting|--view hub --hub dchub___new_example_net_411 --prompts 1|Connecting as guest-1a2b…|Reconnect as|!a name picked for you|!with no TX.WTF site"
   "a hub refused|--view hub --hub dchub___taken_example_net_411 --prompts 1|The hub refused the nick joe. It said: That nick is taken.|It won't connect again by itself.|[ Reconnect ]|Change nick|[ Reconnect as ]"
   "a hub waiting for you|--view hubs --prompts 1|Locked Example asks for your password, and 1 more [ Show ]|Locked  login"
   "the start: the launch sublevels hub|--view hubs --none 1 --start relay|Starts on Hub"

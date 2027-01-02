@@ -61,8 +61,9 @@ requires: [room-call, net, net.auth, json-parse, state-set-tree, {name: notify, 
            {name: audio-tone, optional: true}, {name: audio-tone-stop, optional: true}]
 
 # what the host keeps across runs (ARIADNE.md: natively a file in the user's config directory, in a
-# browser the page's storage): the favorite hubs, never a password (hubs.ari)
-saved: [favorites.kept, me.nick_default]
+# browser the page's storage): the favorite hubs, never a password, and the plain hubs' kept nick
+# with whether it is yet to be used (hubs.ari)
+saved: [favorites.kept, me.nick_default, me.nick_picked]
 
 import:
   - components/sublevels/relay.ari   # the hub's calls over its relay, none with no relay
@@ -158,7 +159,7 @@ init: |
   ; the kept nick for plain hubs (--nick and the relay's name come first), picked once
   (sl-hubs-nick-default)
   ; the command line's hubs listed at once, queued, while they connect one a second
-  (sl-hubs-queue-start)
+  (sl-hubs-queue-start (time-now))
   ; tests only (--set test.quit_after=S): quit after S seconds, so `ari run` saves the saved: keys
   (state-set "test.t0" (str (time-now)))
   ; the vanilla adapter and its pump (nmdc_pump.ari): plain hubs over net-*, where the host has them
