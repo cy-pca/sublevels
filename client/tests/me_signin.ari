@@ -254,3 +254,11 @@ tests:
     (assert (= (state-get "me.name") "alice3"))
     (assert (not (string.contains (sl-me-text (state-get "test.calls")) "server.set")) (sl-me-text (state-get "test.calls")))
     (assert (not (string.contains (sl-me-text (state-get "test.calls")) "guest_settings_set")) (sl-me-text (state-get "test.calls")))
+  a_switch_on_an_account_connection_asks_no_link: |
+    ; the switch's unlink clears whoami_seen, but what the connection is was asked first
+    (state-set "me.want_link" "")
+    (state-set "me.link_error" "")
+    (state-set "sessions.site.state" "in")
+    (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
+    (event "switched")
+    (assert (= (state-get "me.want_link") "") "switched: no link for an account's connection")

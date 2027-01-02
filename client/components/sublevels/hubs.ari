@@ -934,11 +934,19 @@ units:
                 bind: "view.{hub}.pm.lines"
                 height: 160
                 follow: true
+              # offered only while the hub is online (a refusal would lose the text: the input
+              # clears on Enter); in its place, why not
               - message_input: "Write"
                 bind: "view.{hub}.pm.draft"
                 max_lines: 3
                 max_length: 1024
                 on: (sl-hubs-pm-send "{hub}" (get-attr event "text"))
+                visible_when: (= (state-get "sublevels.client.hubs.{hub}.state") "online")
+              - text: ""
+                bind: "sublevels.client.hubs.{hub}.last_status"
+                visible_when: (= (state-get "sublevels.client.hubs.{hub}.state") "closing")
+              - text: "Not connected to this hub: nothing can be sent until it is."
+                visible_when: (and (!= (state-get "sublevels.client.hubs.{hub}.state") "online") (!= (state-get "sublevels.client.hubs.{hub}.state") "closing"))
               - text: ""
                 bind: "view.{hub}.pm.error"
                 visible_when: (not (or (is-null (state-get "view.{hub}.pm.error")) (= (state-get "view.{hub}.pm.error") "")))

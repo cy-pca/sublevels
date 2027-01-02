@@ -497,6 +497,9 @@ functions: |
     ; another user arriving, from a hub that ignores NoHello: their $MyINFO follows (§5)
     (if (!= nick (sl-nmdc-get h "nick")) (return #f))
     (if (= (sl-nmdc-get h "phase") "online") (return #f))
+    ; read while a close waits (sl-nmdc-closed): the hub is closing, its line says so, and nothing
+    ; is written to the closed socket
+    (if (!= (sl-nmdc-get h "eof") "") (return (sl-nmdc-put h "phase" "online")))
     (set now (get-attr fx "now"))
     (sl-nmdc-put h "phase" "online")
     (sl-nmdc-put h "password" "")
@@ -926,6 +929,9 @@ functions: |
     (if (not (get-attr r "ok")) (return (state-set (str-concat base ".error") (get-attr r "error"))))
     (if (!= (sl-nmdc-get h "phase") "online")
       (return (state-set (str-concat base ".error") "Not connected to this hub.")))
+    (if (!= (sl-nmdc-get h "eof") "")
+      (return (state-set-tree base (dict "id" (sl-text id) "query" (get-attr r "query") "state" "failed" "count" "0"
+                                         "error" "The hub closed the connection." "rows" (list)))))
     (state-set-tree base (dict "id" (sl-text id) "query" (get-attr r "query") "state" "waiting" "count" "0"
                                "error" "" "rows" (list)))
     (sl-nmdc-put h "search_out" (str-concat "$Search Hub:" (sl-nmdc-get h "nick") " " (get-attr r "query") "|"))

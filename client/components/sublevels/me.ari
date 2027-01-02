@@ -242,8 +242,10 @@ functions: |
     ; an account signed in again (a TX.WTF guest's sign-in is no account's)
     (if (or (= kind "signed_in") (= kind "switched") (= kind "restored"))
       (state-set "me.signed_out" "") #f)
+    ; what the connection is, asked before a switch's unlink clears whoami_seen
+    (set acct (sl-me-account-conn?))
     (if (= kind "switched") (sl-me-unlink) #f)
-    (if (and (or (= kind "signed_in") (= kind "switched") (= kind "guest_in")) (not (sl-me-account-conn?)))
+    (if (and (or (= kind "signed_in") (= kind "switched") (= kind "guest_in")) (not acct))
       (state-set "me.want_link" "1") #f)
     ; an account signed in: a name refused for want of a sign-in is moot, since the link gives the
     ; account's own
