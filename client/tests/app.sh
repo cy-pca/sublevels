@@ -34,17 +34,22 @@ work=$(mktemp -d)
 # does anything else that would default to the user's data directory; checked at the end
 realdata=${XDG_DATA_HOME:-$HOME/.local/share}
 export XDG_DATA_HOME=$work/xdg-data
-# Nor the user's own settings: ari keeps a document's saved: settings, and the shell its record,
-# under $XDG_CONFIG_HOME/cvc/shell (~/.config/cvc/shell by default), beside the device key; every run
-# here keeps them under $work instead, and what the user's cvc/ held is checked at the end as it was
+# Nor the user's own settings and keys: ari keeps a document's saved: settings, and the shell its
+# record, under $XDG_CONFIG_HOME/cvc/shell (~/.config/cvc/shell by default), beside the device key;
+# the launcher's app mode keeps the DMs' e2ee keys under $XDG_CONFIG_HOME/nicotina/e2ee. Every run
+# here keeps them under $work instead, and the user's cvc/ and nicotina/ are checked at the end as
+# they were: each file's path, size and mtime, never its contents (nicotina/ holds a credentials file)
 realconfig=${XDG_CONFIG_HOME:-$HOME/.config}
 export XDG_CONFIG_HOME=$work/xdg-config
-cvc_seen() { find "$realconfig/cvc" -printf '%P %s %T@\n' 2>/dev/null | sort || true; }
-cvc_before=$(cvc_seen)
-settings_kept() {  # at each way out that runs to the end: the user's cvc/ as it was at the start
-  if [[ "$(cvc_seen)" != "$cvc_before" ]]; then
-    fail "a case wrote the user's own settings ($realconfig/cvc)"; diff <(echo "$cvc_before") <(cvc_seen) || true
-  else pass "no case wrote the user's own settings ($realconfig/cvc), every run's under this run's own"; fi
+config_seen() {
+  find "$realconfig/cvc" "$realconfig/nicotina" -printf '%p %s %T@\n' 2>/dev/null | sort || true
+}
+config_before=$(config_seen)
+settings_kept() {  # at each way out that runs to the end: the user's cvc/ and nicotina/ as at the start
+  if [[ "$(config_seen)" != "$config_before" ]]; then
+    fail "a case wrote the user's own settings and keys ($realconfig/cvc, $realconfig/nicotina)"
+    diff <(echo "$config_before") <(config_seen) || true
+  else pass "no case wrote the user's own settings and keys ($realconfig/cvc, $realconfig/nicotina), every run's under this run's own"; fi
 }
 pids=()
 # APP_OUT=DIR keeps this run's logs there (CI uploads them with the client's snapshots): the hub's,
