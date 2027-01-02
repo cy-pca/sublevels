@@ -49,6 +49,8 @@ meta: { name: sublevels, min_libcvc: 4.0.24 }
 requires: [room-call, net, net.auth, json-parse, state-set-tree, {name: notify, optional: true},
            # the shell's: Sign in with nicotina on a name refused for want of a sign-in (me.ari)
            {name: request.open, optional: true},
+           # tests only (test.quit_after): a host that can't quit runs on
+           {name: quit, optional: true},
            {name: notify-read, optional: true},
            # calls (nicotina's components/calls.ari, libcvc 4.0.21's call components): a call's link,
            # its device key and roster, and the media verbs, each optional; without relay-open and
@@ -257,7 +259,7 @@ on_tick: |
   (sl-app-say "plain hubs' nick" (sl-hubs-nick))
   (if (and (!= (sl-me-text (state-get "test.quit_after")) "")
            (> (- (time-now) (float (state-get "test.t0"))) (float (state-get "test.quit_after"))))
-    (quit 0) #f)
+    (if (has? "quit") (quit 0) #f) #f)
   (sl-app-say "you are" (str-concat (sl-me-text (state-get "me.name"))
                                     (if (= (state-get "me.linked") "1") " (linked)" "")))
   ; What needs the relay (rename, Sign in, Hub admin, NMDC users' private messages, Files'

@@ -40,9 +40,13 @@ import: [nmdc.ari, discovery.ari]
 functions: |
   (defun sl-pump-key (h f) (str-concat "sublevels.client.pump." h "." f))
   (defun sl-pump-get (h f) (sl-text (state-get (sl-pump-key h f))))
+  ; plain hubs are reached only where the host has sockets and the $Key's byte and bit verbs
+  (defun sl-pump-can? ()
+    (and (has? "net-connect") (has? "net-poll") (has? "net-send") (has? "net-close")
+         (has? "bytes.from-list") (has? "bytes.to-list") (has? "bit-xor")))
   (defun sl-pump-init ()
     (sl-nmdc-init)
-    (state-set "sublevels.client.nmdc_ready" (if (has? "net-connect") "1" ""))
+    (state-set "sublevels.client.nmdc_ready" (if (sl-pump-can?) "1" ""))
     #t)
   ; a hub's socket closed: its handle forgotten, the adapter told once
   (defun sl-pump-forget (h)
@@ -146,7 +150,7 @@ functions: |
     (if (!= (sl-text (get-attr fx "discover")) "") (sl-pump-discover h (get-attr fx "discover") now) #f)
     #t)
   (defun sl-pump-tick (now)
-    (if (not (has? "net-connect")) (return #f))
+    (if (not (sl-pump-can?)) (return #f))
     (if (not (is-null (state-get "sublevels.client.pump")))
       (for h (state-child-names "sublevels.client.pump")
         (if (!= h "disc")

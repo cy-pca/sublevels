@@ -48,8 +48,9 @@
 
 meta: { name: sublevels me, min_libcvc: 4.0.11 }
 
-requires: [room-call, {name: request.open, optional: true}]  # http-request is optional: only
-# sl-me-link needs it; request.open (the shell's): only Sign in with nicotina, shown with it
+requires: [room-call, {name: request.open, optional: true}, {name: app-open, optional: true}]  # http-request
+# is optional: only sl-me-link needs it; request.open and app-open (the shell's): only Sign in with
+# nicotina, shown with them
 
 # the hub's calls over its relay (sl-relay-call), none with no relay
 import: [relay.ari]
@@ -110,6 +111,8 @@ functions: |
   ; isn't running (refused, or quit), so the line under the button says where to open it; else why
   ; neither
   (defun sl-me-signin-nicotina ()
+    (if (not (has? "app-open"))
+      (return (begin (state-set "me.nicotina" "this shell can't open an application") #f)))
     (set r (try (app-open "nicotina/main.ari" (dict "from" "to sign in, for a name on the hub"))
              (catch (e) (dict "opened" #f "front" #f "error" (sl-me-text (get-attr e "message"))))))
     (state-set "me.nicotina"
@@ -326,7 +329,7 @@ units:
         children:
           - button: Sign in with nicotina
             tooltip: Brings nicotina's window forward (or opens it) to sign in
-            visible_when: (has? "request.open")
+            visible_when: (and (has? "request.open") (has? "app-open"))
             on: (sl-me-signin-nicotina)
           # where nicotina's window is, until it has come forward (and wherever it can't)
           - { text: "", bind: me.signin_where, visible_when: (!= (state-get "me.nicotina") "front") }

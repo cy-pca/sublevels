@@ -50,8 +50,12 @@
 
 meta: { name: sublevels nmdc adapter, min_libcvc: 4.0.12 }
 
-requires: [state-set-tree, json-parse, bytes.from-list, bytes.to-list, bit-xor, bit-and, bit-or,
-           shift-left, shift-right]
+# The byte and bit verbs are the $Key's (libcvc LA) and the JSON read the names': optional, since
+# the app runs where no plain hub can be reached (a browser, no sockets), and the pump connects
+# only where they are (nmdc_pump.ari's sl-pump-init)
+requires: [state-set-tree, json-parse, {name: bytes.from-list, optional: true}, {name: bytes.to-list, optional: true},
+           {name: bit-xor, optional: true}, {name: bit-and, optional: true}, {name: bit-or, optional: true},
+           {name: shift-left, optional: true}, {name: shift-right, optional: true}, {name: state-json, optional: true}]
 
 import: [core.ari, hubs.ari, discovery.ari]
 
@@ -690,6 +694,7 @@ functions: |
   ; with @, then the rest, each part by name as written (a case-blind sort would cost a step a
   ; name: some 20 ms more for 3000). Made from sl-nmdc-name-set's entries in one read a part.
   (defun sl-nmdc-names-of (p)
+    (if (not (has? "state-json")) (return (list)))
     (set raw (state-json p))
     (if (is-null raw) (return (list)))
     (set d (json-parse raw))

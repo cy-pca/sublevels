@@ -67,7 +67,8 @@
 
 meta: { name: sublevels hubs, min_libcvc: 4.0.12 }
 
-requires: [state-set-tree, json-parse, room-call]
+# random-token: the kept nick's randomness; without it a nick is picked for the run alone
+requires: [state-set-tree, json-parse, room-call, {name: random-token, optional: true}]
 
 import: [core.ari, relay.ari]
 
@@ -518,15 +519,22 @@ functions: |
     (set n (sl-text (state-get "me.nick")))
     (if (and (= n "") (= (sl-text (state-get "me.account")) "1")) (set n (sl-text (state-get "me.name"))) #f)
     (if (= n "") (set n (sl-text (state-get "me.nick_default"))) #f)
+    (if (= n "") (set n (sl-text (state-get "me.nick_run"))) #f)
     n)
   ; The kept nick, once: guest-<4 random hex> (app.ari's saved: me.nick_default), picked for this
   ; client the first time it runs without one and then the same every run. Random, not from the
   ; client id, so the hubs a user visits can't tie their visits together by it. me.nick_picked
   ; (saved: too) says it hasn't been used yet, for the line that says it was picked.
+  ; A host with no random-token (no random source) keeps none: a nick for this run alone
+  ; (me.nick_run, not saved), from the time and the client id, so no later run has it either.
   (defun sl-hubs-nick-default ()
     (if (= (sl-text (state-get "me.nick_default")) "")
-      (begin (state-set "me.nick_default" (str-concat "guest-" (string.substring (sha256-hex (random-token 16)) 0 4)))
-             (state-set "me.nick_picked" "1")) #f)
+      (if (has? "random-token")
+        (begin (state-set "me.nick_default" (str-concat "guest-" (string.substring (sha256-hex (random-token 16)) 0 4)))
+               (state-set "me.nick_picked" "1"))
+        (state-set "me.nick_run" (str-concat "guest-" (string.substring (sha256-hex (str-concat (str (time-now)) " "
+                                                                                                (sl-text (state-get "me.client_id")))) 0 4))))
+      #f)
     #t)
   ; A relay run's start queue waits, 10 s at most from the start, until a signed-in account's name
   ; is there to pick, or there won't be one: no relay (none), one the host couldn't reach
