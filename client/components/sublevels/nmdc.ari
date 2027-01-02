@@ -148,7 +148,7 @@ functions: |
 
   ; --- opening and closing ---
   ; Hub H at ADDRESS for the first time this run, or again: OPTS {nick encoding follow_redirects}
-  ; (a favorite's), else the user's settings (me.nick, me.name). Never a password: it is the one
+  ; (a favorite's), else the user's settings (me.nick, me.name, me.nick_default). Never a password: it is the one
   ; the user types when the hub asks (P13 §2 step 6), so none waits in state for a hub that may not
   ; ask, nor goes out without the line saying whether the hub takes it over TLS.
   (defun sl-nmdc-open (fx h address opts)
@@ -157,6 +157,8 @@ functions: |
     (set nick (sl-text (sl-nmdc-opt opts "nick" "")))
     (if (= nick "") (set nick (sl-text (state-get "me.nick"))) #f)
     (if (= nick "") (set nick (sl-text (state-get "me.name"))) #f)
+    ; else the kept one, picked once for this client (hubs.ari's sl-hubs-nick-default)
+    (if (= nick "") (set nick (sl-text (state-get "me.nick_default"))) #f)
     (set page (sl-text (sl-nmdc-opt opts "encoding" "")))
     (if (= page "") (set page "cp1252") #f)
     (if (is-null (state-get (str-concat base ".address")))

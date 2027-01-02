@@ -159,6 +159,9 @@ functions: |
             (string.contains nick "<") (string.contains nick ">"))
       (return (state-set (str-concat "view." h ".nick_error") "A nick has no spaces, $, |, < or >.")))
     (state-set (str-concat "view." h ".nick_error") "")
+    ; the kept nick from now on (me.nick_default, saved:), no longer a name picked for the user
+    (state-set "me.nick_default" nick)
+    (state-set "me.nick_picked" "")
     (sl-hubs-connect-with (sl-hubs-get h "address") (dict "nick" nick)))
   ; The view a run starts on (docs/CLIENT_MULTIHUB.md §7): the launch sublevels hub's (RELAY), in
   ; the Hub tab; else the first address the command line gave, there; else the Hubs tab, where
@@ -276,10 +279,15 @@ functions: |
   ; refusal the hub's own words with what to do next (view.<h>.refusal, view.<h>.fav)
   (defun sl-hubs-progress (h)
     (set st (sl-hubs-get h "state"))
-    (set nick (sl-hubs-or (state-get (str-concat "sublevels.client.nmdc." h ".nick")) (sl-text (state-get "me.nick"))))
-    (set line (if (= st "queued") (str-concat "Waiting to connect to " (sl-hubs-get h "address") "…")
-              (if (= st "connecting") (str-concat "Connecting to " (sl-hubs-get h "address") "…")
-                (if (and (= st "login") (!= (sl-hubs-get h "asks_password") "1")) (str-concat "Logging in as " nick "…") ""))))
+    (set nick (sl-hubs-or (state-get (str-concat "sublevels.client.nmdc." h ".nick")) (sl-hubs-nick)))
+    ; a name picked for this client (sl-hubs-nick-default), said so the run it was picked
+    (set picked (and (!= nick "") (= nick (sl-text (state-get "me.nick_default"))) (= (sl-text (state-get "me.nick_picked")) "1")))
+    (set note (if picked " (a name picked for you; change it any time)" ""))
+    (set line (if (= st "queued") (str-concat "Waiting to connect as " nick "…" note)
+              (if (= st "connecting") (str-concat "Connecting as " nick "…" note)
+                (if (and (= st "login") (!= (sl-hubs-get h "asks_password") "1")) (str-concat "Logging in as " nick "…" note) ""))))
+    (set by_default (if (and (!= line "") (!= nick "") (= nick (sl-text (state-get "me.nick_default")))) "1" ""))
+    (if (!= by_default (sl-text (state-get (str-concat "view." h ".by_default")))) (state-set (str-concat "view." h ".by_default") by_default) #f)
     (if (!= line (sl-text (state-get (str-concat "view." h ".state_line")))) (state-set (str-concat "view." h ".state_line") line) #f)
     (set words (sl-hubs-get h "last_status"))
     (set refusal (if (and (= st "disconnected") (!= words ""))
@@ -462,6 +470,23 @@ functions: |
     (state-set "favorites.auto_next" (str (+ now 1.0)))
     #t)
   (defun sl-hubs-opt (d k) (try (get-attr d k) (catch (e) "")))
+  ; The nick a plain hub gets where no favorite names one (docs/CLIENT_MULTIHUB.md §7): --nick
+  ; (me.nick), else the relay's name for this client (me.name), else the kept one (me.nick_default)
+  (defun sl-hubs-nick ()
+    (set n (sl-text (state-get "me.nick")))
+    (if (= n "") (set n (sl-text (state-get "me.name"))) #f)
+    (if (= n "") (set n (sl-text (state-get "me.nick_default"))) #f)
+    n)
+  ; The kept nick, once: guest-<4 random hex> (app.ari's saved: me.nick_default), picked for this
+  ; client the first time it needs one and then the same every run. Random, not from the client
+  ; id, so the hubs a user visits can't tie their visits together by it. me.nick_picked says it was
+  ; picked this run, for the line that says so.
+  (defun sl-hubs-nick-default ()
+    (if (= (sl-text (state-get "me.nick_default")) "")
+      (begin (state-set "me.nick_default" (str-concat "guest-" (string.substring (sha256-hex (random-token 16)) 0 4)))
+             (state-set "me.nick_picked" "1"))
+      (state-set "me.nick_picked" ""))
+    #t)
   ; The command line's hubs in the list from the first frame, each "queued" with its line ("Waiting
   ; to connect to …"), while the start queue connects them one a second (sl-fav-autoconnect): the
   ; adapter's connect then takes each over (nmdc.ari's sl-nmdc-open writes the hub anew)
@@ -474,7 +499,13 @@ functions: |
           (if (= (sl-hubs-get h "state") "")
             (begin (state-set-tree (str-concat "sublevels.client.hubs." h)
                                    (dict "address" (get-attr r "address") "name" (get-attr r "address")
-                                         "state" "queued" "via" "nmdc"))
+                                         "topic" "" "via" "nmdc" "software" "" "encoding" "cp1252"
+                                         "my_class" "" "state" "queued" "last_status" "" "tls" ""
+                                         "keyprint" "" "share_total" "0 B" "redirect_to" "" "asks_password" ""
+                                         "password_note" "" "my_ip" ""
+                                         "users" (dict "count" "0" "names" "" "rows" (list))
+                                         "chat" (dict "lines" "")
+                                         "documents" (dict "motd" (dict "text" "") "rules" (dict "text" ""))))
                    (sl-hubs-progress h)) #f)) #f))
     #t)
   ; The command line's addresses (cfg.hubs, space-separated: the launcher's --hub and bare ones)
@@ -733,6 +764,14 @@ units:
       - text: ""
         bind: "view.{hub}.state_line"
         visible_when: (not (or (is-null (state-get "view.{hub}.state_line")) (= (state-get "view.{hub}.state_line") "")))
+      # connecting as the kept nick (no --nick, no relay name): Change nick beside it
+      - type: group
+        layout: { kind: horizontal }
+        visible_when: (= (state-get "view.{hub}.by_default") "1")
+        children:
+          - { input_text: "Change nick", bind: "view.{hub}.nick" }
+          - button: Reconnect as
+            on: (sl-hubs-renick "{hub}")
       # refused or lost: the hub's own words, whether it tries again, and what to do
       - type: group
         id: "{id}_refusal"
@@ -751,7 +790,9 @@ units:
             layout: { kind: horizontal }
             visible_when: (or (is-null (state-get "view.{hub}.fav")) (= (state-get "view.{hub}.fav") ""))
             children:
-              - { input_text: "Change nick", bind: "view.{hub}.nick" }
+              # focused: a refused nick is what the user acts on next (nothing connects again
+              # until they do)
+              - { input_text: "Change nick", bind: "view.{hub}.nick", autofocus: true }
               - button: Reconnect as
                 on: (sl-hubs-renick "{hub}")
           - text: ""

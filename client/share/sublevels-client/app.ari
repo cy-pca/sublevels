@@ -62,7 +62,7 @@ requires: [room-call, net, net.auth, json-parse, state-set-tree, {name: notify, 
 
 # what the host keeps across runs (ARIADNE.md: natively a file in the user's config directory, in a
 # browser the page's storage): the favorite hubs, never a password (hubs.ari)
-saved: [favorites.kept]
+saved: [favorites.kept, me.nick_default]
 
 import:
   - components/sublevels/relay.ari   # the hub's calls over its relay, none with no relay
@@ -155,8 +155,12 @@ init: |
   ; Hubs (hubs.ari, which hub.ari imports): the hubs' table, the counts and ui.hub, the hub the
   ; Hub tab shows
   (sl-hubs-init)
+  ; the kept nick for plain hubs (--nick and the relay's name come first), picked once
+  (sl-hubs-nick-default)
   ; the command line's hubs listed at once, queued, while they connect one a second
   (sl-hubs-queue-start)
+  ; tests only (--set test.quit_after=S): quit after S seconds, so `ari run` saves the saved: keys
+  (state-set "test.t0" (str (time-now)))
   ; the vanilla adapter and its pump (nmdc_pump.ari): plain hubs over net-*, where the host has them
   (sl-pump-init)
   (state-set "me.next_whoami" "0")
@@ -246,6 +250,10 @@ on_tick: |
   ; mirror has it, and who the hub says this is.
   ; For a reader of the console, and for client/tests/web_smoke.py.
   (sl-app-say "hub" (sl-me-text (state-get "sublevels.hubs.main.name")))
+  (sl-app-say "plain hubs' nick" (sl-hubs-nick))
+  (if (and (!= (sl-me-text (state-get "test.quit_after")) "")
+           (> (- (time-now) (float (state-get "test.t0"))) (float (state-get "test.quit_after"))))
+    (quit 0) #f)
   (sl-app-say "you are" (str-concat (sl-me-text (state-get "me.name"))
                                     (if (= (state-get "me.linked") "1") " (linked)" "")))
   ; What needs the relay (rename, Sign in, Hub admin, NMDC users' private messages, Files'

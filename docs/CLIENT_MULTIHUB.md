@@ -211,6 +211,11 @@ sublevels-client [app] [ADDRESS ...] [options]
   - **The policy** allows the site's origin, so the app's own discovery of the hub can read it, and never gives it a credential.
   - **The keyprint** pins the hub's `nmdcs://` connection (§2), in the address the launcher passes on. ari has no keyprint pin for a relay, only `--relay-ca`.
 - **`--nick`** is the app's `me.nick`, a plain hub's nick where no favorite gives one. **`--no-autoconnect`** is `cfg.no_autoconnect`.
+- **A plain hub's nick,** where no favorite names one: `--nick`, else the relay's name for this client (`me.name`), else a kept nick, else a new one (the spec writer's decision, 2026-12-31).
+  - **The kept nick** is `guest-` and 4 random hex digits, picked once the first time one is needed and kept in the app's `saved:` (`me.nick_default`), so it is the same every run, in a shell too. It is random, not taken from the client id, so the hubs a user visits can't tie their visits together by it.
+  - **It is shown.** The hub's line reads "Connecting as guest-3f9a…", with Change nick beside it. The run it was picked, the line adds "(a name picked for you; change it any time)". Change nick keeps the new nick from then on.
+  - **A hub that refuses a nick** (taken, invalid, registered only) gets the refusal line with Change nick focused, and nothing connects again until the user acts.
+- **The command line's hubs are listed from the first frame,** "queued" ("Waiting to connect as …"), while the start queue connects them one a second; each connect then only changes that status.
 - **A sublevels hub** is `--txwtf URL` and `--relay URL` together, one without the other refused. With them, it's the shell, as before; the app's arguments go in its `sublevels_entry.json`.
 - **With neither**, it's app.ari alone, as the outermost document, so its favorites are kept. A bare `sublevels-client` starts on Public hubs, over thistledown's public lists.
   - **An optional relay block.** app.ari's `relay:` block says `optional: true` (libcvc 4.0.24, transfix/libcvc#2031): given no relay, the host runs it with `relay.status` "none" from the load, and the staged copy is app.ari as it is (the launcher no longer strips the block).

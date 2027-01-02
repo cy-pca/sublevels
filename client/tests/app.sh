@@ -296,7 +296,8 @@ clean() {  # clean OUT: no warning or error of the host's or the document's but 
 }
 alone_checks=(
   "the start, nothing given||[>Public hubs<]|No sublevels hub here: plain NMDC hubs only.|Change name, Sign in, direct messages and Files' downloads need its relay.|Filter (name, description, address)"
-  "the start, a hub given|dchub://hub.example.net|[>Hub<]|dchub://hub.example.net:411 isn't connected.|This client can't connect to NMDC hubs until its libcvc update.|[ Hubs ]"
+  "the start, a hub given|dchub://192.0.2.1:411|[>Hub<]|Hub: dchub://192.0.2.1:411| as guest-|(a name picked for you; change it any time)|Change nick: [|!This client can't connect to NMDC hubs until its libcvc update."
+  "the start, a hub and a nick given|--nick alice dchub://192.0.2.1:411|[>Hub<]|Hub: dchub://192.0.2.1:411| as alice…|!a name picked for you"
   "Hub, none open|-- --click [ Hub ]|[>Hub<]|No hub open yet.|[ Hubs ][ Public hubs ]|!Waiting for the hub"
   "Hubs|-- --click [ Hubs ]|[>Hubs<]|No other hubs yet.|!This client can't connect to NMDC hubs until its libcvc update."
   "Files|-- --click [ Files ]|[>Files<]|Search asks the plain NMDC hubs you're on; downloads need a sublevels hub.|[ Search ]|!Waiting for the hub"
@@ -324,6 +325,18 @@ for backend in ftxui tvision; do
     else fail "no relay, $backend 80x24: $what: missing ${missing[*]}"; cat "$out"; fi
   done
 done
+# A plain hub's kept nick (docs/CLIENT_MULTIHUB.md §7): picked once, guest-<4 hex>, and the same the
+# next run (saved:, under `ari run`, quitting after 20 s with --set test.quit_after)
+mkdir -p "$work/nick-settings"
+for i in 1 2; do
+  XDG_CACHE_HOME=$work/cache PATH="$(dirname "$ari"):$PATH" bash "$client/bin/sublevels-client" \
+    --nicotina "$nicotina/share/nicotina" dchub://192.0.2.1:411 -- --settings-dir "$work/nick-settings" \
+    --set test.quit_after=20 >"$work/nick-run$i.txt" 2>&1 </dev/null || true
+done
+n1=$(grep -ao "sublevels: plain hubs' nick: guest-[0-9a-f]\{4\}" "$work/nick-run1.txt" | head -1)
+n2=$(grep -ao "sublevels: plain hubs' nick: guest-[0-9a-f]\{4\}" "$work/nick-run2.txt" | head -1)
+if [[ -n "$n1" && "$n1" == "$n2" ]]; then pass "a plain hub's kept nick: guest-<4 hex>, picked once and the same the next run (${n1##* })"
+else fail "a plain hub's kept nick across runs ('$n1', '$n2')"; tail -5 "$work/nick-run1.txt" "$work/nick-run2.txt"; fi
 arigl=$(dirname "$ari")/arigl
 if [[ -x "$arigl" && -n "${DISPLAY:-}" ]]; then
   # the stage the launcher left (the same every run), drawn in a window
