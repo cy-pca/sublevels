@@ -195,6 +195,44 @@ def same_origin(webdir: str, ws_port: int, tx_port: int, seen: list) -> web.Appl
     return app
 
 
+async def page_state(page, keys: list[str]) -> dict:
+    """The values of KEYS in the page's state (under the shell's prefix), by ariadneWeb.watchUi
+    (arigl-web 4.0.15+): asked, then read from the next frame's report, then no longer asked."""
+    try:
+        await page.evaluate("keys => ariadneWeb.watchUi(keys)", keys)
+        await page.wait_for_function(
+            "keys => ariadneWeb.ui && ariadneWeb.ui.state && keys.every(k => k in ariadneWeb.ui.state)",
+            arg=keys, timeout=15_000)
+        got = await page.evaluate("() => ariadneWeb.ui.state")
+        await page.evaluate("() => ariadneWeb.watchUi(null)")
+        return got
+    except Exception as e:  # an older page, or one that stopped drawing
+        return {"(no report)": str(e)}
+
+
+async def why_nothing_came(page) -> None:
+    """What the page knows and the console doesn't say: its warnings, the shell's catalog (each
+    entry's app: open, refused, closed, with why), and the notification feed, where a refused mount
+    goes ("Not opened: URI: why")."""
+    warnings = await page.evaluate("() => JSON.stringify((window.ariadneWeb && ariadneWeb.warnings) || [])")
+    print(f"  page warnings: {warnings}")
+    rows = await page_state(page, [f"shell.catalog.{i}.{k}" for i in range(4) for k in ("uri", "slug", "id")])
+    print(f"  shell catalog: {json.dumps(rows)}")
+    ids = sorted({v for k, v in rows.items() if k.endswith(".id") and v} | {"sublevels", "nicotina"})
+    apps = await page_state(page, [f"shell.apps.{i}.{k}" for i in ids
+                                   for k in ("uri", "status", "error", "principal", "name")])
+    print(f"  shell apps: {json.dumps(apps)}")
+    feed = await page_state(page, ["notify.count", "notify.unread", "notify.worst", "notify.rev"]
+                            + [f"notify.items.{n}.{k}" for n in range(1, 41) for k in ("level", "source", "text")])
+    print(f"  notifications: count {feed.get('notify.count')}, unread {feed.get('notify.unread')}, "
+          f"worst {feed.get('notify.worst')}")
+    for n in range(1, 41):
+        text = feed.get(f"notify.items.{n}.text")
+        if text:
+            print(f"  notification {n}: [{feed.get(f'notify.items.{n}.level')}] "
+                  f"{feed.get(f'notify.items.{n}.source')}: {text}")
+
+
 async def browse(url: str, password: str, shots: str, seen: list, helpers: list[str]) -> list[str]:
     from playwright.async_api import async_playwright
 
@@ -305,6 +343,7 @@ async def browse(url: str, password: str, shots: str, seen: list, helpers: list[
                                         " log: ariadneWeb.log.slice(-20)}) : 'no ariadneWeb'")
             print(f"  page: {state}")
             print("\n".join(f"  console (all): {m}" for m in lines[-30:]))
+            await why_nothing_came(page)
             await page.screenshot(path=os.path.join(shots, "failed.png"))
         await browser.close()
     print("\n".join(f"  console: {m}" for m in lines if m.startswith(("sublevels:", "relay:"))))
