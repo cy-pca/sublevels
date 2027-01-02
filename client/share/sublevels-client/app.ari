@@ -51,6 +51,21 @@ requires: [room-call, net, net.auth, json-parse, state-set-tree, {name: notify, 
            {name: request.open, optional: true},
            # tests only (test.quit_after): a host that can't quit runs on
            {name: quit, optional: true},
+           # plain NMDC hubs (nmdc_pump.ari, nmdc.ari, discovery.ari): the sockets, a hub's own
+           # /.well-known/sublevels, the $Key's byte and bit verbs and the names' read. A browser
+           # has no sockets, and each is optional HERE because libcvc checks a mount's calls against
+           # the document's own top-level requires: alone (an imported module's optional entries
+           # don't count: 4.0.24 refused the web page's mount for net-* until they were listed here).
+           # Each call asks (has? ...) first, and the pump connects only where all of them are.
+           {name: net-connect, optional: true}, {name: net-send, optional: true},
+           {name: net-poll, optional: true}, {name: net-close, optional: true},
+           {name: http-get-async, optional: true}, {name: "net-allowed?", optional: true},
+           {name: bytes.from-list, optional: true}, {name: bytes.to-list, optional: true},
+           {name: bit-xor, optional: true}, {name: bit-and, optional: true}, {name: bit-or, optional: true},
+           {name: shift-left, optional: true}, {name: shift-right, optional: true},
+           {name: state-json, optional: true},
+           # the kept nick's randomness (hubs.ari) and Sign in with nicotina (me.ari)
+           {name: random-token, optional: true}, {name: app-open, optional: true},
            {name: notify-read, optional: true},
            # calls (nicotina's components/calls.ari, libcvc 4.0.21's call components): a call's link,
            # its device key and roster, and the media verbs, each optional; without relay-open and
