@@ -121,10 +121,7 @@ These are generic host features, each a transfix/libcvc issue.
   - **Where:** they are the app's `saved:` `favorites.kept`: a file in the user's config directory natively, the page's storage in a browser. Nothing is written to a hub.
     - An older client kept a copy with this device's guest settings at the relay's hub. It is read once, into `favorites.kept`, when there is none here yet, and never read again after that.
     - The copy at the hub is left as it is; removing it would be a server change.
-    - **Mounted in a shell** (natively with a sublevels hub's relay, and the web page), they last one run. libcvc 4.0.21 keeps only the outermost document's `saved:` keys; a mounted application keeps its answers and budget, not its own keys. Checked with `ari run --settings-dir`: a document alone counts 1, then 2; mounted under a saving outer document, 1, then 1.
-      - There the favorites say "Favorites last until you close the app, for now." in place of "(this device)", while `cfg.shell` is "1" and the host lacks `saved.mounted`.
-      - That capability is transfix/libcvc#2030's ask: a mounted application's own keys kept in its per-application record. The launcher stages in one place every run (§7) so that record's document URI holds.
-      - Run alone (the launcher with no relay), app.ari is the outermost document, and they are kept.
+    - **Mounted in a shell** (natively with a sublevels hub's relay, and the web page), they are kept across runs too: libcvc 4.0.24 keeps a mounted application's own `saved:` keys in its record in the shell's saved settings (`saved.mounted`, transfix/libcvc#2030), where 4.0.21 kept only the outermost document's. The launcher stages in one place every run (§7), so that record's document URI holds. The line that said they lasted one run is gone, with app.ari's `min_libcvc` at 4.0.24.
   - **Adding:** + on a Public hubs row, or Favorite on an open hub in the Hubs table. Each address is a favorite once.
   - **Editing:** Edit checks the address, the nick and the code page.
   - **Connect:** a favorite's Connect gives the adapter its nick and code page.
@@ -216,8 +213,8 @@ sublevels-client [app] [ADDRESS ...] [options]
 - **`--nick`** is the app's `me.nick`, a plain hub's nick where no favorite gives one. **`--no-autoconnect`** is `cfg.no_autoconnect`.
 - **A sublevels hub** is `--txwtf URL` and `--relay URL` together, one without the other refused. With them, it's the shell, as before; the app's arguments go in its `sublevels_entry.json`.
 - **With neither**, it's app.ari alone, as the outermost document, so its favorites are kept. A bare `sublevels-client` starts on Public hubs, over thistledown's public lists.
-  - **No relay block.** The staged copy leaves out app.ari's one `relay:` block: a host given no `--relay` refuses a block that names no URL. The launcher refuses an app.ari with none or more than one. This goes once a release has transfix/libcvc#2031 and app.ari's block says `optional: true`.
-  - **`--no_relay 1` tells the app.** Its host provides `room-call` either way, raising at once with no relay, so `has?` can't tell. The run starts on Public hubs or the command line's hub, not on the relay's.
+  - **An optional relay block.** app.ari's `relay:` block says `optional: true` (libcvc 4.0.24, transfix/libcvc#2031): given no relay, the host runs it with `relay.status` "none" from the load, and the staged copy is app.ari as it is (the launcher no longer strips the block).
+  - **`relay.status` "none" tells the app** there is no relay, as `--no_relay 1` (kept for tests) does: what needs one is off. The run starts on Public hubs or the command line's hub, not on the relay's. An optional block whose relay can't be reached reads otherwise and is tried again.
   - **What needs the relay is disabled, with the reason as its tooltip and a line saying so:** Change name, Sign in, Hub admin, NMDC users' private messages and Files' downloads.
     - With no relay: "needs a sublevels hub's relay".
     - Once a joined relay is lost: "the hub's relay isn't connected".

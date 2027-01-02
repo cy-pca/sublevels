@@ -44,9 +44,11 @@
 # Files beside it: components/sublevels/ (this repo's client/components/sublevels) and nicotina/
 # (nicotina's share/nicotina), as client/web/stage.sh lays them out.
 
-meta: { name: sublevels, min_libcvc: 4.0.21 }
+meta: { name: sublevels, min_libcvc: 4.0.24 }
 
 requires: [room-call, net, net.auth, json-parse, state-set-tree, {name: notify, optional: true},
+           # the shell's: Sign in with nicotina on a name refused for want of a sign-in (me.ari)
+           {name: request.open, optional: true},
            {name: notify-read, optional: true},
            # calls (nicotina's components/calls.ari, libcvc 4.0.21's call components): a call's link,
            # its device key and roster, and the media verbs, each optional; without relay-open and
@@ -75,7 +77,9 @@ import:
   - components/sublevels/nmdc_pump.ari   # plain NMDC hubs: the vanilla adapter over net-* (natively)
   - nicotina/components/calls.ari    # calls: TX.WTF's signalling, libcvc's dialog and call window (C4)
 
-relay: { room: standup, subscribe: [sublevels] }
+# optional (libcvc 4.0.24, transfix/libcvc#2031): with no relay given (the launcher's run with no
+# sublevels hub), or one not reached, the app runs on, relay.status "none" or why, from the load
+relay: { room: standup, subscribe: [sublevels], optional: true }
 
 args:
   instance: { type: string, default: "", help: "the hub's TX.WTF, https://host (else sublevels_entry.json's)" }
@@ -87,7 +91,7 @@ args:
   no_autoconnect: { type: string, default: "", help: "1: the favorites marked Connect at start don't, this run" }
   page: { type: string, default: "", help: "1: a browser's page (else sublevels_entry.json's): no NMDC hub can be reached from it" }
   nick: { type: string, default: "", help: "the nick for a plain NMDC hub with no favorite (the launcher's --nick)" }
-  no_relay: { type: string, default: "", help: "1: no sublevels hub's relay is joined (the launcher with no --relay): what needs one is off, and says so" }
+  no_relay: { type: string, default: "", help: "1: no sublevels hub's relay is joined: what needs one is off, and says so (also when relay.status is none, no relay given)" }
 
 # sublevels_entry.json beside this file, when there is one (above): the arguments a shell's catalog
 # application gets no argv for.
@@ -101,7 +105,11 @@ functions: |
       (set v (sl-me-text (state-get (str-concat "args." k))))
       (state-set (str-concat "cfg." k)
                  (if (!= v "") v
-                   (sl-me-text (try (state-get (str-concat "data.entry.json." k)) (catch (e) "")))))))
+                   (sl-me-text (try (state-get (str-concat "data.entry.json." k)) (catch (e) ""))))))
+    ; no relay given at all (the launcher's run with no sublevels hub): relay.status is "none" from
+    ; the load, the optional relay: block's (libcvc 4.0.24), so what needs a relay is off, as with
+    ; --no_relay 1 (kept for tests); an unreached relay reads otherwise, and is tried again
+    (if (= (sl-me-text (state-get "relay.status")) "none") (state-set "cfg.no_relay" "1") #f))
   ; Hub admin: the admin console's window, opened (and brought to the front) on demand.
   (defun sl-app-admin-open ()
     (state-set "ui.admin_open" "1")

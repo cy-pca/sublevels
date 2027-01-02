@@ -243,23 +243,6 @@ EOF
     echo "sublevels-client: $site ($disc_name, sublevels $ver): relay $disc_relay, room $disc_room, TX.WTF $disc_txwtf" >&2
   fi
 }
-# FILE's relay: block left out: the one block, exactly (its line and the lines indented under it,
-# blank lines among them), and anything else refused, so a later edit to the block can't leave a
-# broken copy unnoticed
-strip_relay() {
-  local n; n=$(grep -c '^relay:' "$1" || true)
-  if [[ "$n" != 1 ]]; then
-    echo "sublevels-client: $1 has $n relay: blocks, not one: it can't be run without its relay" >&2; return 1
-  fi
-  # blank lines in the block are held until the next line says whether the block goes on
-  awk 'skip && /^[ \t]*$/ { held = held $0 "\n"; next }
-       skip && /^[ \t]/ { held = ""; next }
-       { if (held != "") printf "%s", held; held = ""; skip = 0 }
-       /^relay:/ { skip = 1; next }
-       { print }
-       END { if (held != "") printf "%s", held }' "$1" >"$1.new"
-  mv "$1.new" "$1"
-}
 # The stage, $work: the documents, the policy and the entry files (no secret), in one directory
 # under the user's cache, replaced in place each run, so a shell finds an application's kept
 # record again by the same absolute document URI (ARIADNE.md's saved:). It is a kernel lock's
@@ -403,19 +386,15 @@ print("yes" if (isinstance(caps, (list, dict)) and "relay.wss" in caps) else "no
     if [[ -z "$relay" ]]; then
       stage
       for f in "$docs"/*.ari; do cp "$f" "$work/"; done
-      # its relay: block left out of this copy: a host given no --relay refuses to start a
-      # document whose block names no URL ("relay: names no url", libcvc 4.0.21). It goes once a
-      # release has transfix/libcvc#2031 and app.ari's block says optional: true.
-      strip_relay "$work/app.ari" || exit 2
       ln -s "$components/components" "$work/components"
       cp -R "$(cd "$nicotina" && pwd)" "$work/nicotina"
       # the public lists' site, the given site (the app's own discovery of it), and the hubs
       { printf 'allow https://thistledown.sublevels.net\n'
         if [[ -n "$site" && "$site" != https://thistledown.sublevels.net ]]; then printf 'allow %s\n' "$site"; fi
         printf '%s%s' "$tcp_lines" "$https_any"; } >"$work/policy"
-      # no_relay: what needs a sublevels hub's relay is off, and says so (the host provides
-      # room-call either way, and it refuses at once with no relay)
-      args=(--no_relay 1 --hubs "$hubs"); [[ -n "$no_auto" ]] && args+=(--no_autoconnect 1); [[ -n "$nick" ]] && args+=(--nick "$nick")
+      # app.ari's relay: block is optional (libcvc 4.0.24): given no relay, it runs with
+      # relay.status "none", and what needs a sublevels hub's relay is off, and says so
+      args=(--hubs "$hubs"); [[ -n "$no_auto" ]] && args+=(--no_autoconnect 1); [[ -n "$nick" ]] && args+=(--nick "$nick")
       rc=0
       (cd "$work" && "${host[@]}" --net-policy policy "${extra[@]}" app.ari "${args[@]}") || rc=$?
       exit $rc

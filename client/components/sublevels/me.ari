@@ -48,7 +48,8 @@
 
 meta: { name: sublevels me, min_libcvc: 4.0.11 }
 
-requires: [room-call]  # http-request is optional: only sl-me-link needs it
+requires: [room-call, {name: request.open, optional: true}]  # http-request is optional: only
+# sl-me-link needs it; request.open (the shell's): only Sign in with nicotina, shown with it
 
 # the hub's calls over its relay (sl-relay-call), none with no relay
 import: [relay.ari]
@@ -67,10 +68,10 @@ functions: |
   ; reserved.py's refusal), so the app offers Sign in beside them. Those refusals must keep saying
   ; "sign in"; a stable error code from the hub would be the better key, later.
   (defun sl-me-asks-signin (text) (string.contains (string.lower (sl-me-text text)) "sign in"))
-  ; In the shell nicotina's app signs in, in its own window, titled by the site's host. The app can't
-  ; bring it forward (libcvc's request.open answers an already-open entry without raising it), nor
-  ; tell whether it is open (app-info says what a document is, not whether it runs; the shell opens
-  ; nicotina beside the app at start), so the refusal says where it is:
+  ; In the shell nicotina's app signs in, in its own window, titled by the site's host. Sign in with
+  ; nicotina asks the shell for it (sl-me-signin-nicotina): libcvc 4.0.24's app-open brings an open
+  ; application to the front and says so (front, transfix/libcvc#2029), or opens it again if it was
+  ; closed. Until it has come forward, and wherever it doesn't, the refusal says where it is:
   ; me.signin_where and me.signin_menu, from the site (cfg.instance), and the Windows menu's own
   ; path to nicotina's sign-in: its group, nicotina › <host>, then the window. The menu lists that
   ; window as "Sign in" (its label, nicotina#96, where libcvc lists labels: 4.0.24 and older) or as
@@ -98,7 +99,20 @@ functions: |
       (if (= host "") "Sign in; an account chats under its own name"
         (str-concat "Sign in to " host "; an account chats under its own name")))
     #t)
+  ; Sign in with nicotina: the shell asked to bring the catalog's nicotina (beside this app) forward,
+  ; or open it again. me.nicotina: "front" once its windows came forward, "opened" when it opened
+  ; anew, else why neither (the line under the button)
+  (defun sl-me-signin-nicotina ()
+    (set r (try (app-open "nicotina/main.ari" (dict "from" "to sign in, for a name on the hub"))
+             (catch (e) (dict "opened" #f "front" #f "error" (sl-me-text (get-attr e "message"))))))
+    (state-set "me.nicotina"
+      (if (get-attr r "front") "front"
+        (if (and (get-attr r "opened") (= (sl-me-text (get-attr r "error")) "")) "opened"
+          (if (= (sl-me-text (get-attr r "error")) "") "its windows stayed where they were"
+            (sl-me-text (get-attr r "error"))))))
+    (or (= (state-get "me.nicotina") "front") (= (state-get "me.nicotina") "opened")))
   (defun sl-me-refused (text)
+    (state-set "me.nicotina" "")
     (state-set "me.name_error" text)
     (state-set "me.name_signin" (if (sl-me-asks-signin text) "1" ""))
     (if (= (state-get "me.name_signin") "1") (sl-me-signin-where) #f)
@@ -260,5 +274,13 @@ units:
       - type: group
         visible_when: (and (= (state-get "me.name_signin") "1") (= (state-get "cfg.shell") "1") (!= (state-get "sessions.site.state") "in"))
         children:
-          - { text: "", bind: me.signin_where }
-          - { text: "", bind: me.signin_menu }
+          - button: Sign in with nicotina
+            tooltip: Brings nicotina's window forward (or opens it) to sign in
+            visible_when: (has? "request.open")
+            on: (sl-me-signin-nicotina)
+          # where nicotina's window is, until it has come forward (and wherever it can't)
+          - { text: "", bind: me.signin_where, visible_when: (!= (state-get "me.nicotina") "front") }
+          - { text: "", bind: me.signin_menu, visible_when: (!= (state-get "me.nicotina") "front") }
+          - text: ""
+            bind: '(string.join (list "nicotina did not come forward: " (state-get "me.nicotina")) "")'
+            visible_when: (and (not (is-null (state-get "me.nicotina"))) (!= (state-get "me.nicotina") "") (!= (state-get "me.nicotina") "front") (!= (state-get "me.nicotina") "opened"))

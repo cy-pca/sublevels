@@ -22,6 +22,17 @@ init: |
 functions: |
   ; the hub's answer to sublevels.nick is test.nick (a refusal's words, or "" to take the name);
   ; server.set and the rest answer ok
+  ; the shell's answer to app-open (request.open, libcvc 4.0.24's {opened kind error front}), by
+  ; test.open: front (an open nicotina raised), new (a closed one opened again), behind (nothing
+  ; raised, a sheet showing), raise (no request.open after all); each call kept
+  (defun app-open (&rest a)
+    (state-set "test.opens" (str-concat (if (is-null (state-get "test.opens")) "" (state-get "test.opens"))
+                                        (nth a 0) " from " (get-attr (nth a 1) "from") ";"))
+    (set how (if (is-null (state-get "test.open")) "front" (state-get "test.open")))
+    (if (= how "raise") (error "app-open needs request.open"))
+    (if (= how "front") (return (dict "opened" #t "kind" "ari" "error" "" "front" #t)))
+    (if (= how "new") (return (dict "opened" #t "kind" "ari" "error" "" "front" #f)))
+    (dict "opened" #t "kind" "ari" "error" "a sheet is showing" "front" #f))
   (defun room-call (&rest a)
     (set why (if (is-null (state-get "test.nick")) "" (state-get "test.nick")))
     (if (= (nth a 0) "server.whoami") (return (dict "username" "guest-1a2b" "client_id" "c1")))
@@ -106,3 +117,25 @@ tests:
     (assert (= (state-get "me.signin_where") "Sign in in nicotina's window, then try the name again."))
     (assert (= (state-get "me.signin_menu") "(Windows › nicotina)"))
     (assert (= (state-get "me.signin_tip") "Sign in; an account chats under its own name"))
+  in_the_shell_sign_in_with_nicotina: |
+    (state-set "test.opens" "")
+    (state-set "test.open" "front")
+    (assert (sl-me-signin-nicotina))
+    ; the catalog's nicotina, beside this app, and why it was asked for
+    (assert (= (state-get "test.opens") "nicotina/main.ari from to sign in, for a name on the hub;") (state-get "test.opens"))
+    (assert (= (state-get "me.nicotina") "front"))
+    ; a closed nicotina opened again: that is where to sign in too
+    (state-set "test.open" "new")
+    (assert (sl-me-signin-nicotina))
+    (assert (= (state-get "me.nicotina") "opened"))
+    ; nothing raised: why, for the line under the button, and the window's place still said
+    (state-set "test.open" "behind")
+    (assert (not (sl-me-signin-nicotina)))
+    (assert (= (state-get "me.nicotina") "a sheet is showing") (state-get "me.nicotina"))
+    (state-set "test.open" "raise")
+    (assert (not (sl-me-signin-nicotina)))
+    (assert (string.contains (state-get "me.nicotina") "request.open") (state-get "me.nicotina"))
+    ; a new refusal starts again
+    (state-set "test.nick" "'joe' can't be used (registered: sign in to use it)")
+    (sl-me-rename "joe")
+    (assert (= (state-get "me.nicotina") ""))
