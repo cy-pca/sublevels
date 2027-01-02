@@ -107,7 +107,11 @@ jobs:
             test -x "$check/bin/arisrvx" || { echo "::error::the install has no arisrvx beside sublevels"; exit 1; }
             bash server/ci/smoke-package.sh "$check"
           else
-            "$check/bin/sublevels-client" help | grep -q "sublevels-client app"
+            # The usage names the app: "sublevels-client app --txwtf ..." to 0.3.17, then
+            # "sublevels-client [app] [ADDRESS ...]" (#261). Read it whole, then look.
+            usage_text=$("$check/bin/sublevels-client" help)
+            grep -qE 'sublevels-client \[?app\]? ' <<<"$usage_text" \
+              || { echo "::error::sublevels-client help shows no app"; exit 1; }
             test -x "$check/bin/ari" || { echo "::error::the install has no ari beside sublevels-client"; exit 1; }
             "$check/bin/ari" validate --component-path "$check/share/sublevels-client" \
               "$check/share/sublevels-client/admin.ari"

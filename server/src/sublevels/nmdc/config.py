@@ -154,9 +154,21 @@ class HubConfig:
     public_lists_allow_private: bool = False
     # Where clients reach this hub's relay from outside, for /.well-known/sublevels (api.py): its
     # public URLs, grpc(s)://host:port or ws(s)://host/path (on thistledown
-    # "grpcs://HOST:7700,wss://HOST/relay-ws"). Empty: the calls' relay URL when calls are on
-    # (txwtf_calls.py), else none, and a client takes the hub for a plain NMDC hub.
+    # "grpcs://HOST:7700,wss://HOST/relay-ws"). Each wins for its scheme. Without a grpcs:// one,
+    # it's derived from the relay's TLS and state plane (below); without a wss:// one, it's the
+    # calls' relay URL when calls are on (txwtf_calls.py). See relay_publish.py.
     relay_public: tuple[str, ...] = ()
+    # Which of those discovery lists (relay_publish.py): ("auto",) the TLS ones the hub has (the
+    # plain ones too only when public_address is loopback or private), () none
+    # (SUBLEVELS_RELAY_PUBLISH=off), or the transports named (grpcs, wss, grpc, ws), each of which
+    # must then have a URL. TLS first, grpcs:// first: the order clients try them.
+    relay_publish: tuple[str, ...] = ("auto",)
+    # What bin/sublevels gave the relay, for the derived grpcs:// URL: its gRPC planes over TLS
+    # (--relay-tls), its state plane's address (--state-listen), and the site's name the URL
+    # gives (TXWTF_LOCAL_DOMAIN; "" is the public address's host).
+    relay_tls: bool = False
+    relay_state_listen: str = ""
+    relay_site: str = ""
     hublist_interval: float = 900.0  # seconds between pushes to each target
     hublist_jitter: float = 120.0  # up to this much random delay on each
     pinger_time: float = 60.0  # a pinger is closed this long after it logs in (P9 §2)
@@ -334,6 +346,13 @@ class HubConfig:
                     raise ValueError(f"SUBLEVELS_RELAY_PUBLIC: {url!r} is not a grpc(s):// or "
                                      "ws(s):// URL")
             kw["relay_public"] = v
+        if env.get("SUBLEVELS_RELAY_PUBLISH"):
+            from ..relay_publish import parse as parse_relay_publish
+            kw["relay_publish"] = parse_relay_publish(env["SUBLEVELS_RELAY_PUBLISH"])
+        if env.get("SUBLEVELS_RELAY_STATE_LISTEN"):
+            kw["relay_state_listen"] = env["SUBLEVELS_RELAY_STATE_LISTEN"].strip()
+        if env.get("TXWTF_LOCAL_DOMAIN"):
+            kw["relay_site"] = env["TXWTF_LOCAL_DOMAIN"].strip().lower()
         if env.get("SUBLEVELS_HUBLISTS"):
             v = env["SUBLEVELS_HUBLISTS"].strip()
             kw["hublists"] = () if v == "off" else tuple(t.strip() for t in v.split(",")
@@ -399,7 +418,8 @@ class HubConfig:
                           "SUBLEVELS_DC_PROXY": "dc_proxy",
                           "SUBLEVELS_DC_PROXY_CHECK_ADDRESS": "dc_proxy_check_address",
                           "SUBLEVELS_DC_PROXY_ALLOW_PRIVATE": "dc_proxy_allow_private",
-                          "SUBLEVELS_MEDIA_RELAY": "media_relay"}.items():
+                          "SUBLEVELS_MEDIA_RELAY": "media_relay",
+                          "SUBLEVELS_RELAY_TLS": "relay_tls"}.items():
             if env.get(var):
                 kw[name] = env[var].strip().lower() in ("1", "true", "yes", "on")
         if env.get("SUBLEVELS_RESERVED_NICKS"):

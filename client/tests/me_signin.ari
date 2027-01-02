@@ -97,9 +97,12 @@ tests:
     (state-set "test.nick" "'joe' can't be used (registered: sign in to use it)")
     (sl-me-rename "joe")
     (assert (= (state-get "me.signin_where") "Sign in in the hub.example.org window, then try the name again.") (state-get "me.signin_where"))
-    (assert (= (state-get "me.signin_menu") "(Windows › nicotina › hub.example.org › Sign in to TX.WTF)") (state-get "me.signin_menu"))
+    (assert (= (state-get "me.signin_menu") "(Windows › nicotina › hub.example.org › Sign in)") (state-get "me.signin_menu"))
+    ; outside the shell, the Sign in button's tooltip names the site by its host
+    (assert (= (state-get "me.signin_tip") "Sign in to hub.example.org; an account chats under its own name") (state-get "me.signin_tip"))
     ; no site: nicotina's window, by its app's name
     (state-set "cfg.instance" "")
     (sl-me-rename "joe")
     (assert (= (state-get "me.signin_where") "Sign in in nicotina's window, then try the name again."))
     (assert (= (state-get "me.signin_menu") "(Windows › nicotina)"))
+    (assert (= (state-get "me.signin_tip") "Sign in; an account chats under its own name"))

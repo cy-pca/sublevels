@@ -65,7 +65,11 @@ These are generic host features, each a transfix/libcvc issue.
     "txwtf": "https://host"}
    ```
 
-   - `relay` is null without public relay URLs (`SUBLEVELS_RELAY_PUBLIC`, else the calls' relay URL), and `txwtf` is null without a TX.WTF clients can reach.
+   - `relay` is null without public relay URLs, and `txwtf` is null without a TX.WTF clients can reach.
+   - `urls` is TLS first, grpcs:// first, the order clients try them. A native client takes grpcs://, and a browser takes wss://.
+   - Which ones are listed is the operator's `SUBLEVELS_RELAY_PUBLISH` ([SERVER_SETUP.md](SERVER_SETUP.md) §7e).
+     - `auto`, the default, lists the TLS ones the hub has: grpcs:// when the relay serves TLS on a public port, and wss:// for the browser. Plain grpc:// and ws:// are listed only on a hub at a loopback or private address.
+     - `grpcs`, `wss` or `both` list only those, and `off` lists none.
    - It is public, cached for five minutes, and readable from any origin ([SERVER_SETUP.md](SERVER_SETUP.md) §8).
 3. **A relay the client can use.** The client closes the probe before `$ValidateNick`, so the user is never listed twice, and joins the relay.
    - Until L1, only one sublevels hub can be on a relay. A second one stays on NMDC, and says which of its features wait: room DMs, Files through the hub's proxy, and Hub admin.

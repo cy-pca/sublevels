@@ -390,6 +390,11 @@ def serve(server: Server, http_listen: str = DEFAULT_HTTP, txwtf_mode: str | Non
     # Calls (docs/CALLS.md §9, C4): the relay as the embedded TX.WTF's call relay, as
     # bin/sublevels gave it the call flags
     server.service.calls = txwtf_calls.plan(txwtf_mode=plan.mode)
+    # What /.well-known/sublevels lists of the relay (relay_publish.py). A transport
+    # SUBLEVELS_RELAY_PUBLISH names with no URL stops the hub here, before the loop runs.
+    from . import relay_publish
+
+    log.info("%s", relay_publish.report(server.hub.config, server.service.calls))
     authenticate(server, plan)
     host = server.host
     listeners = dc = calls = None

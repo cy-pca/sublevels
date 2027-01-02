@@ -58,7 +58,10 @@ the hub, for signed-in TX.WTF users) are in [SERVER_SETUP.md](SERVER_SETUP.md) �
 default and answers at the `--http` address under `/media/`, which the site's Apache proxies.
 Calls are in §7d there. With TX.WTF embedded, the relay is its call relay, at
 `SUBLEVELS_CALLS_URL` (default `wss://$TXWTF_LOCAL_DOMAIN/relay-ws`), and `--no-calls` turns
-that off. The admin token is one line, mode 0640, owner root, group `sublevels`:
+that off. §7e there says which relay URLs `/.well-known/sublevels` lists
+(`SUBLEVELS_RELAY_PUBLISH`, default `auto`). Adding `--relay-tls` to the flags above, whose state
+plane is already public, lists `grpcs://hub.sublevels.net:7700` for native clients. The admin token
+is one line, mode 0640, owner root, group `sublevels`:
 
 ```sh
 head -c 32 /dev/urandom | base64 | tr -d '=+/' | sudo tee /etc/sublevels/main.admin-token >/dev/null
@@ -81,7 +84,10 @@ install -o sublevels -g sublevels -m 0600 "$RENEWED_LINEAGE/privkey.pem" "$d/pri
 ```
 
 Run it once by hand (`RENEWED_LINEAGE=/etc/letsencrypt/live/hub.sublevels.net sh <hook>`) before
-the first start. The keyprint changes at every renewal (MIGRATION 3.6, MD5).
+the first start. The keyprint changes at every renewal (MIGRATION 3.6, MD5). With `--relay-tls`,
+the relay reads the certificate only at start (until transfix/libcvc#1656), so end the hook with
+`systemctl try-restart sublevels@main`, which drops connected users ([SERVER_SETUP.md](SERVER_SETUP.md)
+§7e).
 
 ## 5. Start
 

@@ -64,12 +64,14 @@ env:
   TXWTF_FULL: "0.7.4"
   TXWTF_BACKEND: "0.7.5"
   # nicotina, whose components the app and the page run: a fixed commit, not its main, so a
-  # sublevels build can't break when nicotina moves on. 0deb408 is cy-pca/nicotina#95's merge on
-  # its main: its calls component (components/calls.ari, its COMPONENTS.md 3.14), which the app
-  # mounts for the user list's Call (C4), on #94's calls (libcvc 4.0.21's call components), #91's
-  # live socket on events.user.<id>, and #89's guest-account (the site's own guest by the
-  # device's key, 3.13), which the app's guests sign in with (DM3c). Move it with the libcvc pins.
-  NICOTINA_REF: 0deb4085efdd84ada8b64c018fa0fdcedcb112fd
+  # sublevels build can't break when nicotina moves on. 61bb8d4 is cy-pca/nicotina#96's merge on
+  # its main: no "TX.WTF" in what nicotina draws (its sign-in window's label is "Sign in", which
+  # me.ari's Windows menu path names), on #95's calls component (components/calls.ari, its
+  # COMPONENTS.md 3.14), which the app mounts for the user list's Call (C4), #94's calls (libcvc
+  # 4.0.21's call components), #91's live socket on events.user.<id>, and #89's guest-account (the
+  # site's own guest by the device's key, 3.13), which the app's guests sign in with (DM3c). Move
+  # it with the libcvc pins.
+  NICOTINA_REF: 61bb8d406d218bb4ec945db1406105cbb59ec8a4
 
 jobs:
   unit:
