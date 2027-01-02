@@ -155,6 +155,8 @@ init: |
   ; Hubs (hubs.ari, which hub.ari imports): the hubs' table, the counts and ui.hub, the hub the
   ; Hub tab shows
   (sl-hubs-init)
+  ; the command line's hubs listed at once, queued, while they connect one a second
+  (sl-hubs-queue-start)
   ; the vanilla adapter and its pump (nmdc_pump.ari): plain hubs over net-*, where the host has them
   (sl-pump-init)
   (state-set "me.next_whoami" "0")

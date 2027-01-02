@@ -72,7 +72,10 @@ bash "$client/web/stage.sh" "$stage" "$nicotina/share/nicotina" >/dev/null
 python3 -I -B "$nicotina/tests/stub_txwtf.py" --port 0 --port-file "$work/stubport" \
   --log "$work/stub.log" --signed-in ada 2>"$work/stub.err" &
 pids+=($!)
-for _ in $(seq 100); do [[ -s "$work/stubport" ]] && break; sleep 0.05; done
+# its port, by a deadline (#264's waits): a cold cache on a busy disk starts it slowly
+end=$((SECONDS + 60))
+until [[ -s "$work/stubport" ]] || (( SECONDS >= end )); do sleep 0.1; done
+[[ -s "$work/stubport" ]] || { fail "nicotina's stub TX.WTF wrote no port in 60 s"; cat "$work/stub.err"; exit 1; }
 stub="http://127.0.0.1:$(cat "$work/stubport")"
 export STUB_TOKEN
 STUB_TOKEN=$(python3 -I -B -c "import sys; sys.path.insert(0, sys.argv[1]); import stub_txwtf as s
@@ -262,7 +265,13 @@ if command -v flock >/dev/null; then
   XDG_CACHE_HOME=$work/cache PATH="$(dirname "$ari"):$PATH" bash "$client/bin/sublevels-client" \
     --nicotina "$nicotina/share/nicotina" --snapshot 3000 dchub://hub.example.net >"$work/launch-first.txt" 2>&1 &
   first=$!
-  for _ in $(seq 200); do grep -q "staged in" "$work/launch-first.txt" 2>/dev/null && break; sleep 0.05; done
+  # the first holds the stage before the second starts: its "staged in" line, by a deadline (its
+  # copy of nicotina is slow on a busy disk; a fixed 10 s was not enough)
+  end=$((SECONDS + 90))
+  until grep -q "staged in" "$work/launch-first.txt" 2>/dev/null || (( SECONDS >= end )); do sleep 0.1; done
+  if ! grep -q "staged in" "$work/launch-first.txt" 2>/dev/null; then
+    fail "two launches at once: the first launch printed no \"staged in\" line in 90 s"; cat "$work/launch-first.txt"
+  fi
   launch "$work/launch-second.txt" dchub://hub.example.net || true
   private=$(sed -n 's/^sublevels-client: staged in //p' "$work/launch-second.txt")
   alive=0; kill -0 "$first" 2>/dev/null && alive=1
@@ -278,8 +287,9 @@ else echo "app: SKIP two launches at once (no flock: every launch stages private
 # The app run with no relay and no TX.WTF, as the launcher runs it (app.ari alone): every view at
 # 80x24 in both terminal backends, and arigl, with nothing in the log but the host's optional
 # requirements; the view a run starts on (Public hubs, or the command line's hub); what needs a
-# relay off, saying why; and Connect reaching the interim line (no plain NMDC hub until the
-# release's adapter). CASE|ARGS|what it must show|...
+# relay off, saying why; a hub given on the command line listed from the first frame, waiting
+# to connect or connecting (the pump, libcvc 4.0.24's net-*), and no interim line. CASE|ARGS|what
+# it must show|...
 clean() {  # clean OUT: no warning or error of the host's or the document's but optional requirements
   ! grep -v "optional requirement .* is not available on this host" "$1" \
       | grep -qiE "warning|error|could not be resolved|unknown unit|unknown option"
@@ -288,7 +298,7 @@ alone_checks=(
   "the start, nothing given||[>Public hubs<]|No sublevels hub here: plain NMDC hubs only.|Change name, Sign in, direct messages and Files' downloads need its relay.|Filter (name, description, address)"
   "the start, a hub given|dchub://hub.example.net|[>Hub<]|dchub://hub.example.net:411 isn't connected.|This client can't connect to NMDC hubs until its libcvc update.|[ Hubs ]"
   "Hub, none open|-- --click [ Hub ]|[>Hub<]|No hub open yet.|[ Hubs ][ Public hubs ]|!Waiting for the hub"
-  "Hubs|-- --click [ Hubs ]|[>Hubs<]|No other hubs yet.|This client can't connect to NMDC hubs until its libcvc update."
+  "Hubs|-- --click [ Hubs ]|[>Hubs<]|No other hubs yet.|!This client can't connect to NMDC hubs until its libcvc update."
   "Files|-- --click [ Files ]|[>Files<]|Search asks the plain NMDC hubs you're on; downloads need a sublevels hub.|[ Search ]|!Waiting for the hub"
   "Messages|-- --click [ Messages ]|[>Messages<]|Direct messages, and NMDC users' messages, need a sublevels hub's relay.|Plain NMDC hubs' private messages are here.|!Sign in for your direct messages"
 )

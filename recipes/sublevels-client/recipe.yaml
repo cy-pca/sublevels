@@ -30,14 +30,14 @@ patches: []
 
 depends:
   build: []
-  # 4.0.21: the call components (CR4, cvc://components/call.ari), which the app imports for its
-  # calls (nicotina's components/calls.ari, C4); and 4.0.17's room and chat verbs on a relay:
-  # document (transfix/libcvc#1805, #1807), which NMDC users' private messages in the app need (DM2).
+  # 4.0.24, app.ari's min_libcvc: the net-* sockets (N5) for plain NMDC hubs, a mounted
+  # application's saved: keys (saved.mounted), an optional relay: block and app-open's front; with
+  # 4.0.21's call components (CR4) and 4.0.17's room and chat verbs on a relay: document (DM2).
   runtime:
     - name: ari
-      version: ">=4.0.21"
+      version: ">=4.0.24"
     - name: arigl  # the window form (--window); the terminal needs only ari
-      version: ">=4.0.21"
+      version: ">=4.0.24"
   host_tools: []
 
 build:

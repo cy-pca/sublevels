@@ -708,11 +708,12 @@ jobs:
       # shell's SH19 menus (web_smoke walks its Windows menu, grouped per application), 4.0.16
       # (libcvc#1812) the policy's media-relay line, which build.sh writes (SH18b §8.3), 4.0.17
       # the room and chat verbs on a relay: document (libcvc#1805, #1807) that NMDC users' private
-      # messages in the app need (DM2), and 4.0.21 the call components (CR4,
-      # cvc://components/call.ari) that the app's calls import (C4). ari, arigl and the page's
-      # shell.ari are 4.0.21's too, from the client's own prefix (~/sublevels-ci/client,
-      # server/ci/install.sh's CLIENT_LIBCVC).
-      ARIGL_WEB: "4.0.21+cvc.1"
+      # messages in the app need (DM2), 4.0.21 the call components (CR4,
+      # cvc://components/call.ari) that the app's calls import (C4), and 4.0.24 what app.ari's
+      # min_libcvc names (a mounted application's saved: keys, an optional relay: block, app-open's
+      # front; the page has no sockets). ari, arigl and the page's shell.ari are 4.0.24's too, from
+      # the client's own prefix (~/sublevels-ci/client, server/ci/install.sh's CLIENT_LIBCVC).
+      ARIGL_WEB: "4.0.24+cvc.1"
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-cvcpkg
