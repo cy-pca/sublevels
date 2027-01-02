@@ -577,7 +577,7 @@ tests:
     (assert (= (r "url") "tcp://verli.example.net:411"))
     (set opts (json-parse (r "opts")))
     (assert (= (get-attr (get-attr opts "framing") "delimiter") "|"))
-    (assert (= (get-attr opts "max_frame") 65536))
+    (assert (= (get-attr opts "max_frame") 4194304))
     (assert (= (r "state0") "connecting"))
     ; $Supports, $Key and $ValidateNick in one write, the key as bytes
     (assert (= (json-parse (r "login"))

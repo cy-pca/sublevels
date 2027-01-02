@@ -21,7 +21,8 @@
 #   (sl-nmdc-received H FRAMES NOW)      bytes from the hub, each ending in | (N5's delimiter framing)
 #   (sl-nmdc-closed H REASON MESSAGE NOW)  the socket closed by itself (N5's reason)
 # Everything else:
-#   (sl-nmdc-init)                       once, before the first tick: the $Key table
+#   (sl-nmdc-init)                       once, before the first tick (nothing to do now: the $Key table
+#                                        is written out)
 #   (sl-nmdc-tick NOW)                   once a frame: the views' commands (sublevels.client.cmds,
 #                                        hubs.ari's: connect, disconnect, reconnect, say, pm,
 #                                        pm_open, password, follow_redirect), then each hub's
@@ -101,19 +102,11 @@ functions: |
   ; --- $Key (P1 §5) ---
   ; Each of the 256 values nibble-swapped, as the bytes it is written as (DCN-escaped where it
   ; must be), made once a run and kept as JSON, so a key costs a lookup a byte
-  (defun sl-nmdc-keytab ()
-    (set raw (state-get "sublevels.client.nmdc_keytab"))
-    (if (not (or (is-null raw) (= raw ""))) (return (json-parse raw)))
-    (set tab (list))
-    (for v (range 0 256)
-      (set s (bit-or (bit-and (shift-left v 4) 240) (shift-right v 4)))
-      (append tab (if (or (= s 0) (= s 5) (= s 36) (= s 96) (= s 124) (= s 126))
-                    (bytes.to-list (string.encode (str-concat "/%DCN" (if (< s 10) "00" (if (< s 100) "0" ""))
-                                                              (str s) "%/")))
-                    (list s))))
-    (state-set "sublevels.client.nmdc_keytab" (json-encode tab))
-    tab)
-  (defun sl-nmdc-init () (sl-nmdc-keytab) #t)
+  ; P1 §5's table: each byte of a $Key with its nibbles swapped, and the six a $Key can't carry (0,
+  ; 5, 36, 96, 124, 126) DCN-escaped as /%DCN000%/. Written out, not worked out: building it took
+  ; over 2500 steps, more than a browser's frame allows an init.
+  (defun sl-nmdc-keytab () (json-parse "[[47,37,68,67,78,48,48,48,37,47],[16],[32],[48],[64],[80],[47,37,68,67,78,48,57,54,37,47],[112],[128],[144],[160],[176],[192],[208],[224],[240],[1],[17],[33],[49],[65],[81],[97],[113],[129],[145],[161],[177],[193],[209],[225],[241],[2],[18],[34],[50],[66],[82],[98],[114],[130],[146],[162],[178],[194],[210],[226],[242],[3],[19],[35],[51],[67],[83],[99],[115],[131],[147],[163],[179],[195],[211],[227],[243],[4],[20],[47,37,68,67,78,48,51,54,37,47],[52],[68],[84],[100],[116],[132],[148],[164],[180],[196],[212],[228],[244],[47,37,68,67,78,48,48,53,37,47],[21],[37],[53],[69],[85],[101],[117],[133],[149],[165],[181],[197],[213],[229],[245],[6],[22],[38],[54],[70],[86],[102],[118],[134],[150],[166],[182],[198],[214],[230],[246],[7],[23],[39],[55],[71],[87],[103],[119],[135],[151],[167],[183],[199],[215],[231],[247],[8],[24],[40],[56],[72],[88],[104],[120],[136],[152],[168],[184],[200],[216],[232],[248],[9],[25],[41],[57],[73],[89],[105],[121],[137],[153],[169],[185],[201],[217],[233],[249],[10],[26],[42],[58],[74],[90],[106],[122],[138],[154],[170],[186],[202],[218],[234],[250],[11],[27],[43],[59],[75],[91],[107],[123],[139],[155],[171],[187],[203],[219],[235],[251],[12],[28],[44],[60],[76],[92],[108],[47,37,68,67,78,49,50,52,37,47],[140],[156],[172],[188],[204],[220],[236],[252],[13],[29],[45],[61],[77],[93],[109],[125],[141],[157],[173],[189],[205],[221],[237],[253],[14],[30],[46],[62],[78],[94],[110],[47,37,68,67,78,49,50,54,37,47],[142],[158],[174],[190],[206],[222],[238],[254],[15],[31],[47],[63],[79],[95],[111],[127],[143],[159],[175],[191],[207],[223],[239],[255]]"))
+  (defun sl-nmdc-init () #t)
   (defun sl-nmdc-key (lock)
     (set l (bytes.to-list lock))
     (set n (length l))
@@ -144,7 +137,9 @@ functions: |
     (set kp "")
     (if (string.contains rest "?kp=") (set kp (nth (string.split (nth (string.split rest "?kp=") 1) "&") 0)) #f)
     (if (= kp "") (set kp (sl-text pin)) #f)
-    (set opts (dict "framing" (dict "delimiter" "|") "max_frame" 65536 "timeout" 10))
+    ; a frame up to what may wait (sl-nmdc-pending-max): an op's $UserIP of every user on a big hub
+    ; is one frame past 64 KiB, libcvc's default (it takes up to 16 MiB)
+    (set opts (dict "framing" (dict "delimiter" "|") "max_frame" (sl-nmdc-pending-max) "timeout" 10))
     ; hub certificates are often self-signed: a keyprint pins one, else it is taken as presented
     ; and recorded (P13 §1)
     (if (= scheme "nmdcs")
@@ -214,7 +209,6 @@ functions: |
     (sl-nmdc-put h "pending" "")
     (sl-nmdc-put h "eof" "")
     (sl-nmdc-put h "overflow" "")
-    (sl-nmdc-put h "skip" "")
     (sl-nmdc-put h "lock_raw" "")
     (sl-nmdc-put h "t_open" (str (get-attr fx "now")))
     (sl-nmdc-put h "pass_sent" "")
@@ -319,7 +313,7 @@ functions: |
   ; The socket's close, after the frames that came with it: a hub that refuses writes its refusal
   ; ($ValidateDenide, a ban, a redirect, a line) and closes at once, so one poll has both, and the
   ; frames still waiting are parsed first (sl-nmdc-step ends the connection with the close once
-  ; none waits, or 5 s on, REASON as the close gave it).
+  ; none waits, or once 5 s pass with none read, REASON as the close gave it).
   (defun sl-nmdc-closed (h reason message now)
     (set phase (sl-nmdc-get h "phase"))
     (if (or (= phase "closed") (= phase "wait") (= phase "") (= phase "redirect")) (return #f))
@@ -348,6 +342,10 @@ functions: |
     ; move the login to, hub.py): the same would happen again; the hub's nmdcs:// address logs in
     (if (and recent (or (= phase "lock") (= phase "login")) (sl-nmdc-tls-only? last))
       (return (sl-nmdc-ended h (str-concat last " Connect to the hub's nmdcs:// address to log in with the password.") nil now)))
+    ; a hub that takes TLS connections only and names no address to move to (this project's hub,
+    ; hub.py): a plain connection is refused again each time
+    (if (and recent (or (= phase "lock") (= phase "login")) (sl-nmdc-tls-required? last))
+      (return (sl-nmdc-ended h (str-concat last " Connect to the hub's nmdcs:// address instead.") nil now)))
     ; the hub's login timer ran out while the user was asked: not tried again by itself
     (if (= phase "password")
       (return (sl-nmdc-ended h "The hub asked for a password, which wasn't given in time." nil now)))
@@ -355,7 +353,7 @@ functions: |
     (set status (if recent last
                   (if (or (= reason "connect_failed") (= reason "resolve_failed") (= reason "connect_timeout"))
                     "The hub didn't answer."
-                    (if (= reason "frame_too_long") "The hub sent a message longer than 64 KiB."
+                    (if (= reason "frame_too_long") "The hub sent a message longer than 4 MiB."
                       (if (= reason "tls_handshake") "The hub's TLS failed."
                         "The hub closed the connection.")))))
     (sl-nmdc-ended h status (sl-nmdc-backoff h now (if kicked 60 0)) now))
@@ -371,6 +369,10 @@ functions: |
              (or (string.contains low "taken") (string.contains low "in use") (string.contains low "already used")
                  (string.contains low "reserved") (string.contains low "not allowed") (string.contains low "invalid")
                  (string.contains low "too long") (string.contains low "too short") (string.contains low "belongs to")))))
+  ; Whether a hub's line says it takes TLS connections only
+  (defun sl-nmdc-tls-required? (line)
+    (set low (string.lower line))
+    (or (string.contains low "tls connections only") (string.contains low "connections over tls only")))
   ; Whether a hub's line says it takes a password over TLS only
   (defun sl-nmdc-tls-only? (line)
     (set low (string.lower line))
@@ -1025,12 +1027,6 @@ functions: |
     (if (not (get-attr fx "hold"))
       (begin
         (set pend (sl-nmdc-get h "pending"))
-        (if (and (= (sl-nmdc-get h "skip") "1") (!= pend ""))
-          (begin (if (string.contains pend "|")
-                   (begin (sl-nmdc-put h "skip" "")
-                          (set pend (string.join (slice (string.split pend "|") 1 (length (string.split pend "|"))) "|")))
-                   (set pend ""))
-                 (sl-nmdc-put h "pending" pend)) #f)
         (if (and (!= pend "") (!= phase "discovery"))
           (begin
             ; a slice of what waits is split, not all of it, and the frames are parsed for this
@@ -1039,21 +1035,17 @@ functions: |
             (set tail (string.substring pend 16384))
             (if (and (not (string.contains head "|")) (> (string.length pend) 16384))
               ; the first frame is longer than the slice (an op's $UserIP of every user, a long
-              ; MOTD): read whole, up to the connection's max_frame, 64 KiB; past that it is no
-              ; frame this client reads, and it is skipped to its end
+              ; MOTD): read whole, up to the connection's max_frame (libcvc closes the socket on a
+              ; longer one, frame_too_long), or, its end not come yet, waited for
               (begin
-                (set big (string.substring pend 0 65537))
-                (if (string.contains big "|")
-                  (begin (set cut (+ 1 (string.length (nth (string.split big "|") 0))))
+                (set win "")
+                (for w (list 65536 1048576 (+ (sl-nmdc-pending-max) 1))
+                  (if (and (= win "") (string.contains (string.substring pend 0 w) "|")) (set win (string.substring pend 0 w)) #f))
+                (if (!= win "")
+                  (begin (set cut (+ 1 (string.length (nth (string.split win "|") 0))))
                          (set head (string.substring pend 0 cut))
                          (set tail (string.substring pend cut)))
-                  (if (> (string.length pend) 65536)
-                    (begin (sl-nmdc-too-long fx h pend)
-                           (set pend (sl-nmdc-get h "pending"))
-                           (set head (string.substring pend 0 16384))
-                           (set tail (string.substring pend 16384)))
-                    ; its end hasn't come yet
-                    (begin (set head "") (set tail pend))))) #f)
+                  (begin (set head "") (set tail pend)))) #f)
             (set parts (string.split head "|"))
             (set n (- (length parts) 1))
             (set t0 (time-now))
@@ -1065,7 +1057,12 @@ functions: |
               (if (> (- (time-now) t0) share) (break) #f))
             (if (= (get-attr fx "close") "")
               (sl-nmdc-put h "pending" (str-concat (string.join (slice parts i (length parts)) "|") tail))
-              #f)) #f)) #f)
+              #f)
+            ; a close waiting for these frames waits on while they are read (sl-nmdc-closed)
+            (if (and (> i 0) (!= (sl-nmdc-get h "eof") ""))
+              (begin (set e (json-parse (sl-nmdc-get h "eof")))
+                     (set-attr e "at" now)
+                     (sl-nmdc-put h "eof" (json-encode e))) #f)) #f)) #f)
     ; the socket closed while frames waited (sl-nmdc-closed): once they're read, the close, unless
     ; one of them ended or moved the connection already
     (if (and (!= (sl-nmdc-get h "eof") "") (= (get-attr fx "close") "")
@@ -1077,19 +1074,6 @@ functions: |
              (return (sl-nmdc-flush fx h))) #f)
     (if (= (get-attr fx "close") "") (sl-nmdc-timers fx h) #f)
     (sl-nmdc-flush fx h))
-  ; A frame longer than any this client reads (64 KiB, the connection's max_frame): the first 64 KiB
-  ; of PEND dropped now, and the rest of it as it comes (skip), said once in the hub's chat
-  (defun sl-nmdc-too-long (fx h pend)
-    (if (!= (sl-nmdc-get h "skip") "1")
-      (sl-nmdc-chat-add fx h (str-concat "— A message from the hub longer than 64 KiB couldn't be read, and was skipped: "
-                                         (string.substring pend 0 60) "…")) #f)
-    (set rest (string.substring pend 65537))
-    (if (string.contains rest "|")
-      (begin (sl-nmdc-put h "skip" "")
-             (sl-nmdc-put h "pending" (string.join (slice (string.split rest "|") 1 (length (string.split rest "|"))) "|")))
-      (begin (sl-nmdc-put h "skip" "1")
-             (sl-nmdc-put h "pending" "")))
-    #t)
   ; A frame from hub H that this client couldn't read (an error E parsing it): skipped, and said in
   ; the hub's chat (its first 60 characters), so the hub and the others go on
   (defun sl-nmdc-unreadable (fx h m e)

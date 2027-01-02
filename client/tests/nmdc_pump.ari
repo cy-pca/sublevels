@@ -4,8 +4,9 @@
 # discovery fetch is only ever the hub's own https://<host>/.well-known/sublevels, anything else
 # refused before any fetch. The pump against a real hub is client/tests/app.sh's.
 # Whole connections (a hub's refusal and its close in one poll, a redirect so, a count too big, a
-# frame the adapter fails on) run in init, whose steps aren't one action's 5000, with what they
-# showed kept at test.r.*, and their tests read it.
+# frame the adapter fails on, long frames) run in init, whose steps aren't one action's 5000, with
+# what they showed kept at test.r.*, and their tests read it. The socket is a fake that frames as
+# libcvc does and closes past the connect's max_frame.
 meta: { name: sublevels nmdc pump test, min_libcvc: 4.0.12 }
 requires: [state-set-tree, json-parse]
 import: [cvc://components/sublevels/nmdc_pump.ari]
@@ -15,7 +16,10 @@ functions: |
   (defun np-log (s)
     (state-set "test.log" (str-concat (if (is-null (state-get "test.log")) "" (state-get "test.log")) s ";")))
   (defun np-calls () (sl-text (state-get "test.log")))
-  (defun net-connect (url opts) (np-log (str-concat "connect " url)) "tcp:1")
+  (defun net-connect (url opts)
+    (np-log (str-concat "connect " url))
+    (state-set "test.p.max_frame" (str (try (get-attr opts "max_frame") (catch (e) 65536))))
+    "tcp:1")
   (defun net-send (handle data) (np-log (str-concat "send " handle " " (bytes.decode data "latin-1"))) #t)
   (defun net-close (handle) (np-log (str-concat "close " handle)) #t)
   (defun net-poll (handle mx)
@@ -27,14 +31,29 @@ functions: |
   (defun np-hub (h address)
     (state-set (str-concat "sublevels.client.hubs." h ".address") address))
   ; net-poll for init's connections (test.p.on): test.p.connected, then test.p.frames (one frames
-  ; event, latin-1), then test.p.closed (the reason), each once
+  ; event, latin-1, a bytes value a frame, as the delimiter framing gives them), then test.p.closed
+  ; (the reason), each once. As libcvc does, a frame past the connect's max_frame closes the socket
+  ; (frame_too_long) after the frames before it, and the rest never comes
   (defun np-poll ()
     (set evs (list))
     (if (= (sl-text (state-get "test.p.connected")) "1")
       (begin (append evs (dict "type" "connected" "info" (dict))) (state-set "test.p.connected" "")) #f)
     (set txt (sl-text (state-get "test.p.frames")))
     (if (!= txt "")
-      (begin (append evs (dict "type" "frames" "data" (list (string.encode txt "latin-1")))) (state-set "test.p.frames" "")) #f)
+      (begin
+        (state-set "test.p.frames" "")
+        (set mx (int (sl-num "test.p.max_frame" 65536)))
+        (set parts (string.split txt "|"))
+        (set frames (list))
+        (set too_long #f)
+        (set i 0)
+        (while (and (< i (length parts)) (not too_long))
+          (set f (if (< i (- (length parts) 1)) (str-concat (nth parts i) "|") (nth parts i)))
+          (if (> (string.length f) mx) (set too_long #t)
+            (if (!= f "") (append frames (string.encode f "latin-1")) #f))
+          (set i (+ i 1)))
+        (if (> (length frames) 0) (append evs (dict "type" "frames" "data" frames)) #f)
+        (if too_long (state-set "test.p.closed" "frame_too_long") #f)) #f)
     (set why (sl-text (state-get "test.p.closed")))
     (if (!= why "")
       (begin (append evs (dict "type" "closed" "reason" why "message" "")) (state-set "test.p.closed" "")) #f)
@@ -126,7 +145,8 @@ functions: |
     (np-keep "moved2.phase" (np-phase h))
     (np-keep "moved2.held" (string.join (list (sl-nmdc-get h "held_chat") (sl-nmdc-get h "held_pm") (sl-nmdc-get h "search_out")
                                               (sl-nmdc-get h "nicklist")) "/"))
-    ; a frame longer than the 16 KiB slice is read whole; one longer than 64 KiB is skipped
+    ; frames longer than the 16 KiB slice are read whole, past 64 KiB too (max_frame is 4 MiB); a
+    ; frame past max_frame closes the socket, as libcvc does (frame_too_long)
     (set h (np-up "dchub://long.example.net" 1000))
     (state-set "test.p.frames" "$Hello joe|")
     (np-step h 1000.1)
@@ -141,12 +161,37 @@ functions: |
     (np-step h 1000.5)
     (np-keep "longer.lines" (np-hubget h "chat.lines"))
     (np-keep "longer.phase" (np-phase h))
-    ; a hub that sends more than 4 MiB before it is read: closed with a line, tried again later
     (while (< (string.length x) 4200000) (set x (str-concat x x)))
-    (state-set "test.p.frames" x)
+    (state-set "test.p.frames" (str-concat "<Hub> " x "|<Hub> never read|"))
     (np-step h 1000.6)
+    (np-keep "toolong.phase" (np-phase h))
+    (np-keep "toolong.status" (np-hubget h "last_status"))
+    ; a hub that sends more than 4 MiB of frames before they are read: closed with a line, tried
+    ; again later
+    (set h (np-up "dchub://flood.example.net" 1050))
+    (state-set "test.p.frames" "$Hello joe|")
+    (np-step h 1050.1)
+    (set chunk (str-concat "<a> " (string.substring x 0 65536) "|"))
+    (set many chunk)
+    (while (< (string.length many) 4300000) (set many (str-concat many many)))
+    (state-set "test.p.frames" many)
+    (np-step h 1050.2)
     (np-keep "flood.phase" (np-phase h))
     (np-keep "flood.status" (np-hubget h "last_status"))
+    ; a close waits for its frames while they are being read, however long that takes, and fires
+    ; only after 5 s with none read: a frame a tick here (a tiny budget), ticks 6 s apart
+    (set h (np-up "dchub://slowread.example.net" 1060))
+    (state-set "test.p.frames" "$Hello joe|")
+    (np-step h 1060.1)
+    (state-set "sublevels.client.nmdc_budget_ms" "0.000001")
+    (state-set "test.p.frames" "<a> one|<a> two|<a> three|<a> four|<Bot> Bot is kicking joe because: share too small|")
+    (state-set "test.p.closed" "peer_closed")
+    (np-step h 1060.2)
+    (for at (list 1066.2 1072.2 1078.2 1084.2 1090.2) (np-step h at))
+    (np-keep "slow.phase" (np-phase h))
+    (np-keep "slow.status" (np-hubget h "last_status"))
+    (np-keep "slow.wait" (str (- (sl-nmdc-num h "retry_at") 1084.2)))
+    (state-delete "sublevels.client.nmdc_budget_ms")
     ; this project's hub refusing a registered nick's password in the clear: not tried again, and
     ; the line says to log in over nmdcs://
     (set h (np-up "dchub://tlsonly.example.net" 1100))
@@ -155,6 +200,17 @@ functions: |
     (np-step h 1100.2)
     (np-keep "tlsonly.phase" (np-phase h))
     (np-keep "tlsonly.status" (np-hubget h "last_status"))
+    ; a hub that takes TLS connections only, before its $Lock (this project's hub with no nmdcs://
+    ; address to move to): not tried again, and the line says to use its nmdcs:// address
+    (set h (sl-key "dchub://tlsreq.example.net:411"))
+    (sl-hubs-connect "dchub://tlsreq.example.net")
+    (sl-pump-do (sl-nmdc-tick 1150) 1150)
+    (state-set "test.p.connected" "1")
+    (state-set "test.p.frames" "<Hub-Security> This hub takes TLS connections only (nmdcs://).|")
+    (state-set "test.p.closed" "peer_closed")
+    (np-step h 1150.1)
+    (np-keep "tlsreq.phase" (np-phase h))
+    (np-keep "tlsreq.status" (np-hubget h "last_status"))
     ; a $Lock with a byte past ASCII on a utf-8 hub: the $Key is the lock's own bytes'
     (set h (sl-key "dchub://utf.example.net:411"))
     (sl-hubs-connect-with "dchub://utf.example.net" (dict "encoding" "utf-8"))
@@ -306,14 +362,24 @@ tests:
   a_frame_past_the_slice: |
     (assert (string.contains (np-r "long.lines") "after the long one") "the frame after it read")
     (assert (string.contains (np-r "long.lines") (str-concat "Hub: " (string.substring "xxxxxxxxxxxxxxxxxxxx" 0 20))) "the long one read")
-    (assert (string.contains (np-r "longer.lines") "— A message from the hub longer than 64 KiB couldn't be read, and was skipped: ")
-            "the one past 64 KiB skipped")
-    (assert (string.contains (np-r "longer.lines") "after the longer one") "and the frame after it read")
+    (assert (string.contains (np-r "longer.lines") "after the longer one") "past 64 KiB, read whole too")
     (assert (= (np-r "longer.phase") "online"))
+  a_frame_past_max_frame_closes_the_socket: |
+    (assert (= (np-r "toolong.phase") "wait") (np-r "toolong.phase"))
+    (assert (string.starts-with (np-r "toolong.status") "The hub sent a message longer than 4 MiB. Reconnecting in ") (np-r "toolong.status"))
   a_flood_past_4_mib_is_closed: |
     (assert (= (np-r "flood.phase") "wait") (np-r "flood.phase"))
     (assert (string.starts-with (np-r "flood.status") "The hub sent more than this client could read (over 4 MiB waiting). Reconnecting in ")
             (np-r "flood.status"))
+  a_close_waits_while_its_frames_are_read: |
+    ; the kick at the end was read, though the frames took 24 s: its reason, and a kick's 60 s at least
+    (assert (= (np-r "slow.phase") "wait") (np-r "slow.phase"))
+    (assert (string.starts-with (np-r "slow.status") "Bot is kicking joe because: share too small Reconnecting in ") (np-r "slow.status"))
+    (assert (>= (float (np-r "slow.wait")) 60) (np-r "slow.wait"))
+  tls_connections_only: |
+    (assert (= (np-r "tlsreq.phase") "closed") "not tried again")
+    (assert (= (np-r "tlsreq.status") "This hub takes TLS connections only (nmdcs://). Connect to the hub's nmdcs:// address instead.")
+            (np-r "tlsreq.status"))
   a_password_refused_in_the_clear: |
     (assert (= (np-r "tlsonly.phase") "closed") "not tried again")
     (assert (string.ends-with (np-r "tlsonly.status") "Connect to the hub's nmdcs:// address to log in with the password.")

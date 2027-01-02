@@ -163,3 +163,34 @@ tests:
     (state-set "me.account" "1")
     (sl-me-unlink)
     (assert (= (list (state-get "me.linked") (state-get "me.account")) (list "" "")))
+  a_signed_in_runs_connection_wants_no_link: |
+    ; joined as the account (--sign-in): the hub says no guest, not linked; an account's connection
+    ; has nothing to link, so neither a restored nor a signed_in event asks for one
+    (state-set "me.name" "")
+    (state-set "me.signed_out" "")
+    (state-set "me.want_link" "1")
+    (state-set "me.link_error" "link: this connection is not a guest's")
+    (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
+    (assert (= (list (state-get "me.account") (state-get "me.linked") (state-get "me.name") (state-get "me.want_link") (state-get "me.link_error"))
+               (list "1" "" "alice" "" "")))
+    (event "restored")
+    (assert (= (state-get "me.want_link") "") "restored")
+    (event "signed_in")
+    (assert (= (state-get "me.want_link") "") "signed_in")
+  a_sign_out_gives_plain_hubs_no_accounts_name: |
+    ; the connection keeps the account's credential until it joins again, so whoami still says
+    ; the account: after nicotina's signed_out, no account's name until a sign-in
+    (event "signed_out")
+    (assert (= (list (state-get "me.account") (state-get "me.signed_out")) (list "" "1")))
+    (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
+    (assert (= (state-get "me.account") "") "whoami after the sign-out")
+    (event "signed_in")
+    (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
+    (assert (= (state-get "me.account") "1") "signed in again")
+    (event "expired")
+    (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
+    (assert (= (state-get "me.account") "") "expired")
+  a_linked_tx_guest_is_a_guest: |
+    (event "guest_in")
+    (sl-me-whoami (dict "guest" #t "linked" #t "name" "guest-c0de" "roles" (list)))
+    (assert (= (list (state-get "me.account") (state-get "me.linked") (state-get "me.name")) (list "" "1" "guest-c0de")))
