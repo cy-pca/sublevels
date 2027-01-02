@@ -34,6 +34,7 @@ functions: |
     (if (= how "new") (return (dict "opened" #t "kind" "ari" "error" "" "front" #f)))
     (dict "opened" #t "kind" "ari" "error" "a sheet is showing" "front" #f))
   (defun room-call (&rest a)
+    (state-set "test.calls" (str-concat (sl-me-text (state-get "test.calls")) (nth a 0) ";"))
     (set why (if (is-null (state-get "test.nick")) "" (state-get "test.nick")))
     (if (= (nth a 0) "server.whoami") (return (dict "username" "guest-1a2b" "client_id" "c1")))
     (if (and (= (nth a 0) "sublevels.nick") (!= why ""))
@@ -164,12 +165,15 @@ tests:
     (sl-me-unlink)
     (assert (= (list (state-get "me.linked") (state-get "me.account")) (list "" "")))
   a_signed_in_runs_connection_wants_no_link: |
-    ; joined as the account (--sign-in): the hub says no guest, not linked; an account's connection
-    ; has nothing to link, so neither a restored nor a signed_in event asks for one
+    ; joined as the account (--sign-in): the hub says no guest, not linked, and its name is the
+    ; one nicotina says is signed in; an account's connection has nothing to link, so neither a
+    ; restored nor a signed_in event asks for one
     (state-set "me.name" "")
     (state-set "me.signed_out" "")
     (state-set "me.want_link" "1")
     (state-set "me.link_error" "link: this connection is not a guest's")
+    (state-set "sessions.site.state" "in")
+    (state-set "sessions.site.me.username" "Alice")
     (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
     (assert (= (list (state-get "me.account") (state-get "me.linked") (state-get "me.name") (state-get "me.want_link") (state-get "me.link_error"))
                (list "1" "" "alice" "" "")))
@@ -181,16 +185,47 @@ tests:
     ; the connection keeps the account's credential until it joins again, so whoami still says
     ; the account: after nicotina's signed_out, no account's name until a sign-in
     (event "signed_out")
+    (state-set "sessions.site.state" "out")
     (assert (= (list (state-get "me.account") (state-get "me.signed_out")) (list "" "1")))
     (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
     (assert (= (state-get "me.account") "") "whoami after the sign-out")
+    ; then a TX.WTF guest (Messages' first look): still no account's name, and still signed out
+    (state-set "sessions.site.state" "guest-in")
+    (state-set "sessions.site.me.username" "guest-7f3a")
+    (event "guest_in")
+    (assert (= (state-get "me.signed_out") "1") "a guest's sign-in is no account's")
+    (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
+    (assert (= (state-get "me.account") "") "whoami after guest_in")
+    ; signed in again as alice: hers again
+    (state-set "sessions.site.state" "in")
+    (state-set "sessions.site.me.username" "alice")
     (event "signed_in")
     (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
     (assert (= (state-get "me.account") "1") "signed in again")
+    ; switched to bob: the connection is still alice's, so no one's name
+    (state-set "sessions.site.me.username" "bob")
+    (event "switched")
+    (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
+    (assert (= (state-get "me.account") "") "switched: the connection isn't bob's")
+    (state-set "sessions.site.me.username" "alice")
     (event "expired")
+    (state-set "sessions.site.state" "out")
     (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
     (assert (= (state-get "me.account") "") "expired")
   a_linked_tx_guest_is_a_guest: |
+    (state-set "sessions.site.state" "guest-in")
     (event "guest_in")
     (sl-me-whoami (dict "guest" #t "linked" #t "name" "guest-c0de" "roles" (list)))
     (assert (= (list (state-get "me.account") (state-get "me.linked") (state-get "me.name")) (list "" "1" "guest-c0de")))
+  a_linked_accounts_new_name_stays_off_the_guests_settings: |
+    ; Change name on a linked connection: the hub names the account (the call carries the key),
+    ; and neither the relay's name nor the hub's kept nick for the client id (the guest's) takes it
+    (state-set "test.nick" "")
+    (state-set "me.link_secret" "s1")
+    (state-set "me.client_id" "c1")
+    (state-set "test.calls" "")
+    (sl-me-rename "alice2")
+    (assert (= (state-get "me.name") "alice2"))
+    (assert (not (string.contains (sl-me-text (state-get "test.calls")) "server.set")) (sl-me-text (state-get "test.calls")))
+    (assert (not (string.contains (sl-me-text (state-get "test.calls")) "guest_settings_set")) (sl-me-text (state-get "test.calls")))
+    (state-set "me.link_secret" "")

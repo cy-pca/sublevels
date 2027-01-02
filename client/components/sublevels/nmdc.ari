@@ -103,8 +103,8 @@ functions: |
   ; Each of the 256 values nibble-swapped, as the bytes it is written as (DCN-escaped where it
   ; must be), made once a run and kept as JSON, so a key costs a lookup a byte
   ; P1 §5's table: each byte of a $Key with its nibbles swapped, and the six a $Key can't carry (0,
-  ; 5, 36, 96, 124, 126) DCN-escaped as /%DCN000%/. Written out, not worked out: building it took
-  ; over 2500 steps, more than a browser's frame allows an init.
+  ; 5, 36, 96, 124, 126) DCN-escaped as /%DCN000%/. Written out, not worked out, which only saves
+  ; the work (over 2500 steps) at each connect's first $Key.
   (defun sl-nmdc-keytab () (json-parse "[[47,37,68,67,78,48,48,48,37,47],[16],[32],[48],[64],[80],[47,37,68,67,78,48,57,54,37,47],[112],[128],[144],[160],[176],[192],[208],[224],[240],[1],[17],[33],[49],[65],[81],[97],[113],[129],[145],[161],[177],[193],[209],[225],[241],[2],[18],[34],[50],[66],[82],[98],[114],[130],[146],[162],[178],[194],[210],[226],[242],[3],[19],[35],[51],[67],[83],[99],[115],[131],[147],[163],[179],[195],[211],[227],[243],[4],[20],[47,37,68,67,78,48,51,54,37,47],[52],[68],[84],[100],[116],[132],[148],[164],[180],[196],[212],[228],[244],[47,37,68,67,78,48,48,53,37,47],[21],[37],[53],[69],[85],[101],[117],[133],[149],[165],[181],[197],[213],[229],[245],[6],[22],[38],[54],[70],[86],[102],[118],[134],[150],[166],[182],[198],[214],[230],[246],[7],[23],[39],[55],[71],[87],[103],[119],[135],[151],[167],[183],[199],[215],[231],[247],[8],[24],[40],[56],[72],[88],[104],[120],[136],[152],[168],[184],[200],[216],[232],[248],[9],[25],[41],[57],[73],[89],[105],[121],[137],[153],[169],[185],[201],[217],[233],[249],[10],[26],[42],[58],[74],[90],[106],[122],[138],[154],[170],[186],[202],[218],[234],[250],[11],[27],[43],[59],[75],[91],[107],[123],[139],[155],[171],[187],[203],[219],[235],[251],[12],[28],[44],[60],[76],[92],[108],[47,37,68,67,78,49,50,52,37,47],[140],[156],[172],[188],[204],[220],[236],[252],[13],[29],[45],[61],[77],[93],[109],[125],[141],[157],[173],[189],[205],[221],[237],[253],[14],[30],[46],[62],[78],[94],[110],[47,37,68,67,78,49,50,54,37,47],[142],[158],[174],[190],[206],[222],[238],[254],[15],[31],[47],[63],[79],[95],[111],[127],[143],[159],[175],[191],[207],[223],[239],[255]]"))
   (defun sl-nmdc-init () #t)
   (defun sl-nmdc-key (lock)
@@ -318,7 +318,8 @@ functions: |
     (set phase (sl-nmdc-get h "phase"))
     (if (or (= phase "closed") (= phase "wait") (= phase "") (= phase "redirect")) (return #f))
     (if (and (sl-nmdc-parsing? phase) (string.contains (sl-nmdc-get h "pending") "|"))
-      (return (sl-nmdc-put h "eof" (json-encode (dict "reason" (sl-text reason) "message" (sl-text message) "at" now)))))
+      (begin (sl-nmdc-rput h "last_status" "Closing: the hub closed the connection; reading what it sent first.")
+             (return (sl-nmdc-put h "eof" (json-encode (dict "reason" (sl-text reason) "message" (sl-text message) "at" now))))) #f)
     (sl-nmdc-closed-now h reason message now))
   (defun sl-nmdc-parsing? (phase)
     (or (= phase "lock") (= phase "login") (= phase "password") (= phase "online")))
@@ -810,11 +811,11 @@ functions: |
 
   ; --- what the user does ---
   (defun sl-nmdc-say (fx h text)
-    (if (!= (sl-nmdc-get h "phase") "online")
+    (if (or (!= (sl-nmdc-get h "phase") "online") (!= (sl-nmdc-get h "eof") ""))
       (return (state-set (str-concat "view." h ".say_error") "Not connected to this hub.")))
     (sl-nmdc-hold h "held_chat" (str-concat "<" (sl-nmdc-get h "nick") "> " (sl-nmdc-escape text) "|")))
   (defun sl-nmdc-pm (fx h nick text)
-    (if (!= (sl-nmdc-get h "phase") "online")
+    (if (or (!= (sl-nmdc-get h "phase") "online") (!= (sl-nmdc-get h "eof") ""))
       (return (state-set (str-concat "view." h ".say_error") "Not connected to this hub.")))
     (set me (sl-nmdc-get h "nick"))
     (sl-nmdc-hold h "held_pm" (str-concat "$To: " nick " From: " me " $<" me "> " (sl-nmdc-escape text) "|"))

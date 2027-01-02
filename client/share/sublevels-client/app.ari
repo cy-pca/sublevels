@@ -132,6 +132,19 @@ functions: |
 # nicotina's holes have their targets before its components write through them, then the session
 # resumes a kept sign-in, if the host keeps one (COMPONENTS.md 3.1).
 init: |
+  ; who this is and the tick's timers first, so an init stopped part way can't stop on_tick too
+  (state-set "me.next_whoami" "0")
+  (state-set "me.linked" "")
+  (state-set "me.account" "")
+  (state-set "me.whoami_seen" "")
+  (state-set "me.signed_out" "")
+  (state-set "me.link_error" "")
+  (state-set "me.next_link" "0")
+  (state-set "me.want_link" "")
+  (state-set "me.event_seq" "")
+  (state-set "me.link_count" "0")
+  (state-set "me.admin" "")
+  (state-set "view.hubs.next" "0")
   (sl-app-args)
   (state-set "sites.site.instance" (state-get "cfg.instance"))
   (state-set "sessions.site.slot" 0)
@@ -164,17 +177,6 @@ init: |
   (state-set "test.t0" (str (time-now)))
   ; the vanilla adapter and its pump (nmdc_pump.ari): plain hubs over net-*, where the host has them
   (sl-pump-init)
-  (state-set "me.next_whoami" "0")
-  (state-set "me.linked" "")
-  (state-set "me.account" "")
-  (state-set "me.whoami_seen" "")
-  (state-set "me.signed_out" "")
-  (state-set "me.link_error" "")
-  (state-set "me.next_link" "0")
-  (state-set "me.want_link" "")
-  (state-set "me.event_seq" "")
-  (state-set "me.link_count" "0")
-  (state-set "me.admin" "")
   ; Messages (messages.ari): its state, which dm_e2ee.ari's and dm_nmdc.ari's links need before
   ; they write through them
   (state-set-tree "dms" (dict "rows" (list) "conv" (dict "id" "") "count" ""
@@ -209,7 +211,7 @@ on_tick: |
   (if (!= (state-get "args.fake_roles") "")
     (state-set "me.admin" (if (sl-app-admin? (string.split (state-get "args.fake_roles") ", ")) "1" "")) #f)
   (if (and (= (state-get "args.fake_roles") "") (= (state-get "relay.status") "joined")
-           (> (time-now) (float (state-get "me.next_whoami"))))
+           (> (time-now) (sl-num "me.next_whoami" 0)))
     (begin
       (set who (try (if (sl-me-key) (sl-relay-call "sublevels.whoami" (sl-me-key)) (sl-relay-call "sublevels.whoami"))
                  (catch (e) #f)))

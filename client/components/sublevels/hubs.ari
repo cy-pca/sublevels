@@ -245,7 +245,7 @@ functions: |
       (sl-hubs-pm-sync shown) #f)
     ; once a second, and at once when the relay's connection changes (the relay's hub counts)
     (set rs (sl-text (state-get "relay.status")))
-    (if (and (< (time-now) (float (sl-text (state-get "view.hubs.next"))))
+    (if (and (< (time-now) (sl-num "view.hubs.next" 0))
              (= rs (sl-text (state-get "view.hubs.relay_status")))) (return #f))
     (state-set "view.hubs.relay_status" rs)
     (state-set "view.hubs.next" (str (+ (time-now) 1.0)))
@@ -531,8 +531,9 @@ functions: |
   ; A relay run's start queue waits, 10 s at most from the start, until a signed-in account's name
   ; is there to pick, or there won't be one: no relay (none), one the host couldn't reach
   ; (unreachable: …), or one joined whose hub has said who this client is (whoami, me.whoami_seen),
-  ; and then either an account's (me.account), or nicotina's session out, or in with its event
-  ; seen (me.event_seq) and no link still to make (or one the hub refused: me.link_error)
+  ; and then either an account's (me.account), or nicotina's session out or a TX.WTF guest's, or in
+  ; with its event seen (me.event_seq) and no link still to make (or one the hub refused:
+  ; me.link_error)
   (defun sl-hubs-relay-settled (now)
     (set t0 (sl-text (state-get "view.hubs.t_start")))
     (if (or (= t0 "") (= (sl-text (state-get "cfg.no_relay")) "1")) (return #t))
@@ -542,7 +543,8 @@ functions: |
     (if (or (!= rs "joined") (!= (sl-text (state-get "me.whoami_seen")) "1")) (return #f))
     (if (= (sl-text (state-get "me.account")) "1") (return #t))
     (set ss (sl-text (state-get "sessions.site.state")))
-    (or (= ss "out")
+    ; out, or a TX.WTF guest (guest, guest-in): no account's name is coming
+    (or (= ss "out") (= ss "guest") (= ss "guest-in")
         (and (= ss "in") (!= (sl-text (state-get "me.event_seq")) "")
              (or (!= (sl-text (state-get "me.want_link")) "1") (!= (sl-text (state-get "me.link_error")) "")))))
   ; The command line's hubs in the list from the first frame, each "queued" with its line ("Waiting

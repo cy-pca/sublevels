@@ -27,7 +27,7 @@ The sublevels client should be an ordinary multi-hub Direct Connect client as we
   - **Each closed socket is `net-close`d** at once: libcvc keeps a socket's handle, one of 64, until then.
   - **Each hub on its own.** A frame the client can't read is skipped, with a line in that hub's chat; a hub whose part fails says so in its status; neither ends the tick or the other hubs.
   - **Long frames.** A frame longer than a tick's 16 KiB slice is read whole (an op's `$UserIP` of every user on a big hub, a long MOTD). The connection's frame limit (`max_frame`) is 4 MiB, the same as what may wait; libcvc closes a socket whose frame passes it (`frame_too_long`: "The hub sent a message longer than 4 MiB."), and that is tried again later.
-  - **The wait for the frames before a close** lasts while they are being read, however long a big user list takes, and ends after 5 s in which none was read.
+  - **The wait for the frames before a close** lasts while they are being read, however long a big user list takes, and ends after 5 s in which none was read. Meanwhile the hub's line says "Closing: the hub closed the connection; reading what it sent first.", and chat and private messages typed then are refused ("Not connected to this hub.").
   - **What waits is capped** at 4 MiB a hub: one that sends faster than it is read is closed, with a line, and tried again later.
   - **Each frame is decoded on its own**, so one outside the hub's code page doesn't garble the frames that came with it.
 - **The transport is picked by `(has? "net-connect")`:**
@@ -222,10 +222,11 @@ sublevels-client [app] [ADDRESS ...] [options]
 - **`--nick`** is the app's `me.nick`, a plain hub's nick where no favorite gives one. **`--no-autoconnect`** is `cfg.no_autoconnect`.
 - **A plain hub's nick,** where no favorite names one: `--nick`; else a signed-in account's name; else the kept nick; else a new one (the spec writer's decisions, 2026-12-31 and 2027-01-02).
   - **A signed-in account's name** is `me.name` while `me.account` is "1": the hub's `sublevels.whoami` said the connection is no guest's (`guest` false), whether it signed in at the relay (`--sign-in`, `--relay-credential`) or was linked to the account. A TX.WTF guest's link is still a guest's. Each link and unlink clears it until whoami answers again, so the tick a link is made gives no name.
-  - **After a sign-out** (nicotina's `signed_out` or `expired`), whoami doesn't set it again until a new sign-in: a connection that joined as the account keeps its credential until it joins again, so whoami still names the account.
+  - **Only the account nicotina says is signed in.** `me.account` is "1" only while nicotina's session is "in" and whoami's name is its user (`sessions.site.me.username`, case aside). A connection that joined as the account keeps its credential until it joins again, whatever the session does after, so after a switch to another account the connection's old name isn't given.
+  - **After a sign-out** (nicotina's `signed_out` or `expired`), whoami doesn't set it again until an account signs in again (`signed_in`, `switched`, `restored`); a TX.WTF guest's `guest_in` doesn't count.
   - **A connection that joined as the account** has nothing to link (the hub links a guest's only), so no link is asked for it, and the "this connection is not a guest's" line doesn't show.
   - **Never a guest's name at the relay,** which can be `guest-` and the first 4 hex digits of the client id: third-party hubs could tie a user's visits together by it.
-  - **In a relay run,** the start queue waits, 10 s at most, until there is an account's name to pick or there won't be one: no relay (`relay.status` "none"), one the host couldn't reach ("unreachable: …"), or one joined whose hub has answered whoami (`me.whoami_seen`) and then either an account's connection, or nicotina's session "out", or "in" with its event seen and no link still to make (or one the hub refused). libcvc 4.0.24 joins before init, so "joined" alone says nothing.
+  - **In a relay run,** the start queue waits, 10 s at most, until there is an account's name to pick or there won't be one: no relay (`relay.status` "none"), one the host couldn't reach ("unreachable: …"), or one joined whose hub has answered whoami (`me.whoami_seen`) and then either an account's connection, or nicotina's session "out" or a TX.WTF guest's ("guest", "guest-in"), or "in" with its event seen and no link still to make (or one the hub refused). libcvc 4.0.24 joins before init, so "joined" alone says nothing.
   - **The kept nick** is `guest-` and 4 random hex digits, picked once, the first run without one, and kept in the app's `saved:` (`me.nick_default`), so it is the same every run. It is random, not taken from the client id, so the hubs a user visits can't tie their visits together by it. The app alone and a shell keep it in separate stores, so each picks its own.
   - **It is shown.** The hub's line reads "Connecting as guest-3f9a…", with Change nick beside it. The run in which it is first used, the line adds "(a name picked for you; change it any time)" (`me.nick_picked`, kept in `saved:` until then).
   - **Change nick** keeps the new nick from then on. While the hub is connecting, logging in or waiting to try again, it gives that attempt up and connects as the new nick.
@@ -309,7 +310,8 @@ Measured on libcvc 4.0.16 natively. 3000 synthetic `$MyINFO` lines (264 KB) were
   - Rows appear as they are parsed.
 - **The names beside the chat** are kept one node a user, operators apart. They are rebuilt by one read, a sort and a join, at most every `max(2, users / 500)` seconds and once the list is in: about 13 ms for 3000.
   - A case-blind sort would cost a DSL step a name (some 20 ms more), so each part is in code-point order.
-- **The `$Key`** uses a table of the 256 nibble-swapped and escaped values, made once a run: a few hundred steps a key.
+- **The `$Key`** uses a table of the 256 nibble-swapped and escaped values, written out in nmdc.ari (building it took over 2500 steps): a few hundred steps a key.
+- **Later: a big `$UserIP`.** An op's `$UserIP` of every user is one frame, parsed in one tick: about 0.5-0.7 s for 10,000 users. Splitting it across ticks is still to do.
 - **What would make a big list cheaper** is libcvc's, not this document's: a cheaper node, or a bulk write of rows.
 
 ## 11. Tests

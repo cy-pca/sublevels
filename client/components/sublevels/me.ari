@@ -201,15 +201,20 @@ functions: |
     (and who (get-attr who "linked")))
   ; The hub's sublevels.whoami answer WHO: linked (me.linked); an account's connection, not a
   ; guest's (me.account: a TX.WTF guest's link is a guest's too), whose name is a plain hub's nick
-  ; (hubs.ari's sl-hubs-nick), unless nicotina has said the user signed out since (me.signed_out:
-  ; a connection that joined as the account keeps its credential until it joins again); and that
-  ; the hub has answered (me.whoami_seen). An account's connection has nothing to link (the hub
-  ; links a guest's only), so no link is wanted for it.
+  ; (hubs.ari's sl-hubs-nick), only while it is the account nicotina says is signed in
+  ; (sessions.site.state "in", sessions.site.me.username) and nicotina hasn't said the user signed
+  ; out since (me.signed_out): a connection that joined as the account keeps its credential until
+  ; it joins again, whatever nicotina's session does after; and that the hub has answered
+  ; (me.whoami_seen). An account's connection has nothing to link (the hub links a guest's only),
+  ; so no link is wanted for it.
   (defun sl-me-whoami (who)
     (set guest (get-attr who "guest"))
     (set linked (get-attr who "linked"))
+    (set user (string.lower (sl-me-text (state-get "sessions.site.me.username"))))
+    (set same (and (= (sl-me-text (state-get "sessions.site.state")) "in") (!= user "")
+                   (= (string.lower (sl-me-text (get-attr who "name"))) user)))
     (state-set "me.linked" (if linked "1" ""))
-    (state-set "me.account" (if (or guest (= (sl-me-text (state-get "me.signed_out")) "1")) "" "1"))
+    (state-set "me.account" (if (or guest (not same) (= (sl-me-text (state-get "me.signed_out")) "1")) "" "1"))
     (state-set "me.whoami_seen" "1")
     (if (and (not guest) (not linked))
       (begin (state-set "me.want_link" "") (state-set "me.link_error" "")) #f)
@@ -225,7 +230,8 @@ functions: |
     (if (or (= seq "") (= seq (sl-me-text (state-get "me.event_seq")))) (return ""))
     (state-set "me.event_seq" seq)
     (set kind (sl-me-text (state-get "sessions.site.event.kind")))
-    (if (or (= kind "signed_in") (= kind "switched") (= kind "guest_in") (= kind "restored"))
+    ; an account signed in again (a TX.WTF guest's sign-in is no account's)
+    (if (or (= kind "signed_in") (= kind "switched") (= kind "restored"))
       (state-set "me.signed_out" "") #f)
     (if (= kind "switched") (sl-me-unlink) #f)
     (if (and (or (= kind "signed_in") (= kind "switched") (= kind "guest_in")) (not (sl-me-account-conn?)))
@@ -278,8 +284,12 @@ functions: |
     (set r (try (if (sl-me-key) (sl-relay-call "sublevels.nick" name (sl-me-key)) (sl-relay-call "sublevels.nick" name))
              (catch (e) (dict "ok" #f "error" (sl-me-text (get-attr e "message"))))))
     (if (not (get-attr r "ok")) (return (sl-me-refused (sl-me-text (get-attr r "error")))))
-    (set why (try (begin (sl-relay-call "server.set" (dict "username" (get-attr r "name"))) "")
-               (catch (e) (sl-me-text (get-attr e "message")))))
+    ; the relay's name and the hub's kept nick for this client id are the guest's: a linked
+    ; connection's new name is its account's, and goes to neither
+    (set linked (sl-me-key))
+    (set why (if linked ""
+               (try (begin (sl-relay-call "server.set" (dict "username" (get-attr r "name"))) "")
+                 (catch (e) (sl-me-text (get-attr e "message"))))))
     (if (!= why "")
       (begin
         (if (!= old "") (try (if (sl-me-key) (sl-relay-call "sublevels.nick" old (sl-me-key)) (sl-relay-call "sublevels.nick" old))
@@ -288,7 +298,7 @@ functions: |
     (state-set "me.name" (get-attr r "name"))
     (state-set "edit.name" "")
     (sl-me-hello)
-    (if (!= (sl-me-text (state-get "me.client_id")) "")
+    (if (and (not linked) (!= (sl-me-text (state-get "me.client_id")) ""))
       (try (sl-relay-call "sublevels.guest_settings_set" (state-get "me.client_id")
                       (dict "nick" (get-attr r "name")))
            (catch (e) #f))
