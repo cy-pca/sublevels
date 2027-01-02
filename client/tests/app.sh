@@ -89,7 +89,10 @@ bash "$client/web/stage.sh" "$stage" "$nicotina/share/nicotina" >/dev/null
 python3 -I -B "$nicotina/tests/stub_txwtf.py" --port 0 --port-file "$work/stubport" \
   --log "$work/stub.log" --signed-in ada 2>"$work/stub.err" &
 pids+=($!)
-for _ in $(seq 100); do [[ -s "$work/stubport" ]] && break; sleep 0.05; done
+# its port, by a deadline (#264's waits): a cold cache on a busy disk starts it slowly
+end=$((SECONDS + 60))
+until [[ -s "$work/stubport" ]] || (( SECONDS >= end )); do sleep 0.1; done
+[[ -s "$work/stubport" ]] || { fail "nicotina's stub TX.WTF wrote no port in 60 s"; cat "$work/stub.err"; exit 1; }
 stub="http://127.0.0.1:$(cat "$work/stubport")"
 export STUB_TOKEN
 STUB_TOKEN=$(python3 -I -B -c "import sys; sys.path.insert(0, sys.argv[1]); import stub_txwtf as s
@@ -144,8 +147,8 @@ done
 # --- the launcher with no sublevels hub (docs/CLIENT_MULTIHUB.md §7) --------------------------------
 # bin/sublevels-client with bare hub addresses and no --relay: what it refuses, with a line each;
 # its stage, the same directory every run (so a shell finds an application's kept record by the
-# same document URI), a private one while another launch holds it; and the staged app.ari,
-# which differs from app.ari by its relay: block alone
+# same document URI), a private one while another launch holds it; and the staged app.ari, app.ari
+# itself, its relay: block and all (optional, libcvc 4.0.24: run with no relay, relay.status none)
 launch() {  # launch OUT ARGS...: the launcher as a snapshot, its cache under $work/cache
   local out=$1; shift
   XDG_CACHE_HOME=$work/cache PATH="$(dirname "$ari"):$PATH" bash "$client/bin/sublevels-client" \
@@ -228,43 +231,68 @@ for c in "{\"urls\": [\"wss://localhost/relay-ws\"], \"room\": \"fake\"}|\"https
 done
 [[ $dplain == 4 ]] && pass "a sublevels hub's site with no relay this host can dial (wss:// alone, none it knows, none) or no https TX.WTF: its nmdcs:// address, keyprint and all, as a plain hub, with the line why" \
   || fail "a sublevels hub's site, connected as a plain hub ($dplain of 4)"
-# A host that dials wss:// natively (its --help's --relay entry names it, transfix/libcvc#2093)
-# takes the site's wss:// relay, ahead of a plaintext one: a stand-in host, which prints what it
-# was given, and the relay's origin in the policy with the sign-in's credential
-fakehost=$disc/host
-mkdir -p "$fakehost/bin" "$fakehost/share/libcvc/ariadne/components"
-: >"$fakehost/share/libcvc/ariadne/components/shell.ari"
-printf '%s\n' '#!/bin/sh' \
-  'if [ "$1" = --help ]; then printf "  --relay URL            join the relay at URL (grpc://, grpcs://, ws:// or\n                         wss://)\n  --relay-room NAME      the room\n"; exit 0; fi' \
-  'echo "stand-in host: $*"' >"$fakehost/bin/ari"
-chmod +x "$fakehost/bin/ari"
+# wss:// where the host dials it natively (transfix/libcvc#2093): the capability relay.wss in its
+# `host-info --json`, the --help's --relay entry read only where there is no host-info. Stand-in
+# hosts, each printing what it was given: one whose host-info has relay.wss (its --help naming no
+# wss://) takes the site's wss:// relay ahead of a plaintext one, its origin given the sign-in; one
+# whose host-info lacks it takes the plaintext one, though its --help names wss://; one with no
+# host-info, whose --help names wss://, takes wss://.
+standin() {  # standin NAME INFO HELP_WSS: a stand-in host in $disc/NAME (INFO "" for no host-info)
+  local d=$disc/$1
+  mkdir -p "$d/bin" "$d/share/libcvc/ariadne/components"
+  : >"$d/share/libcvc/ariadne/components/shell.ari"
+  local list="grpc://, grpcs:// or ws://"; [[ $3 == 1 ]] && list="grpc://, grpcs://, ws:// or\n                         wss://"
+  {
+    echo '#!/bin/sh'
+    if [[ -n "$2" ]]; then echo "if [ \"\$1\" = host-info ]; then echo '$2'; exit 0; fi"
+    else echo 'if [ "$1" = host-info ]; then echo "ari: no document given" >&2; exit 2; fi'; fi
+    echo "if [ \"\$1\" = --help ]; then printf \"  --relay URL            join the relay at URL ($list)\\n  --relay-room NAME      the room\\n\"; exit 0; fi"
+    echo 'echo "stand-in host: $*"'
+  } >"$d/bin/ari"
+  chmod +x "$d/bin/ari"
+}
+standin wss-info '{"capabilities": ["net.tcp", "relay.wss"]}' 0
+standin no-wss-info '{"capabilities": ["net.tcp"]}' 1
+standin help-only "" 1
 answer 200 "{\"sublevels\": \"0.3.17\", $hubpart, \"relay\": {\"urls\": [\"grpc://127.0.0.1:1\", \"wss://localhost/relay-ws\"], \"room\": \"fake\"}, \"txwtf\": \"https://localhost\"}"
-CURL_CA_BUNDLE=$disc/cert.pem XDG_CACHE_HOME=$work/cache PATH="$fakehost/bin:$PATH" bash "$client/bin/sublevels-client" \
-  "$dsite" --nicotina "$nicotina/share/nicotina" --snapshot 5 >"$work/disc-wss.txt" 2>&1 || true
-if has "$work/disc-wss.txt" "relay wss://localhost/relay-ws, room fake, TX.WTF https://localhost" \
-   && has "$work/disc-wss.txt" "--relay wss://localhost/relay-ws --relay-room fake shell.ari" \
-   && grep -qxF "credential txwtf.localhost https://localhost" "$work/cache/sublevels-client/stage/policy"; then
-  pass "a host that dials wss:// (its --help says so) takes the site's wss:// relay before a plaintext one, its origin given the sign-in"
-else fail "a sublevels hub's site's wss:// relay"; cat "$work/disc-wss.txt"; fi
+dwss=0
+for c in "wss-info|wss://localhost/relay-ws" "no-wss-info|grpc://127.0.0.1:1" "help-only|wss://localhost/relay-ws"; do
+  IFS='|' read -r which want <<<"$c"
+  CURL_CA_BUNDLE=$disc/cert.pem XDG_CACHE_HOME=$work/cache PATH="$disc/$which/bin:$PATH" bash "$client/bin/sublevels-client" \
+    "$dsite" --nicotina "$nicotina/share/nicotina" --snapshot 5 >"$work/disc-wss.txt" 2>&1 || true
+  if has "$work/disc-wss.txt" "relay $want, room fake, TX.WTF https://localhost" \
+     && has "$work/disc-wss.txt" "--relay $want --relay-room fake shell.ari" \
+     && { [[ $want != wss://* ]] || grep -qxF "credential txwtf.localhost https://localhost" "$work/cache/sublevels-client/stage/policy"; }; then
+    dwss=$((dwss + 1))
+  else echo "  ($which: wanted $want)"; cat "$work/disc-wss.txt"; fi
+done
+[[ $dwss == 3 ]] && pass "wss:// by the host's host-info (relay.wss), its --help only where it has none: a site's wss:// relay taken ahead of a plaintext one where the host has it, not where host-info says no, its origin given the sign-in" \
+  || fail "a sublevels hub's site's wss:// relay by the host's capability ($dwss of 3)"
 launch "$work/launch-1.txt" dchub://hub.example.net || true
 launch "$work/launch-2.txt" dchub://hub.example.net || true
 staged=$(sed -n 's/^sublevels-client: staged in //p' "$work/launch-1.txt")
-removed=$(diff "$client/share/sublevels-client/app.ari" "$staged/app.ari" | grep '^[<>]' || true)
 if [[ "$staged" == "$work/cache/sublevels-client/stage" ]] && has "$work/launch-2.txt" "staged in $staged" \
-   && [[ "$removed" == "< $(grep '^relay:' "$client/share/sublevels-client/app.ari")" ]]; then
-  pass "the launcher stages in the same place every run, its app.ari without the relay: block alone"
-else fail "the launcher's stage ($staged)"; echo "  removed: $removed"; cat "$work/launch-1.txt"; fi
+   && cmp -s "$client/share/sublevels-client/app.ari" "$staged/app.ari" \
+   && ! has "$work/launch-1.txt" "relay: names no url"; then
+  pass "the launcher stages in the same place every run, app.ari as it is (its optional relay: block kept), and runs it with no relay"
+else fail "the launcher's stage ($staged)"; cat "$work/launch-1.txt"; fi
 # Two launches started together: the first holds the stage (flock, while it or its host lives),
 # the second stages privately and removes that, and the first's stage is untouched meanwhile
 if command -v flock >/dev/null; then
   XDG_CACHE_HOME=$work/cache PATH="$(dirname "$ari"):$PATH" bash "$client/bin/sublevels-client" \
     --nicotina "$nicotina/share/nicotina" --snapshot 3000 dchub://hub.example.net >"$work/launch-first.txt" 2>&1 &
   first=$!
-  for _ in $(seq 200); do grep -q "staged in" "$work/launch-first.txt" 2>/dev/null && break; sleep 0.05; done
+  # the first holds the stage before the second starts: its "staged in" line, by a deadline (its
+  # copy of nicotina is slow on a busy disk; a fixed 10 s was not enough)
+  end=$((SECONDS + 90))
+  until grep -q "staged in" "$work/launch-first.txt" 2>/dev/null || (( SECONDS >= end )); do sleep 0.1; done
+  if ! grep -q "staged in" "$work/launch-first.txt" 2>/dev/null; then
+    fail "two launches at once: the first launch printed no \"staged in\" line in 90 s"; cat "$work/launch-first.txt"
+  fi
   launch "$work/launch-second.txt" dchub://hub.example.net || true
   private=$(sed -n 's/^sublevels-client: staged in //p' "$work/launch-second.txt")
   alive=0; kill -0 "$first" 2>/dev/null && alive=1
-  intact=0; cmp -s "$staged/app.ari" <(grep -v '^relay:' "$client/share/sublevels-client/app.ari") && intact=1
+  intact=0; cmp -s "$staged/app.ari" "$client/share/sublevels-client/app.ari" && intact=1
   wait "$first" 2>/dev/null || true
   if has "$work/launch-first.txt" "staged in $staged" && [[ $alive == 1 && $intact == 1 ]] \
      && [[ -n "$private" && "$private" != "$staged" && ! -e "$private" ]]; then
@@ -272,32 +300,23 @@ if command -v flock >/dev/null; then
   else fail "two launches at once (second: $private, first alive: $alive, its stage intact: $intact)"
     cat "$work/launch-first.txt" "$work/launch-second.txt"; fi
 else echo "app: SKIP two launches at once (no flock: every launch stages privately)"; fi
-# The relay: block's removal, exactly: a block with a blank line inside goes whole; a blank line
-# after a one-line block stays; two blocks are refused
-eval "$(sed -n '/^strip_relay() {/,/^}/p' "$client/bin/sublevels-client")"
-printf 'a: 1\nrelay:\n  room: x\n\n  subscribe: [s]\n\nb: 2\n' >"$work/strip-block.ari"
-printf 'a: 1\nrelay: { room: x }\n\nb: 2\n' >"$work/strip-flow.ari"
-printf 'relay: { room: x }\nrelay: { room: y }\n' >"$work/strip-two.ari"
-two=0; strip_relay "$work/strip-two.ari" 2>/dev/null || two=$?
-if strip_relay "$work/strip-block.ari" && strip_relay "$work/strip-flow.ari" && [[ $two == 1 ]] \
-   && [[ "$(cat "$work/strip-block.ari")" == $'a: 1\n\nb: 2' && "$(cat "$work/strip-flow.ari")" == $'a: 1\n\nb: 2' ]]; then
-  pass "the launcher removes exactly one relay: block, blank lines inside it too, and refuses two"
-else fail "the relay: block's removal"; cat "$work/strip-block.ari" "$work/strip-flow.ari"; fi
 
 # The app run with no relay and no TX.WTF, as the launcher runs it (app.ari alone): every view at
 # 80x24 in both terminal backends, and arigl, with nothing in the log but the host's optional
 # requirements; the view a run starts on (Public hubs, or the command line's hub); what needs a
-# relay off, saying why; and Connect reaching the interim line (no plain NMDC hub until the
-# release's adapter). CASE|ARGS|what it must show|...
+# relay off, saying why; a hub given on the command line listed from the first frame, waiting
+# to connect or connecting (the pump, libcvc 4.0.24's net-*), and no interim line. CASE|ARGS|what
+# it must show|...
 clean() {  # clean OUT: no warning or error of the host's or the document's but optional requirements
   ! grep -v "optional requirement .* is not available on this host" "$1" \
       | grep -qiE "warning|error|could not be resolved|unknown unit|unknown option"
 }
 alone_checks=(
   "the start, nothing given||[>Public hubs<]|No sublevels hub here: plain NMDC hubs only.|Change name, Sign in, direct messages and Files' downloads need its relay.|Filter (name, description, address)"
-  "the start, a hub given|dchub://hub.example.net|[>Hub<]|dchub://hub.example.net:411 isn't connected.|This client can't connect to NMDC hubs until its libcvc update.|[ Hubs ]"
+  "the start, a hub given|dchub://192.0.2.1:411|[>Hub<]|Hub: dchub://192.0.2.1:411| as guest-|(a name picked for you; change it any time)|Change nick: [|!This client can't connect to NMDC hubs until its libcvc update."
+  "the start, a hub and a nick given|--nick alice dchub://192.0.2.1:411|[>Hub<]|Hub: dchub://192.0.2.1:411| as alice…|!a name picked for you"
   "Hub, none open|-- --click [ Hub ]|[>Hub<]|No hub open yet.|[ Hubs ][ Public hubs ]|!Waiting for the hub"
-  "Hubs|-- --click [ Hubs ]|[>Hubs<]|No other hubs yet.|This client can't connect to NMDC hubs until its libcvc update."
+  "Hubs|-- --click [ Hubs ]|[>Hubs<]|No other hubs yet.|!This client can't connect to NMDC hubs until its libcvc update."
   "Files|-- --click [ Files ]|[>Files<]|Search asks the plain NMDC hubs you're on; downloads need a sublevels hub.|[ Search ]|!Waiting for the hub"
   "Messages|-- --click [ Messages ]|[>Messages<]|Direct messages, and NMDC users' messages, need a sublevels hub's relay.|Plain NMDC hubs' private messages are here.|!Sign in for your direct messages"
 )
@@ -323,6 +342,18 @@ for backend in ftxui tvision; do
     else fail "no relay, $backend 80x24: $what: missing ${missing[*]}"; cat "$out"; fi
   done
 done
+# A plain hub's kept nick (docs/CLIENT_MULTIHUB.md §7): picked once, guest-<4 hex>, and the same the
+# next run (saved:, under `ari run`, quitting after 20 s with --set test.quit_after)
+mkdir -p "$work/nick-settings"
+for i in 1 2; do
+  XDG_CACHE_HOME=$work/cache PATH="$(dirname "$ari"):$PATH" bash "$client/bin/sublevels-client" \
+    --nicotina "$nicotina/share/nicotina" dchub://192.0.2.1:411 -- --settings-dir "$work/nick-settings" \
+    --set test.quit_after=20 >"$work/nick-run$i.txt" 2>&1 </dev/null || true
+done
+n1=$(grep -ao "sublevels: plain hubs' nick: guest-[0-9a-f]\{4\}" "$work/nick-run1.txt" | head -1 || true)
+n2=$(grep -ao "sublevels: plain hubs' nick: guest-[0-9a-f]\{4\}" "$work/nick-run2.txt" | head -1 || true)
+if [[ -n "$n1" && "$n1" == "$n2" ]]; then pass "a plain hub's kept nick: guest-<4 hex>, picked once and the same the next run (${n1##* })"
+else fail "a plain hub's kept nick across runs ('$n1', '$n2')"; tail -5 "$work/nick-run1.txt" "$work/nick-run2.txt"; fi
 arigl=$(dirname "$ari")/arigl
 if [[ -x "$arigl" && -n "${DISPLAY:-}" ]]; then
   # the stage the launcher left (the same every run), drawn in a window
@@ -568,6 +599,27 @@ if has "$work/linked.txt" "Signed in to ${txwtf#http://} as hubadmin" && has "$w
    && has "$work/linked.txt" "Name: App Test Hub" && grep -q "links: .* is now hubadmin" "$work/hub.log"; then
   pass "a guest that signs in is linked to its account, and the admin console mounts"
 else fail "a guest's link to its account"; cat "$work/linked.txt"; grep "links:" "$work/hub.log"; fi
+# The app's pump (components/sublevels/nmdc_pump.ari) against this hub's NMDC address, over the
+# net-* verbs (libcvc N5): tests/pump_live.ari logs in as pumpuser, says a line in the main chat
+# and reads it back, and answers the private message tests/nmdc_peer.py writes it as zed2. An ari
+# without the verbs (before libcvc 4.0.24) is skipped.
+printf 'meta: { name: has N5, min_libcvc: 4.0.12 }\nrequires: [net-connect]\nroot:\n  - text: N5\n' >"$work/has_n5.ari"
+if "$ari" check --net "$work/has_n5.ari" >/dev/null 2>&1; then
+  printf 'allow tcp://127.0.0.1:%s\n' "$nm" >"$work/pump.policy"
+  "$py" -I "$here/nmdc_peer.py" 127.0.0.1 "$nm" zed2 pumpuser 120 >"$work/pump-peer.log" 2>&1 &
+  peer=$!
+  # ari run, not ari test: a test's action counts the ticks' steps, which the pump's work spends;
+  # the document quits 0 once done, or 1 with a PUMP STOPPED line after 120 s
+  prc=0
+  "$ari" run --net --net-policy "$work/pump.policy" --set "test.hub=dchub://127.0.0.1:$nm" \
+    --component-path "$client" "$here/pump_live.ari" >"$work/pump.log" 2>&1 </dev/null || prc=$?
+  peerrc=0; wait "$peer" || peerrc=$?
+  if [[ $prc == 0 && $peerrc == 0 ]] && has "$work/pump.log" "PUMP online at dchub://127.0.0.1:$nm as pumpuser" \
+     && has "$work/pump.log" "PUMP said a line and read it back" && has "$work/pump.log" "PUMP got zed2's message" \
+     && has "$work/pump-peer.log" "got '\$To: zed2 From: pumpuser \$<pumpuser> hello back from the pump|'"; then
+    pass "the app's pump on a real hub over net-*: it logs in, says a line and reads it back, and answers an NMDC user's private message"
+  else fail "the app's pump on a real hub (test $prc, peer $peerrc)"; cat "$work/pump.log" "$work/pump-peer.log"; fi
+else echo "app: SKIP the app's pump on a real hub (this ari has no net-* verbs: libcvc N5, 4.0.24)"; fi
 # DM2: an NMDC user's private messages in the app's Messages, over room DMs through the hub's bridge,
 # both ways (tests/nmdc_dms.py: a hub of its own, an NMDC client, messages_nmdc.ari in this ari).
 # They need the room and chat verbs on a relay: document (transfix/libcvc#1807). An ari without

@@ -22,7 +22,14 @@ The sublevels client should be an ordinary multi-hub Direct Connect client as we
   - **`nmdc`: a plain NMDC hub**, through the vanilla adapter (`components/sublevels/nmdc.ari`). It speaks NMDC over libcvc's `net-*` sockets and writes `sublevels.client.hubs.<h>`.
   - **`relay`: a sublevels hub**, through the native adapter over its relay, as today. It binds `sublevels.hubs.<id>`.
   - Both roots have one shape (`users.rows`, `users.names`, `chat.lines` …), so the hub view (`sl_hub_view`) binds either, and no view knows which adapter it has.
-- **One `on_tick` loop** polls every hub's socket and works through a share of each one's frames a tick (§10).
+- **One `on_tick` loop** polls every hub's socket and works through a share of each one's frames a tick (§10). The pump (`components/sublevels/nmdc_pump.ari`) moves the bytes:
+  - **A close after its frames.** A hub that refuses writes its refusal and closes at once, so one poll can hold both: the frames waiting are read first, and the close ends the connection after them.
+  - **Each closed socket is `net-close`d** at once: libcvc keeps a socket's handle, one of 64, until then.
+  - **Each hub on its own.** A frame the client can't read is skipped, with a line in that hub's chat; a hub whose part fails says so in its status; neither ends the tick or the other hubs.
+  - **Long frames.** A frame longer than a tick's 16 KiB slice is read whole (an op's `$UserIP` of every user on a big hub, a long MOTD). The connection's frame limit (`max_frame`) is 4 MiB, the same as what may wait; libcvc closes a socket whose frame passes it (`frame_too_long`: "The hub sent a message longer than 4 MiB."), and that is tried again later.
+  - **The wait for the frames before a close** lasts while they are being read, however long a big user list takes, and ends after 5 s in which none was read. Meanwhile the hub's line says "Closing: the hub closed the connection; reading what it sent first.", and chat and private messages typed then are refused ("Not connected to this hub.").
+  - **What waits is capped** at 4 MiB a hub: one that sends faster than it is read is closed, with a line, and tried again later.
+  - **Each frame is decoded on its own**, so one outside the hub's code page doesn't garble the frames that came with it.
 - **The transport is picked by `(has? "net-connect")`:**
   - natively, `net-connect tcp://host:port`, or `tcps://` with a keyprint pin;
   - in the browser, where there are no raw sockets, the gateway (§9).
@@ -121,10 +128,7 @@ These are generic host features, each a transfix/libcvc issue.
   - **Where:** they are the app's `saved:` `favorites.kept`: a file in the user's config directory natively, the page's storage in a browser. Nothing is written to a hub.
     - An older client kept a copy with this device's guest settings at the relay's hub. It is read once, into `favorites.kept`, when there is none here yet, and never read again after that.
     - The copy at the hub is left as it is; removing it would be a server change.
-    - **Mounted in a shell** (natively with a sublevels hub's relay, and the web page), they last one run. libcvc 4.0.21 keeps only the outermost document's `saved:` keys; a mounted application keeps its answers and budget, not its own keys. Checked with `ari run --settings-dir`: a document alone counts 1, then 2; mounted under a saving outer document, 1, then 1.
-      - There the favorites say "Favorites last until you close the app, for now." in place of "(this device)", while `cfg.shell` is "1" and the host lacks `saved.mounted`.
-      - That capability is transfix/libcvc#2030's ask: a mounted application's own keys kept in its per-application record. The launcher stages in one place every run (§7) so that record's document URI holds.
-      - Run alone (the launcher with no relay), app.ari is the outermost document, and they are kept.
+    - **Mounted in a shell** (natively with a sublevels hub's relay, and the web page), they are kept across runs too: libcvc 4.0.24 keeps a mounted application's own `saved:` keys in its record in the shell's saved settings (`saved.mounted`, transfix/libcvc#2030), where 4.0.21 kept only the outermost document's. The launcher stages in one place every run (§7), so that record's document URI holds. The line that said they lasted one run is gone, with app.ari's `min_libcvc` at 4.0.24.
   - **Adding:** + on a Public hubs row, or Favorite on an open hub in the Hubs table. Each address is a favorite once.
   - **Editing:** Edit checks the address, the nick and the code page.
   - **Connect:** a favorite's Connect gives the adapter its nick and code page.
@@ -140,9 +144,11 @@ These are generic host features, each a transfix/libcvc issue.
   - **The table** shows name, users and description, sorted by users with the most first, a page at a time, the first hub selected. Its line says "Select a hub and press Enter, or Connect, to join it".
   - **Under the table:** the selected hub's details, and Connect, Copy address and Add to favorites.
 - **Connect** (Enter, a favorite's, or Quick connect) shows that hub's view at once, as DC clients open a hub window.
-  - The view says "Connecting to …", then "Logging in as …".
+  - The view says "Connecting as <nick>…", then "Logging in as <nick>…" (a command line's hub "Waiting to connect as <nick>…" first).
   - A password ask and a redirect are there.
+  - **A redirect sends nothing held for the hub left.** Chat and private messages held past a hub's flood limits, a waiting search and the `$GetINFO`s are dropped when a hub's address changes (a redirect followed, Follow, a site's NMDC address): a `$To: bob` written for one hub's bob never reaches another's.
   - After a refusal, it shows the hub's own words, whether it will try again, and Reconnect with Change nick, or Edit favorite.
+  - **Disconnect and Reconnect:** Disconnect on a hub still waiting in the start queue takes it out of the queue ("Taken out of the start queue."), and Reconnect connects it anew.
   - A hub already open is shown, not connected twice. This hub's own row shows the Hub tab.
 - **The Hubs tab** is the overview.
   - Every row shows its state and the hub's last line. A row is selected, and Enter or Open shows it.
@@ -207,22 +213,41 @@ sublevels-client [app] [ADDRESS ...] [options]
     - a nick with a space, `$`, `|`, `<` or `>`.
 - **A sublevels hub's site,** `https://host[:port]`, positional or `--hub`, one a run (one relay before L1). The launcher reads `https://host/.well-known/sublevels` (§3) before anything starts.
   - **The fetch:** `curl -q --proto =https --max-redirs 0`, at most 64 KiB in 10 s, with no credentials, no redirect and no curlrc, to that origin alone.
-  - **A relay it can dial, and a TX.WTF:** they become `--relay`, `--room` and `--txwtf`, and the run is the shell, as when they're given directly. The relay is the first `grpcs://host:port`; then `wss://host[:port][/path]`, where the host dials it natively (transfix/libcvc#2093: its `--help`'s `--relay` entry names `wss://`); then `grpc://` or `ws://`, only on this machine's own addresses (a test hub's). The TX.WTF site is `https://`, or `http://` on them. `--relay` takes `wss://` (with a path) too.
+  - **A relay it can dial, and a TX.WTF:** they become `--relay`, `--room` and `--txwtf`, and the run is the shell, as when they're given directly. The relay is the first `grpcs://host:port`; then `wss://host[:port][/path]`, where the host dials it natively (transfix/libcvc#2093: the capability `relay.wss` in its `host-info --json`, or, on a host with no `host-info`, its `--help`'s `--relay` entry naming `wss://`); then `grpc://` or `ws://`, only on this machine's own addresses (a test hub's). The TX.WTF site is `https://`, or `http://` on them. `--relay` takes `wss://` (with a path) too.
   - **No relay it can dial, or no TX.WTF:** the hub's own address, `nmdcs://` pinned to its keyprint (else `dchub://`), goes first among the plain hubs, with a line saying why and what needs the relay, in the no-relay views' words: "thistledown.sublevels.net: its relay is only reachable from a browser (wss://), so this client joins it over NMDC at nmdcs://thistledown.sublevels.net:411, pinned to its keyprint; Change name, Sign in, direct messages and Files' downloads need its relay." Native libcvc 4.0.21 can't dial `wss://` (its relay's WebSocket transport has no TLS), and thistledown publishes only `wss://…/relay-ws`, so `sublevels-client https://thistledown.sublevels.net` is thistledown as a plain NMDC hub until either changes: a release with transfix/libcvc#2093, or thistledown publishing a `grpcs://` relay URL (both under way, on Joe's word).
   - **Its own host only:** every relay URL, the TX.WTF site and the hub's addresses that the answer names are on the site's host or a subdomain of it (this machine's addresses count as one host). The relay is handed the sign-in and a plain hub may ask for a password, so an answer naming another host is refused: "its discovery names a relay on another host, other.example; this client joins only the site's own".
   - **Refused**, with a line and exit 2: not a sublevels hub (no `sublevels` in the answer, or not a 200), an answer that isn't JSON or is malformed, anything named on another host, a site that doesn't answer, two sites, a site beside `--txwtf` or `--relay`, and a site with a path or a user.
   - **The policy** allows the site's origin, so the app's own discovery of the hub can read it, and never gives it a credential.
   - **The keyprint** pins the hub's `nmdcs://` connection (§2), in the address the launcher passes on. ari has no keyprint pin for a relay, only `--relay-ca`.
 - **`--nick`** is the app's `me.nick`, a plain hub's nick where no favorite gives one. **`--no-autoconnect`** is `cfg.no_autoconnect`.
+- **A plain hub's nick,** where no favorite names one: `--nick`; else a signed-in account's name; else the kept nick; else a new one (the spec writer's decisions, 2026-12-31 and 2027-01-02).
+  - **A signed-in account's name** is `me.name` while `me.account` is "1": the hub's `sublevels.whoami` said the connection is no guest's (`guest` false), whether it signed in at the relay (`--sign-in`, `--relay-credential`) or was linked to the account. A TX.WTF guest's link is still a guest's. Each link and unlink clears it until whoami answers again, so the tick a link is made gives no name.
+  - **Only the account nicotina says is signed in.** `me.account` is "1" only while nicotina's session is "in" and whoami's name is its user (`sessions.site.me.username`, case aside). A connection that joined as the account keeps its credential until it joins again, whatever the session does after, so after a switch to another account the connection's old name isn't given.
+  - **After a sign-out** (nicotina's `signed_out` or `expired`), whoami doesn't set it again until an account signs in again (`signed_in`, `switched`, `restored`); a TX.WTF guest's `guest_in` doesn't count.
+  - **A connection that joined as the account** has nothing to link (the hub links a guest's only), so no link is asked for it, and the "this connection is not a guest's" line doesn't show.
+  - **Never a guest's name at the relay,** which can be `guest-` and the first 4 hex digits of the client id: third-party hubs could tie a user's visits together by it.
+  - **In a relay run,** the start queue waits, 10 s at most, until there is an account's name to pick or there won't be one: no relay (`relay.status` "none"), one the host couldn't reach ("unreachable: …"), or one joined whose hub has answered whoami (`me.whoami_seen`) and then either an account's connection, or nicotina's session "out" or a TX.WTF guest's ("guest", "guest-in"), or "in" with its event seen and no link still to make (or one the hub refused). libcvc 4.0.24 joins before init, so "joined" alone says nothing.
+  - **The kept nick** is `guest-` and 4 random hex digits, picked once, the first run without one, and kept in the app's `saved:` (`me.nick_default`), so it is the same every run. It is random, not taken from the client id, so the hubs a user visits can't tie their visits together by it. The app alone and a shell keep it in separate stores, so each picks its own.
+  - **It is shown.** The hub's line reads "Connecting as guest-3f9a…", with Change nick beside it. The run in which it is first used, the line adds "(a name picked for you; change it any time)" (`me.nick_picked`, kept in `saved:` until then).
+  - **Change nick** keeps the new nick from then on. While the hub is connecting, logging in or waiting to try again, it gives that attempt up and connects as the new nick.
+  - **The note** shows until a hub connects with the kept nick, and for the rest of that run; a line that only shows it (a queued hub a sign-in then takes over) doesn't use it up.
+  - **A hub that refuses a nick** (taken, invalid, registered only) gets the refusal line with Change nick focused, and nothing connects again until the user acts. That holds for `$ValidateDenide`, and for a refusal the hub says in a line and then closes while the login is under way (this project's hub for registered users only: "This hub is for registered users only.").
+  - **A password refused in the clear** (this project's hub, for a registered nick, with no TLS address to move the login to: "… Log in over TLS (nmdcs://): this hub does not take passwords in the clear.") isn't tried again either, and the line adds "Connect to the hub's nmdcs:// address to log in with the password."
+  - **A hub that takes TLS connections only** and names no address to move to (this project's hub: "This hub takes TLS connections only (nmdcs://).") isn't tried again over plain NMDC, and the line adds "Connect to the hub's nmdcs:// address instead."
+  - **Change nick mid-attempt** keeps what the hub connects with besides the nick: a favorite's code page and its redirects setting.
+- **The command line's hubs are listed from the first frame,** "queued" ("Waiting to connect as …"), while the start queue connects them one a second; each connect then only changes that status.
 - **A sublevels hub** is `--txwtf URL` and `--relay URL` together, one without the other refused. With them, it's the shell, as before; the app's arguments go in its `sublevels_entry.json`.
 - **With neither**, it's app.ari alone, as the outermost document, so its favorites are kept. A bare `sublevels-client` starts on Public hubs, over thistledown's public lists.
-  - **No relay block.** The staged copy leaves out app.ari's one `relay:` block: a host given no `--relay` refuses a block that names no URL. The launcher refuses an app.ari with none or more than one. This goes once a release has transfix/libcvc#2031 and app.ari's block says `optional: true`.
-  - **`--no_relay 1` tells the app.** Its host provides `room-call` either way, raising at once with no relay, so `has?` can't tell. The run starts on Public hubs or the command line's hub, not on the relay's.
+  - **An optional relay block.** app.ari's `relay:` block says `optional: true` (libcvc 4.0.24, transfix/libcvc#2031): given no relay, the host runs it with `relay.status` "none" from the load, and the staged copy is app.ari as it is (the launcher no longer strips the block).
+  - **`relay.status` "none" tells the app** there is no relay, as `--no_relay 1` (kept for tests) does: what needs one is off. The run starts on Public hubs or the command line's hub, not on the relay's. An optional block whose relay can't be reached reads otherwise and is tried again.
   - **What needs the relay is disabled, with the reason as its tooltip and a line saying so:** Change name, Sign in, Hub admin, NMDC users' private messages and Files' downloads.
     - With no relay: "needs a sublevels hub's relay".
     - Once a joined relay is lost: "the hub's relay isn't connected".
     - Files searches the plain hubs alone. Messages says which messages need the relay.
-- **The policy:** thistledown's public lists, plus `allow tcp://host:port` for each address, written only where the host takes such a line (`ari check --net-policy` is asked first). libcvc 4.0.21 refuses one ("is not an http(s) URL"); N5 brings them (transfix/libcvc#1989).
+- **The policy:** thistledown's public lists, then, where the host takes each kind of line (`ari check --net-policy` asks it first; libcvc 4.0.24 does, with N5, transfix/libcvc#1989):
+  - `allow tcp://*` and `allow tcps://*`, so the app reaches any public hub, a favorite's or a list's: libcvc lets a wildcard reach public addresses only.
+  - A line for each address given, `tcp://host:port` (`tcps://` for an `nmdcs://` one), which allows a private one, a LAN hub.
+  - In a run of the app alone, `allow https://*` too, for a hub's own `https://<its host>/.well-known/sublevels` (§3): the pump fetches that URL alone (nmdc_pump.ari refuses any other before the fetch, and a reply from another URL, a redirect), with no credential. It isn't written in the shell, where nicotina would have it too.
 - **The stage:** `${XDG_CACHE_HOME:-~/.cache}/sublevels-client/stage`, replaced in place each run, so a shell finds an application's kept record by the same document URI (#2030). Its lock is a kernel lock, `flock` on `stage.flock` beside it, held while the launcher or the host it runs lives. The host inherits the descriptor, so a killed launcher doesn't free a stage still in use, and a crash leaves nothing stale. A launch that finds it held stages privately and removes that copy; so does every launch where there is no `flock` (macOS, some Git Bash builds).
 
 ## 8. Hub counts (the tag's H:)
@@ -285,7 +310,8 @@ Measured on libcvc 4.0.16 natively. 3000 synthetic `$MyINFO` lines (264 KB) were
   - Rows appear as they are parsed.
 - **The names beside the chat** are kept one node a user, operators apart. They are rebuilt by one read, a sort and a join, at most every `max(2, users / 500)` seconds and once the list is in: about 13 ms for 3000.
   - A case-blind sort would cost a DSL step a name (some 20 ms more), so each part is in code-point order.
-- **The `$Key`** uses a table of the 256 nibble-swapped and escaped values, made once a run: a few hundred steps a key.
+- **The `$Key`** uses a table of the 256 nibble-swapped and escaped values, written out in nmdc.ari (building it took over 2500 steps): a few hundred steps a key.
+- **Later: a big `$UserIP`.** An op's `$UserIP` of every user is one frame, parsed in one tick: about 0.5-0.7 s for 10,000 users. Splitting it across ticks is still to do.
 - **What would make a big list cheaper** is libcvc's, not this document's: a cheaper node, or a bulk write of rows.
 
 ## 11. Tests

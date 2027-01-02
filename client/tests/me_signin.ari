@@ -21,14 +21,29 @@ init: |
   (state-set "ui.signin_open" "")
 functions: |
   ; the hub's answer to sublevels.nick is test.nick (a refusal's words, or "" to take the name);
-  ; server.set and the rest answer ok
+  ; sublevels.link_begin a nonce; server.set and the rest answer ok
+  ; the shell's answer to app-open (request.open, libcvc 4.0.24's {opened kind error front}), by
+  ; test.open: front (an open nicotina raised), new (opened, nothing raised: a new entry, or one not running), behind (nothing
+  ; raised, a sheet showing), raise (no request.open after all); each call kept
+  (defun app-open (&rest a)
+    (state-set "test.opens" (str-concat (if (is-null (state-get "test.opens")) "" (state-get "test.opens"))
+                                        (nth a 0) " from " (get-attr (nth a 1) "from") ";"))
+    (set how (if (is-null (state-get "test.open")) "front" (state-get "test.open")))
+    (if (= how "raise") (error "app-open needs request.open"))
+    (if (= how "front") (return (dict "opened" #t "kind" "ari" "error" "" "front" #t)))
+    (if (= how "new") (return (dict "opened" #t "kind" "ari" "error" "" "front" #f)))
+    (dict "opened" #t "kind" "ari" "error" "a sheet is showing" "front" #f))
   (defun room-call (&rest a)
+    (state-set "test.calls" (str-concat (sl-me-text (state-get "test.calls")) (nth a 0) ";"))
     (set why (if (is-null (state-get "test.nick")) "" (state-get "test.nick")))
     (if (= (nth a 0) "server.whoami") (return (dict "username" "guest-1a2b" "client_id" "c1")))
     (if (and (= (nth a 0) "sublevels.nick") (!= why ""))
       (return (dict "ok" #f "error" why)))
     (if (= (nth a 0) "sublevels.nick") (return (dict "ok" #t "name" (nth a 1))))
+    (if (= (nth a 0) "sublevels.link_begin") (return (dict "ok" #t "nonce" "n1")))
     (dict "ok" #t))
+  ; TX.WTF's /sublevels/link for sl-me-link: the link's secret
+  (defun http-request (method url opts) (dict "ok" #t "status" 200 "body" "{\"link_secret\":\"s1\"}"))
   (defun event (kind)
     (state-set "sessions.site.event.seq" (str (+ 1 (int (if (is-null (state-get "sessions.site.event.seq")) "0" (state-get "sessions.site.event.seq"))))))
     (state-set "sessions.site.event.kind" kind)
@@ -100,9 +115,117 @@ tests:
     (assert (= (state-get "me.signin_menu") "(Windows › nicotina › hub.example.org › Sign in)") (state-get "me.signin_menu"))
     ; outside the shell, the Sign in button's tooltip names the site by its host
     (assert (= (state-get "me.signin_tip") "Sign in to hub.example.org; an account chats under its own name") (state-get "me.signin_tip"))
+    ; nicotina's entry in Apps, titled by the site's host, for an "opened" that brought nothing up
+    (assert (= (state-get "me.signin_apps") "If no nicotina window came up, it is in Apps but not running: open it from Apps › hub.example.org.")
+            (state-get "me.signin_apps"))
     ; no site: nicotina's window, by its app's name
     (state-set "cfg.instance" "")
     (sl-me-rename "joe")
     (assert (= (state-get "me.signin_where") "Sign in in nicotina's window, then try the name again."))
     (assert (= (state-get "me.signin_menu") "(Windows › nicotina)"))
     (assert (= (state-get "me.signin_tip") "Sign in; an account chats under its own name"))
+    (assert (string.ends-with (state-get "me.signin_apps") "open it from Apps › nicotina."))
+  in_the_shell_sign_in_with_nicotina: |
+    (state-set "test.opens" "")
+    (state-set "test.open" "front")
+    (assert (sl-me-signin-nicotina))
+    ; the catalog's nicotina, beside this app, and why it was asked for
+    (assert (= (state-get "test.opens") "nicotina/main.ari from to sign in, for a name on the hub;") (state-get "test.opens"))
+    (assert (= (state-get "me.nicotina") "front"))
+    ; opened, nothing raised: a new entry, or one in Apps whose app isn't running (4.0.24 answers
+    ; both so), and the line says where to open it
+    (state-set "test.open" "new")
+    (assert (sl-me-signin-nicotina))
+    (assert (= (state-get "me.nicotina") "opened"))
+    ; nothing raised: why, for the line under the button, and the window's place still said
+    (state-set "test.open" "behind")
+    (assert (not (sl-me-signin-nicotina)))
+    (assert (= (state-get "me.nicotina") "a sheet is showing") (state-get "me.nicotina"))
+    (state-set "test.open" "raise")
+    (assert (not (sl-me-signin-nicotina)))
+    (assert (string.contains (state-get "me.nicotina") "request.open") (state-get "me.nicotina"))
+    ; a new refusal starts again
+    (state-set "test.nick" "'joe' can't be used (registered: sign in to use it)")
+    (sl-me-rename "joe")
+    (assert (= (state-get "me.nicotina") ""))
+  the_link_gives_no_accounts_name_until_whoami_says: |
+    ; the tick a link is made, the connection's name is still its guest name at the relay: plain
+    ; hubs get no account's name (me.account) until the hub's whoami has said whose it is; an
+    ; unlink the same
+    (state-set "me.account" "1")
+    (state-set "me.whoami_seen" "1")
+    (state-set "me.want_link" "1")
+    (state-set "me.next_link" "0")
+    (state-set "relay.status" "joined")
+    (state-set "sessions.site.site" "https://hub.example.org")
+    (state-set "sessions.site.cred" "site")
+    (assert (sl-me-link-step))
+    (assert (= (list (state-get "me.linked") (state-get "me.account") (state-get "me.whoami_seen")) (list "1" "" "")))
+    (state-set "me.account" "1")
+    (sl-me-unlink)
+    (assert (= (list (state-get "me.linked") (state-get "me.account")) (list "" "")))
+  a_signed_in_runs_connection_wants_no_link: |
+    ; joined as the account (--sign-in): the hub says no guest, not linked, and its name is the
+    ; one nicotina says is signed in; an account's connection has nothing to link, so neither a
+    ; restored nor a signed_in event asks for one
+    (state-set "me.name" "")
+    (state-set "me.signed_out" "")
+    (state-set "me.want_link" "1")
+    (state-set "me.link_error" "link: this connection is not a guest's")
+    (state-set "sessions.site.state" "in")
+    (state-set "sessions.site.me.username" "Alice")
+    (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
+    (assert (= (list (state-get "me.account") (state-get "me.linked") (state-get "me.name") (state-get "me.want_link") (state-get "me.link_error"))
+               (list "1" "" "alice" "" "")))
+    (event "restored")
+    (assert (= (state-get "me.want_link") "") "restored")
+    (event "signed_in")
+    (assert (= (state-get "me.want_link") "") "signed_in")
+  a_sign_out_gives_plain_hubs_no_accounts_name: |
+    ; the connection keeps the account's credential until it joins again, so whoami still says
+    ; the account: after nicotina's signed_out, no account's name until a sign-in
+    (event "signed_out")
+    (state-set "sessions.site.state" "out")
+    (assert (= (list (state-get "me.account") (state-get "me.signed_out")) (list "" "1")))
+    (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
+    (assert (= (state-get "me.account") "") "whoami after the sign-out")
+    ; then a TX.WTF guest (Messages' first look): still no account's name, and still signed out
+    (state-set "sessions.site.state" "guest-in")
+    (state-set "sessions.site.me.username" "guest-7f3a")
+    (event "guest_in")
+    (assert (= (state-get "me.signed_out") "1") "a guest's sign-in is no account's")
+    (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
+    (assert (= (state-get "me.account") "") "whoami after guest_in")
+    ; signed in again as alice: hers again
+    (state-set "sessions.site.state" "in")
+    (state-set "sessions.site.me.username" "alice")
+    (event "signed_in")
+    (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
+    (assert (= (state-get "me.account") "1") "signed in again")
+    ; switched to bob: the connection is still alice's, so no one's name
+    (state-set "sessions.site.me.username" "bob")
+    (event "switched")
+    (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
+    (assert (= (state-get "me.account") "") "switched: the connection isn't bob's")
+    (state-set "sessions.site.me.username" "alice")
+    (event "expired")
+    (state-set "sessions.site.state" "out")
+    (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
+    (assert (= (state-get "me.account") "") "expired")
+  a_linked_tx_guest_is_a_guest: |
+    (state-set "sessions.site.state" "guest-in")
+    (event "guest_in")
+    (sl-me-whoami (dict "guest" #t "linked" #t "name" "guest-c0de" "roles" (list)))
+    (assert (= (list (state-get "me.account") (state-get "me.linked") (state-get "me.name")) (list "" "1" "guest-c0de")))
+  a_linked_accounts_new_name_stays_off_the_guests_settings: |
+    ; Change name on a linked connection: the hub names the account (the call carries the key),
+    ; and neither the relay's name nor the hub's kept nick for the client id (the guest's) takes it
+    (state-set "test.nick" "")
+    (state-set "me.link_secret" "s1")
+    (state-set "me.client_id" "c1")
+    (state-set "test.calls" "")
+    (sl-me-rename "alice2")
+    (assert (= (state-get "me.name") "alice2"))
+    (assert (not (string.contains (sl-me-text (state-get "test.calls")) "server.set")) (sl-me-text (state-get "test.calls")))
+    (assert (not (string.contains (sl-me-text (state-get "test.calls")) "guest_settings_set")) (sl-me-text (state-get "test.calls")))
+    (state-set "me.link_secret" "")

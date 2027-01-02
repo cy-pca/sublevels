@@ -120,7 +120,7 @@ functions: |
     (if (!= (int (get-attr reply "status")) 200)
       (return (sl-disc-fail (str-concat "the site answered " (str (get-attr reply "status"))))))
     (if (!= (sl-text (get-attr reply "url")) url)
-      (return (sl-disc-fail "the site redirected the request, which isn't followed")))
+      (return (sl-disc-fail "the site's answer came from another address (a redirect), which isn't used")))
     (set body (get-attr reply "body"))
     (set size (if (is-string body) (string.byte-length body) (bytes.length body)))
     (if (> size 16384) (return (sl-disc-fail "the answer is longer than 16 KiB")))
@@ -162,6 +162,7 @@ functions: |
     (set url (sl-disc-url address))
     (set c (sl-disc-check url))
     (if (not (get-attr c "ok")) (return c))
+    (if (not (has? "http-get-async")) (return (sl-disc-fail "this host can't fetch a site's discovery")))
     (set reply (try (await (http-get-async url (dict "headers" (dict "Accept" "application/json"))) 5)
                  (catch (e) (dict "ok" #f "status" 0 "error" (if (string.contains (str e) "TimeoutError")
                                                                "the site didn't answer within 5 s"

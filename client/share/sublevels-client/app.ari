@@ -44,9 +44,28 @@
 # Files beside it: components/sublevels/ (this repo's client/components/sublevels) and nicotina/
 # (nicotina's share/nicotina), as client/web/stage.sh lays them out.
 
-meta: { name: sublevels, min_libcvc: 4.0.21 }
+meta: { name: sublevels, min_libcvc: 4.0.24 }
 
 requires: [room-call, net, net.auth, json-parse, state-set-tree, {name: notify, optional: true},
+           # the shell's: Sign in with nicotina on a name refused for want of a sign-in (me.ari)
+           {name: request.open, optional: true},
+           # tests only (test.quit_after): a host that can't quit runs on
+           {name: quit, optional: true},
+           # plain NMDC hubs (nmdc_pump.ari, nmdc.ari, discovery.ari): the sockets, a hub's own
+           # /.well-known/sublevels, the $Key's byte and bit verbs and the names' read. A browser
+           # has no sockets, and each is optional HERE because libcvc checks a mount's calls against
+           # the document's own top-level requires: alone (an imported module's optional entries
+           # don't count: 4.0.24 refused the web page's mount for net-* until they were listed here).
+           # Each call asks (has? ...) first, and the pump connects only where all of them are.
+           {name: net-connect, optional: true}, {name: net-send, optional: true},
+           {name: net-poll, optional: true}, {name: net-close, optional: true},
+           {name: http-get-async, optional: true}, {name: "net-allowed?", optional: true},
+           {name: bytes.from-list, optional: true}, {name: bytes.to-list, optional: true},
+           {name: bit-xor, optional: true}, {name: bit-and, optional: true}, {name: bit-or, optional: true},
+           {name: shift-left, optional: true}, {name: shift-right, optional: true},
+           {name: state-json, optional: true},
+           # the kept nick's randomness (hubs.ari) and Sign in with nicotina (me.ari)
+           {name: random-token, optional: true}, {name: app-open, optional: true},
            {name: notify-read, optional: true},
            # calls (nicotina's components/calls.ari, libcvc 4.0.21's call components): a call's link,
            # its device key and roster, and the media verbs, each optional; without relay-open and
@@ -59,8 +78,9 @@ requires: [room-call, net, net.auth, json-parse, state-set-tree, {name: notify, 
            {name: audio-tone, optional: true}, {name: audio-tone-stop, optional: true}]
 
 # what the host keeps across runs (ARIADNE.md: natively a file in the user's config directory, in a
-# browser the page's storage): the favorite hubs, never a password (hubs.ari)
-saved: [favorites.kept]
+# browser the page's storage): the favorite hubs, never a password, and the plain hubs' kept nick
+# with whether it is yet to be used (hubs.ari)
+saved: [favorites.kept, me.nick_default, me.nick_picked]
 
 import:
   - components/sublevels/relay.ari   # the hub's calls over its relay, none with no relay
@@ -72,9 +92,12 @@ import:
   - components/sublevels/files.ari
   - components/sublevels/messages.ari
   - components/sublevels/nav.ari
+  - components/sublevels/nmdc_pump.ari   # plain NMDC hubs: the vanilla adapter over net-* (natively)
   - nicotina/components/calls.ari    # calls: TX.WTF's signalling, libcvc's dialog and call window (C4)
 
-relay: { room: standup, subscribe: [sublevels] }
+# optional (libcvc 4.0.24, transfix/libcvc#2031): with no relay given (the launcher's run with no
+# sublevels hub), or one not reached, the app runs on, relay.status "none" or why, from the load
+relay: { room: standup, subscribe: [sublevels], optional: true }
 
 args:
   instance: { type: string, default: "", help: "the hub's TX.WTF, https://host (else sublevels_entry.json's)" }
@@ -86,7 +109,7 @@ args:
   no_autoconnect: { type: string, default: "", help: "1: the favorites marked Connect at start don't, this run" }
   page: { type: string, default: "", help: "1: a browser's page (else sublevels_entry.json's): no NMDC hub can be reached from it" }
   nick: { type: string, default: "", help: "the nick for a plain NMDC hub with no favorite (the launcher's --nick)" }
-  no_relay: { type: string, default: "", help: "1: no sublevels hub's relay is joined (the launcher with no --relay): what needs one is off, and says so" }
+  no_relay: { type: string, default: "", help: "1: no sublevels hub's relay is joined: what needs one is off, and says so (also when relay.status is none, no relay given)" }
 
 # sublevels_entry.json beside this file, when there is one (above): the arguments a shell's catalog
 # application gets no argv for.
@@ -100,7 +123,11 @@ functions: |
       (set v (sl-me-text (state-get (str-concat "args." k))))
       (state-set (str-concat "cfg." k)
                  (if (!= v "") v
-                   (sl-me-text (try (state-get (str-concat "data.entry.json." k)) (catch (e) "")))))))
+                   (sl-me-text (try (state-get (str-concat "data.entry.json." k)) (catch (e) ""))))))
+    ; no relay given at all (the launcher's run with no sublevels hub): relay.status is "none" from
+    ; the load, the optional relay: block's (libcvc 4.0.24), so what needs a relay is off, as with
+    ; --no_relay 1 (kept for tests); an unreached relay reads otherwise, and is tried again
+    (if (= (sl-me-text (state-get "relay.status")) "none") (state-set "cfg.no_relay" "1") #f))
   ; Hub admin: the admin console's window, opened (and brought to the front) on demand.
   (defun sl-app-admin-open ()
     (state-set "ui.admin_open" "1")
@@ -122,6 +149,19 @@ functions: |
 # nicotina's holes have their targets before its components write through them, then the session
 # resumes a kept sign-in, if the host keeps one (COMPONENTS.md 3.1).
 init: |
+  ; who this is and the tick's timers first, so an init stopped part way can't stop on_tick too
+  (state-set "me.next_whoami" "0")
+  (state-set "me.linked" "")
+  (state-set "me.account" "")
+  (state-set "me.whoami_seen" "")
+  (state-set "me.signed_out" "")
+  (state-set "me.link_error" "")
+  (state-set "me.next_link" "0")
+  (state-set "me.want_link" "")
+  (state-set "me.event_seq" "")
+  (state-set "me.link_count" "0")
+  (state-set "me.admin" "")
+  (state-set "view.hubs.next" "0")
   (sl-app-args)
   (state-set "sites.site.instance" (state-get "cfg.instance"))
   (state-set "sessions.site.slot" 0)
@@ -146,14 +186,14 @@ init: |
   ; Hubs (hubs.ari, which hub.ari imports): the hubs' table, the counts and ui.hub, the hub the
   ; Hub tab shows
   (sl-hubs-init)
-  (state-set "me.next_whoami" "0")
-  (state-set "me.linked" "")
-  (state-set "me.link_error" "")
-  (state-set "me.next_link" "0")
-  (state-set "me.want_link" "")
-  (state-set "me.event_seq" "")
-  (state-set "me.link_count" "0")
-  (state-set "me.admin" "")
+  ; the kept nick for plain hubs (--nick and the relay's name come first), picked once
+  (sl-hubs-nick-default)
+  ; the command line's hubs listed at once, queued, while they connect one a second
+  (sl-hubs-queue-start (time-now))
+  ; tests only (--set test.quit_after=S): quit after S seconds, so `ari run` saves the saved: keys
+  (state-set "test.t0" (str (time-now)))
+  ; the vanilla adapter and its pump (nmdc_pump.ari): plain hubs over net-*, where the host has them
+  (sl-pump-init)
   ; Messages (messages.ari): its state, which dm_e2ee.ari's and dm_nmdc.ari's links need before
   ; they write through them
   (state-set-tree "dms" (dict "rows" (list) "conv" (dict "id" "") "count" ""
@@ -188,17 +228,15 @@ on_tick: |
   (if (!= (state-get "args.fake_roles") "")
     (state-set "me.admin" (if (sl-app-admin? (string.split (state-get "args.fake_roles") ", ")) "1" "")) #f)
   (if (and (= (state-get "args.fake_roles") "") (= (state-get "relay.status") "joined")
-           (> (time-now) (float (state-get "me.next_whoami"))))
+           (> (time-now) (sl-num "me.next_whoami" 0)))
     (begin
       (set who (try (if (sl-me-key) (sl-relay-call "sublevels.whoami" (sl-me-key)) (sl-relay-call "sublevels.whoami"))
                  (catch (e) #f)))
       (state-set "me.next_whoami" (str (+ (time-now) (if who 30.0 3.0))))
       (if who
         (begin
-          (state-set "me.linked" (if (get-attr who "linked") "1" ""))
-          (if (and (get-attr who "guest") (not (get-attr who "linked")))
-            (if (= (state-get "me.name") "") (sl-me-name) #f)
-            (state-set "me.name" (sl-me-text (get-attr who "name"))))
+          ; who the hub says this is: me.linked, me.account, me.name (me.ari)
+          (sl-me-whoami who)
           (state-set "me.roles" (string.join (get-attr who "roles") ", "))
           (sl-me-hello)
           (sl-files-whoami who)
@@ -233,6 +271,10 @@ on_tick: |
   ; mirror has it, and who the hub says this is.
   ; For a reader of the console, and for client/tests/web_smoke.py.
   (sl-app-say "hub" (sl-me-text (state-get "sublevels.hubs.main.name")))
+  (sl-app-say "plain hubs' nick" (sl-hubs-nick))
+  (if (and (!= (sl-me-text (state-get "test.quit_after")) "")
+           (> (- (time-now) (float (state-get "test.t0"))) (float (state-get "test.quit_after"))))
+    (if (has? "quit") (quit 0) #f) #f)
   (sl-app-say "you are" (str-concat (sl-me-text (state-get "me.name"))
                                     (if (= (state-get "me.linked") "1") " (linked)" "")))
   ; What needs the relay (rename, Sign in, Hub admin, NMDC users' private messages, Files'
@@ -279,6 +321,8 @@ on_tick: |
   (sl-files-tick)
   ; Hubs: the table, the counts (the tag's H:) and each plain hub's kind line, once a second; and
   ; the hello again when the counts changed, so the relay's hub tags this app with them (#241)
+  ; plain hubs: their sockets' events, the adapter's tick and its effects (natively; a page has none)
+  (sl-pump-tick (time-now))
   (sl-hubs-tick)
   (sl-me-hello-counts (time-now))
   ; Messages: the session's conversations, what's new, and what its widgets asked for. A

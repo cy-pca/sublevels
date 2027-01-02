@@ -21,7 +21,8 @@
 #   (sl-nmdc-received H FRAMES NOW)      bytes from the hub, each ending in | (N5's delimiter framing)
 #   (sl-nmdc-closed H REASON MESSAGE NOW)  the socket closed by itself (N5's reason)
 # Everything else:
-#   (sl-nmdc-init)                       once, before the first tick: the $Key table
+#   (sl-nmdc-init)                       once, before the first tick (nothing to do now: the $Key table
+#                                        is written out)
 #   (sl-nmdc-tick NOW)                   once a frame: the views' commands (sublevels.client.cmds,
 #                                        hubs.ari's: connect, disconnect, reconnect, say, pm,
 #                                        pm_open, password, follow_redirect), then each hub's
@@ -49,8 +50,12 @@
 
 meta: { name: sublevels nmdc adapter, min_libcvc: 4.0.12 }
 
-requires: [state-set-tree, json-parse, bytes.from-list, bytes.to-list, bit-xor, bit-and, bit-or,
-           shift-left, shift-right]
+# The byte and bit verbs are the $Key's (libcvc LA) and the JSON read the names': optional, since
+# the app runs where no plain hub can be reached (a browser, no sockets), and the pump connects
+# only where they are (nmdc_pump.ari's sl-pump-init)
+requires: [state-set-tree, json-parse, {name: bytes.from-list, optional: true}, {name: bytes.to-list, optional: true},
+           {name: bit-xor, optional: true}, {name: bit-and, optional: true}, {name: bit-or, optional: true},
+           {name: shift-left, optional: true}, {name: shift-right, optional: true}, {name: state-json, optional: true}]
 
 import: [core.ari, hubs.ari, discovery.ari]
 
@@ -78,6 +83,12 @@ functions: |
     (set s (% (int now) 86400))
     (str-concat "[" (sl-pad2 (int (/ s 3600))) ":" (sl-pad2 (int (/ (% s 3600) 60))) "] "))
   (defun sl-nmdc-ukey (nick) (string.substring (sha256-hex nick) 0 16))
+  ; A count a hub sends (a share, a file's size), 0 for one that isn't a number or is past 18
+  ; digits (past what (int) holds)
+  (defun sl-nmdc-int (s)
+    (if (and (!= s "") (<= (string.length s) 18) (string.contains "0123456789" (string.substring s 0 1)))
+      (try (int s) (catch (e) 0))
+      0))
 
   ; Display text (P1 §3): &#36; &#124; &amp; read as $ | &, and written so
   (defun sl-nmdc-unescape (s)
@@ -95,19 +106,11 @@ functions: |
   ; --- $Key (P1 §5) ---
   ; Each of the 256 values nibble-swapped, as the bytes it is written as (DCN-escaped where it
   ; must be), made once a run and kept as JSON, so a key costs a lookup a byte
-  (defun sl-nmdc-keytab ()
-    (set raw (state-get "sublevels.client.nmdc_keytab"))
-    (if (not (or (is-null raw) (= raw ""))) (return (json-parse raw)))
-    (set tab (list))
-    (for v (range 0 256)
-      (set s (bit-or (bit-and (shift-left v 4) 240) (shift-right v 4)))
-      (append tab (if (or (= s 0) (= s 5) (= s 36) (= s 96) (= s 124) (= s 126))
-                    (bytes.to-list (string.encode (str-concat "/%DCN" (if (< s 10) "00" (if (< s 100) "0" ""))
-                                                              (str s) "%/")))
-                    (list s))))
-    (state-set "sublevels.client.nmdc_keytab" (json-encode tab))
-    tab)
-  (defun sl-nmdc-init () (sl-nmdc-keytab) #t)
+  ; P1 §5's table: each byte of a $Key with its nibbles swapped, and the six a $Key can't carry (0,
+  ; 5, 36, 96, 124, 126) DCN-escaped as /%DCN000%/. Written out, not worked out, which only saves
+  ; the work (over 2500 steps) at each connect's first $Key.
+  (defun sl-nmdc-keytab () (json-parse "[[47,37,68,67,78,48,48,48,37,47],[16],[32],[48],[64],[80],[47,37,68,67,78,48,57,54,37,47],[112],[128],[144],[160],[176],[192],[208],[224],[240],[1],[17],[33],[49],[65],[81],[97],[113],[129],[145],[161],[177],[193],[209],[225],[241],[2],[18],[34],[50],[66],[82],[98],[114],[130],[146],[162],[178],[194],[210],[226],[242],[3],[19],[35],[51],[67],[83],[99],[115],[131],[147],[163],[179],[195],[211],[227],[243],[4],[20],[47,37,68,67,78,48,51,54,37,47],[52],[68],[84],[100],[116],[132],[148],[164],[180],[196],[212],[228],[244],[47,37,68,67,78,48,48,53,37,47],[21],[37],[53],[69],[85],[101],[117],[133],[149],[165],[181],[197],[213],[229],[245],[6],[22],[38],[54],[70],[86],[102],[118],[134],[150],[166],[182],[198],[214],[230],[246],[7],[23],[39],[55],[71],[87],[103],[119],[135],[151],[167],[183],[199],[215],[231],[247],[8],[24],[40],[56],[72],[88],[104],[120],[136],[152],[168],[184],[200],[216],[232],[248],[9],[25],[41],[57],[73],[89],[105],[121],[137],[153],[169],[185],[201],[217],[233],[249],[10],[26],[42],[58],[74],[90],[106],[122],[138],[154],[170],[186],[202],[218],[234],[250],[11],[27],[43],[59],[75],[91],[107],[123],[139],[155],[171],[187],[203],[219],[235],[251],[12],[28],[44],[60],[76],[92],[108],[47,37,68,67,78,49,50,52,37,47],[140],[156],[172],[188],[204],[220],[236],[252],[13],[29],[45],[61],[77],[93],[109],[125],[141],[157],[173],[189],[205],[221],[237],[253],[14],[30],[46],[62],[78],[94],[110],[47,37,68,67,78,49,50,54,37,47],[142],[158],[174],[190],[206],[222],[238],[254],[15],[31],[47],[63],[79],[95],[111],[127],[143],[159],[175],[191],[207],[223],[239],[255]]"))
+  (defun sl-nmdc-init () #t)
   (defun sl-nmdc-key (lock)
     (set l (bytes.to-list lock))
     (set n (length l))
@@ -138,7 +141,9 @@ functions: |
     (set kp "")
     (if (string.contains rest "?kp=") (set kp (nth (string.split (nth (string.split rest "?kp=") 1) "&") 0)) #f)
     (if (= kp "") (set kp (sl-text pin)) #f)
-    (set opts (dict "framing" (dict "delimiter" "|") "max_frame" 65536 "timeout" 10))
+    ; a frame up to what may wait (sl-nmdc-pending-max): an op's $UserIP of every user on a big hub
+    ; is one frame past 64 KiB, libcvc's default (it takes up to 16 MiB)
+    (set opts (dict "framing" (dict "delimiter" "|") "max_frame" (sl-nmdc-pending-max) "timeout" 10))
     ; hub certificates are often self-signed: a keyprint pins one, else it is taken as presented
     ; and recorded (P13 §1)
     (if (= scheme "nmdcs")
@@ -148,15 +153,18 @@ functions: |
 
   ; --- opening and closing ---
   ; Hub H at ADDRESS for the first time this run, or again: OPTS {nick encoding follow_redirects}
-  ; (a favorite's), else the user's settings (me.nick, me.name). Never a password: it is the one
+  ; (a favorite's), else the user's settings (hubs.ari's sl-hubs-nick). Never a password: it is the one
   ; the user types when the hub asks (P13 §2 step 6), so none waits in state for a hub that may not
   ; ask, nor goes out without the line saying whether the hub takes it over TLS.
   (defun sl-nmdc-open (fx h address opts)
     (set r (sl-hub-address address))
     (set base (str-concat "sublevels.client.hubs." h))
     (set nick (sl-text (sl-nmdc-opt opts "nick" "")))
-    (if (= nick "") (set nick (sl-text (state-get "me.nick"))) #f)
-    (if (= nick "") (set nick (sl-text (state-get "me.name"))) #f)
+    ; else --nick, a signed-in account's name, or the kept one picked for this client, whose first
+    ; use this is (its line says it was picked, for the rest of this run: hubs.ari)
+    (if (= nick "") (set nick (sl-hubs-nick)) #f)
+    (if (and (!= nick "") (= nick (sl-text (state-get "me.nick_default"))) (= (sl-text (state-get "me.nick_picked")) "1"))
+      (begin (state-set "me.nick_note" "1") (state-set "me.nick_picked" "")) #f)
     (set page (sl-text (sl-nmdc-opt opts "encoding" "")))
     (if (= page "") (set page "cp1252") #f)
     (if (is-null (state-get (str-concat base ".address")))
@@ -203,6 +211,9 @@ functions: |
     (set-attr fx "connect" (dict "url" (get-attr tg "url") "opts" (get-attr tg "opts")))
     (sl-nmdc-put h "phase" "connecting")
     (sl-nmdc-put h "pending" "")
+    (sl-nmdc-put h "eof" "")
+    (sl-nmdc-put h "overflow" "")
+    (sl-nmdc-put h "lock_raw" "")
     (sl-nmdc-put h "t_open" (str (get-attr fx "now")))
     (sl-nmdc-put h "pass_sent" "")
     (sl-nmdc-put h "op" "")
@@ -213,6 +224,8 @@ functions: |
     #t)
   ; The users list goes with the connection
   (defun sl-nmdc-clear-users (h)
+    ; the step's flush writes no counts from frames read before the close (sl-nmdc-flush)
+    (sl-nmdc-put h "cleared" "1")
     (state-delete (str-concat "sublevels.client.nmdc." h ".ix"))
     (state-delete (str-concat "sublevels.client.nmdc." h ".opset"))
     (state-delete (str-concat "sublevels.client.nmdc." h ".botset"))
@@ -230,6 +243,8 @@ functions: |
   (defun sl-nmdc-ended (h status wait now)
     (sl-nmdc-clear-users h)
     (sl-nmdc-put h "pending" "")
+    (sl-nmdc-put h "eof" "")
+    (sl-nmdc-put h "overflow" "")
     (sl-nmdc-rput h "my_class" "")
     (sl-nmdc-rput h "asks_password" "")
     (sl-nmdc-put h "password" "")
@@ -275,18 +290,44 @@ functions: |
           #f)
         (sl-nmdc-rput h "keyprint" kp)) #f)
     #t)
-  ; Frames are decoded as they come, and parsed a share a tick (sl-nmdc-step). A frame without its
-  ; | waits for the rest.
+  ; Frames are decoded as they come, each on its own (one that isn't the hub's code page is read as
+  ; cp1252, not the frames beside it), and parsed a share a tick (sl-nmdc-step). A frame without
+  ; its | waits for the rest. What waits is capped (sl-nmdc-pending-max): a hub that sends faster
+  ; than it is read is closed at the next step, not kept in memory without end.
+  (defun sl-nmdc-pending-max () 4194304)
   (defun sl-nmdc-received (h frames now)
     (if (= (length frames) 0) (return #f))
     (set page (sl-nmdc-page h))
-    (set b (apply bytes.concat frames))
-    (set txt (try (bytes.decode b page) (catch (e) (bytes.decode b "cp1252"))))
+    (set parts (list))
+    (for b frames (append parts (try (bytes.decode b page) (catch (e) (bytes.decode b "cp1252")))))
+    ; the $Lock as it came, byte for byte (latin-1), for its $Key (sl-nmdc-login)
+    (if (= (sl-nmdc-get h "phase") "lock")
+      (for b frames
+        (set raw (bytes.decode b "latin-1"))
+        (if (string.starts-with raw "$Lock ")
+          (sl-nmdc-put h "lock_raw" (nth (string.split (string.substring (nth (string.split raw "|") 0) 6) " Pk=") 0)) #f)) #f)
+    (set txt (string.join parts ""))
     (set p (str-concat "sublevels.client.nmdc." h ".pending"))
-    (state-set p (str-concat (sl-text (state-get p)) txt))
+    (set pend (sl-text (state-get p)))
+    (if (> (+ (string.length pend) (string.length txt)) (sl-nmdc-pending-max))
+      (sl-nmdc-put h "overflow" "1")
+      (state-set p (str-concat pend txt)))
     (sl-nmdc-put h "t_recv" (str now))
     #t)
+  ; The socket's close, after the frames that came with it: a hub that refuses writes its refusal
+  ; ($ValidateDenide, a ban, a redirect, a line) and closes at once, so one poll has both, and the
+  ; frames still waiting are parsed first (sl-nmdc-step ends the connection with the close once
+  ; none waits, or once 5 s pass with none read, REASON as the close gave it).
   (defun sl-nmdc-closed (h reason message now)
+    (set phase (sl-nmdc-get h "phase"))
+    (if (or (= phase "closed") (= phase "wait") (= phase "") (= phase "redirect")) (return #f))
+    (if (and (sl-nmdc-parsing? phase) (string.contains (sl-nmdc-get h "pending") "|"))
+      (begin (sl-nmdc-rput h "last_status" "Closing: the hub closed the connection; reading what it sent first.")
+             (return (sl-nmdc-put h "eof" (json-encode (dict "reason" (sl-text reason) "message" (sl-text message) "at" now))))) #f)
+    (sl-nmdc-closed-now h reason message now))
+  (defun sl-nmdc-parsing? (phase)
+    (or (= phase "lock") (= phase "login") (= phase "password") (= phase "online")))
+  (defun sl-nmdc-closed-now (h reason message now)
     (set phase (sl-nmdc-get h "phase"))
     (if (or (= phase "closed") (= phase "wait") (= phase "") (= phase "redirect")) (return #f))
     (set last (sl-nmdc-get h "hub_text"))
@@ -297,6 +338,19 @@ functions: |
       (return (sl-nmdc-ended h (sl-text message) nil now)))
     ; a line, then the close: a ban, a policy or a hub rule; a ban isn't tried again (§9)
     (if (and recent (sl-nmdc-ban? last)) (return (sl-nmdc-ended h last nil now)))
+    ; a nick or a guest refused in a line while logging in, with no $ValidateDenide (this project's
+    ; hub says "This hub is for registered users only." so, hub.py; PtokaX and Verlihub too): the
+    ; same nick would be refused again, so nothing connects until the user acts (Change nick)
+    (if (and recent (or (= phase "lock") (= phase "login")) (sl-nmdc-refusal? last))
+      (return (sl-nmdc-ended h last nil now)))
+    ; a registered nick's password refused in the clear (this project's hub with no TLS address to
+    ; move the login to, hub.py): the same would happen again; the hub's nmdcs:// address logs in
+    (if (and recent (or (= phase "lock") (= phase "login")) (sl-nmdc-tls-only? last))
+      (return (sl-nmdc-ended h (str-concat last " Connect to the hub's nmdcs:// address to log in with the password.") nil now)))
+    ; a hub that takes TLS connections only and names no address to move to (this project's hub,
+    ; hub.py): a plain connection is refused again each time
+    (if (and recent (or (= phase "lock") (= phase "login")) (sl-nmdc-tls-required? last))
+      (return (sl-nmdc-ended h (str-concat last " Connect to the hub's nmdcs:// address instead.") nil now)))
     ; the hub's login timer ran out while the user was asked: not tried again by itself
     (if (= phase "password")
       (return (sl-nmdc-ended h "The hub asked for a password, which wasn't given in time." nil now)))
@@ -304,11 +358,31 @@ functions: |
     (set status (if recent last
                   (if (or (= reason "connect_failed") (= reason "resolve_failed") (= reason "connect_timeout"))
                     "The hub didn't answer."
-                    (if (= reason "frame_too_long") "The hub sent a message longer than 64 KiB."
+                    (if (= reason "frame_too_long") "The hub sent a message longer than 4 MiB."
                       (if (= reason "tls_handshake") "The hub's TLS failed."
                         "The hub closed the connection.")))))
     (sl-nmdc-ended h status (sl-nmdc-backoff h now (if kicked 60 0)) now))
 
+  ; Whether a hub's line refuses the nick (taken, in use, reserved, invalid) or a guest (registered
+  ; users only)
+  (defun sl-nmdc-refusal? (line)
+    (set low (string.lower line))
+    (or (string.contains low "registered users only") (string.contains low "registered only")
+        (string.contains low "only registered") (string.contains low "only for registered")
+        (string.contains low "must be registered") (string.contains low "must register")
+        (and (or (string.contains low "nick") (string.contains low "name"))
+             (or (string.contains low "taken") (string.contains low "in use") (string.contains low "already used")
+                 (string.contains low "reserved") (string.contains low "not allowed") (string.contains low "invalid")
+                 (string.contains low "too long") (string.contains low "too short") (string.contains low "belongs to")))))
+  ; Whether a hub's line says it takes TLS connections only
+  (defun sl-nmdc-tls-required? (line)
+    (set low (string.lower line))
+    (or (string.contains low "tls connections only") (string.contains low "connections over tls only")))
+  ; Whether a hub's line says it takes a password over TLS only
+  (defun sl-nmdc-tls-only? (line)
+    (set low (string.lower line))
+    (or (string.contains low "log in over tls") (string.contains low "passwords in the clear")
+        (string.contains low "over tls (nmdcs://)")))
   ; Whether a hub's line says the user is banned (the word, not "urban")
   (defun sl-nmdc-ban? (line)
     (set low (str-concat " " (string.lower line) " "))
@@ -317,8 +391,17 @@ functions: |
   ; A redirect elsewhere: the keyprint recorded was the last host's
   (defun sl-nmdc-move (h a)
     (if (!= (sl-nmdc-host a) (sl-nmdc-host (sl-nmdc-get h "address"))) (sl-nmdc-rput h "keyprint" "") #f)
+    (sl-nmdc-forget-held h)
     (sl-nmdc-put h "address" a)
     (sl-nmdc-rput h "address" a))
+  ; What waits to be sent, written for the hub at the address left: the held chat and private
+  ; messages (a "$To: bob" meant that hub's bob), the search and the $GetINFOs. Dropped at every
+  ; change of address (a redirect, followed or by Follow; a site's NMDC address), never sent to
+  ; the next hub.
+  (defun sl-nmdc-forget-held (h)
+    (for q (list "held_chat" "held_pm" "held_chat_times" "held_pm_times" "search_out" "nicklist")
+      (sl-nmdc-put h q ""))
+    #t)
 
   ; --- the hub's messages (P13 §2-§8) ---
   (defun sl-nmdc-frame (fx h m)
@@ -373,7 +456,9 @@ functions: |
   ; $Supports, $Key and $ValidateNick, in one write (P13 §2 steps 2-5)
   (defun sl-nmdc-login (fx h)
     (set lock (sl-nmdc-get h "lock"))
-    (set key (sl-nmdc-key (try (string.encode lock (get-attr fx "page")) (catch (e) (string.encode lock "cp1252" (dict "errors" "replace"))))))
+    (set raw (sl-nmdc-get h "lock_raw"))
+    (set key (sl-nmdc-key (if (!= raw "") (string.encode raw "latin-1")
+                            (try (string.encode lock (get-attr fx "page")) (catch (e) (string.encode lock "cp1252" (dict "errors" "replace")))))))
     (if (is-null key) (return (sl-nmdc-close fx h "The hub's $Lock is too short to answer." nil)))
     (set out (list))
     (if (string.starts-with lock "EXTENDEDPROTOCOL")
@@ -488,7 +573,7 @@ functions: |
                                                      (dict "errors" "replace")) 0))
              (set conn (string.substring conn 0 (- (string.length conn) 1)))) #f)
     (set st (nth f 4))
-    (set share (if (and (!= st "") (string.contains "0123456789" (string.substring st 0 1))) (int st) 0))
+    (set share (sl-nmdc-int st))
     (set k (sl-nmdc-ukey nick))
     (set p (str-concat "sublevels.client.nmdc." h "."))
     (set role (if (= (state-get (str-concat p "botset." k)) "1") "bot"
@@ -609,6 +694,7 @@ functions: |
   ; with @, then the rest, each part by name as written (a case-blind sort would cost a step a
   ; name: some 20 ms more for 3000). Made from sl-nmdc-name-set's entries in one read a part.
   (defun sl-nmdc-names-of (p)
+    (if (not (has? "state-json")) (return (list)))
     (set raw (state-json p))
     (if (is-null raw) (return (list)))
     (set d (json-parse raw))
@@ -730,11 +816,11 @@ functions: |
 
   ; --- what the user does ---
   (defun sl-nmdc-say (fx h text)
-    (if (!= (sl-nmdc-get h "phase") "online")
+    (if (or (!= (sl-nmdc-get h "phase") "online") (!= (sl-nmdc-get h "eof") ""))
       (return (state-set (str-concat "view." h ".say_error") "Not connected to this hub.")))
     (sl-nmdc-hold h "held_chat" (str-concat "<" (sl-nmdc-get h "nick") "> " (sl-nmdc-escape text) "|")))
   (defun sl-nmdc-pm (fx h nick text)
-    (if (!= (sl-nmdc-get h "phase") "online")
+    (if (or (!= (sl-nmdc-get h "phase") "online") (!= (sl-nmdc-get h "eof") ""))
       (return (state-set (str-concat "view." h ".say_error") "Not connected to this hub.")))
     (set me (sl-nmdc-get h "nick"))
     (sl-nmdc-hold h "held_pm" (str-concat "$To: " nick " From: " me " $<" me "> " (sl-nmdc-escape text) "|"))
@@ -879,7 +965,7 @@ functions: |
     (set tth (if (string.starts-with where "TTH:") (nth (string.split (string.substring where 4) " ") 0) ""))
     (set names (string.split path "\\"))
     (set name (nth names (- (length names) 1)))
-    (set bytes_n (if (and (!= size "") (string.contains "0123456789" (string.substring size 0 1))) (int size) 0))
+    (set bytes_n (sl-nmdc-int size))
     (set free (nth (string.split slots "/") 0))
     (set total (if (string.contains slots "/") (nth (string.split slots "/") 1) ""))
     (state-set-tree (str-concat base ".rows." (str n))
@@ -918,7 +1004,9 @@ functions: |
       (begin
         (set cmds (sl-rows-get "sublevels.client.cmds" (list "verb" "hub" "arg" "arg2")))
         (sl-rows "sublevels.client.cmds" (list))
-        (for c cmds (sl-nmdc-cmd (sl-nmdc-fx-for byhub out (get-attr c "hub") now) c))) #f)
+        (for c cmds
+          (set fx (sl-nmdc-fx-for byhub out (get-attr c "hub") now))
+          (try (sl-nmdc-cmd fx c) (catch (e) (sl-nmdc-failed fx (get-attr c "hub") (str-concat "the " (sl-text (get-attr c "verb")) " command") e))))) #f)
     (set hubs (state-child-names "sublevels.client.nmdc"))
     ; the tick's time for parsing is shared between the hubs with lines waiting
     ; (docs/CLIENT_MULTIHUB.md §10): 8 ms in all, or sublevels.client.nmdc_budget_ms
@@ -926,7 +1014,9 @@ functions: |
     (for h hubs (if (!= (sl-nmdc-get h "pending") "") (set busy (+ busy 1)) #f))
     (set budget (/ (sl-num "sublevels.client.nmdc_budget_ms" 8) 1000.0))
     (set share (if (> busy 1) (/ budget busy) budget))
-    (for h hubs (sl-nmdc-step (sl-nmdc-fx-for byhub out h now) h share))
+    (for h hubs
+      (set fx (sl-nmdc-fx-for byhub out h now))
+      (try (sl-nmdc-step fx h share) (catch (e) (sl-nmdc-failed fx h "its step" e))))
     (collections.filter out (lambda (fx) (or (> (length (get-attr fx "send")) 0) (!= (get-attr fx "close") "")
                                               (not (is-null (get-attr fx "connect"))) (!= (get-attr fx "discover") "")
                                               (not (is-null (get-attr fx "relay")))))))
@@ -936,6 +1026,10 @@ functions: |
     (if (= phase "wait")
       (return (if (>= now (sl-nmdc-num h "retry_at")) (sl-nmdc-connect fx h) #f)))
     (if (or (= phase "closed") (= phase "redirect") (= phase "connecting") (= phase "site") (= phase "")) (return #f))
+    (if (= (sl-nmdc-get h "overflow") "1")
+      (return (sl-nmdc-close fx h (str-concat "The hub sent more than this client could read (over "
+                                              (str (int (/ (sl-nmdc-pending-max) 1048576))) " MiB waiting).")
+                             (sl-nmdc-backoff h now 0))))
     (if (not (get-attr fx "hold"))
       (begin
         (set pend (sl-nmdc-get h "pending"))
@@ -945,19 +1039,61 @@ functions: |
             ; hub's share of the tick (SHARE seconds), so a big list never holds up a frame
             (set head (string.substring pend 0 16384))
             (set tail (string.substring pend 16384))
+            (if (and (not (string.contains head "|")) (> (string.length pend) 16384))
+              ; the first frame is longer than the slice (an op's $UserIP of every user, a long
+              ; MOTD): read whole, up to the connection's max_frame (libcvc closes the socket on a
+              ; longer one, frame_too_long), or, its end not come yet, waited for
+              (begin
+                (set win "")
+                (for w (list 65536 1048576 (+ (sl-nmdc-pending-max) 1))
+                  (if (and (= win "") (string.contains (string.substring pend 0 w) "|")) (set win (string.substring pend 0 w)) #f))
+                (if (!= win "")
+                  (begin (set cut (+ 1 (string.length (nth (string.split win "|") 0))))
+                         (set head (string.substring pend 0 cut))
+                         (set tail (string.substring pend cut)))
+                  (begin (set head "") (set tail pend)))) #f)
             (set parts (string.split head "|"))
             (set n (- (length parts) 1))
             (set t0 (time-now))
             (set i 0)
             (while (and (< i n) (not (get-attr fx "hold")))
-              (sl-nmdc-frame fx h (nth parts i))
+              ; a frame that can't be read is skipped, said in the hub's chat, and the rest go on
+              (try (sl-nmdc-frame fx h (nth parts i)) (catch (e) (sl-nmdc-unreadable fx h (nth parts i) e)))
               (set i (+ i 1))
               (if (> (- (time-now) t0) share) (break) #f))
             (if (= (get-attr fx "close") "")
               (sl-nmdc-put h "pending" (str-concat (string.join (slice parts i (length parts)) "|") tail))
-              #f)) #f)) #f)
+              #f)
+            ; a close waiting for these frames waits on while they are read (sl-nmdc-closed)
+            (if (and (> i 0) (!= (sl-nmdc-get h "eof") ""))
+              (begin (set e (json-parse (sl-nmdc-get h "eof")))
+                     (set-attr e "at" now)
+                     (sl-nmdc-put h "eof" (json-encode e))) #f)) #f)) #f)
+    ; the socket closed while frames waited (sl-nmdc-closed): once they're read, the close, unless
+    ; one of them ended or moved the connection already
+    (if (and (!= (sl-nmdc-get h "eof") "") (= (get-attr fx "close") "")
+             (or (not (sl-nmdc-parsing? (sl-nmdc-get h "phase"))) (not (string.contains (sl-nmdc-get h "pending") "|"))
+                 (>= (- now (float (get-attr (json-parse (sl-nmdc-get h "eof")) "at"))) 5)))
+      (begin (set e (json-parse (sl-nmdc-get h "eof")))
+             (sl-nmdc-put h "eof" "")
+             (sl-nmdc-closed-now h (get-attr e "reason") (get-attr e "message") now)
+             (return (sl-nmdc-flush fx h))) #f)
     (if (= (get-attr fx "close") "") (sl-nmdc-timers fx h) #f)
     (sl-nmdc-flush fx h))
+  ; A frame from hub H that this client couldn't read (an error E parsing it): skipped, and said in
+  ; the hub's chat (its first 60 characters), so the hub and the others go on
+  (defun sl-nmdc-unreadable (fx h m e)
+    (sl-nmdc-put h "unreadable" (str (+ 1 (int (sl-nmdc-num h "unreadable")))))
+    (sl-nmdc-chat-add fx h (str-concat "— A message from the hub couldn't be read, and was skipped: "
+                                       (string.substring m 0 60) (if (> (string.length m) 60) "…" ""))))
+  ; Hub H's WHAT failed (an error E outside its frames): the hub's status says so, and the other
+  ; hubs and the tick go on; its pending lines are dropped, so it doesn't fail the same way again
+  (defun sl-nmdc-failed (fx h what e)
+    (set why (str-concat "This client failed in " what ": " (sl-text (try (get-attr e "message") (catch (x) e)))))
+    (try (begin (sl-nmdc-put h "pending" "")
+                (sl-nmdc-rput h "last_status" why))
+      (catch (x) #f))
+    #f)
   ; Once a second a hub: the login's limits, the keepalive, the silence, the held lines, the
   ; $GetINFOs and the $MyINFO sent again when it changed (§2, §3, §5, §9)
   (defun sl-nmdc-timers (fx h)
@@ -1000,6 +1136,9 @@ functions: |
   ; most every 2 s while a list comes, and once it has), the conversations' rows
   (defun sl-nmdc-flush (fx h)
     (set now (get-attr fx "now"))
+    (if (= (sl-nmdc-get h "cleared") "1")
+      (begin (sl-nmdc-put h "cleared" "")
+             (set-attr fx "rows" #f) (set-attr fx "count" nil) (set-attr fx "share" nil) (set-attr fx "names" #f)) #f)
     (set lines (get-attr fx "chat"))
     (if (not (is-null lines))
       (begin
@@ -1056,6 +1195,11 @@ functions: |
                                    "The site names no NMDC address for its hub."))
                  (return fx)) #f)
         (set r (sl-hub-address a))
+        (if (or (not (get-attr r "ok")) (string.starts-with (get-attr r "address") "https://"))
+          (begin (sl-nmdc-stop h (str-concat "The site names an NMDC address this client can't use, " a
+                                             (if (get-attr r "ok") "." (str-concat ": " (sl-text (get-attr r "error"))))))
+                 (return fx)) #f)
+        (sl-nmdc-forget-held h)
         (sl-nmdc-put h "address" (get-attr r "address"))
         (sl-nmdc-rput h "address" (get-attr r "address"))
         (sl-nmdc-connect fx h)

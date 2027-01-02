@@ -243,23 +243,6 @@ EOF
     echo "sublevels-client: $site ($disc_name, sublevels $ver): relay $disc_relay, room $disc_room, TX.WTF $disc_txwtf" >&2
   fi
 }
-# FILE's relay: block left out: the one block, exactly (its line and the lines indented under it,
-# blank lines among them), and anything else refused, so a later edit to the block can't leave a
-# broken copy unnoticed
-strip_relay() {
-  local n; n=$(grep -c '^relay:' "$1" || true)
-  if [[ "$n" != 1 ]]; then
-    echo "sublevels-client: $1 has $n relay: blocks, not one: it can't be run without its relay" >&2; return 1
-  fi
-  # blank lines in the block are held until the next line says whether the block goes on
-  awk 'skip && /^[ \t]*$/ { held = held $0 "\n"; next }
-       skip && /^[ \t]/ { held = ""; next }
-       { if (held != "") printf "%s", held; held = ""; skip = 0 }
-       /^relay:/ { skip = 1; next }
-       { print }
-       END { if (held != "") printf "%s", held }' "$1" >"$1.new"
-  mv "$1.new" "$1"
-}
 # The stage, $work: the documents, the policy and the entry files (no secret), in one directory
 # under the user's cache, replaced in place each run, so a shell finds an application's kept
 # record again by the same absolute document URI (ARIADNE.md's saved:). It is a kernel lock's
@@ -343,14 +326,27 @@ case "$app" in
     site=""
     if [[ ${#sites[@]} == 1 ]]; then
       site=${sites[0]}
-      # wss:// where the host dials it natively (transfix/libcvc#2093): its --help's --relay entry
-      # (the option's lines, to the next option) names wss:// then, as it names grpc://, grpcs://
-      # and ws:// now. The help is read whole, then matched (no pipe for SIGPIPE to cut short).
+      # wss:// where the host really dials it natively (transfix/libcvc#2093): the capability
+      # relay.wss in `HOST host-info --json` (natively with libcurl 7.77+ and TLS, never without
+      # CVC_ENABLE_WS). Only a host with no host-info (before it) is read by its --help's --relay
+      # entry (the option's lines, to the next option), which names wss:// there; help text can list
+      # it on a build that still refuses, so it is the weaker reading. Each is read whole, then
+      # matched (no pipe for SIGPIPE to cut short).
       wss="" hostbin=ari; [[ -n "$window" ]] && hostbin=arigl
       if command -v "$hostbin" >/dev/null; then
-        hosthelp=$("$hostbin" --help 2>&1 || true)
-        relayhelp=$(awk '/^ *--relay URL/ { on = 1; print; next } on && /^ *--/ { exit } on { print }' <<<"$hosthelp")
-        [[ "$relayhelp" == *wss://* ]] && wss=1
+        hostinfo=$("$hostbin" host-info --json 2>/dev/null || true)
+        has=$("${PYTHON:-python3}" -I -c 'import json, sys
+try:
+    caps = json.loads(sys.stdin.read()).get("capabilities")
+except (ValueError, AttributeError):
+    print("none"); sys.exit()
+print("yes" if (isinstance(caps, (list, dict)) and "relay.wss" in caps) else "no")' <<<"$hostinfo")
+        if [[ "$has" == yes ]]; then wss=1
+        elif [[ "$has" == none ]]; then
+          hosthelp=$("$hostbin" --help 2>&1 || true)
+          relayhelp=$(awk '/^ *--relay URL/ { on = 1; print; next } on && /^ *--/ { exit } on { print }' <<<"$hosthelp")
+          [[ "$relayhelp" == *wss://* ]] && wss=1
+        fi
       fi
       discover "$site" "$wss" || exit 2
       if [[ -n "$disc_relay" ]]; then
@@ -365,36 +361,40 @@ case "$app" in
     [[ -n "$snapshot" ]] && host=(ari snapshot --frames "$snapshot" --width 200 --height 50)
     hubs=${addresses[*]}
     command -v "${host[0]}" >/dev/null || { echo "sublevels-client: no ${host[0]} on PATH" >&2; exit 2; }
-    # The hubs' TCP addresses, where the host takes a TCP policy line (an older one refuses the
-    # whole policy for one, so it is asked first, with a policy of that line alone)
-    tcp_lines=""
-    if [[ ${#addresses[@]} -gt 0 ]]; then
-      probe=$(mktemp -d)
-      printf 'allow tcp://%s\n' "$(address_hostport "${addresses[0]}")" >"$probe/policy"
-      printf 'meta: { name: probe, min_libcvc: 4.0.12 }\nroot:\n  - text: probe\n' >"$probe/probe.ari"
-      if "${host[0]}" check --net-policy "$probe/policy" "$probe/probe.ari" >/dev/null 2>&1; then
-        for a in "${addresses[@]}"; do tcp_lines+="allow tcp://$(address_hostport "$a")"$'\n'; done
-      fi
-      rm -rf "$probe"
+    # The hubs' policy lines, where the host takes them (an older one refuses the whole policy for
+    # one, so each kind is asked first, with a policy of that line alone):
+    # - tcp://* and tcps://*, public addresses only (N5), so a hub picked in the app connects;
+    # - each address's own line (tcps:// for nmdcs://), which a private address needs;
+    # - https://*, public addresses only and never with a credential, for the app alone (below): the
+    #   floor for its discovery of a hub's own site, which itself asks only https://<that hub's
+    #   host>/.well-known/sublevels (nmdc_pump.ari). Not in the shell, where nicotina would get it.
+    probe=$(mktemp -d)
+    printf 'meta: { name: probe, min_libcvc: 4.0.12 }\nroot:\n  - text: probe\n' >"$probe/probe.ari"
+    takes() { printf '%s\n' "$1" >"$probe/policy"; "${host[0]}" check --net-policy "$probe/policy" "$probe/probe.ari" >/dev/null 2>&1; }
+    tcp_lines="" https_any=""
+    if takes 'allow tcp://*'; then
+      tcp_lines=$'allow tcp://*\nallow tcps://*\n'
+      for a in ${addresses[@]+"${addresses[@]}"}; do
+        case "$a" in nmdcs://*) scheme=tcps ;; *) scheme=tcp ;; esac
+        tcp_lines+="allow $scheme://$(address_hostport "$a")"$'\n'
+      done
     fi
+    takes 'allow https://*' && https_any=$'allow https://*\n'
+    rm -rf "$probe"
     # No sublevels hub given: the app alone, its own outermost document (so its saved: favorites
     # are kept), the hubs and the public lists its only network
     if [[ -z "$relay" ]]; then
       stage
       for f in "$docs"/*.ari; do cp "$f" "$work/"; done
-      # its relay: block left out of this copy: a host given no --relay refuses to start a
-      # document whose block names no URL ("relay: names no url", libcvc 4.0.21). It goes once a
-      # release has transfix/libcvc#2031 and app.ari's block says optional: true.
-      strip_relay "$work/app.ari" || exit 2
       ln -s "$components/components" "$work/components"
       cp -R "$(cd "$nicotina" && pwd)" "$work/nicotina"
       # the public lists' site, the given site (the app's own discovery of it), and the hubs
       { printf 'allow https://thistledown.sublevels.net\n'
         if [[ -n "$site" && "$site" != https://thistledown.sublevels.net ]]; then printf 'allow %s\n' "$site"; fi
-        printf '%s' "$tcp_lines"; } >"$work/policy"
-      # no_relay: what needs a sublevels hub's relay is off, and says so (the host provides
-      # room-call either way, and it refuses at once with no relay)
-      args=(--no_relay 1 --hubs "$hubs"); [[ -n "$no_auto" ]] && args+=(--no_autoconnect 1); [[ -n "$nick" ]] && args+=(--nick "$nick")
+        printf '%s%s' "$tcp_lines" "$https_any"; } >"$work/policy"
+      # app.ari's relay: block is optional (libcvc 4.0.24): given no relay, it runs with
+      # relay.status "none", and what needs a sublevels hub's relay is off, and says so
+      args=(--hubs "$hubs"); [[ -n "$no_auto" ]] && args+=(--no_autoconnect 1); [[ -n "$nick" ]] && args+=(--nick "$nick")
       rc=0
       (cd "$work" && "${host[@]}" --net-policy policy "${extra[@]}" app.ari "${args[@]}") || rc=$?
       exit $rc
