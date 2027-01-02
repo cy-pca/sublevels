@@ -68,8 +68,15 @@ if "$ari" check "$work/has_la.ari" >/dev/null 2>&1; then
   else
     fail "ari test (nmdc adapter)"; cat "$work/nmdc.log"
   fi
+  # the app's pump (components/sublevels/nmdc_pump.ari) over fake sockets; against a real hub, app.sh
+  if "$ari" test --net-allow https://hub.example.net --component-path "$client" "$here/nmdc_pump.ari" \
+       >"$work/nmdc-pump.log" 2>&1; then
+    pass "ari test (the app's pump)"
+  else
+    fail "ari test (the app's pump)"; cat "$work/nmdc-pump.log"
+  fi
 else
-  echo "client: SKIP the nmdc adapter (this ari has no code pages or bit operations: libcvc LA)"
+  echo "client: SKIP the nmdc adapter and the app's pump (this ari has no code pages or bit operations: libcvc LA)"
 fi
 
 # 2. every tab, in both terminal backends: TAB|what it must show|...
