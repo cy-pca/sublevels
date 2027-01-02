@@ -166,6 +166,8 @@ init: |
   (sl-pump-init)
   (state-set "me.next_whoami" "0")
   (state-set "me.linked" "")
+  (state-set "me.account" "")
+  (state-set "me.whoami_seen" "")
   (state-set "me.link_error" "")
   (state-set "me.next_link" "0")
   (state-set "me.want_link" "")
@@ -214,6 +216,10 @@ on_tick: |
       (if who
         (begin
           (state-set "me.linked" (if (get-attr who "linked") "1" ""))
+          ; an account's connection, not a guest's (a TX.WTF guest's link is a guest's too): its
+          ; name is a plain hub's nick (hubs.ari's sl-hubs-nick); and the hub has said so
+          (state-set "me.account" (if (get-attr who "guest") "" "1"))
+          (state-set "me.whoami_seen" "1")
           (if (and (get-attr who "guest") (not (get-attr who "linked")))
             (if (= (state-get "me.name") "") (sl-me-name) #f)
             (state-set "me.name" (sl-me-text (get-attr who "name"))))

@@ -63,7 +63,7 @@ tests:
     (assert (= (error-of r) "the site answered 404"))
     (set r (doc-reply (good-doc)))
     (set-attr r "url" "https://elsewhere.example/.well-known/sublevels")
-    (assert (string.contains (error-of r) "redirected"))
+    (assert (string.contains (error-of r) "came from another address (a redirect)") (error-of r))
     (set r (doc-reply (good-doc)))
     ; a well-formed document padded past 16 KiB (the range's printed form is about 19 KB)
     (set-attr r "body" (string.encode (str-concat "{\"sublevels\": \"0.3.17\", \"pad\": \""

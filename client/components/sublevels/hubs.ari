@@ -172,11 +172,16 @@ functions: |
     (state-set "me.nick_note" "")
     (set st (sl-hubs-get h "state"))
     (set phase (sl-text (state-get (str-concat "sublevels.client.nmdc." h ".phase"))))
+    ; what this hub connects with besides the nick (a favorite's code page, its redirects) stays
+    (set opts (dict "nick" nick))
+    (if (!= (sl-hubs-get h "encoding") "") (set-attr opts "encoding" (sl-hubs-get h "encoding")) #f)
+    (set follow (sl-text (state-get (str-concat "sublevels.client.nmdc." h ".follow"))))
+    (if (!= follow "") (set-attr opts "follow_redirects" follow) #f)
     (if (or (= st "connecting") (= st "login") (= phase "wait"))
       (begin (sl-hubs-cmd "disconnect" h "" "")
-             (sl-hubs-cmd "connect" h (sl-hubs-get h "address") (json-encode (dict "nick" nick)))
+             (sl-hubs-cmd "connect" h (sl-hubs-get h "address") (json-encode opts))
              (return #t)) #f)
-    (sl-hubs-connect-with (sl-hubs-get h "address") (dict "nick" nick)))
+    (sl-hubs-connect-with (sl-hubs-get h "address") opts))
   ; Disconnect: a hub still waiting in the start queue leaves it (nothing is open yet to close)
   (defun sl-hubs-disconnect (h)
     (if (= (sl-hubs-get h "state") "queued")
@@ -306,16 +311,15 @@ functions: |
   (defun sl-hubs-progress (h)
     (set st (sl-hubs-get h "state"))
     (set nick (sl-hubs-or (state-get (str-concat "sublevels.client.nmdc." h ".nick")) (sl-hubs-nick)))
-    ; a name picked for this client (sl-hubs-nick-default), said so the run it is first used in:
-    ; me.nick_picked (kept) until then, me.nick_note for the rest of that run
+    ; a name picked for this client (sl-hubs-nick-default), said so until it is first used and for
+    ; the rest of that run: me.nick_picked (kept) until a hub connects with it (nmdc.ari's
+    ; sl-nmdc-open), me.nick_note after
     (set picked (and (!= nick "") (= nick (sl-text (state-get "me.nick_default")))
                      (or (= (sl-text (state-get "me.nick_picked")) "1") (= (sl-text (state-get "me.nick_note")) "1"))))
     (set note (if picked " (a name picked for you; change it any time)" ""))
     (set line (if (= st "queued") (str-concat "Waiting to connect as " nick "…" note)
               (if (= st "connecting") (str-concat "Connecting as " nick "…" note)
                 (if (and (= st "login") (!= (sl-hubs-get h "asks_password") "1")) (str-concat "Logging in as " nick "…" note) ""))))
-    (if (and picked (!= line "") (= (sl-text (state-get "me.nick_picked")) "1"))
-      (begin (state-set "me.nick_note" "1") (state-set "me.nick_picked" "")) #f)
     (set by_default (if (and (!= line "") (!= nick "") (= nick (sl-text (state-get "me.nick_default")))) "1" ""))
     (if (!= by_default (sl-text (state-get (str-concat "view." h ".by_default")))) (state-set (str-concat "view." h ".by_default") by_default) #f)
     (if (!= line (sl-text (state-get (str-concat "view." h ".state_line")))) (state-set (str-concat "view." h ".state_line") line) #f)
@@ -506,12 +510,13 @@ functions: |
     #t)
   (defun sl-hubs-opt (d k) (try (get-attr d k) (catch (e) "")))
   ; The nick a plain hub gets where no favorite names one (docs/CLIENT_MULTIHUB.md §7): --nick
-  ; (me.nick); else a signed-in account's name (me.name, once the relay connection is linked to
-  ; the account: me.linked); else the kept one (me.nick_default). Never the relay's name for a
-  ; guest, guest-<its client id's first 4 hex>, by which hubs could tie a user's visits together.
+  ; (me.nick); else a signed-in account's name (me.name while me.account is "1": the hub's whoami
+  ; said this connection is no guest's, and has said so since its last link or unlink, app.ari and
+  ; me.ari); else the kept one (me.nick_default). Never a guest's name at the relay, which can be
+  ; guest-<its client id's first 4 hex>, by which hubs could tie a user's visits together.
   (defun sl-hubs-nick ()
     (set n (sl-text (state-get "me.nick")))
-    (if (and (= n "") (= (sl-text (state-get "me.linked")) "1")) (set n (sl-text (state-get "me.name"))) #f)
+    (if (and (= n "") (= (sl-text (state-get "me.account")) "1")) (set n (sl-text (state-get "me.name"))) #f)
     (if (= n "") (set n (sl-text (state-get "me.nick_default"))) #f)
     n)
   ; The kept nick, once: guest-<4 random hex> (app.ari's saved: me.nick_default), picked for this
@@ -523,13 +528,18 @@ functions: |
       (begin (state-set "me.nick_default" (str-concat "guest-" (string.substring (sha256-hex (random-token 16)) 0 4)))
              (state-set "me.nick_picked" "1")) #f)
     #t)
-  ; A relay run's start queue waits for the relay to settle (joined, none, or failed), 10 s at most
-  ; from the start, so a signed-in account's name is there to pick before any plain hub's nick is
+  ; A relay run's start queue waits, 10 s at most from the start, until a signed-in account's name
+  ; is there to pick, or there won't be one: no relay (none), one the host couldn't reach
+  ; (unreachable: …), or one joined whose hub has said who this client is (whoami, me.whoami_seen)
+  ; with no sign-in still to link and nicotina's session settled (not "boot")
   (defun sl-hubs-relay-settled (now)
     (set t0 (sl-text (state-get "view.hubs.t_start")))
     (if (or (= t0 "") (= (sl-text (state-get "cfg.no_relay")) "1")) (return #t))
+    (if (>= (- now (float t0)) 10) (return #t))
     (set rs (sl-text (state-get "relay.status")))
-    (or (= rs "joined") (= rs "none") (string.contains rs "fail") (>= (- now (float t0)) 10)))
+    (if (or (= rs "none") (string.starts-with rs "unreachable")) (return #t))
+    (and (= rs "joined") (= (sl-text (state-get "me.whoami_seen")) "1") (!= (sl-text (state-get "me.want_link")) "1")
+         (!= (sl-text (state-get "sessions.site.state")) "boot")))
   ; The command line's hubs in the list from the first frame, each "queued" with its line ("Waiting
   ; to connect as …"), while the start queue connects them one a second (sl-fav-autoconnect): the
   ; adapter's connect then takes each over (nmdc.ari's sl-nmdc-open writes the hub anew). NOW

@@ -26,6 +26,7 @@ The sublevels client should be an ordinary multi-hub Direct Connect client as we
   - **A close after its frames.** A hub that refuses writes its refusal and closes at once, so one poll can hold both: the frames waiting are read first, and the close ends the connection after them.
   - **Each closed socket is `net-close`d** at once: libcvc keeps a socket's handle, one of 64, until then.
   - **Each hub on its own.** A frame the client can't read is skipped, with a line in that hub's chat; a hub whose part fails says so in its status; neither ends the tick or the other hubs.
+  - **Long frames.** A frame longer than a tick's 16 KiB slice is read whole, up to the connection's 64 KiB frame limit (an op's `$UserIP` of every user, a long MOTD); one past it is skipped, with a line. The wait for the frames before a close is 5 s at most.
   - **What waits is capped** at 4 MiB a hub: one that sends faster than it is read is closed, with a line, and tried again later.
   - **Each frame is decoded on its own**, so one outside the hub's code page doesn't garble the frames that came with it.
 - **The transport is picked by `(has? "net-connect")`:**
@@ -144,6 +145,7 @@ These are generic host features, each a transfix/libcvc issue.
 - **Connect** (Enter, a favorite's, or Quick connect) shows that hub's view at once, as DC clients open a hub window.
   - The view says "Connecting as <nick>…", then "Logging in as <nick>…" (a command line's hub "Waiting to connect as <nick>…" first).
   - A password ask and a redirect are there.
+  - **A redirect sends nothing held for the hub left.** Chat and private messages held past a hub's flood limits, a waiting search and the `$GetINFO`s are dropped when a hub's address changes (a redirect followed, Follow, a site's NMDC address): a `$To: bob` written for one hub's bob never reaches another's.
   - After a refusal, it shows the hub's own words, whether it will try again, and Reconnect with Change nick, or Edit favorite.
   - **Disconnect and Reconnect:** Disconnect on a hub still waiting in the start queue takes it out of the queue ("Taken out of the start queue."), and Reconnect connects it anew.
   - A hub already open is shown, not connected twice. This hub's own row shows the Hub tab.
@@ -217,13 +219,17 @@ sublevels-client [app] [ADDRESS ...] [options]
   - **The policy** allows the site's origin, so the app's own discovery of the hub can read it, and never gives it a credential.
   - **The keyprint** pins the hub's `nmdcs://` connection (§2), in the address the launcher passes on. ari has no keyprint pin for a relay, only `--relay-ca`.
 - **`--nick`** is the app's `me.nick`, a plain hub's nick where no favorite gives one. **`--no-autoconnect`** is `cfg.no_autoconnect`.
-- **A plain hub's nick,** where no favorite names one: `--nick`; else a signed-in account's name (`me.name` once the relay connection is linked to the account, `me.linked`); else the kept nick; else a new one (the spec writer's decisions, 2026-12-31 and 2027-01-02).
-  - **Never the relay's name for a guest,** which is `guest-` and the first 4 hex digits of the client id: third-party hubs could tie a user's visits together by it.
-  - **In a relay run,** the start queue waits for `relay.status` to settle (joined, none, or failed), 10 s at most, so a signed-in account's name is there before any plain hub's nick is picked.
+- **A plain hub's nick,** where no favorite names one: `--nick`; else a signed-in account's name; else the kept nick; else a new one (the spec writer's decisions, 2026-12-31 and 2027-01-02).
+  - **A signed-in account's name** is `me.name` while `me.account` is "1": the hub's `sublevels.whoami` said the connection is no guest's (`guest` false), whether it signed in at the relay (`--sign-in`, `--relay-credential`) or was linked to the account. A TX.WTF guest's link is still a guest's. Each link and unlink clears it until whoami answers again, so the tick a link is made gives no name.
+  - **Never a guest's name at the relay,** which can be `guest-` and the first 4 hex digits of the client id: third-party hubs could tie a user's visits together by it.
+  - **In a relay run,** the start queue waits, 10 s at most, until there is an account's name to pick or there won't be one: no relay (`relay.status` "none"), one the host couldn't reach ("unreachable: …"), or one joined whose hub has answered whoami (`me.whoami_seen`), with no sign-in still to link and nicotina's session past "boot". libcvc 4.0.24 joins before init, so "joined" alone says nothing.
   - **The kept nick** is `guest-` and 4 random hex digits, picked once, the first run without one, and kept in the app's `saved:` (`me.nick_default`), so it is the same every run. It is random, not taken from the client id, so the hubs a user visits can't tie their visits together by it. The app alone and a shell keep it in separate stores, so each picks its own.
   - **It is shown.** The hub's line reads "Connecting as guest-3f9a…", with Change nick beside it. The run in which it is first used, the line adds "(a name picked for you; change it any time)" (`me.nick_picked`, kept in `saved:` until then).
   - **Change nick** keeps the new nick from then on. While the hub is connecting, logging in or waiting to try again, it gives that attempt up and connects as the new nick.
+  - **The note** shows until a hub connects with the kept nick, and for the rest of that run; a line that only shows it (a queued hub a sign-in then takes over) doesn't use it up.
   - **A hub that refuses a nick** (taken, invalid, registered only) gets the refusal line with Change nick focused, and nothing connects again until the user acts. That holds for `$ValidateDenide`, and for a refusal the hub says in a line and then closes while the login is under way (this project's hub for registered users only: "This hub is for registered users only.").
+  - **A password refused in the clear** (this project's hub, for a registered nick, with no TLS address to move the login to: "… Log in over TLS (nmdcs://): this hub does not take passwords in the clear.") isn't tried again either, and the line adds "Connect to the hub's nmdcs:// address to log in with the password."
+  - **Change nick mid-attempt** keeps what the hub connects with besides the nick: a favorite's code page and its redirects setting.
 - **The command line's hubs are listed from the first frame,** "queued" ("Waiting to connect as …"), while the start queue connects them one a second; each connect then only changes that status.
 - **A sublevels hub** is `--txwtf URL` and `--relay URL` together, one without the other refused. With them, it's the shell, as before; the app's arguments go in its `sublevels_entry.json`.
 - **With neither**, it's app.ari alone, as the outermost document, so its favorites are kept. A bare `sublevels-client` starts on Public hubs, over thistledown's public lists.

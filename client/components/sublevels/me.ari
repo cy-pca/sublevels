@@ -98,6 +98,11 @@ functions: |
     (state-set "me.signin_tip"
       (if (= host "") "Sign in; an account chats under its own name"
         (str-concat "Sign in to " host "; an account chats under its own name")))
+    ; nicotina's entry in the shell's Apps is titled by its site's host (the launcher's and the web
+    ; build's catalog)
+    (state-set "me.signin_apps"
+      (str-concat "If no nicotina window came up, it is in Apps but not running: open it from Apps › "
+                  (if (= host "") "nicotina" host) "."))
     #t)
   ; Sign in with nicotina: the shell asked to bring the catalog's nicotina (beside this app) forward,
   ; or open it. me.nicotina: "front" once its windows came forward; "opened" when the shell says
@@ -223,12 +228,18 @@ functions: |
       (return #f))
     (state-set "me.want_link" "")
     (state-set "me.linked" "1")
+    ; whose name this connection has is the hub's to say again (app.ari's whoami): until then, no
+    ; account's name for plain hubs (hubs.ari's sl-hubs-nick)
+    (state-set "me.account" "")
+    (state-set "me.whoami_seen" "")
     (state-set "me.link_count" (str (+ 1 (int (if (= (sl-me-text (state-get "me.link_count")) "") "0" (state-get "me.link_count"))))))
     (state-set "me.next_whoami" "0")
     #t)
   (defun sl-me-unlink ()
     (try (sl-relay-call "sublevels.unlink") (catch (e) #f))
     (state-set "me.linked" "")
+    (state-set "me.account" "")
+    (state-set "me.whoami_seen" "")
     (state-set "me.link_secret" "")
     #t)
   ; A guest's new name: the hub's rules first (sublevels.nick), then the relay's (server.set,
@@ -286,5 +297,6 @@ units:
           - text: ""
             bind: '(string.join (list "nicotina did not come forward: " (state-get "me.nicotina")) "")'
             visible_when: (and (not (is-null (state-get "me.nicotina"))) (!= (state-get "me.nicotina") "") (!= (state-get "me.nicotina") "front") (!= (state-get "me.nicotina") "opened"))
-          - text: "If no nicotina window came up, it is in Apps but not running: open it from Apps › nicotina."
+          - text: ""
+            bind: me.signin_apps
             visible_when: (= (state-get "me.nicotina") "opened")

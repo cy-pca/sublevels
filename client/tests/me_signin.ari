@@ -21,7 +21,7 @@ init: |
   (state-set "ui.signin_open" "")
 functions: |
   ; the hub's answer to sublevels.nick is test.nick (a refusal's words, or "" to take the name);
-  ; server.set and the rest answer ok
+  ; sublevels.link_begin a nonce; server.set and the rest answer ok
   ; the shell's answer to app-open (request.open, libcvc 4.0.24's {opened kind error front}), by
   ; test.open: front (an open nicotina raised), new (opened, nothing raised: a new entry, or one not running), behind (nothing
   ; raised, a sheet showing), raise (no request.open after all); each call kept
@@ -39,7 +39,10 @@ functions: |
     (if (and (= (nth a 0) "sublevels.nick") (!= why ""))
       (return (dict "ok" #f "error" why)))
     (if (= (nth a 0) "sublevels.nick") (return (dict "ok" #t "name" (nth a 1))))
+    (if (= (nth a 0) "sublevels.link_begin") (return (dict "ok" #t "nonce" "n1")))
     (dict "ok" #t))
+  ; TX.WTF's /sublevels/link for sl-me-link: the link's secret
+  (defun http-request (method url opts) (dict "ok" #t "status" 200 "body" "{\"link_secret\":\"s1\"}"))
   (defun event (kind)
     (state-set "sessions.site.event.seq" (str (+ 1 (int (if (is-null (state-get "sessions.site.event.seq")) "0" (state-get "sessions.site.event.seq"))))))
     (state-set "sessions.site.event.kind" kind)
@@ -111,12 +114,16 @@ tests:
     (assert (= (state-get "me.signin_menu") "(Windows › nicotina › hub.example.org › Sign in)") (state-get "me.signin_menu"))
     ; outside the shell, the Sign in button's tooltip names the site by its host
     (assert (= (state-get "me.signin_tip") "Sign in to hub.example.org; an account chats under its own name") (state-get "me.signin_tip"))
+    ; nicotina's entry in Apps, titled by the site's host, for an "opened" that brought nothing up
+    (assert (= (state-get "me.signin_apps") "If no nicotina window came up, it is in Apps but not running: open it from Apps › hub.example.org.")
+            (state-get "me.signin_apps"))
     ; no site: nicotina's window, by its app's name
     (state-set "cfg.instance" "")
     (sl-me-rename "joe")
     (assert (= (state-get "me.signin_where") "Sign in in nicotina's window, then try the name again."))
     (assert (= (state-get "me.signin_menu") "(Windows › nicotina)"))
     (assert (= (state-get "me.signin_tip") "Sign in; an account chats under its own name"))
+    (assert (string.ends-with (state-get "me.signin_apps") "open it from Apps › nicotina."))
   in_the_shell_sign_in_with_nicotina: |
     (state-set "test.opens" "")
     (state-set "test.open" "front")
@@ -140,3 +147,19 @@ tests:
     (state-set "test.nick" "'joe' can't be used (registered: sign in to use it)")
     (sl-me-rename "joe")
     (assert (= (state-get "me.nicotina") ""))
+  the_link_gives_no_accounts_name_until_whoami_says: |
+    ; the tick a link is made, the connection's name is still its guest name at the relay: plain
+    ; hubs get no account's name (me.account) until the hub's whoami has said whose it is; an
+    ; unlink the same
+    (state-set "me.account" "1")
+    (state-set "me.whoami_seen" "1")
+    (state-set "me.want_link" "1")
+    (state-set "me.next_link" "0")
+    (state-set "relay.status" "joined")
+    (state-set "sessions.site.site" "https://hub.example.org")
+    (state-set "sessions.site.cred" "site")
+    (assert (sl-me-link-step))
+    (assert (= (list (state-get "me.linked") (state-get "me.account") (state-get "me.whoami_seen")) (list "1" "" "")))
+    (state-set "me.account" "1")
+    (sl-me-unlink)
+    (assert (= (list (state-get "me.linked") (state-get "me.account")) (list "" "")))

@@ -101,6 +101,90 @@ functions: |
     (np-step h 500.2)
     (np-keep "big.lines" (np-hubget h "chat.lines"))
     (np-keep "big.count" (np-hubget h "users.count"))
+    ; a hub online with two users, whose $Quit and close come in one poll: the counts the close
+    ; cleared stay cleared
+    (set h (np-up "dchub://quitting.example.net" 800))
+    (set one (bytes.decode (bytes.from-list (list 1)) "latin-1"))
+    (state-set "test.p.frames" (str-concat "$Hello joe|$MyINFO $ALL ann a<++ V:1,M:A,H:1/0/0,S:2>$ $100" one "$$1000$|"
+                                           "$MyINFO $ALL bob b<++ V:1,M:A,H:1/0/0,S:2>$ $100" one "$$2000$|"))
+    (np-step h 800.2)
+    (np-keep "quit.before" (np-hubget h "users.count"))
+    (state-set "test.p.frames" "$Quit ann|")
+    (state-set "test.p.closed" "peer_closed")
+    (np-step h 800.4)
+    (np-keep "quit.after" (str-concat (np-hubget h "users.count") "/" (np-hubget h "users.rows") "/" (np-hubget h "share_total")))
+    ; what was held for a hub is never sent to the one a redirect leads to
+    (set h (np-up "dchub://moving.example.net" 900))
+    (state-set "test.p.frames" "$Hello joe|")
+    (np-step h 900.2)
+    (state-set (str-concat "sublevels.client.nmdc." h ".follow") "1")
+    (for q (list "held_chat" "held_pm" "search_out" "nicklist")
+      (state-set (str-concat "sublevels.client.nmdc." h "." q) "[\"held\"]"))
+    (state-set "test.p.frames" "$ForceMove dchub://elsewhere.example.net:411|")
+    (np-step h 900.4)
+    (np-keep "moved2.address" (np-hubget h "address"))
+    (np-keep "moved2.phase" (np-phase h))
+    (np-keep "moved2.held" (string.join (list (sl-nmdc-get h "held_chat") (sl-nmdc-get h "held_pm") (sl-nmdc-get h "search_out")
+                                              (sl-nmdc-get h "nicklist")) "/"))
+    ; a frame longer than the 16 KiB slice is read whole; one longer than 64 KiB is skipped
+    (set h (np-up "dchub://long.example.net" 1000))
+    (state-set "test.p.frames" "$Hello joe|")
+    (np-step h 1000.1)
+    (set x "x")
+    (while (< (string.length x) 70000) (set x (str-concat x x)))
+    (state-set "test.p.frames" (str-concat "<Hub> " (string.substring x 0 20000) "|<Hub> after the long one|"))
+    (np-step h 1000.2)
+    (np-step h 1000.3)
+    (np-keep "long.lines" (np-hubget h "chat.lines"))
+    (state-set "test.p.frames" (str-concat "<Hub> " (string.substring x 0 70000) "|<Hub> after the longer one|"))
+    (np-step h 1000.4)
+    (np-step h 1000.5)
+    (np-keep "longer.lines" (np-hubget h "chat.lines"))
+    (np-keep "longer.phase" (np-phase h))
+    ; a hub that sends more than 4 MiB before it is read: closed with a line, tried again later
+    (while (< (string.length x) 4200000) (set x (str-concat x x)))
+    (state-set "test.p.frames" x)
+    (np-step h 1000.6)
+    (np-keep "flood.phase" (np-phase h))
+    (np-keep "flood.status" (np-hubget h "last_status"))
+    ; this project's hub refusing a registered nick's password in the clear: not tried again, and
+    ; the line says to log in over nmdcs://
+    (set h (np-up "dchub://tlsonly.example.net" 1100))
+    (state-set "test.p.frames" "<Hub-Security> joe is registered. Log in over TLS (nmdcs://): this hub does not take passwords in the clear.|")
+    (state-set "test.p.closed" "peer_closed")
+    (np-step h 1100.2)
+    (np-keep "tlsonly.phase" (np-phase h))
+    (np-keep "tlsonly.status" (np-hubget h "last_status"))
+    ; a $Lock with a byte past ASCII on a utf-8 hub: the $Key is the lock's own bytes'
+    (set h (sl-key "dchub://utf.example.net:411"))
+    (sl-hubs-connect-with "dchub://utf.example.net" (dict "encoding" "utf-8"))
+    (sl-pump-do (sl-nmdc-tick 1200) 1200)
+    (set lock (str-concat "EXTENDEDPROTOCOL" (bytes.decode (bytes.from-list (list 233)) "latin-1") "abc"))
+    (state-set "test.log" "")
+    (state-set "test.p.connected" "1")
+    (state-set "test.p.frames" (str-concat "$Lock " lock " Pk=Hub 1|"))
+    (np-step h 1200.1)
+    (np-keep "utf.calls" (np-calls))
+    (np-keep "utf.key" (str-concat "$Key " (bytes.decode (sl-nmdc-key (string.encode lock "latin-1")) "latin-1") "|"))
+    ; a site whose answer names an NMDC address that isn't one: that hub stops, with why
+    (set h (sl-key "https://hub.example.net"))
+    (sl-hubs-connect "https://hub.example.net")
+    (sl-pump-do (sl-nmdc-tick 1300) 1300)
+    (np-keep "site.before" (np-phase h))
+    (sl-nmdc-discovered h (dict "ok" #t "doc" (dict "name" "" "keyprint" "" "relay" "" "relay_urls" (list) "room" "" "txwtf" ""
+                                                    "nmdc" "dchub:///" "nmdcs" "")) #f 1300.1)
+    (np-keep "site.phase" (np-phase h))
+    (np-keep "site.status" (np-hubget h "last_status"))
+    ; the kept nick picked for this client is used up by a hub connecting with it, not by a line
+    (state-set "me.nick" "")
+    (state-set "me.nick_default" "guest-abcd")
+    (state-set "me.nick_picked" "1")
+    (state-set "me.nick_note" "")
+    (set h (sl-key "dchub://kept.example.net:411"))
+    (sl-hubs-connect "dchub://kept.example.net")
+    (sl-pump-do (sl-nmdc-tick 1400) 1400)
+    (np-keep "kept" (string.join (list (sl-nmdc-get h "nick") (sl-text (state-get "me.nick_picked")) (sl-text (state-get "me.nick_note"))) "/"))
+    (state-set "me.nick" "joe")
     ; a frame the adapter fails on (its op list's state broken), and a hub whose step fails (its
     ; held lines' state broken), beside a hub that is fine
     (set h (np-up "dchub://odd.example.net" 700))
@@ -203,7 +287,7 @@ tests:
                     (dict "url" "https://site.example.net/.well-known/sublevels" "final" "https://elsewhere.example/.well-known/sublevels"
                           "status" "200" "body" "{}" "done" "1"))
     (sl-pump-discovered 600)
-    (assert (= (state-get "sublevels.client.hubs.r.discovery_error") "the site redirected the request, which isn't followed")
+    (assert (= (state-get "sublevels.client.hubs.r.discovery_error") "the site's answer came from another address (a redirect), which isn't used")
             (state-get "sublevels.client.hubs.r.discovery_error"))
   one_hubs_failure_is_its_own: |
     ; a frame the adapter fails on is skipped and said, and the frames after it read; a hub whose
@@ -213,3 +297,32 @@ tests:
     (assert (= (np-r "odd.phase") "online") "the frames after it read too")
     (assert (string.starts-with (np-r "odd.status") "This client failed in its step: ") (np-r "odd.status"))
     (assert (string.contains (np-r "fine.lines") "dave: on the other hub") (np-r "fine.lines"))
+  a_close_after_quits_clears_the_users: |
+    (assert (= (np-r "quit.before") "2") (np-r "quit.before"))
+    (assert (= (np-r "quit.after") "0/0/0 B") (np-r "quit.after"))
+  a_redirect_sends_nothing_held_for_the_old_hub: |
+    (assert (= (list (np-r "moved2.address") (np-r "moved2.phase")) (list "dchub://elsewhere.example.net:411" "connecting")))
+    (assert (= (np-r "moved2.held") "///") (np-r "moved2.held"))
+  a_frame_past_the_slice: |
+    (assert (string.contains (np-r "long.lines") "after the long one") "the frame after it read")
+    (assert (string.contains (np-r "long.lines") (str-concat "Hub: " (string.substring "xxxxxxxxxxxxxxxxxxxx" 0 20))) "the long one read")
+    (assert (string.contains (np-r "longer.lines") "— A message from the hub longer than 64 KiB couldn't be read, and was skipped: ")
+            "the one past 64 KiB skipped")
+    (assert (string.contains (np-r "longer.lines") "after the longer one") "and the frame after it read")
+    (assert (= (np-r "longer.phase") "online"))
+  a_flood_past_4_mib_is_closed: |
+    (assert (= (np-r "flood.phase") "wait") (np-r "flood.phase"))
+    (assert (string.starts-with (np-r "flood.status") "The hub sent more than this client could read (over 4 MiB waiting). Reconnecting in ")
+            (np-r "flood.status"))
+  a_password_refused_in_the_clear: |
+    (assert (= (np-r "tlsonly.phase") "closed") "not tried again")
+    (assert (string.ends-with (np-r "tlsonly.status") "Connect to the hub's nmdcs:// address to log in with the password.")
+            (np-r "tlsonly.status"))
+  a_locks_own_bytes_for_its_key: |
+    (assert (string.contains (np-r "utf.calls") (np-r "utf.key")) (np-r "utf.calls"))
+  a_sites_address_that_isnt_one: |
+    (assert (= (np-r "site.before") "site") (np-r "site.before"))
+    (assert (= (np-r "site.phase") "closed") (np-r "site.phase"))
+    (assert (string.starts-with (np-r "site.status") "The site names an NMDC address this client can't use, dchub:///") (np-r "site.status"))
+  the_kept_nick_used_up_by_a_connect: |
+    (assert (= (np-r "kept") "guest-abcd//1") (np-r "kept"))

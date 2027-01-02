@@ -75,8 +75,9 @@ functions: |
       (dict "ok" #f "error" (str-concat "this client asks a hub's own site alone ("
                                         (if (= want "") "this hub names none" want) ")"))
       (dict "ok" #t "error" "")))
-  ; a hub's /.well-known/sublevels, fetched in the background (64 KiB, 5 s, no redirect: discovery.ari's
-  ; rules): its reply to the slot, for the tick, with the URL it came from
+  ; a hub's /.well-known/sublevels, fetched in the background (64 KiB, 5 s): its reply to the slot,
+  ; for the tick, with the URL it came from. The host follows a redirect; discovery.ari refuses the
+  ; answer one brings.
   (defun sl-pump-discover (h url now)
     (set ok (sl-pump-disc-ok h url))
     (if (not (get-attr ok "ok")) (return (sl-pump-do (list (sl-nmdc-discovered h ok #f now)) now)))
@@ -111,7 +112,10 @@ functions: |
                            "body" (sl-text (state-get (str-concat d ".body")))
                            "error" (if (= status 0) "the site couldn't be reached, or took over 5 s" "")))
           (state-set (str-concat d ".done") "")
-          (sl-pump-do (list (sl-nmdc-discovered h (sl-disc-parse reply url) #f now)) now)) #f))
+          ; each reply on its own: one the adapter fails on stops that hub, with why
+          (try (sl-pump-do (list (sl-nmdc-discovered h (sl-disc-parse reply url) #f now)) now)
+            (catch (e) (begin (sl-nmdc-failed (sl-nmdc-fx h now (sl-nmdc-page h)) h "reading its site's answer" e)
+                              (sl-nmdc-stop h (sl-nmdc-rget h "last_status")))))) #f))
     #t)
   (defun sl-pump-do (effects now)
     (for fx effects
