@@ -1,0 +1,35 @@
+# The app's pump where the host has no sockets, as a browser's page (client/tests/run.sh runs it
+# with no network verbs at all): plain hubs say they can't be reached, a connect is refused before
+# any command, and the pump's tick keeps doing nothing, tick after tick, with nothing thrown.
+# As for the app (app.ari), this document's own requires: names each host function the import
+# calls: libcvc reads a document's top-level requires: alone, and warns (and a shell refuses a
+# mount) for any call neither it lists nor the host has.
+meta: { name: sublevels pump with no sockets test, min_libcvc: 4.0.12 }
+requires: [state-set-tree, json-parse, {name: net-connect, optional: true}, {name: net-poll, optional: true},
+           {name: net-send, optional: true}, {name: net-close, optional: true},
+           {name: http-get-async, optional: true}, {name: "net-allowed?", optional: true}]
+import: [cvc://components/sublevels/nmdc_pump.ari]
+root:
+  - text: no sockets
+init: |
+  (state-set "cfg.page" "1")
+  (sl-hubs-init)
+  (sl-pump-init)
+tests:
+  no_sockets_no_plain_hubs: |
+    (assert (not (has? "net-connect")) "run with no network verbs")
+    (assert (= (sl-text (state-get "sublevels.client.nmdc_ready")) "") "the pump doesn't say it is ready")
+    (assert (string.starts-with (sl-hubs-interim) "A browser can't connect to NMDC hubs."))
+  a_connect_is_refused_before_any_command: |
+    (sl-rows "sublevels.client.cmds" (list))
+    (sl-hubs-connect "dchub://hub.example.net")
+    (assert (= (int (sl-num "sublevels.client.cmds" 0)) 0) "no command queued")
+    (assert (string.contains (sl-text (state-get "view.hubs.note")) "isn't connected.") (sl-text (state-get "view.hubs.note")))
+  the_pumps_tick_keeps_doing_nothing: |
+    ; past the first tick: many, at the real time and later, each returning nothing, the adapter
+    ; never run and no hub made
+    (set now (time-now))
+    (for i (range 0 20)
+      (assert (not (sl-pump-tick (+ now i))) (str i)))
+    (assert (is-null (state-get "sublevels.client.nmdc")) "the adapter never ran")
+    (assert (is-null (state-get "sublevels.client.pump")) "no socket asked for")

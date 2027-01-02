@@ -229,3 +229,36 @@ tests:
     (assert (not (string.contains (sl-me-text (state-get "test.calls")) "server.set")) (sl-me-text (state-get "test.calls")))
     (assert (not (string.contains (sl-me-text (state-get "test.calls")) "guest_settings_set")) (sl-me-text (state-get "test.calls")))
     (state-set "me.link_secret" "")
+  a_sign_in_runs_restore_before_nicotina_settles_asks_no_link: |
+    ; whoami said no guest while nicotina was still booting (so no account's name yet): the
+    ; restored event that follows asks for no link, the connection being an account's
+    (state-set "me.linked" "")
+    (state-set "me.want_link" "")
+    (state-set "me.link_error" "")
+    (state-set "me.signed_out" "")
+    (state-set "sessions.site.state" "boot")
+    (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
+    (assert (= (list (state-get "me.account") (state-get "me.conn_guest")) (list "" "")))
+    (event "restored")
+    (assert (= (state-get "me.want_link") "") "restored: no link for an account's connection")
+    (event "signed_in")
+    (assert (= (state-get "me.want_link") "") "signed_in: none either")
+  a_sign_in_runs_new_name_stays_off_the_guests_settings: |
+    ; Change name on a connection that joined as the account (not linked, no key): the relay's
+    ; name and the hub's kept nick for the client id are the guest's, and take neither
+    (state-set "test.nick" "")
+    (state-set "me.link_secret" "")
+    (state-set "me.client_id" "c1")
+    (state-set "test.calls" "")
+    (sl-me-rename "alice3")
+    (assert (= (state-get "me.name") "alice3"))
+    (assert (not (string.contains (sl-me-text (state-get "test.calls")) "server.set")) (sl-me-text (state-get "test.calls")))
+    (assert (not (string.contains (sl-me-text (state-get "test.calls")) "guest_settings_set")) (sl-me-text (state-get "test.calls")))
+  a_switch_on_an_account_connection_asks_no_link: |
+    ; the switch's unlink clears whoami_seen, but what the connection is was asked first
+    (state-set "me.want_link" "")
+    (state-set "me.link_error" "")
+    (state-set "sessions.site.state" "in")
+    (sl-me-whoami (dict "guest" #f "linked" #f "name" "alice" "roles" (list)))
+    (event "switched")
+    (assert (= (state-get "me.want_link") "") "switched: no link for an account's connection")

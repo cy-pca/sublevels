@@ -222,11 +222,20 @@ units:
                     bind: "{root}.chat.lines"
                     height: 240
                     follow: true
+                  # offered on a plain hub only while it is online, so nothing typed is lost to
+                  # a refusal (the input clears on Enter); in its place, why not (closing: the
+                  # hub's own line). The relay's hub ({root} sublevels.hubs.*) always has it.
                   - message_input: "Say"
                     bind: "view.{hub}.draft"
                     max_lines: 3
                     max_length: 1024
                     on: (sl-hub-say "{hub}" (get-attr event "text"))
+                    visible_when: (or (not (string.starts-with "{root}" "sublevels.client.hubs.")) (= (state-get "{root}.state") "online"))
+                  - text: ""
+                    bind: "{root}.last_status"
+                    visible_when: (and (string.starts-with "{root}" "sublevels.client.hubs.") (= (state-get "{root}.state") "closing"))
+                  - text: "Not connected to this hub: nothing can be said here until it is."
+                    visible_when: (and (string.starts-with "{root}" "sublevels.client.hubs.") (!= (state-get "{root}.state") "online") (!= (state-get "{root}.state") "closing"))
                   - text: ""
                     bind: "view.{hub}.say_error"
               - type: group

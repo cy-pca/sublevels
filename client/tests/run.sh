@@ -78,6 +78,12 @@ if "$ari" check "$work/has_la.ari" >/dev/null 2>&1; then
 else
   echo "client: SKIP the nmdc adapter and the app's pump (this ari has no code pages or bit operations: libcvc LA)"
 fi
+# the pump where there are no sockets, as on the web page: run with no network verbs at all
+if "$ari" test --component-path "$client" "$here/pump_no_sockets.ari" >"$work/pump-no-sockets.log" 2>&1; then
+  pass "ari test (the app's pump with no sockets)"
+else
+  fail "ari test (the app's pump with no sockets)"; cat "$work/pump-no-sockets.log"
+fi
 
 # 2. every tab, in both terminal backends: TAB|what it must show|...
 checks=(
@@ -174,6 +180,7 @@ hubs_ux_checks=(
   "no hubs yet|--view hubs --none 1|No other hubs yet.|Pick one from Public hubs, or type an address in Quick connect.|[ Public hubs ]|!name state status"
   "the interim at Quick connect|--view hubs --none 1|Quick connect (dchub://, nmdcs://, or host:port)|This client can't connect to NMDC hubs until its libcvc update.|Use Copy address to open a hub in another DC client."
   "a hub connecting|--view hub --hub dchub___new_example_net_411 --prompts 1|Connecting as guest-1a2b…|Reconnect as|!a name picked for you|!with no TX.WTF site"
+  "a hub closing, its private messages|--view pms --hub dchub___closing_example_net_411 --prompts 1|Closing: the hub closed the connection|!Write: ["
   "a hub refused|--view hub --hub dchub___taken_example_net_411 --prompts 1|The hub refused the nick joe. It said: That nick is taken.|It won't connect again by itself.|[ Reconnect ]|Change nick|[ Reconnect as ]"
   "a hub waiting for you|--view hubs --prompts 1|Locked Example asks for your password, and 1 more [ Show ]|Locked  login"
   "the start: the launch sublevels hub|--view hubs --none 1 --start relay|Starts on Hub"
@@ -210,6 +217,8 @@ hubs_checks=(
   "locked|--view hub --hub dchub___locked_example_net_411 --prompts 1|The hub asks for the password of joe. This hub takes the password without TLS.|Password|[ Send ]"
   "users|--view hub --hub dchub___verli_example_net_411 --tab Users|This hub's user table waits on a fix in libcvc (transfix/libcvc#2016).|The Chat tab lists everyone beside the chat"
   "pms|--view pms --hub dchub___verli_example_net_411|Private messages, kept in this client only while it runs|Write to|[ Open ]|alice|bob|With: alice|alice: are you on the other hub too?|joe: yes, as joe"
+  "closing|--view hub --hub dchub___closing_example_net_411 --prompts 1|Closing: the hub closed the connection; reading what it sent first.|!Say: ["
+  "saying|--view hub --hub dchub___verli_example_net_411|Say: ["
   "moving|--view hub --hub dchub___moving_example_net_411 --prompts 1|The hub asks you to move to dchub://new.example.org:411. It said: This hub has moved.|[ Follow ]|[ Don't follow ]"
 )
 for backend in ftxui tvision; do
@@ -221,7 +230,10 @@ for backend in ftxui tvision; do
       --height 30 "$here/hubs_view.ari" $args >"$out" 2>&1
     missing=()
     IFS='|' read -ra wants <<<"$want"
-    for w in "${wants[@]}"; do grep -qF -- "$w" "$out" || missing+=("$w"); done
+    for w in "${wants[@]}"; do
+      if [[ "$w" == !* ]]; then grep -qF -- "${w#!}" "$out" && missing+=("(not) ${w#!}")
+      else grep -qF -- "$w" "$out" || missing+=("$w"); fi
+    done
     if grep -q "warning" "$out"; then missing+=("(a warning)"); fi
     if [[ ${#missing[@]} -eq 0 ]]; then pass "$backend: hubs, $name"
     else fail "$backend: hubs, $name: missing ${missing[*]}"; cat "$out"; fi

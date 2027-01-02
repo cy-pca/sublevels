@@ -217,6 +217,9 @@ functions: |
     (set same (and (= (sl-me-text (state-get "sessions.site.state")) "in") (!= user "")
                    (= (string.lower (sl-me-text (get-attr who "name"))) user)))
     (state-set "me.linked" (if linked "1" ""))
+    ; what the connection is, as the hub says: a guest's or an account's (me.conn_guest), the
+    ; latter with nothing to link whatever nicotina's session says (sl-me-account-conn?)
+    (state-set "me.conn_guest" (if guest "1" ""))
     (state-set "me.account" (if (or guest (not same) (= (sl-me-text (state-get "me.signed_out")) "1")) "" "1"))
     (state-set "me.whoami_seen" "1")
     (if (and (not guest) (not linked))
@@ -225,9 +228,12 @@ functions: |
       (if (= (sl-me-text (state-get "me.name")) "") (sl-me-name) #f)
       (state-set "me.name" (sl-me-text (get-attr who "name"))))
     #t)
-  ; whether this connection is an account's, as the hub last said (no link to make for it)
+  ; whether this connection joined as an account (--sign-in), as the hub's whoami last said: no
+  ; guest and not linked. Nothing to link for it, and its name is the account's, never the guest's
+  ; at the relay or the hub (sl-me-rename)
   (defun sl-me-account-conn? ()
-    (and (= (sl-me-text (state-get "me.account")) "1") (!= (sl-me-text (state-get "me.linked")) "1")))
+    (and (= (sl-me-text (state-get "me.whoami_seen")) "1") (= (sl-me-text (state-get "me.conn_guest")) "")
+         (!= (sl-me-text (state-get "me.linked")) "1")))
   (defun sl-me-on-event ()
     (set seq (sl-me-text (state-get "sessions.site.event.seq")))
     (if (or (= seq "") (= seq (sl-me-text (state-get "me.event_seq")))) (return ""))
@@ -236,8 +242,10 @@ functions: |
     ; an account signed in again (a TX.WTF guest's sign-in is no account's)
     (if (or (= kind "signed_in") (= kind "switched") (= kind "restored"))
       (state-set "me.signed_out" "") #f)
+    ; what the connection is, asked before a switch's unlink clears whoami_seen
+    (set acct (sl-me-account-conn?))
     (if (= kind "switched") (sl-me-unlink) #f)
-    (if (and (or (= kind "signed_in") (= kind "switched") (= kind "guest_in")) (not (sl-me-account-conn?)))
+    (if (and (or (= kind "signed_in") (= kind "switched") (= kind "guest_in")) (not acct))
       (state-set "me.want_link" "1") #f)
     ; an account signed in: a name refused for want of a sign-in is moot, since the link gives the
     ; account's own
@@ -288,8 +296,8 @@ functions: |
              (catch (e) (dict "ok" #f "error" (sl-me-text (get-attr e "message"))))))
     (if (not (get-attr r "ok")) (return (sl-me-refused (sl-me-text (get-attr r "error")))))
     ; the relay's name and the hub's kept nick for this client id are the guest's: a linked
-    ; connection's new name is its account's, and goes to neither
-    (set linked (sl-me-key))
+    ; connection's new name, or one that joined as the account, is the account's, and goes to neither
+    (set linked (or (sl-me-key) (sl-me-account-conn?)))
     (set why (if linked ""
                (try (begin (sl-relay-call "server.set" (dict "username" (get-attr r "name"))) "")
                  (catch (e) (sl-me-text (get-attr e "message"))))))

@@ -154,6 +154,7 @@ init: |
   (state-set "me.linked" "")
   (state-set "me.account" "")
   (state-set "me.whoami_seen" "")
+  (state-set "me.conn_guest" "")
   (state-set "me.signed_out" "")
   (state-set "me.link_error" "")
   (state-set "me.next_link" "0")

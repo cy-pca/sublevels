@@ -131,6 +131,39 @@
           "text": ""
         }
       }
+    },
+    "dchub___closing_example_net_411": {
+      "address": "dchub://closing.example.net:411",
+      "name": "Closing Example",
+      "topic": "",
+      "via": "nmdc",
+      "software": "PtokaX 0.5.3.0",
+      "encoding": "cp1252",
+      "my_class": "normal",
+      "state": "closing",
+      "last_status": "Closing: the hub closed the connection; reading what it sent first.",
+      "tls": "",
+      "keyprint": "",
+      "share_total": "0 B",
+      "redirect_to": "",
+      "asks_password": "",
+      "password_note": "",
+      "users": {
+        "count": "2",
+        "names": "alice\njoe",
+        "rows": []
+      },
+      "chat": {
+        "lines": "[12:00] alice: hello"
+      },
+      "documents": {
+        "motd": {
+          "text": ""
+        },
+        "rules": {
+          "text": ""
+        }
+      }
     }
   }
 }
