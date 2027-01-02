@@ -78,6 +78,12 @@ if "$ari" check "$work/has_la.ari" >/dev/null 2>&1; then
 else
   echo "client: SKIP the nmdc adapter and the app's pump (this ari has no code pages or bit operations: libcvc LA)"
 fi
+# the pump where there are no sockets, as on the web page: run with no network verbs at all
+if "$ari" test --component-path "$client" "$here/pump_no_sockets.ari" >"$work/pump-no-sockets.log" 2>&1; then
+  pass "ari test (the app's pump with no sockets)"
+else
+  fail "ari test (the app's pump with no sockets)"; cat "$work/pump-no-sockets.log"
+fi
 
 # 2. every tab, in both terminal backends: TAB|what it must show|...
 checks=(

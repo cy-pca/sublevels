@@ -323,6 +323,9 @@ functions: |
     (if (or (= phase "closed") (= phase "wait") (= phase "") (= phase "redirect")) (return #f))
     (if (and (sl-nmdc-parsing? phase) (string.contains (sl-nmdc-get h "pending") "|"))
       (begin (sl-nmdc-rput h "last_status" "Closing: the hub closed the connection; reading what it sent first.")
+             ; not online: the views that take chat and private messages (hub.ari's, Messages')
+             ; refuse there, where it was typed (hubs.<h>.state is what they ask)
+             (sl-nmdc-rput h "state" "closing")
              (return (sl-nmdc-put h "eof" (json-encode (dict "reason" (sl-text reason) "message" (sl-text message) "at" now))))) #f)
     (sl-nmdc-closed-now h reason message now))
   (defun sl-nmdc-parsing? (phase)
@@ -1068,7 +1071,8 @@ functions: |
             (if (and (> i 0) (!= (sl-nmdc-get h "eof") ""))
               (begin (set e (json-parse (sl-nmdc-get h "eof")))
                      (set-attr e "at" now)
-                     (sl-nmdc-put h "eof" (json-encode e))) #f)) #f)) #f)
+                     (sl-nmdc-put h "eof" (json-encode e))
+                     (if (= (sl-nmdc-rget h "state") "online") (sl-nmdc-rput h "state" "closing") #f)) #f)) #f)) #f)
     ; the socket closed while frames waited (sl-nmdc-closed): once they're read, the close, unless
     ; one of them ended or moved the connection already
     (if (and (!= (sl-nmdc-get h "eof") "") (= (get-attr fx "close") "")
@@ -1078,7 +1082,9 @@ functions: |
              (sl-nmdc-put h "eof" "")
              (sl-nmdc-closed-now h (get-attr e "reason") (get-attr e "message") now)
              (return (sl-nmdc-flush fx h))) #f)
-    (if (= (get-attr fx "close") "") (sl-nmdc-timers fx h) #f)
+    ; no timers while a close waits: what they'd write (held lines, a search, $GetINFOs, the
+    ; keepalive) would go to the closed socket and be lost; held, it goes out after a reconnect
+    (if (and (= (get-attr fx "close") "") (= (sl-nmdc-get h "eof") "")) (sl-nmdc-timers fx h) #f)
     (sl-nmdc-flush fx h))
   ; A frame from hub H that this client couldn't read (an error E parsing it): skipped, and said in
   ; the hub's chat (its first 60 characters), so the hub and the others go on

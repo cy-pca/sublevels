@@ -527,9 +527,10 @@ functions: |
   ; (saved: too) says it hasn't been used yet, for the line that says it was picked.
   ; A host with no random-token (no random source) keeps none: a nick for this run alone
   ; (me.nick_run, not saved), from the time and the client id, so no later run has it either.
-  (defun sl-hubs-nick-default ()
+  (defun sl-hubs-nick-default () (sl-hubs-nick-default-with (has? "random-token")))
+  (defun sl-hubs-nick-default-with (random)
     (if (= (sl-text (state-get "me.nick_default")) "")
-      (if (has? "random-token")
+      (if random
         (begin (state-set "me.nick_default" (str-concat "guest-" (string.substring (sha256-hex (random-token 16)) 0 4)))
                (state-set "me.nick_picked" "1"))
         (state-set "me.nick_run" (str-concat "guest-" (string.substring (sha256-hex (str-concat (str (time-now)) " "

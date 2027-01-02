@@ -448,6 +448,24 @@ tests:
     (sl-hubs-progress "q")
     (assert (= (state-get "view.q.state_line") (str-concat "Connecting as " picked "…")))
     (state-delete "sublevels.client.hubs.q")
+  a_run_only_nick_without_random_token: |
+    ; a host with no random source: no nick kept, one for the run alone (me.nick_run, not saved)
+    (state-set "me.nick_default" "")
+    (state-set "me.nick_picked" "")
+    (state-set "me.nick_run" "")
+    (state-set "me.client_id" "c1")
+    (sl-hubs-nick-default-with #f)
+    (assert (= (list (state-get "me.nick_default") (sl-text (state-get "me.nick_picked"))) (list "" "")) "nothing kept")
+    (set run (state-get "me.nick_run"))
+    (assert (and (string.starts-with run "guest-") (= (string.length run) 10)) run)
+    (assert (= (sl-hubs-nick) run) "the run's nick is the plain hubs'")
+    ; a host that has it keeps one, as before, and it comes before the run's
+    (sl-hubs-nick-default-with #t)
+    (assert (string.starts-with (state-get "me.nick_default") "guest-"))
+    (assert (= (sl-hubs-nick) (state-get "me.nick_default")))
+    (state-set "me.nick_run" "")
+    (state-set "me.nick_picked" "")
+    (state-set "me.client_id" "")
   the_command_lines_hubs_from_the_first_frame: |
     ; listed and queued at once, each with its line, while the start queue connects them
     (sl-rows "sublevels.client.cmds" (list))

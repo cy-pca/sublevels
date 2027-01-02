@@ -184,14 +184,24 @@ functions: |
     (state-set "test.p.frames" "$Hello joe|")
     (np-step h 1060.1)
     (state-set "sublevels.client.nmdc_budget_ms" "0.000001")
+    ; a line held past the flood limit before the close: kept for after a reconnect, not written to
+    ; the closed socket during the wait
+    (sl-nmdc-put h "held_chat" (json-encode (list "<joe> held line|")))
+    (sl-nmdc-put h "t_timers" "0")
+    (state-set "test.log" "")
     (state-set "test.p.frames" "<a> one|<a> two|<a> three|<a> four|<Bot> Bot is kicking joe because: share too small|")
     (state-set "test.p.closed" "peer_closed")
     (np-step h 1060.2)
     ; meanwhile the hub says it is closing, and takes no chat to send
     (np-keep "slow.closing" (np-hubget h "last_status"))
+    (np-keep "slow.state" (np-hubget h "state"))
     (sl-hubs-cmd "say" h "hello" "")
     (np-step h 1060.3)
     (np-keep "slow.say" (sl-text (state-get (str-concat "view." h ".say_error"))))
+    ; the hub's PM pane refuses there, where it was typed (hub.ari's view.<h>.pm.error)
+    (state-set (str-concat "view." h ".pm.nick") "bob")
+    (sl-hubs-pm-send h "are you there")
+    (np-keep "slow.pm" (sl-text (state-get (str-concat "view." h ".pm.error"))))
     (set closed_at 0)
     (for at (list 1066.2 1072.2 1078.2 1084.2 1090.2)
       (np-step h at)
@@ -199,6 +209,8 @@ functions: |
     (np-keep "slow.phase" (np-phase h))
     (np-keep "slow.status" (np-hubget h "last_status"))
     (np-keep "slow.wait" (str (- (sl-nmdc-num h "retry_at") closed_at)))
+    (np-keep "slow.held" (sl-nmdc-get h "held_chat"))
+    (np-keep "slow.sent" (np-calls))
     (state-delete "sublevels.client.nmdc_budget_ms")
     ; this project's hub refusing a registered nick's password in the clear: not tried again, and
     ; the line says to log in over nmdcs://
@@ -386,6 +398,11 @@ tests:
     (assert (>= (float (np-r "slow.wait")) 60) (np-r "slow.wait"))
     (assert (= (np-r "slow.closing") "Closing: the hub closed the connection; reading what it sent first.") (np-r "slow.closing"))
     (assert (= (np-r "slow.say") "Not connected to this hub.") (np-r "slow.say"))
+    (assert (= (np-r "slow.state") "closing") (np-r "slow.state"))
+    (assert (= (np-r "slow.pm") "Not connected to this hub.") (np-r "slow.pm"))
+    ; the held line stays held, and none went to the closed socket
+    (assert (string.contains (np-r "slow.held") "held line") (np-r "slow.held"))
+    (assert (not (string.contains (np-r "slow.sent") "held line")) (np-r "slow.sent"))
   tls_connections_only: |
     (assert (= (np-r "tlsreq.phase") "closed") "not tried again")
     (assert (= (np-r "tlsreq.status") "This hub takes TLS connections only (nmdcs://). Connect to the hub's nmdcs:// address instead.")
