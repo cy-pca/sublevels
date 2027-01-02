@@ -34,6 +34,23 @@ work=$(mktemp -d)
 # does anything else that would default to the user's data directory; checked at the end
 realdata=${XDG_DATA_HOME:-$HOME/.local/share}
 export XDG_DATA_HOME=$work/xdg-data
+# Nor the user's own settings and keys: ari keeps a document's saved: settings, and the shell its
+# record, under $XDG_CONFIG_HOME/cvc/shell (~/.config/cvc/shell by default), beside the device key;
+# the launcher's app mode keeps the DMs' e2ee keys under $XDG_CONFIG_HOME/nicotina/e2ee. Every run
+# here keeps them under $work instead, and the user's cvc/ and nicotina/ are checked at the end as
+# they were: each file's path, size and mtime, never its contents (nicotina/ holds a credentials file)
+realconfig=${XDG_CONFIG_HOME:-$HOME/.config}
+export XDG_CONFIG_HOME=$work/xdg-config
+config_seen() {
+  find "$realconfig/cvc" "$realconfig/nicotina" -printf '%p %s %T@\n' 2>/dev/null | sort || true
+}
+config_before=$(config_seen)
+settings_kept() {  # at each way out that runs to the end: the user's cvc/ and nicotina/ as at the start
+  if [[ "$(config_seen)" != "$config_before" ]]; then
+    fail "a case wrote the user's own settings and keys ($realconfig/cvc, $realconfig/nicotina)"
+    diff <(echo "$config_before") <(config_seen) || true
+  else pass "no case wrote the user's own settings and keys ($realconfig/cvc, $realconfig/nicotina), every run's under this run's own"; fi
+}
 pids=()
 # APP_OUT=DIR keeps this run's logs there (CI uploads them with the client's snapshots): the hub's,
 # the cases', and the requests TX.WTF refused (its request log's rows with a status of 400 or more)
@@ -321,6 +338,7 @@ else echo "app: SKIP no relay in arigl (no arigl beside ari, or no DISPLAY)"; fi
 # --- 2. a real hub with TX.WTF embedded -------------------------------------------------------------
 if [[ -z "${ARISRVX:-}" ]] || ! "$py" -c "import txwtf.api" 2>/dev/null; then
   echo "app: SKIP the real hub (set ARISRVX, and install txwtf-full in $prefix)"
+  settings_kept
   exit "$failed"
 fi
 read -r st me ws ht nm tp ns dp < <(ports 8)
@@ -951,6 +969,7 @@ fi
 if grep -rlF "$realdata/" "$work" --include="*.log" --include="*.txt" >"$work/realdata.lst" 2>/dev/null; then
   fail "a hub or a case used the user's own data directory ($realdata)"; cat "$work/realdata.lst"
 else pass "no hub or case touched the user's own data directory, every hub's data under this run's own"; fi
+settings_kept
 if grep -qF -e "$TXWTF_TOKEN" -e "$DM1_TOKEN" -e "$DM2_TOKEN" -e "$pw" "$out" "$work/hub.log" "$work"/cli-*.txt \
      "$work/dm3a.log" "$work/dm3b.log"; then fail "a session token or the service account's password was printed"; else
   pass "the session tokens and the service account's password appear in no output"; fi
