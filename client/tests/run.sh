@@ -166,7 +166,7 @@ done
 hubs_ux_checks=(
   "no hubs yet|--view hubs --none 1|No other hubs yet.|Pick one from Public hubs, or type an address in Quick connect.|[ Public hubs ]|!name state status"
   "the interim at Quick connect|--view hubs --none 1|Quick connect (dchub://, nmdcs://, or host:port)|This client can't connect to NMDC hubs until its libcvc update.|Use Copy address to open a hub in another DC client."
-  "a hub connecting|--view hub --hub dchub___new_example_net_411 --prompts 1|Connecting to dchub://new.example.net:411…|!with no TX.WTF site"
+  "a hub connecting|--view hub --hub dchub___new_example_net_411 --prompts 1|Connecting to dchub://new.example.net:411…|!with no site"
   "a hub refused|--view hub --hub dchub___taken_example_net_411 --prompts 1|The hub refused the nick joe. It said: That nick is taken.|It won't connect again by itself.|[ Reconnect ]|Change nick|[ Reconnect as ]"
   "a hub waiting for you|--view hubs --prompts 1|Locked Example asks for your password, and 1 more [ Show ]|Locked  login"
   "the start: the launch sublevels hub|--view hubs --none 1 --start relay|Starts on Hub"
@@ -198,7 +198,7 @@ done
 # redirecting (P13 §2, §8). VIEW|ARGS|what it must show|...
 hubs_checks=(
   "hubs|--view hubs --relay 1|Hubs: 4 (2 normal, 1 registered, 1 op)|Quick connect|[ Connect ]|Select a hub and press Enter, or Open, to show it.|Example Hub|(this hub's relay)|Gone Example|the hub didn't answer|disconnected|NMDC: Verlihub 1.7.0.0|registered|nmdcs://ptoka.example.org:411|op|sublevels, over NMDC"
-  "verli|--view hub --hub dchub___verli_example_net_411|Verli Example is an NMDC hub (Verlihub 1.7.0.0) with no TX.WTF site: Messages from accounts, calls and TX.WTF storage are off there.|Hub: Verli Example|Topic: a Verlihub|alice: hello everyone|@mod"
+  "verli|--view hub --hub dchub___verli_example_net_411|Verli Example is an NMDC hub (Verlihub 1.7.0.0) with no site: Messages from accounts, calls and storage are off there.|Hub: Verli Example|Topic: a Verlihub|alice: hello everyone|@mod"
   "thistle2|--view hub --hub dchub___thistle2_example_411|Thistle Two is a sublevels hub, on NMDC here: room DMs, Files through the hub and Hub admin need its relay, which comes later.|Hub: Thistle Two"
   "locked|--view hub --hub dchub___locked_example_net_411 --prompts 1|The hub asks for the password of joe. This hub takes the password without TLS.|Password|[ Send ]"
   "users|--view hub --hub dchub___verli_example_net_411 --tab Users|This hub's user table waits on a fix in libcvc (transfix/libcvc#2016).|The Chat tab lists everyone beside the chat"

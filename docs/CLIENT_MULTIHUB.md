@@ -74,8 +74,8 @@ These are generic host features, each a transfix/libcvc issue.
 3. **A relay the client can use.** The client closes the probe before `$ValidateNick`, so the user is never listed twice, and joins the relay.
    - Until L1, only one sublevels hub can be on a relay. A second one stays on NMDC, and says which of its features wait: room DMs, Files through the hub's proxy, and Hub admin.
 4. **Favorites remember the verdict.**
-5. **No sublevels, or no TX.WTF.** Each TX.WTF feature is hidden or greyed, with one plain line: Messages from accounts, calls, and TX.WTF storage.
-   - For example: "hub.example is an NMDC hub with no TX.WTF site: Messages from accounts, calls and TX.WTF storage are off there."
+5. **No sublevels, or no site.** Each feature a site gives is hidden or greyed, with one plain line: Messages from accounts, calls, and storage.
+   - For example: "hub.example is an NMDC hub with no site: Messages from accounts, calls and storage are off there."
    - Chat, private messages, the user list and search work on every hub.
 6. **The policy.** Natively, the policy must allow the hub's site for the discovery request.
    - The launcher allows the sites it is given and thistledown's.
