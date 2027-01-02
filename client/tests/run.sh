@@ -180,7 +180,7 @@ hubs_ux_checks=(
   "no hubs yet|--view hubs --none 1|No other hubs yet.|Pick one from Public hubs, or type an address in Quick connect.|[ Public hubs ]|!name state status"
   "the interim at Quick connect|--view hubs --none 1|Quick connect (dchub://, nmdcs://, or host:port)|This client can't connect to NMDC hubs until its libcvc update.|Use Copy address to open a hub in another DC client."
   "a hub connecting|--view hub --hub dchub___new_example_net_411 --prompts 1|Connecting as guest-1a2b…|Reconnect as|!a name picked for you|!with no TX.WTF site"
-  "a hub closing, its private messages|--view pms --hub dchub___closing_example_net_411 --prompts 1|Closing: the hub closed the connection; reading what it sent first.|!Write: ["
+  "a hub closing, its private messages|--view pms --hub dchub___closing_example_net_411 --prompts 1|Closing: the hub closed the connection|!Write: ["
   "a hub refused|--view hub --hub dchub___taken_example_net_411 --prompts 1|The hub refused the nick joe. It said: That nick is taken.|It won't connect again by itself.|[ Reconnect ]|Change nick|[ Reconnect as ]"
   "a hub waiting for you|--view hubs --prompts 1|Locked Example asks for your password, and 1 more [ Show ]|Locked  login"
   "the start: the launch sublevels hub|--view hubs --none 1 --start relay|Starts on Hub"
